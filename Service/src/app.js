@@ -7,6 +7,7 @@ import {parseFeedQuery,mailFeed,parseMailCheck,mailCheck,wipeMailbox,parseMailCo
 import { parseCalendarOperation, calendarOperation } from "./calendar-operation.js";
 import { parseCalendarRead, calendarRead } from "./calendar-read.js";
 import { readCalendarWindow, readCalendarSnapshot, validCalendarWindow } from './calendar-window.js';
+import { mailEnrollmentStatement } from "./mail-enrollment.js";
 import { featureAllowed, featurePolicy, linkedGoogleCapabilities, linkedGoogleScopes } from "./feature-access.js";
 
 import { Hono } from "hono";
@@ -223,7 +224,7 @@ export function createApp(deps) {
 
     const { google, answer } = await exchange(c, code);
     if (answer) return answer;
-    return signInAs(c, google, device, current);
+    return signInAs(c, google, device, current, body.enrollEmail);
   });
 
   app.post("/v1/google/identity", async (c) => {
@@ -246,7 +247,7 @@ export function createApp(deps) {
     "SELECT 1 AS x FROM google_links WHERE account_id = ? AND sub <> ? AND status <> 'unlinked' LIMIT 1", link.account_id, link.sub));
   const disconnected = async (link) => link?.status === "unlinked" && await otherIdentity(link);
 
-  async function signInAs(c, google, device, current) {
+  async function signInAs(c, google, device, current, enrollEmail = false) {
     const existing = await db.first("SELECT sub, account_id, refresh_token, scopes, status FROM google_links WHERE sub = ?", google.sub);
     if (current && existing && existing.account_id !== current) return c.json({ error: "other_account" }, 409);
     if (!current && await disconnected(existing)) return c.json({ error: "disconnected" }, 403);
@@ -281,6 +282,10 @@ export function createApp(deps) {
     }
     if (!owner && !(await roomForDevice(account))) return c.json({ error: "too_many_devices" }, 409);
     statements.push(...deviceStatements(device, account, secretHash));
+    const enrollment = mailEnrollmentStatement(deps.config, enrollEmail, {
+      sub: google.sub, scopes: google.scopes, status, has_token: Boolean(sealed),
+    }, account, t);
+    if (enrollment) statements.push(enrollment);
     let session;
     if (!current) {
       session = newSessionToken(random);
