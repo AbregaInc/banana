@@ -24,7 +24,6 @@ export function configFrom(env, workload = "node") {
     apnsKeyId: env.APNS_KEY_ID ?? "",
     apnsTeamId: env.APNS_TEAM_ID ?? "",
     apnsTopics: String(env.APNS_TOPICS ?? "").split(",").map((v) => v.trim()).filter(Boolean),
-    mailEnrollment: env.MAIL_ENROLLMENT === "open",
     mailPushTopic: env.MAIL_PUSH_TOPIC ?? "",
     mailPushAudience: env.MAIL_PUSH_AUDIENCE ?? "",
     mailPushServiceAccount: String(env.MAIL_PUSH_SERVICE_ACCOUNT ?? "").toLowerCase(),
