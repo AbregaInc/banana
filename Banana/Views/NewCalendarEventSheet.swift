@@ -37,6 +37,8 @@ struct NewCalendarEventSheet: View {
     @State private var people: [GuestPerson] = []
     @State private var askingWhich: [GuestQuestion] = []
     @State private var chosenFor: [String: String] = [:]
+    @State private var initialDraft: NewEventDraftSnapshot?
+    @State private var confirmingDiscard = false
 
     private struct FilledFields {
         var title: String
@@ -189,6 +191,71 @@ struct NewCalendarEventSheet: View {
         calendars.first { $0.id == calendarID }
     }
 
+    private var currentDraft: NewEventDraftSnapshot {
+        NewEventDraftSnapshot(
+            title: title,
+            start: eventStart,
+            end: eventEnd,
+            isAllDay: isAllDay,
+            location: location,
+            structuredLocation: structuredLocation,
+            videoCallLink: videoCallLink,
+            hasGoogleMeet: googleMeetRequestID != nil,
+            notes: notes,
+            calendarID: calendarID,
+            recurrence: recurrence,
+            alertMinutesBefore: alertMinutesBefore,
+            secondaryAlertMinutesBefore: secondaryAlertMinutesBefore,
+            availability: availability,
+            guestEmails: guests.map(\.email),
+            guestQuery: guestQuery
+        )
+    }
+
+    private var hasUnsavedChanges: Bool {
+        guard let initialDraft else { return false }
+        return currentDraft.hasUnsavedChanges(comparedTo: initialDraft)
+    }
+
+    private var canSave: Bool {
+        NewEventSaveEligibility(
+            title: title,
+            timeRangeIsValid: timeRangeIsValid,
+            videoCallLinkIsValid: videoCallLinkIsValid,
+            isSaving: saving,
+            isFilling: filling,
+            calendarID: calendarID
+        ).canSave
+    }
+
+    private func requestCancel() {
+        if hasUnsavedChanges {
+            confirmingDiscard = true
+        } else {
+            dismiss()
+        }
+    }
+
+    private func captureInitialDraftIfNeeded() {
+        if initialDraft == nil {
+            initialDraft = currentDraft
+        }
+    }
+
+    private func syncDefaultCalendarSelection() {
+        calendars = occurrences.writableEventCalendars
+        if calendarID == nil || !calendars.contains(where: { $0.id == calendarID }) {
+            let matchesInitial = calendarID == initialDraft?.calendarID
+            let resolved = calendars.first(where: { $0.id == lastCalendarID })?.id
+                ?? calendars.first(where: \.isDefault)?.id
+                ?? calendars.first?.id
+            calendarID = resolved
+            if matchesInitial {
+                initialDraft?.calendarID = resolved
+            }
+        }
+    }
+
     private var matchingTemplates: [CalendarEventTemplate] {
         let query = cleanTitle
         guard query.count >= 2 else { return [] }
@@ -211,7 +278,7 @@ struct NewCalendarEventSheet: View {
                     if workspaceChrome != .sheetToolbar {
                         Button(saveTitle) { save() }
                             .buttonStyle(.borderedProminent)
-                            .disabled(embeddedSaveDisabled)
+                            .disabled(!canSave)
                             .accessibilityIdentifier("event.save")
                     }
                 }
@@ -220,7 +287,7 @@ struct NewCalendarEventSheet: View {
                         ToolbarItem(placement: .confirmationAction) {
                             Button(saveTitle) { save() }
                                 .sheetConfirm()
-                                .disabled(embeddedSaveDisabled)
+                                .disabled(!canSave)
                                 .accessibilityIdentifier("event.save")
                         }
                     }
@@ -231,16 +298,17 @@ struct NewCalendarEventSheet: View {
                         .navigationTitle("New event")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
-                            SheetCancel { dismiss() }
+                            SheetCancel { requestCancel() }
                             ToolbarItem(placement: .confirmationAction) {
                                 Button(saveTitle) { save() }
                                     .sheetConfirm()
-                                    .disabled(cleanTitle.isEmpty || !timeRangeIsValid || !videoCallLinkIsValid || saving || filling || (onAssistantSave != nil && calendarID == nil))
+                                    .disabled(!canSave)
                                     .keyboardShortcut(.return, modifiers: .command)
                                     .accessibilityIdentifier("event.save")
                             }
                         }
-                        .interactiveDismissDisabled(saving)
+                        .interactiveDismissDisabled(saving || hasUnsavedChanges)
+                        .discardUnsavedChangesDialog(isPresented: $confirmingDiscard) { dismiss() }
                 }
                 #if os(macOS)
                 .frame(width: 620, height: 680)
@@ -275,14 +343,14 @@ struct NewCalendarEventSheet: View {
             }
         }
 
+        .onAppear {
+            captureInitialDraftIfNeeded()
+        }
         .task {
+            captureInitialDraftIfNeeded()
+            syncDefaultCalendarSelection()
             await GoogleCalendarService.shared.restoreIfNeeded()
-            calendars = occurrences.writableEventCalendars
-            if calendarID == nil || !calendars.contains(where: { $0.id == calendarID }) {
-                calendarID = calendars.first(where: { $0.id == lastCalendarID })?.id
-                    ?? calendars.first(where: \.isDefault)?.id
-                    ?? calendars.first?.id
-            }
+            syncDefaultCalendarSelection()
             if !embedded { titleFocused = true }
             templates = await occurrences.eventAuthoringTemplates()
             people = await GuestSources.people()
@@ -400,16 +468,8 @@ struct NewCalendarEventSheet: View {
         connectingCalendar = true
         await SmartScheduleStore.shared.requestCalendarAccess()
         await GoogleCalendarService.shared.restoreIfNeeded()
-        calendars = occurrences.writableEventCalendars
-        if calendarID == nil {
-            calendarID = calendars.first(where: { $0.id == lastCalendarID })?.id
-                ?? calendars.first(where: \.isDefault)?.id ?? calendars.first?.id
-        }
+        syncDefaultCalendarSelection()
         connectingCalendar = false
-    }
-
-    private var embeddedSaveDisabled: Bool {
-        cleanTitle.isEmpty || !timeRangeIsValid || !videoCallLinkIsValid || saving || calendarID == nil
     }
 
     private var guestSuggestions: [GuestPerson] {
@@ -611,7 +671,7 @@ struct NewCalendarEventSheet: View {
                     }
                 }
                 .accessibilityIdentifier("event.calendar.destination")
-            } else if embedded {
+            } else if calendars.isEmpty {
                 LabeledContent("Calendar") {
                     Button {
                         Task { await connectCalendar() }
@@ -729,9 +789,13 @@ struct NewCalendarEventSheet: View {
     }
 
     @ViewBuilder private var saveNotice: some View {
-        if onAssistantSave != nil && calendarID == nil {
+        if let notice = NewEventCalendarNotice.message(
+            isAssistantDraft: onAssistantSave != nil,
+            hasWritableCalendars: !calendars.isEmpty,
+            calendarID: calendarID
+        ) {
             Section {
-                Text("Connect a writable Google calendar in Settings to save. Your draft stays in Assistant.")
+                Text(notice)
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -807,7 +871,7 @@ struct NewCalendarEventSheet: View {
     }
 
     private func save() {
-        guard !cleanTitle.isEmpty, timeRangeIsValid, videoCallLinkIsValid else { return }
+        guard canSave else { return }
         saving = true
         do {
             try occurrences.createCalendarEventOptimistically(input: input, calendarID: calendarID)

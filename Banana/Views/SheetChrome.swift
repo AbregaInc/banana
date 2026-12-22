@@ -12,6 +12,20 @@ extension View {
     func sheetSpansSideBar() -> some View {
         modifier(SheetSpansSideBar())
     }
+
+    func discardUnsavedChangesDialog(
+        isPresented: Binding<Bool>,
+        onDiscard: @escaping () -> Void
+    ) -> some View {
+        confirmationDialog(
+            "Discard unsaved changes?",
+            isPresented: isPresented,
+            titleVisibility: .visible
+        ) {
+            Button("Discard changes", role: .destructive, action: onDiscard)
+            Button("Keep editing", role: .cancel) {}
+        }
+    }
 }
 
 private struct SheetSpansSideBar: ViewModifier {
