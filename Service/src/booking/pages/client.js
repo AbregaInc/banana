@@ -6,8 +6,19 @@ export function core(K, D) {
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
   const device = K.zoneOk(Intl.DateTimeFormat().resolvedOptions().timeZone);
   let zone = K.zoneOk(store("bk.zone")) || device || D.z || "UTC";
-  const loc = undefined, live = $("#live"), sheet = $("#sheet");
-  const say = (t) => { live.textContent = ""; setTimeout(() => { live.textContent = t; }, 50); };
+  const loc = undefined, live = $("#live"), sheet = $("#sheet"), sheetLive = sheet && sheet.querySelector("#sheet-live");
+  let sayTimer = 0;
+  const say = (t, a) => {
+    const set = (v) => {
+      const el = sheet && sheet.open && sheetLive ? sheetLive : live;
+      if (!el) return;
+      if (el === sheetLive) { el.setAttribute("role", a ? "alert" : "status"); el.setAttribute("aria-live", a ? "assertive" : "polite"); }
+      el.textContent = v;
+    };
+    clearTimeout(sayTimer);
+    set("");
+    sayTimer = setTimeout(() => set(t), 50);
+  };
   let g = D.g && D.g.state !== "none" && D.g.name && D.g.email ? D.g : null, cur = null;
   const api = (url, body, keep) => fetch(url, body === undefined ? { credentials: "same-origin" } : {
     method: "POST", keepalive: !!keep, credentials: "same-origin",
@@ -137,23 +148,68 @@ export function zones() {
 }
 
 export function sheetPart() {
-  function pop(html) {
-    sheet.innerHTML = html;
-    if (!sheet.open) sheet.showModal();
+  const sheetBody = sheet.querySelector("#sheet-body") || sheet;
+  const sheetHead = () => sheet.querySelector("#sheet-t");
+  const focusHead = () => { const h = sheetHead(); if (h) h.focus(); };
+  let opener = null;
+  function openSheet() {
+    if (!sheet.open) {
+      if (!opener || opener === doc.body) opener = doc.activeElement;
+      sheet.showModal();
+    }
     fit();
+  }
+  function pop(html) {
+    sheetBody.innerHTML = html;
+    openSheet();
   }
   function fit() {
     const v = window.visualViewport;
     if (v && sheet.open) sheet.style.marginBottom = Math.max(0, innerHeight - v.height - v.offsetTop) + "px";
   }
   if (window.visualViewport) visualViewport.addEventListener("resize", fit);
+  sheet.addEventListener("close", () => {
+    const b = opener;
+    opener = null;
+    if (b && b !== doc.body && b.isConnected && !b.disabled) return b.focus();
+    const f = $("#grid button.t") || $("#day");
+    if (f) { if (f.id === "day") f.tabIndex = -1; f.focus(); }
+  });
+  function patch(card, html) {
+    const inCard = card.contains(doc.activeElement), tmp = doc.createElement("div");
+    tmp.innerHTML = html;
+    const map = (r) => { const m = new Map(); let p = 0; for (const el of r.children) m.set(el.id || el.getAttribute("class") || "p" + p++, el); return m; };
+    const old = map(card), next = map(tmp);
+    for (const [k, el] of old) if (!next.has(k)) el.remove();
+    let at = card.firstElementChild;
+    for (const [k, nw] of next) {
+      const el = old.get(k);
+      if (!el) { card.insertBefore(nw, at); continue; }
+      if (k === "acts") {
+        const a = [...el.children], b = [...nw.children];
+        for (let i = 0; i < Math.max(a.length, b.length); i++) !b[i] ? a[i].remove() : !a[i] ? el.append(b[i]) : a[i].outerHTML !== b[i].outerHTML && a[i].replaceWith(b[i]);
+      } else if (k === "undo") {
+        const bar = el.querySelector("i"), nb = nw.querySelector("i"), ed = el.querySelector("[data-edit]"), ne = nw.querySelector("[data-edit]");
+        if (nb && !bar) el.prepend(nb); else if (!nb && bar) bar.remove();
+        if (ne && !ed) el.append(ne); else if (!ne && ed) ed.remove();
+      } else if (k === "link") {
+        const ca = el.querySelector("[data-copy]"), cb = nw.querySelector("[data-copy]");
+        if (!ca || !cb || ca.dataset.copy !== cb.dataset.copy) el.innerHTML = nw.innerHTML;
+      } else if (k !== "x" && k !== "ck" && el.innerHTML !== nw.innerHTML) el.innerHTML = nw.innerHTML;
+      if (el !== at) card.insertBefore(el, at); else at = at.nextElementSibling;
+    }
+    if (inCard && !card.contains(doc.activeElement)) { const to = card.querySelector(".x") || sheetHead(); if (to) to.focus(); }
+  }
   function shown(o) {
     const b = o.b, left = o.state === "held" && b.status !== "cancelled" ? o.until - Date.now() : 0, open = (o.state === "sending" || left > 0) && b.status !== "cancelled";
-    pop('<div class="sh card" id="c">' + (open ? "" : '<button type="button" class="x" data-x aria-label="Close">×</button>') +
-      K.card({ booking: b, zone, loc, host, type: ty, pending: b.status !== "confirmed", moved: o.moved, sending: o.state === "sending", mail: D.mail }) +
+    const html = (open ? "" : '<button type="button" class="x" data-x aria-label="Close">×</button>') +
+      K.card({ booking: b, zone, loc, host, type: ty, pending: b.status !== "confirmed", moved: o.moved, sending: o.state === "sending", mail: D.mail, headId: "sheet-t" }) +
       (open ? '<div class="undo">' + (left > 0 ? '<i style="animation-duration:' + left + 'ms"></i>' : "") + '<button type="button" class="btn" data-undo>Undo</button>' +
-        (o.edit ? '<button type="button" class="lk" data-edit>Edit</button>' : "") + "</div>" : "") + "</div>");
-    if (left > 0) setTimeout(() => { if (cur === o && sheet.open && o.state !== "undone") shown(o); }, left + 30);
+        (o.edit ? '<button type="button" class="lk" data-edit>Edit</button>' : "") + "</div>" : "");
+    const card = sheetBody.querySelector("#c");
+    if (card) { patch(card, html); openSheet(); } else pop('<div class="sh card" id="c">' + html + "</div>");
+    clearTimeout(o.timer);
+    if (left > 0) o.timer = setTimeout(() => { if (cur === o && sheet.open && o.state !== "undone") shown(o); }, left + 30);
   }
   function held(o, b) {
     Object.assign(o.b, b);
@@ -162,25 +218,26 @@ export function sheetPart() {
     if (cur === o && sheet.open) shown(o);
   }
   function notice(text) {
-    pop('<div class="sh"><header><h2 id="card-t" tabindex="-1">' + K.esc(text) + '</h2><button type="button" class="x" data-x aria-label="Close">×</button></header></div>');
-    $("#card-t").focus();
+    pop('<div class="sh"><header><h2 id="sheet-t" tabindex="-1">' + K.esc(text) + '</h2><button type="button" class="x" data-x aria-label="Close">×</button></header></div>');
+    focusHead();
   }
   function taken(o, near) {
     const n = (near || []).map((x) => Date.parse(x.start)).filter((x) => x > Date.now());
     if (!n.length) {
-      pop('<div class="sh"><header><h2 id="card-t" tabindex="-1">That time just went</h2><button type="button" class="x" data-x aria-label="Close">×</button></header>' +
+      pop('<div class="sh"><header><h2 id="sheet-t" tabindex="-1">That time just went</h2><button type="button" class="x" data-x aria-label="Close">×</button></header>' +
         '<p class="meta">Pick another day or refresh open times.</p><p class="two"><button type="button" class="btn" data-refresh>Refresh times</button>' +
         '<button type="button" class="btn ghost" data-x>Pick another day</button></p></div>');
       sheet.det = o.det;
-      $("#card-t").focus();
+      focusHead();
       return;
     }
-    pop('<div class="sh"><header><h2 id="card-t" tabindex="-1">That time just went. Nearest:</h2><button type="button" class="x" data-x aria-label="Close">×</button></header>' +
+    pop('<div class="sh"><header><h2 id="sheet-t" tabindex="-1">That time just went. Nearest:</h2><button type="button" class="x" data-x aria-label="Close">×</button></header>' +
       '<div class="grid near">' + n.map((x) => '<button type="button" class="t" data-n="' + x + '">' + K.esc(K.day(x, zone, loc) + ", " + K.time(x, zone, loc)) + "</button>").join("") + "</div></div>");
     sheet.det = o.det;
-    $("#card-t").focus();
+    focusHead();
   }
   H.push((t, d) => {
+    if (d.s) opener = t;
     if (d.s) return tap(+d.s), 1;
     if (d.n) return retry(+d.n), 1;
     if ("refresh" in d) { sheet.close(); if (typeof fresh === "function" && U.slots) fresh(""); else location.reload(); return 1; }
@@ -206,7 +263,7 @@ export function bookPart() {
     pop($("#tf").innerHTML);
     sheet.dataset.s = s;
     const f = $("#f"), el = f.elements;
-    $("#card-t").textContent = K.day(s, zone, loc) + ", " + K.range(s, s + dur, zone, loc);
+    sheetHead().textContent = K.day(s, zone, loc) + ", " + K.range(s, s + dur, zone, loc);
     f.querySelector(".zone").textContent = K.zoneName(zone);
     if (el.place && v.place) el.place.value = v.place;
     for (const n of ["name", "email", "phone", "note"]) {
@@ -257,7 +314,7 @@ export function bookPart() {
       b: { start: iso(s), end: iso(s + dur), place: p, placeDetail: needsPhone(det.place) ? det.phone : null, guestEmail: det.email } });
     draft = null;
     shown(o);
-    $("#card-t").focus();
+    focusHead();
     (skip ? Promise.resolve("") : token()).then((tk) => api(U.book, { key, start: iso(s), place: p && p.id, name: det.name, email: det.email, phone: det.phone || undefined,
       note: det.note || undefined, zone, turnstile: tk, also: also || undefined }, true)).then((r) => {
       const b = r.j && r.j.booking;
@@ -309,8 +366,9 @@ export function bookPart() {
     o.until = 0;
     cur = o;
     shown(o);
+    focusHead();
     follow(o, 0);
-    say(r.s === 409 ? "Too late to undo" : oops(r));
+    say(r.s === 409 ? "Too late to undo" : oops(r), true);
   });
   function revert(o, edit) {
     if (o.b.manageUrl) undoLate(o);
@@ -321,17 +379,17 @@ export function bookPart() {
   }
   function ask(s, det, oneTap, ex) {
     const at = Date.parse(ex.start), when = (x) => K.day(x, zone, loc) + ", " + K.time(x, zone, loc);
-    pop('<div class="sh"><header><h2 id="card-t" tabindex="-1">You already have ' + K.esc(ex.title || "a meeting") + " on " + K.esc(when(at)) +
+    pop('<div class="sh"><header><h2 id="sheet-t" tabindex="-1">You already have ' + K.esc(ex.title || "a meeting") + " on " + K.esc(when(at)) +
       '</h2><button type="button" class="x" data-x aria-label="Close">×</button></header><p class="two">' +
       '<button type="button" class="btn" data-mv>Move it to ' + K.esc(when(s)) + '</button><button type="button" class="btn" data-also>Book both</button></p></div>');
     sheet.ask = { s, det, oneTap, ex };
-    $("#card-t").focus();
+    focusHead();
   }
   function moveExisting(a) {
     const o = (cur = { s: a.s, det: a.det, state: "sending", moved: true,
       b: { start: iso(a.s), end: iso(a.s + dur), place: placeOf(a.det.place), guestEmail: a.det.email } });
     shown(o);
-    $("#card-t").focus();
+    focusHead();
     api("/m/" + a.ex.manage + "/move", { start: iso(a.s), zone }).then((r) => {
       const b = r.j && r.j.booking, j = r.j || {};
       cur = null;
@@ -448,6 +506,7 @@ export function managePart() {
     D.cur = s;
     draw();
     shown(o);
+    focusHead();
     o.req = api(U.move, { start: iso(s), zone }).then((r) => {
       const ok200 = r.s === 200 && r.j && r.j.booking;
       if (ok200) o.done = true;
@@ -462,7 +521,8 @@ export function managePart() {
       if (r.s === 409) starts = starts.filter((x) => x !== s);
       draw();
       if (r.s === 409) return taken(o, (r.j && r.j.nearest) || []);
-      pop('<div class="sh"><p role="alert" id="card-t">' + oops(r) + '</p><button type="button" class="btn" data-x>OK</button></div>');
+      pop('<div class="sh"><p role="alert" id="sheet-t" tabindex="-1">' + oops(r) + '</p><button type="button" class="btn" data-x>OK</button></div>');
+      focusHead();
     });
   }
   const tap = moveTo, retry = moveTo;
@@ -484,7 +544,7 @@ export function managePart() {
     });
   }
   function summary() {
-    $("#mine").innerHTML = K.card({ booking: D.b, zone, loc, host, type: ty, head: "Your time", mail: D.mail });
+    $("#mine").innerHTML = K.card({ booking: D.b, zone, loc, host, type: ty, head: "Your time", headId: "mine-t", mail: D.mail });
   }
   H.push((t) => {
     if (t.id === "cx") { $("#cxf").hidden = false; t.hidden = true; return $("#cxf textarea").focus(), 1; }
@@ -515,7 +575,7 @@ export function confirmedPart() {
     if (!("undo" in d)) return;
     t.disabled = true;
     api(U.undo, { manage: String(D.b.manageUrl || "").split("/").pop() }).then((r) => {
-      if (ok(r)) { $("main").innerHTML = D.bye; return say("Undone"); }
+      if (ok(r)) { $("main").innerHTML = D.bye; $("h1").focus(); return say("Undone"); }
       $(".undo").outerHTML = '<p class="inv" role="status">' + (r.s === 409 ? "Too late to undo" : oops(r)) + "</p>";
     });
     return 1;
