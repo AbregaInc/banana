@@ -85,7 +85,7 @@ final class MailSnoozeTests: XCTestCase {
     }
 
     private func harness(labels: [String: Set<String>] = ["m1": ["INBOX"], "m2": ["INBOX", "UNREAD"]]) async throws -> Harness {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-snooze-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-snooze-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (stores, intent) = try await Task.detached {
             let directories = try MailDirectories(root: root)

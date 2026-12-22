@@ -389,7 +389,7 @@ final class SyncFoundationTests: XCTestCase {
     }
 
     func testTheMirrorFileLivesUnderSyncAndIsLeftOutOfBackups() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = RecordMirror.url(account: "acc/1", in: folder)
         XCTAssertEqual(url.lastPathComponent, "acc_1.sqlite")

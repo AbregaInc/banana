@@ -9,7 +9,7 @@ final class LandscapeUITest: XCTestCase {
     private func keep(_ app: XCUIApplication, _ name: String) {
         guard let folder = ProcessInfo.processInfo.environment["BANANA_SHOT_DIR"] else { return }
         try? XCUIScreen.main.screenshot().pngRepresentation
-            .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+            .write(to: URL(filePath: folder).appending(path: "\(name).png"))
     }
 
     func testEveryPageOpensOnItsSide() throws {

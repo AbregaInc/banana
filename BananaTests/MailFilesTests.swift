@@ -4,7 +4,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     private func directory() throws -> URL {
         let root = try makeRoot()
-        let folder = root.appendingPathComponent("Attachments.noindex", isDirectory: true)
+        let folder = root.appending(path: "Attachments.noindex", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }
@@ -14,14 +14,14 @@ final class MailFilesTests: MailStoreTestCase {
     }
 
     private func entries(_ folder: URL) throws -> [String] {
-        try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted()
     }
 
-    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
 
     func testAFileIsGivenItsProtectionClassAfterItsMoveNeverBefore() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-1234.pdf")
+        let destination = folder.appending(path: "aa-1234.pdf")
         let recorder = MailAttributeRecorder()
         let temporary = try await offMain { try MailFiles.createTemporary(beside: destination, attributes: recorder.attributes) }
         try Data("bytes".utf8).write(to: temporary)
@@ -29,7 +29,7 @@ final class MailFilesTests: MailStoreTestCase {
         let seen = MailTestList<[Bool]>()
         recorder.onEvent = { event in
             guard event.hasPrefix("protect") else { return }
-            seen.add([FileManager.default.fileExists(atPath: destination.path),
+            seen.add([FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)),
                       FileManager.default.fileExists(atPath: temporary.path)])
         }
         try await offMain {
@@ -45,14 +45,14 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testTheQuarantineIsSetOnTheTemporaryFileBeforeTheMoveSoTheFileIsNeverThereWithoutIt() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-5678.command")
+        let destination = folder.appending(path: "aa-5678.command")
         let recorder = MailAttributeRecorder()
         let temporary = try await offMain { try MailFiles.createTemporary(beside: destination, attributes: recorder.attributes) }
 
         let atQuarantine = MailTestList<[Bool]>()
         recorder.onEvent = { event in
             guard event.hasPrefix("quarantine") else { return }
-            atQuarantine.add([FileManager.default.fileExists(atPath: destination.path),
+            atQuarantine.add([FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)),
                               FileManager.default.fileExists(atPath: temporary.path)])
         }
         try await offMain {
@@ -67,7 +67,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testNoQuarantineIsSetWhenNoneIsAsked() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("first-page.json")
+        let destination = folder.appending(path: "first-page.json")
         let recorder = MailAttributeRecorder()
         try await offMain {
             try MailFiles.install(Data("{}".utf8), at: destination, protection: .complete, quarantine: nil, durability: .atomic, attributes: recorder.attributes)
@@ -77,7 +77,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testInstallingOverAnExistingFileReplacesItWholeAndLeavesNoTemporaryFile() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("first-page.json")
+        let destination = folder.appending(path: "first-page.json")
         try Data("old".utf8).write(to: destination)
         let recorder = MailAttributeRecorder()
 
@@ -90,7 +90,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testTheTemporaryFileIsBesideItsDestinationUnderAHiddenNameAndNothingIsCreatedByAskingForOne() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-1.bin")
+        let destination = folder.appending(path: "aa-1.bin")
         let url = MailFiles.temporaryURL(beside: destination)
         XCTAssertEqual(url.deletingLastPathComponent().path, folder.path, "same directory, so the move is a rename")
         XCTAssertTrue(url.lastPathComponent.hasPrefix("."), "hidden")
@@ -104,7 +104,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testATemporaryFileIsRecognisedByNameSoAnOrphanCanBeSweptAndNothingElseIs() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-1.bin")
+        let destination = folder.appending(path: "aa-1.bin")
         let made = try await offMain { try MailFiles.createTemporary(beside: destination) }
         XCTAssertTrue(MailFiles.isTemporaryName(made.lastPathComponent))
         XCTAssertTrue(MailFiles.isTemporaryName(MailFiles.temporaryURL(beside: destination).lastPathComponent))
@@ -116,7 +116,7 @@ final class MailFilesTests: MailStoreTestCase {
     }
 
     func testCreatingATemporaryFileWhereThereIsNoDirectoryThrowsTheStepAndTheSystemsNumber() async throws {
-        let missing = try directory().appendingPathComponent("no-such-directory/aa-1.bin")
+        let missing = try directory().appending(path: "no-such-directory/aa-1.bin")
         do {
             _ = try await offMain { try MailFiles.createTemporary(beside: missing) }
             XCTFail("a temporary file was made in a directory that is not there")
@@ -127,7 +127,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testWhenTheQuarantineCannotBeSetNothingIsInstalledAndTheTemporaryFileIsRemoved() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-2.bin")
+        let destination = folder.appending(path: "aa-2.bin")
         let recorder = MailAttributeRecorder()
         let temporary = try await offMain { try MailFiles.createTemporary(beside: destination, attributes: recorder.attributes) }
         recorder.failing = ["quarantine"]
@@ -143,7 +143,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testWhenTheClassCannotBeSetTheInstalledFileIsRemovedAgain() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-3.bin")
+        let destination = folder.appending(path: "aa-3.bin")
         let recorder = MailAttributeRecorder()
         recorder.failing = ["protect"]
 
@@ -158,7 +158,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testWhenTheClassCannotBeSetOverAnExistingFileTheOldOneIsGoneToo() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("first-page.json")
+        let destination = folder.appending(path: "first-page.json")
         try Data("the old one".utf8).write(to: destination)
         let recorder = MailAttributeRecorder()
         recorder.failing = ["protect"]
@@ -173,10 +173,10 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testWhenTheMoveFailsTheTemporaryFileIsRemovedAndTheErrorNamesTheStepOnly() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("missing-directory/secret-name.pdf")
+        let destination = folder.appending(path: "missing-directory/secret-name.pdf")
         let recorder = MailAttributeRecorder()
         let temporary = try await offMain {
-            try MailFiles.createTemporary(beside: folder.appendingPathComponent("anything"), attributes: recorder.attributes)
+            try MailFiles.createTemporary(beside: folder.appending(path: "anything"), attributes: recorder.attributes)
         }
 
         do {
@@ -196,7 +196,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testDataIsWrittenToATemporaryFileAndInstalledWhole() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-4.bin")
+        let destination = folder.appending(path: "aa-4.bin")
         let big = Data(repeating: 0xAB, count: 300_000)
         try await offMain {
             try MailFiles.install(big, at: destination, protection: .complete, quarantine: nil, durability: .atomic, attributes: MailAttributeRecorder().attributes)
@@ -207,7 +207,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testTheRealAttributeCallsWorkOnThisHostForAFileAndADirectory() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-5.bin")
+        let destination = folder.appending(path: "aa-5.bin")
         try await offMain { try MailFiles.install(Data("x".utf8), at: destination, protection: .complete, quarantine: nil, durability: .atomic) }
         XCTAssertEqual(try contents(destination), "x")
 
@@ -221,13 +221,13 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testASyncedFileHasItsBytesSyncedBeforeTheMoveAndItsDirectoryAfterItAndThenItsClass() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-6.pdf")
+        let destination = folder.appending(path: "aa-6.pdf")
         let recorder = MailAttributeRecorder()
 
         let at = MailTestList<String>()
         recorder.onEvent = { event in
             guard event.hasPrefix("sync") else { return }
-            at.add("\(event): destination \(FileManager.default.fileExists(atPath: destination.path) ? "there" : "not there"), "
+            at.add("\(event): destination \(FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) ? "there" : "not there"), "
                    + "\((try? FileManager.default.contentsOfDirectory(atPath: folder.path).filter(MailFiles.isTemporaryName).count) ?? -1) temporary")
         }
         try await offMain {
@@ -248,15 +248,15 @@ final class MailFilesTests: MailStoreTestCase {
         let folder = try directory()
         let recorder = MailAttributeRecorder()
         try await offMain {
-            try MailFiles.install(Data("x".utf8), at: folder.appendingPathComponent("aa-7.bin"), protection: .complete, quarantine: nil, durability: .atomic, attributes: recorder.attributes)
-            try MailFiles.install(Data("y".utf8), at: folder.appendingPathComponent("aa-8.bin"), protection: .complete, quarantine: nil, durability: .atomic, attributes: recorder.attributes)
+            try MailFiles.install(Data("x".utf8), at: folder.appending(path: "aa-7.bin"), protection: .complete, quarantine: nil, durability: .atomic, attributes: recorder.attributes)
+            try MailFiles.install(Data("y".utf8), at: folder.appending(path: "aa-8.bin"), protection: .complete, quarantine: nil, durability: .atomic, attributes: recorder.attributes)
         }
         XCTAssertFalse(recorder.events.contains { $0.hasPrefix("sync") }, "\(recorder.events)")
     }
 
     func testWhenTheBytesCannotBeSyncedNothingIsInstalledAndTheTemporaryFileIsRemoved() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-9.pdf")
+        let destination = folder.appending(path: "aa-9.pdf")
         let recorder = MailAttributeRecorder()
         recorder.failing = ["sync"]
         do {
@@ -271,7 +271,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testAStreamedFileIsSyncedToo() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-10.pdf")
+        let destination = folder.appending(path: "aa-10.pdf")
         let recorder = MailAttributeRecorder()
         let temporary = try await offMain { try MailFiles.createTemporary(beside: destination, attributes: recorder.attributes) }
         let handle = try FileHandle(forWritingTo: temporary)
@@ -286,7 +286,7 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testTheRealSyncWorksOnThisHostForAFileAndForADirectory() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-11.pdf")
+        let destination = folder.appending(path: "aa-11.pdf")
         try await offMain {
             try MailFiles.install(Data("durable".utf8), at: destination, protection: .complete, quarantine: nil, durability: .synced)
         }
@@ -294,7 +294,7 @@ final class MailFilesTests: MailStoreTestCase {
         try await offMain { try MailFileAttributes.live.synchronize(folder) }
 
         do {
-            try await offMain { try MailFileAttributes.live.synchronize(folder.appendingPathComponent("not-there")) }
+            try await offMain { try MailFileAttributes.live.synchronize(folder.appending(path: "not-there")) }
             XCTFail("syncing a file that is not there succeeded")
         } catch let error as MailFileError {
             XCTAssertEqual(error, .failed(.sync, code: Int(ENOENT)))
@@ -303,10 +303,10 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testEveryDoorToFileWorkAsksWhetherItIsOnTheMainThreadFirst() async throws {
         let folder = try directory()
-        let destination = folder.appendingPathComponent("aa-12.bin")
+        let destination = folder.appending(path: "aa-12.bin")
         let recorder = MailAttributeRecorder()
 
-        _ = try await MainActor.run { try MailDirectories(root: folder.appendingPathComponent("tree"), attributes: recorder.attributes) }
+        _ = try await MainActor.run { try MailDirectories(root: folder.appending(path: "tree"), attributes: recorder.attributes) }
         XCTAssertEqual(recorder.offMainCheckedOnMain, [true], "MailDirectories.init")
 
         let temporary = try await MainActor.run { try MailFiles.createTemporary(beside: destination, attributes: recorder.attributes) }
@@ -318,14 +318,14 @@ final class MailFilesTests: MailStoreTestCase {
         XCTAssertEqual(recorder.offMainCheckedOnMain.count, 3, "install(temporary:)")
 
         try await MainActor.run {
-            try MailFiles.install(Data("x".utf8), at: folder.appendingPathComponent("aa-13.bin"), protection: .complete, quarantine: nil, durability: .atomic, attributes: recorder.attributes)
+            try MailFiles.install(Data("x".utf8), at: folder.appending(path: "aa-13.bin"), protection: .complete, quarantine: nil, durability: .atomic, attributes: recorder.attributes)
         }
         XCTAssertGreaterThanOrEqual(recorder.offMainCheckedOnMain.count, 4, "install(_ data:)")
         XCTAssertTrue(recorder.offMainCheckedOnMain.allSatisfy { $0 })
 
         let before = recorder.offMainCheckedOnMain.count
         try await offMain {
-            try MailFiles.install(Data("y".utf8), at: folder.appendingPathComponent("aa-14.bin"), protection: .complete, quarantine: nil, durability: .atomic, attributes: recorder.attributes)
+            try MailFiles.install(Data("y".utf8), at: folder.appending(path: "aa-14.bin"), protection: .complete, quarantine: nil, durability: .atomic, attributes: recorder.attributes)
         }
         XCTAssertTrue(recorder.offMainCheckedOnMain.dropFirst(before).allSatisfy { !$0 })
         XCTAssertGreaterThan(recorder.offMainCheckedOnMain.count, before)

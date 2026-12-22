@@ -2,15 +2,15 @@ import XCTest
 
 final class StoreListingTests: XCTestCase {
     private static let tool = SourceTree.root
-        .appendingPathComponent("tools/app-store")
+        .appending(path: "tools/app-store")
 
     private func field(_ name: String) throws -> String {
-        try String(contentsOf: Self.tool.appendingPathComponent("metadata/en-US/\(name).txt"), encoding: .utf8)
+        try String(contentsOf: Self.tool.appending(path: "metadata/en-US/\(name).txt"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func manifest() throws -> [String: Any] {
-        let data = try Data(contentsOf: Self.tool.appendingPathComponent("manifest.json"))
+        let data = try Data(contentsOf: Self.tool.appending(path: "manifest.json"))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
@@ -102,14 +102,14 @@ final class StoreListingTests: XCTestCase {
     }
 
     func testTheMacCaptureRunsTheBetaNeverTheDailyApp() throws {
-        let generator = try String(contentsOf: Self.tool.appendingPathComponent("generate.py"), encoding: .utf8)
+        let generator = try String(contentsOf: Self.tool.appending(path: "generate.py"), encoding: .utf8)
         XCTAssertTrue(generator.contains(#""-scheme", "BananaMacBeta""#))
         XCTAssertFalse(generator.contains(#""-scheme", "BananaMac","#))
         XCTAssertFalse(generator.contains("CODE_SIGNING_ALLOWED=NO"))
     }
 
     private func appStoreField(_ name: String) throws -> String {
-        try String(contentsOf: Self.tool.appendingPathComponent("metadata/calendar-only/en-US/\(name).txt"), encoding: .utf8)
+        try String(contentsOf: Self.tool.appending(path: "metadata/calendar-only/en-US/\(name).txt"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -138,7 +138,7 @@ final class StoreListingTests: XCTestCase {
     }
 
     private func flavour() throws -> [String: Any] {
-        let data = try Data(contentsOf: Self.tool.appendingPathComponent("flavours/calendar-only.json"))
+        let data = try Data(contentsOf: Self.tool.appending(path: "flavours/calendar-only.json"))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
@@ -156,11 +156,11 @@ final class StoreListingTests: XCTestCase {
     func testTheAppStoreSetIsCapturedFromABuildWithItsModules() throws {
         let flavour = try flavour()
         XCTAssertEqual(flavour["modules_setting"] as? String, "BANANA_APP_STORE_MODULES")
-        let xcconfig = try String(contentsOf: SourceTree.root.appendingPathComponent(try XCTUnwrap(flavour["xcconfig"] as? String)),
+        let xcconfig = try String(contentsOf: SourceTree.root.appending(path: try XCTUnwrap(flavour["xcconfig"] as? String)),
                                   encoding: .utf8)
         XCTAssertTrue(xcconfig.contains("BANANA_MODULES[sdk=iphonesimulator*] = $(BANANA_APP_STORE_MODULES)"))
         XCTAssertTrue(xcconfig.contains("BANANA_MODULES[sdk=macosx*] = $(BANANA_APP_STORE_MODULES)"))
-        let generator = try String(contentsOf: Self.tool.appendingPathComponent("generate.py"), encoding: .utf8)
+        let generator = try String(contentsOf: Self.tool.appending(path: "generate.py"), encoding: .utf8)
         XCTAssertTrue(generator.contains("check_modules(manifest, app / \"Info.plist\")"))
         XCTAssertTrue(generator.contains("check_modules(manifest, app / \"Contents/Info.plist\")"))
     }
@@ -208,7 +208,7 @@ final class StoreListingTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(settings["BANANA_ALL_MODULES"]).contains("BANANA_FEATURE_TRIP_LEARNING"))
         XCTAssertFalse(try XCTUnwrap(settings["BANANA_APP_STORE_MODULES"]).contains("BANANA_FEATURE_TRIP_LEARNING"))
         for name in ["Banana-AppStore-Info.plist", "BananaMac-AppStore-Info.plist"] {
-            let url = SourceTree.root.appendingPathComponent("Config/Generated/\(name)")
+            let url = SourceTree.root.appending(path: "Config/Generated/\(name)")
             let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
             XCTAssertNil(plist["NSLocationAlwaysAndWhenInUseUsageDescription"], name)
             XCTAssertNil(plist["NSMotionUsageDescription"], name)

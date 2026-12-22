@@ -92,7 +92,7 @@ final class HIGRulesTests: XCTestCase {
         let root = SourceTree.root
         var found: [(String, [String])] = []
         for folder in ["Banana", "Shared", "BananaWidget"] {
-            let base = root.appendingPathComponent(folder)
+            let base = root.appending(path: folder)
             guard let walk = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
             for case let url as URL in walk where url.pathExtension == "swift" {
                 let text = try String(contentsOf: url, encoding: .utf8)

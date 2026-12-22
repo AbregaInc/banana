@@ -264,7 +264,7 @@ final class PersonalContextProfileTests: XCTestCase {
     }
 
     func testPersonalContextStorePerAccountIsolationPermissionsAndPreferenceCRUD() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("personal-ctx-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "personal-ctx-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = PersonalContextStore(baseDirectory: root)
 
@@ -278,7 +278,7 @@ final class PersonalContextProfileTests: XCTestCase {
         XCTAssertEqual(store.load(account: "noor@plan.example")?.workingHours.typicalStartHour, 9)
         XCTAssertEqual(store.load(account: "work@acme.example")?.workingHours.typicalStartHour, 8)
 
-        let baseAttrs = try FileManager.default.attributesOfItem(atPath: root.path)
+        let baseAttrs = try FileManager.default.attributesOfItem(atPath: root.path(percentEncoded: false))
         XCTAssertEqual((baseAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o700)
         let resourceValues = try root.resourceValues(forKeys: [.isExcludedFromBackupKey])
         XCTAssertEqual(resourceValues.isExcludedFromBackup, true)
@@ -312,11 +312,11 @@ final class PersonalContextProfileTests: XCTestCase {
     }
 
     func testMailVoiceDataRetentionIncludesPersonalContextIn24HourAndImmediatePurge() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("retention-ctx-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "retention-ctx-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let adapterStore = MailVoiceAdapterStore(baseDirectory: root.appendingPathComponent("adapters", isDirectory: true))
-        let feedbackStore = MailVoiceFeedbackStore(baseDirectory: root.appendingPathComponent("feedback", isDirectory: true))
-        let contextStore = PersonalContextStore(baseDirectory: root.appendingPathComponent("context", isDirectory: true))
+        let adapterStore = MailVoiceAdapterStore(baseDirectory: root.appending(path: "adapters", directoryHint: .isDirectory))
+        let feedbackStore = MailVoiceFeedbackStore(baseDirectory: root.appending(path: "feedback", directoryHint: .isDirectory))
+        let contextStore = PersonalContextStore(baseDirectory: root.appending(path: "context", directoryHint: .isDirectory))
         let retention = MailVoiceDataRetention(
             adapterStore: adapterStore,
             feedbackStore: feedbackStore,

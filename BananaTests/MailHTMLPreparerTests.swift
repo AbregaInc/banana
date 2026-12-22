@@ -744,7 +744,7 @@ final class MailHTMLPreparerTests: XCTestCase {
         let data = try JSONSerialization.data(withJSONObject: ["samples": samples,
             "scope": "Generated HTML parse, clean, serialization and native text; not newsletters, UI or body-store timing"], options: [.prettyPrinted, .sortedKeys])
         if let path = ProcessInfo.processInfo.environment["MAIL_HTML_BENCHMARK_OUTPUT"] {
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         } else {
             let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
             attachment.lifetime = .keepAlways; add(attachment)

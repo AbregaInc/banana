@@ -18,7 +18,7 @@ import CoreText
         func cancelMailTokenRequests() {}
     }
     private func stores() async throws -> MailStores {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-live-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-live-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
     }
@@ -910,7 +910,7 @@ import CoreText
                 }
             }
             let path = "\(owner)/\(id)/part-1/quote.txt"
-            let url = stores.directories.attachments.appendingPathComponent(path)
+            let url = stores.directories.attachments.appending(path: path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(id.utf8).write(to: url)
             try await stores.blobs.write { db in
@@ -967,7 +967,7 @@ import CoreText
             }
             guard cached else { return }
             let path = "\(owner)/\(id)/part-1/rota.csv"
-            let destination = stores.directories.attachments.appendingPathComponent(path)
+            let destination = stores.directories.attachments.appending(path: path)
             try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = Data("station,shift\nwest,late".utf8)
             try data.write(to: destination)
@@ -1026,33 +1026,33 @@ import CoreText
     }
 
     func testComposerEvidenceExtractsOnlyScopedBoundedRegularAttachmentFiles() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let account = "reader@plan.example"
         let owner = SHA256.hash(data: Data(account.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         let part = "\(owner)/message/part-1"
-        let folder = directory.appendingPathComponent(part)
+        let folder = directory.appending(path: part)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         func extract(_ name: String, mime: String = "text/plain", accountID: String = account) -> String? {
             MailComposerEvidenceReader.attachmentText(root: directory, account: accountID, message: "message",
                                                      filename: name, mime: mime, path: part + "/" + name)
         }
-        let file = folder.appendingPathComponent("estimate.txt")
+        let file = folder.appending(path: "estimate.txt")
         try Data("Cost 125".utf8).write(to: file)
         XCTAssertEqual(extract("estimate.txt"), "Cost 125")
         XCTAssertNil(extract("estimate.txt", accountID: "other@plan.example"))
-        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("copy.txt"), withDestinationURL: file)
+        try FileManager.default.createSymbolicLink(at: folder.appending(path: "copy.txt"), withDestinationURL: file)
         XCTAssertNil(extract("copy.txt"))
         try Data(count: 512 * 1024 + 1).write(to: file)
         XCTAssertNil(extract("estimate.txt"))
         try Data([0, 1, 2]).write(to: file)
         XCTAssertNil(extract("estimate.txt"))
-        let csv = folder.appendingPathComponent("rota.csv")
+        let csv = folder.appending(path: "rota.csv")
         try Data("station,shift\nwest,late".utf8).write(to: csv)
         XCTAssertEqual(extract("rota.csv", mime: "text/csv"), "station,shift\nwest,late")
         try Data([0, 42]).write(to: csv)
         XCTAssertNil(extract("rota.csv", mime: "text/csv"))
-        let pdf = folder.appendingPathComponent("quote.pdf")
+        let pdf = folder.appending(path: "quote.pdf")
         var bounds = CGRect(x: 0, y: 0, width: 300, height: 200)
         let context = try XCTUnwrap(CGContext(pdf as CFURL, mediaBox: &bounds, nil))
         context.beginPDFPage(nil)
@@ -1766,10 +1766,10 @@ import CoreText
             return counts.unread
         }.value
         XCTAssertEqual(unread, 1)
-        let missing = stores.directories.root.appendingPathComponent("nowhere.sqlite")
+        let missing = stores.directories.root.appending(path: "nowhere.sqlite")
         let refused = await Task.detached { (try? MailStores.openIndexForCounting(at: missing)) == nil }.value
         XCTAssertTrue(refused, "read only: a missing store is not made")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path(percentEncoded: false)))
     }
 
     func testTheLaunchCountOfALargeInboxIsQuick() async throws {
@@ -2753,12 +2753,12 @@ import CoreText
 
         let ownerHash = SHA256.hash(data: Data(owner.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         let baseRel = "\(ownerHash)/att-msg-1/part-1"
-        let folder = stores.directories.attachments.appendingPathComponent(baseRel)
+        let folder = stores.directories.attachments.appending(path: baseRel)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-        try Data("# Clinic Notes\nBring running shoes.".utf8).write(to: folder.appendingPathComponent("notes.md"))
-        try Data("session,copay\nInitial,45".utf8).write(to: folder.appendingPathComponent("fees.csv"))
-        let pdfURL = folder.appendingPathComponent("plan.pdf")
+        try Data("# Clinic Notes\nBring running shoes.".utf8).write(to: folder.appending(path: "notes.md"))
+        try Data("session,copay\nInitial,45".utf8).write(to: folder.appending(path: "fees.csv"))
+        let pdfURL = folder.appending(path: "plan.pdf")
         var bounds = CGRect(x: 0, y: 0, width: 300, height: 200)
         let context = try XCTUnwrap(CGContext(pdfURL as CFURL, mediaBox: &bounds, nil))
         context.beginPDFPage(nil)
@@ -2768,9 +2768,9 @@ import CoreText
         ]))
         CTLineDraw(line, context); context.endPDFPage(); context.closePDF()
 
-        let mdSize = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("notes.md").path)[.size] as? Int ?? 0
-        let csvSize = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("fees.csv").path)[.size] as? Int ?? 0
-        let pdfSize = try FileManager.default.attributesOfItem(atPath: pdfURL.path)[.size] as? Int ?? 0
+        let mdSize = try FileManager.default.attributesOfItem(atPath: folder.appending(path: "notes.md").path)[.size] as? Int ?? 0
+        let csvSize = try FileManager.default.attributesOfItem(atPath: folder.appending(path: "fees.csv").path)[.size] as? Int ?? 0
+        let pdfSize = try FileManager.default.attributesOfItem(atPath: pdfURL.path(percentEncoded: false))[.size] as? Int ?? 0
 
         try await stores.blobs.write { db in
             try db.execute(sql: """
@@ -2795,12 +2795,12 @@ import CoreText
                 """, arguments: [unlinked])
         }
 
-        let folder2 = stores.directories.attachments.appendingPathComponent("\(ownerHash)/att-msg-1/part-2")
-        let folder3 = stores.directories.attachments.appendingPathComponent("\(ownerHash)/att-msg-1/part-3")
+        let folder2 = stores.directories.attachments.appending(path: "\(ownerHash)/att-msg-1/part-2")
+        let folder3 = stores.directories.attachments.appending(path: "\(ownerHash)/att-msg-1/part-3")
         try FileManager.default.createDirectory(at: folder2, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: folder3, withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: folder.appendingPathComponent("fees.csv"), to: folder2.appendingPathComponent("fees.csv"))
-        try FileManager.default.moveItem(at: pdfURL, to: folder3.appendingPathComponent("plan.pdf"))
+        try FileManager.default.moveItem(at: folder.appending(path: "fees.csv"), to: folder2.appending(path: "fees.csv"))
+        try FileManager.default.moveItem(at: pdfURL, to: folder3.appending(path: "plan.pdf"))
         try await stores.blobs.write { db in
             try db.execute(sql: "UPDATE attachment SET path=? WHERE account=? AND gmail_id='att-msg-1' AND part_id='part-2'",
                            arguments: ["\(ownerHash)/att-msg-1/part-2/fees.csv", owner])

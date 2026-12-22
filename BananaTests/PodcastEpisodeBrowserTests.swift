@@ -12,9 +12,9 @@ final class PodcastEpisodeBrowserTests: XCTestCase {
         memory.mutedNarrators = ["muted person"]
         memory.mutedVoiceGenders = [.female]
         memory.completed = ["v302"]
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("VoiceBrowser-\(UUID())")
+        let root = FileManager.default.temporaryDirectory.appending(path: "VoiceBrowser-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let store = try PodcastCatalog.open(at: root.appendingPathComponent("catalog.sqlite"))
+        let store = try PodcastCatalog.open(at: root.appending(path: "catalog.sqlite"))
         let disk = try store.stage(memory)
         for source in [memory, disk] {
             for all in [false, true] {
@@ -36,8 +36,8 @@ final class PodcastEpisodeBrowserTests: XCTestCase {
     }
 
     private func fixture(_ count: Int) throws -> (Podcast, URL) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("EpisodeBrowser-\(UUID())")
-        let catalog = try PodcastCatalog.open(at: root.appendingPathComponent("catalog.sqlite"))
+        let root = FileManager.default.temporaryDirectory.appending(path: "EpisodeBrowser-\(UUID())")
+        let catalog = try PodcastCatalog.open(at: root.appending(path: "catalog.sqlite"))
         var podcast = Podcast(feedURL: URL(string: "https://example.invalid/feed")!, title: "History", direction: .oldestFirst,
                               episodes: (0..<count).map { i in
             Episode(id: "e\(i)", title: "Episode \(i)", audioURL: URL(string: "https://example.invalid/\(i)")!,

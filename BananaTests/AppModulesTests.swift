@@ -215,8 +215,8 @@ final class AppModulesTests: XCTestCase {
 
 enum ModuleSettings {
     static func read() throws -> [String: String] {
-        let file = SourceTree.root.appendingPathComponent("Config/Base.xcconfig")
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: file.path), "the source tree is not on this machine")
+        let file = SourceTree.root.appending(path: "Config/Base.xcconfig")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: file.path(percentEncoded: false)), "the source tree is not on this machine")
         var settings: [String: String] = [:]
         for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
             let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)

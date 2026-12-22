@@ -282,7 +282,7 @@ final class VoiceTests: XCTestCase {
             }
             XCTFail("Server errors must fail installation")
         } catch is PinnedModelFailure {}
-        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.path(percentEncoded: false)))
         XCTAssertFalse(PinnedModelFiles.isChecked(assets, in: folder))
         XCTAssertEqual(LocalModelDownloadPolicy.completedBytes(assets, in: folder), 1)
         try await assets.install(in: folder, report: { _ in }) { url, _ in

@@ -3,10 +3,10 @@ import XCTest
 
 final class AssistantSyncRefreshTests: XCTestCase {
     private var directory: URL!
-    private var database: URL { directory.appendingPathComponent("agent.sqlite") }
+    private var database: URL { directory.appending(path: "agent.sqlite") }
 
     override func setUpWithError() throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("AssistantSyncRefreshTests-\(UUID().uuidString)")
+        directory = FileManager.default.temporaryDirectory.appending(path: "AssistantSyncRefreshTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
@@ -50,7 +50,7 @@ final class AssistantSyncRefreshTests: XCTestCase {
     func testAStampSurvivesSavingAndLoading() throws {
         try session("CREATE TABLE conversations(id TEXT PRIMARY KEY);")
         let stamp = try XCTUnwrap(AssistantDatabaseStamp.read(database: database))
-        let url = directory.appendingPathComponent("source.json")
+        let url = directory.appending(path: "source.json")
 
         try stamp.save(to: url)
 

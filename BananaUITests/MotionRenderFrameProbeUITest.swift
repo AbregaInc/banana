@@ -6,18 +6,18 @@ final class MotionRenderFrameProbeUITest: XCTestCase {
     }
 
     private static func seedRealSwimFixtureIfAvailable() throws {
-        let home = URL(fileURLWithPath: NSHomeDirectory())
-        let sourceSummaries = home.appendingPathComponent("Library/Application Support/Fitness/summaries.json")
-        let sourceSample = home.appendingPathComponent(
-            "Library/Application Support/Fitness/BFCCD614-3E26-4BA3-870A-B88CFDBCC931.samples")
-        guard FileManager.default.fileExists(atPath: sourceSummaries.path),
-              FileManager.default.fileExists(atPath: sourceSample.path),
+        let home = URL(filePath: NSHomeDirectory())
+        let sourceSummaries = home.appending(path: "Library/Application Support/Fitness/summaries.json")
+        let sourceSample = home.appending(
+            path: "Library/Application Support/Fitness/BFCCD614-3E26-4BA3-870A-B88CFDBCC931.samples")
+        guard FileManager.default.fileExists(atPath: sourceSummaries.path(percentEncoded: false)),
+              FileManager.default.fileExists(atPath: sourceSample.path(percentEncoded: false)),
               let container = containerPath() else { return }
 
-        let fitnessDir = container.appendingPathComponent("Library/Application Support/Fitness")
+        let fitnessDir = container.appending(path: "Library/Application Support/Fitness")
         try FileManager.default.createDirectory(at: fitnessDir, withIntermediateDirectories: true)
-        let destSample = fitnessDir.appendingPathComponent(sourceSample.lastPathComponent)
-        if !FileManager.default.fileExists(atPath: destSample.path) {
+        let destSample = fitnessDir.appending(path: sourceSample.lastPathComponent)
+        if !FileManager.default.fileExists(atPath: destSample.path(percentEncoded: false)) {
             try FileManager.default.copyItem(at: sourceSample, to: destSample)
         }
 
@@ -26,20 +26,20 @@ final class MotionRenderFrameProbeUITest: XCTestCase {
               let entry = all.first(where: { ($0["id"] as? String)?.uppercased().hasPrefix("BFCCD614") == true })
         else { return }
         let filtered = try JSONSerialization.data(withJSONObject: [entry])
-        try filtered.write(to: fitnessDir.appendingPathComponent("summaries.json"), options: .atomic)
+        try filtered.write(to: fitnessDir.appending(path: "summaries.json"), options: .atomic)
     }
 
     private static func containerPath() -> URL? {
-        let home = URL(fileURLWithPath: NSHomeDirectory())
-        let devicesDir = home.appendingPathComponent("Library/Developer/CoreSimulator/Devices")
+        let home = URL(filePath: NSHomeDirectory())
+        let devicesDir = home.appending(path: "Library/Developer/CoreSimulator/Devices")
         guard let devices = try? FileManager.default.contentsOfDirectory(at: devicesDir, includingPropertiesForKeys: nil) else { return nil }
 
         var best: (url: URL, modified: Date)?
         for device in devices {
-            let appsDir = device.appendingPathComponent("data/Containers/Data/Application")
+            let appsDir = device.appending(path: "data/Containers/Data/Application")
             guard let containers = try? FileManager.default.contentsOfDirectory(at: appsDir, includingPropertiesForKeys: nil) else { continue }
             for container in containers {
-                let metadataURL = container.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
+                let metadataURL = container.appending(path: ".com.apple.mobile_container_manager.metadata.plist")
                 guard let plistData = try? Data(contentsOf: metadataURL),
                       let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
                       plist["MCMMetadataIdentifier"] as? String == "com.boris.banana" else { continue }

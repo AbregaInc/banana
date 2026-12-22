@@ -70,7 +70,7 @@ final class MailCloudFeedTests: XCTestCase {
     }
 
     private func setup(_ feed: Feed, gmail: Gmail = Gmail(), sink: MailChangeSink? = nil) async throws -> (MailStores, GmailMailboxSync) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cloud-feed-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "cloud-feed-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (stores, intents) = try await Task.detached {
             let directories = try MailDirectories(root: root)
@@ -81,7 +81,7 @@ final class MailCloudFeedTests: XCTestCase {
         return (stores, sync)
     }
     private func reopen(_ stores: MailStores, _ feed: Feed) async throws -> (MailStores, GmailMailboxSync) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cloud-feed-intents-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "cloud-feed-intents-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let intents = try await Task.detached { try MailIntentStore(directories: try MailDirectories(root: root)) }.value
         return (stores, GmailMailboxSync(stores: stores, writer: MailWriter(stores: stores, sink: nil), api: Gmail(),

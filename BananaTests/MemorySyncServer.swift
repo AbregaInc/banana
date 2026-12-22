@@ -173,7 +173,7 @@ struct MemoryTransport: SyncTransport {
     func getBlob(sha256: String) async throws -> URL {
         if server.with({ $0.failingGets.contains(sha256) }) { throw MemorySyncServer.Offline() }
         let data = try server.blob(sha256, device: device)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("memblob-\(UUID().uuidString)")
+        let url = FileManager.default.temporaryDirectory.appending(path: "memblob-\(UUID().uuidString)")
         try data.write(to: url)
         return url
     }

@@ -3,7 +3,7 @@ import GRDB
 
 final class MailLegacyMigrationTests: XCTestCase {
     private func root() -> URL {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-legacy-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-legacy-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return root
     }
@@ -90,7 +90,7 @@ final class MailLegacyMigrationTests: XCTestCase {
             throw XCTSkip("Optional private installed-data copy was not supplied")
         }
         let location = root()
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: location)
+        try FileManager.default.copyItem(at: URL(filePath: path), to: location)
         try await Task.detached {
             let directories = try MailDirectories(root: location)
             let original = try DatabaseQueue(path: directories.intentDatabase.path)

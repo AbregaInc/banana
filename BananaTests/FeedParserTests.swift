@@ -77,18 +77,18 @@ final class FeedParserTests: XCTestCase {
     }
 
     func testArtworkDiskEnforcesBytesAndCountAcrossReopening() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let cache = ArtworkDisk(directory: dir, fileLimit: 6, capacity: 12, countLimit: 3)
         for index in 0..<8 {
-            cache.write(Data(repeating: UInt8(index), count: 4), to: dir.appendingPathComponent(String(index)))
+            cache.write(Data(repeating: UInt8(index), count: 4), to: dir.appending(path: String(index)))
         }
-        let last = dir.appendingPathComponent("7")
+        let last = dir.appending(path: "7")
         XCTAssertEqual(cache.read(last), Data(repeating: 7, count: 4))
-        let tooLarge = dir.appendingPathComponent("large")
+        let tooLarge = dir.appending(path: "large")
         try Data(repeating: 1, count: 7).write(to: tooLarge)
-        var expired = dir.appendingPathComponent("expired")
+        var expired = dir.appending(path: "expired")
         try Data([1]).write(to: expired)
         var dates = URLResourceValues()
         dates.contentAccessDate = Date().addingTimeInterval(-61 * 86_400)
@@ -97,9 +97,9 @@ final class FeedParserTests: XCTestCase {
         let reopened = ArtworkDisk(directory: dir, fileLimit: 6, capacity: 12, countLimit: 3)
         XCTAssertNil(reopened.read(tooLarge))
         XCTAssertNil(reopened.read(expired))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: expired.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expired.path(percentEncoded: false)))
         XCTAssertEqual(reopened.read(last)?.count, 4)
-        XCTAssertLessThanOrEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 3)
+        XCTAssertLessThanOrEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false)).count, 3)
     }
 }
 

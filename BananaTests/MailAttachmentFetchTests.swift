@@ -63,7 +63,7 @@ import Combine
     }
 
     private func setup(_ api: Provider) async throws -> (MailStores, MailLiveSource, MailAttachmentFetcher) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-attach-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-attach-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let message = await api.message
@@ -217,7 +217,7 @@ import Combine
 
     func testWithoutAccessItFailsAtOnce() async throws {
         let api = Provider(message: wire(size: docx.count, attachmentID: "att1"), bytes: ["att1": docx])
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-attach-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-attach-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let access = Access(); access.grant = .none

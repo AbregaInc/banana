@@ -61,11 +61,11 @@ final class FakeListens: ListenSyncSource {
     var active: UUID?
     var routes: [UUID: URL] = [:]
     var stored: [UUID: Data] = [:]
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("listens-\(UUID().uuidString)")
+    let folder = FileManager.default.temporaryDirectory.appending(path: "listens-\(UUID().uuidString)")
 
     func addRoute(_ id: UUID, _ data: Data) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent("\(id.uuidString).route")
+        let url = folder.appending(path: "\(id.uuidString).route")
         try! data.write(to: url)
         routes[id] = url
     }
@@ -87,9 +87,9 @@ final class FakeListens: ListenSyncSource {
 
 @MainActor
 final class FakeTranscripts: TranscriptSyncSource {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("transcripts-\(UUID().uuidString)")
+    let folder = FileManager.default.temporaryDirectory.appending(path: "transcripts-\(UUID().uuidString)")
     var syncTranscripts: [String: Transcript.Source] = [:]
-    var syncBlobDirectory: URL { folder.appendingPathComponent("blobs") }
+    var syncBlobDirectory: URL { folder.appending(path: "blobs") }
 
     func keep(_ transcript: Transcript) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -102,7 +102,7 @@ final class FakeTranscripts: TranscriptSyncSource {
     }
 
     func syncTranscriptFile(_ episodeID: String) -> URL {
-        folder.appendingPathComponent(BlobFiles.sha256(of: Data(episodeID.utf8)) + ".json")
+        folder.appending(path: BlobFiles.sha256(of: Data(episodeID.utf8)) + ".json")
     }
 
     func storeSyncedTranscript(_ episodeID: String, packed file: URL) {
@@ -117,11 +117,11 @@ final class FakeNotes: VoiceNoteSyncSource {
     var syncNotes: [VoiceNote] = []
     var audio: [UUID: URL] = [:]
     var storedAudio: [UUID: Data] = [:]
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notes-\(UUID().uuidString)")
+    let folder = FileManager.default.temporaryDirectory.appending(path: "notes-\(UUID().uuidString)")
 
     func record(_ note: VoiceNote, audio data: Data) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent(note.audioFilename)
+        let url = folder.appending(path: note.audioFilename)
         try! data.write(to: url)
         audio[note.id] = url
         syncNotes.append(note)
@@ -315,7 +315,7 @@ final class StageDAdapterTests: XCTestCase {
     }
 
     func testRealSkipPlanAndNarratorStoresRoundTripUnchanged() async throws {
-        let folder = { FileManager.default.temporaryDirectory.appendingPathComponent("stage-d-\(UUID().uuidString)") }
+        let folder = { FileManager.default.temporaryDirectory.appending(path: "stage-d-\(UUID().uuidString)") }
         let (phoneDir, iPadDir) = (folder(), folder())
         for dir in [phoneDir, iPadDir] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
         defer { for dir in [phoneDir, iPadDir] { try? FileManager.default.removeItem(at: dir) } }

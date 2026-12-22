@@ -3,7 +3,7 @@ import GRDB
 
 final class MailRemovalCoordinatorTests: XCTestCase {
     private func setup() async throws -> (MailStores, MailIntentStore, MailRemovalCoordinator) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("removal-review-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "removal-review-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let intent = try await Task.detached { try MailIntentStore(directories: stores.directories) }.value
@@ -69,10 +69,10 @@ final class MailRemovalCoordinatorTests: XCTestCase {
     }
     func testFailedCleanupRetainsCommittedChoiceForRetry() async throws {
         let (stores, intent, coordinator) = try await setup()
-        let protected = stores.directories.intentAttachments.appendingPathComponent("draft.bin")
+        let protected = stores.directories.intentAttachments.appending(path: "draft.bin")
         try Data([42]).write(to: protected)
         try await stores.blobs.write { db in
-            try db.execute(sql: "INSERT INTO attachment(account,gmail_id,part_id,path) VALUES('a@example.com','m1','p',?)", arguments: [protected.path])
+            try db.execute(sql: "INSERT INTO attachment(account,gmail_id,part_id,path) VALUES('a@example.com','m1','p',?)", arguments: [protected.path(percentEncoded: false)])
         }
         let review = try await coordinator.review(account: "a@example.com", at: 1)
         do { try await coordinator.answer(review.id, choice: .remove, at: 2); XCTFail() }
@@ -110,7 +110,7 @@ final class MailRemovalCoordinatorTests: XCTestCase {
         if let path = ProcessInfo.processInfo.environment["MAIL_REMOVAL_REVIEW_BENCHMARK_OUTPUT"] {
             let data = try JSONSerialization.data(withJSONObject: ["messages": 100, "prepareMS": prepareMS, "answerMS": answerMS,
                 "scope": "First disk review snapshot and full-fsync keep decision/projection; no UI, warm or eviction acceptance"], options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         }
         budget.expect(prepareMS, below: 100); budget.expect(answerMS, below: 100)
         try budget.finish()

@@ -1,7 +1,7 @@
 import XCTest
 
 final class BookingSettingsUITest: XCTestCase {
-    private let folder = ProcessInfo.processInfo.environment["BOOKING_SHOTS"].map { URL(fileURLWithPath: $0) }
+    private let folder = ProcessInfo.processInfo.environment["BOOKING_SHOTS"].map { URL(filePath: $0) }
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "phone" }
 
     override func setUp() { continueAfterFailure = false }
@@ -16,7 +16,7 @@ final class BookingSettingsUITest: XCTestCase {
             return
         }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? shot.pngRepresentation.write(to: folder.appendingPathComponent("\(device)-\(name).png"))
+        try? shot.pngRepresentation.write(to: folder.appending(path: "\(device)-\(name).png"))
     }
 
     private func launch(_ extra: [String] = []) -> XCUIApplication {

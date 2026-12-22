@@ -2,8 +2,8 @@ import XCTest
 
 final class ProblemReportSheetTests: XCTestCase {
     private func text(_ path: String) throws -> String {
-        let url = SourceTree.root.appendingPathComponent(path)
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path), "the source tree is not on this machine")
+        let url = SourceTree.root.appending(path: path)
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path(percentEncoded: false)), "the source tree is not on this machine")
         return try String(contentsOf: url, encoding: .utf8)
     }
 

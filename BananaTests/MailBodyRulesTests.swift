@@ -4,7 +4,7 @@ final class MailBodyRulesTests: XCTestCase {
 
     private func repositoryRoot() throws -> URL {
         let root = SourceTree.root
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: root.appendingPathComponent("Banana/Model/Mail/MailContract.swift").path),
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: root.appending(path: "Banana/Model/Mail/MailContract.swift").path(percentEncoded: false)),
                           "the source tree is not on this machine")
         return root
     }
@@ -14,7 +14,7 @@ final class MailBodyRulesTests: XCTestCase {
         var found: [(String, String)] = []
         for folder in ["Banana/Model/MailUI", "Banana/Views/Mail", "Banana/Model/Mail"] {
             let enumerator = try XCTUnwrap(FileManager.default.enumerator(
-                at: root.appendingPathComponent(folder), includingPropertiesForKeys: [.isRegularFileKey]))
+                at: root.appending(path: folder), includingPropertiesForKeys: [.isRegularFileKey]))
             for case let url as URL in enumerator where url.pathExtension == "swift" {
                 found.append((url.lastPathComponent, try String(contentsOf: url, encoding: .utf8)))
             }
@@ -83,7 +83,7 @@ final class MailBodyRulesTests: XCTestCase {
     func testTheAttachmentCodeBuildsNoPathFromAStringASenderWrote() throws {
         let root = try repositoryRoot()
         for file in ["Banana/Model/MailUI/Pure/Testing/MailSampleFiles.swift", "Banana/Model/MailUI/Pure/MailIntake.swift"] {
-            let text = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
+            let text = try String(contentsOf: root.appending(path: file), encoding: .utf8)
             XCTAssertTrue(text.contains("MailFileName.safe("), file)
             let joins = attachmentPathArguments(text)
             XCTAssertFalse(joins.isEmpty, file)
@@ -97,7 +97,7 @@ final class MailBodyRulesTests: XCTestCase {
 
     func testTheEditorIsTheSystemsAndNoTextViewIsWrappedByHand() throws {
         let root = try repositoryRoot()
-        let area = try String(contentsOf: root.appendingPathComponent("Banana/Views/Mail/MailComposerBodyArea.swift"), encoding: .utf8)
+        let area = try String(contentsOf: root.appending(path: "Banana/Views/Mail/MailComposerBodyArea.swift"), encoding: .utf8)
         XCTAssertTrue(area.contains("TextEditor(text: text, selection:"))
         XCTAssertTrue(area.contains("Binding(get: { model.rich }, set: { new in if new != model.rich { model.rich = new } })"))
         let composer: Set<String> = ["MailComposerView.swift", "MailComposerBodyArea.swift", "MailBodyFormatting.swift",

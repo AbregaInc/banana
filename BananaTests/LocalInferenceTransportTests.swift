@@ -141,7 +141,7 @@ final class LocalInferenceTransportTests: XCTestCase {
         XCTAssertEqual(MacInferenceTier.compact.manifestResource, "pi-local-model")
     }
     func testNemotronPinDecodesWithShardedWeightsAndMlxServeEngine() throws {
-        let url = SourceTree.root.appendingPathComponent("Banana/Pi/Resources/pi-local-model-nemotron.json")
+        let url = SourceTree.root.appending(path: "Banana/Pi/Resources/pi-local-model-nemotron.json")
         let manifest = try JSONDecoder().decode(PinnedModelFiles.Manifest.self, from: Data(contentsOf: url))
         XCTAssertEqual(manifest.revision, "0c204a16b6b186d1434e70f5fc2ca2e30984a006")
         XCTAssertTrue(manifest.profile.serverModel.hasPrefix("mlxserve/"))
@@ -152,7 +152,7 @@ final class LocalInferenceTransportTests: XCTestCase {
         XCTAssertLessThan(manifest.profile.maxTokens, manifest.profile.contextWindow)
     }
     func testGemmaPinDecodesWithShardedWeightsAndMlxServeEngine() throws {
-        let url = SourceTree.root.appendingPathComponent("Banana/Pi/Resources/pi-local-model-gemma.json")
+        let url = SourceTree.root.appending(path: "Banana/Pi/Resources/pi-local-model-gemma.json")
         let manifest = try JSONDecoder().decode(PinnedModelFiles.Manifest.self, from: Data(contentsOf: url))
         XCTAssertEqual(manifest.revision, "0d77464eeb233a2da68ebf9d7dc4edaac7db956d")
         XCTAssertTrue(manifest.profile.serverModel.hasPrefix("mlxserve/"))

@@ -25,7 +25,7 @@ final class SnapshotPersistenceTests: XCTestCase {
     func testListenHistory_oneCorruptEventAmongSeveralLoadsTheGoodOnesAndReportsDroppedCount() throws {
         let dir = try makeTempDirectory("ListenHistory")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("listen_history.json")
+        let url = dir.appending(path: "listen_history.json")
         let json = """
         [
             {"id":"11111111-1111-1111-1111-111111111111","podcastTitle":"Acquired"},
@@ -45,7 +45,7 @@ final class SnapshotPersistenceTests: XCTestCase {
     func testListenHistory_completelyUnparseableFileIsQuarantinedAndLeftIntact() throws {
         let dir = try makeTempDirectory("ListenHistory")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("listen_history.json")
+        let url = dir.appending(path: "listen_history.json")
         let garbage = Data("definitely not { valid json [".utf8)
         try garbage.write(to: url)
 
@@ -75,7 +75,7 @@ final class SnapshotPersistenceTests: XCTestCase {
         let dir = try makeTempDirectory("ListenHistory")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let result = SnapshotLoader.load(from: dir.appendingPathComponent("listen_history.json"),
+        let result = SnapshotLoader.load(from: dir.appending(path: "listen_history.json"),
                                           as: LossyArray<ListenEvent>.self)
         guard case .empty = result else {
             return XCTFail("expected .empty for a brand-new install, got \(result)")
@@ -85,7 +85,7 @@ final class SnapshotPersistenceTests: XCTestCase {
     func testPodcastLibrary_oneCorruptPodcastAmongSeveralLoadsTheGoodOnesAndReportsDroppedCount() throws {
         let dir = try makeTempDirectory("PodcastLibrary")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("podcasts.json")
+        let url = dir.appending(path: "podcasts.json")
         let json = """
         [
             {"id":"11111111-1111-1111-1111-111111111111","feedURL":"https://example.com/a.xml","title":"Acquired"},
@@ -105,7 +105,7 @@ final class SnapshotPersistenceTests: XCTestCase {
     func testPodcastLibrary_completelyUnparseableFileIsQuarantinedAndLeftIntact() throws {
         let dir = try makeTempDirectory("PodcastLibrary")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("podcasts.json")
+        let url = dir.appending(path: "podcasts.json")
         let garbage = Data("{not valid json at all".utf8)
         try garbage.write(to: url)
 
@@ -136,7 +136,7 @@ final class SnapshotPersistenceTests: XCTestCase {
         let dir = try makeTempDirectory("PodcastLibrary")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let result = SnapshotLoader.load(from: dir.appendingPathComponent("podcasts.json"),
+        let result = SnapshotLoader.load(from: dir.appending(path: "podcasts.json"),
                                           as: LossyArray<Podcast>.self)
         guard case .empty = result else {
             return XCTFail("expected .empty for a brand-new install, got \(result)")

@@ -3,7 +3,7 @@ import GRDB
 
 final class MailActionCoordinatorTests: XCTestCase {
     private func setup() async throws -> (MailStores, MailIntentStore, MailActionCoordinator) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-action-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-action-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (stores, intent) = try await Task.detached {
             let directories = try MailDirectories(root: root)
@@ -267,7 +267,7 @@ final class MailActionCoordinatorTests: XCTestCase {
         if let path = ProcessInfo.processInfo.environment["MAIL_ACTION_BENCHMARK_OUTPUT"] {
             let data = try JSONSerialization.data(withJSONObject: ["samplesMS": timings,
                 "scope": "Intent full-fsync plus index projection; first and five warm actions; no UI, device or eviction acceptance"], options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         }
         for (count, samples) in timings.sorted(by: { Int($0.key)! < Int($1.key)! }) {
             budget.expect(samples, below: 100, "Action commit for \(count) messages exceeds component ceiling")

@@ -2,7 +2,7 @@ import XCTest
 
 final class CloudCalendarOperationTests: XCTestCase {
     func testLostAcknowledgementAndRelaunchReuseDurableRequest() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let url = try XCTUnwrap(URL(string: "https://www.googleapis.com/calendar/v3/calendars/work/events"))
         let body = Data(#"{"summary":"Review"}"#.utf8)
@@ -40,7 +40,7 @@ final class CloudCalendarOperationTests: XCTestCase {
     }
 
     func testMoveAndConditionalEditKeepProviderSemanticsWithoutForwardingURL() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let journal = CloudProviderOperationJournal(directory: root)
         let url = try XCTUnwrap(URL(string: "https://www.googleapis.com/calendar/v3/calendars/work/events/event/move?destination=home&sendUpdates=all"))
@@ -55,7 +55,7 @@ final class CloudCalendarOperationTests: XCTestCase {
     }
 
     func testImportIsItsOwnProviderActionOnTheCalendar() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let journal = CloudProviderOperationJournal(directory: root)
         let url = try XCTUnwrap(URL(string: "https://www.googleapis.com/calendar/v3/calendars/noor%40plan.example/events/import"))
@@ -74,7 +74,7 @@ final class CloudCalendarOperationTests: XCTestCase {
     }
 
     func testCloudOwnershipSurvivesRelaunchAndIsScopedToProviderAndEnvironment() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let first = CloudProviderOperationJournal(directory: root)
         try await first.claim(email: "Noor@plan.example", host: "service.example")
@@ -88,7 +88,7 @@ final class CloudCalendarOperationTests: XCTestCase {
     }
 
     func testDiskFailureCannotPermitProviderDispatch() async throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try Data("preserve".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         let journal = CloudProviderOperationJournal(directory: file)

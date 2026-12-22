@@ -28,7 +28,7 @@ final class PendingCalendarWriteRetryTests: XCTestCase {
     private var folder: URL!
 
     override func setUp() async throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -166,7 +166,7 @@ final class PendingCalendarWriteRetryTests: XCTestCase {
     }
 
     private func saveAsOlderBuild(_ entries: [PendingCalendarWrite]) throws {
-        try JSONEncoder().encode(entries).write(to: folder.appendingPathComponent("pending-calendar-writes.json"))
+        try JSONEncoder().encode(entries).write(to: folder.appending(path: "pending-calendar-writes.json"))
     }
 
     func testFailuresAnOlderBuildSavedThatCanStillSucceedAreSentAgainOnLaunch() async throws {

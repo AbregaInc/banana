@@ -43,7 +43,7 @@ import XCTest
 
     func testTheFileArrivingOpensItAndClearsTheTimeout() async throws {
         let opener = MailAttachmentOpener(source: Source(), timeout: .milliseconds(150))
-        let url = URL(fileURLWithPath: "/tmp/Report.docx")
+        let url = URL(filePath: "/tmp/Report.docx")
         let found = await MailFixtureSource().conversation(MailConversationID(account: MailFixtureConversations.account, thread: "attachments"))
         var message = try XCTUnwrap(found?.messages.first { !$0.attachments.isEmpty })
         message.attachments[0].localFile = url
@@ -60,7 +60,7 @@ import XCTest
     func testAFileThatIsHereOpensWithoutAskingAnyone() {
         let source = Source()
         let opener = MailAttachmentOpener(source: source)
-        let url = URL(fileURLWithPath: "/tmp/Report.docx")
+        let url = URL(filePath: "/tmp/Report.docx")
         opener.open(display(file: url))
         XCTAssertEqual(opener.preview, url)
         XCTAssertEqual(source.asked, [])

@@ -139,7 +139,7 @@ final class BookingTypeStoreTests: XCTestCase {
     private var deleted: [String] = []
 
     override func setUp() async throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("booking-\(UUID().uuidString)")
+        folder = FileManager.default.temporaryDirectory.appending(path: "booking-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -301,7 +301,7 @@ final class BookingTypeAdapterTests: XCTestCase {
     }
 
     private func store() throws -> BookingTypeStore {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("booking-\(UUID().uuidString)")
+        let folder = FileManager.default.temporaryDirectory.appending(path: "booking-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         folders.append(folder)
         return BookingTypeStore(directory: folder)

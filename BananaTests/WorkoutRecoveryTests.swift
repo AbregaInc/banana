@@ -13,7 +13,7 @@ final class WorkoutRecoveryTests: XCTestCase {
     }
 
     func testCheckpointSurvivesRelaunchAndOnlyItsOwnFinishRemovesIt() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = WorkoutRecoveryStore(directory: dir)
         let value = WorkoutRecoveryCheckpoint(sessionID: UUID(), start: Date(), activityType: 20,
@@ -28,15 +28,15 @@ final class WorkoutRecoveryTests: XCTestCase {
         next.sessionID = UUID()
         try reopened.save(next)
         XCTAssertEqual(try reopened.load(), next)
-        let archived = dir.appendingPathComponent(value.sessionID.uuidString + ".interrupted.json")
+        let archived = dir.appending(path: value.sessionID.uuidString + ".interrupted.json")
         XCTAssertEqual(try JSONDecoder().decode(WorkoutRecoveryCheckpoint.self, from: Data(contentsOf: archived)), value)
         try reopened.remove(sessionID: next.sessionID)
         XCTAssertNil(try reopened.load())
-        XCTAssertTrue(FileManager.default.fileExists(atPath: archived.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archived.path(percentEncoded: false)))
     }
 
     func testResumingSamplesAppendsWithoutTruncatingEarlierWorkout() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let id = UUID(), start = Date().addingTimeInterval(-60)
         let first = try XCTUnwrap(SampleWriter(sessionID: id, start: start, directory: dir))
@@ -59,7 +59,7 @@ final class WorkoutRecoveryTests: XCTestCase {
     }
 
     func testPartialSampleWriteRetriesFromLastCompleteRecord() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         var attempts = 0
         let writer = try XCTUnwrap(SampleWriter(sessionID: UUID(), start: Date(), directory: dir) { file, bytes in
@@ -79,7 +79,7 @@ final class WorkoutRecoveryTests: XCTestCase {
     }
 
     func testFailedSampleWritePreservesCommittedRecordsWithoutAdvertisingACompleteFile() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let id = UUID(), start = Date()
         let first = try XCTUnwrap(SampleWriter(sessionID: id, start: start, directory: dir))

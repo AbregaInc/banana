@@ -50,12 +50,12 @@ final class PersonalVocabularyExtractorTests: XCTestCase {
             try assertSearchOnlyPlan(db, sql: PersonalVocabularyWhatsAppReader.restrictionCheckSQL, arguments: ["1@g.us", "msg-1"], label: "whatsapp.restrictionCheckSQL")
         }
 
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("VocabNotesPlan-\(UUID())")
+        let root = FileManager.default.temporaryDirectory.appending(path: "VocabNotesPlan-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let notesURL = root.appendingPathComponent("notes.sqlite")
-        _ = try NoteRepository(url: notesURL, legacyURL: root.appendingPathComponent("notes.json"))
-        let notesDB = try DatabaseQueue(path: notesURL.path)
+        let notesURL = root.appending(path: "notes.sqlite")
+        _ = try NoteRepository(url: notesURL, legacyURL: root.appending(path: "notes.json"))
+        let notesDB = try DatabaseQueue(path: notesURL.path(percentEncoded: false))
         try notesDB.read { db in
             try assertSearchOnlyPlan(db, sql: PersonalVocabularyNotesReader.recentNotesSQL, arguments: [100], label: "notes.recentNotesSQL")
         }
@@ -141,11 +141,11 @@ final class PersonalVocabularyExtractorTests: XCTestCase {
     }
 
     func testMailWhatsAppAndNotesReadersRespectExclusions() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("VocabReaders-\(UUID())")
+        let root = FileManager.default.temporaryDirectory.appending(path: "VocabReaders-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let mailRoot = root.appendingPathComponent("Mail")
+        let mailRoot = root.appending(path: "Mail")
         let dirs = try await Task.detached { try MailDirectories(root: mailRoot) }.value
         let nowMs = Int64(Date().timeIntervalSince1970 * 1_000)
 
@@ -206,10 +206,10 @@ final class PersonalVocabularyExtractorTests: XCTestCase {
         XCTAssertTrue(mailDocs[0].text.contains("Prepared AuthoredPhrase QwenBenchToken"))
         XCTAssertFalse(mailDocs[0].text.contains("QuotedNoiseToken"))
 
-        let waRoot = root.appendingPathComponent("WhatsApp")
-        let waAccount = waRoot.appendingPathComponent("acc1")
+        let waRoot = root.appending(path: "WhatsApp")
+        let waAccount = waRoot.appending(path: "acc1")
         try FileManager.default.createDirectory(at: waAccount, withIntermediateDirectories: true)
-        let waDB = try DatabaseQueue(path: waAccount.appendingPathComponent("wacli.db").path)
+        let waDB = try DatabaseQueue(path: waAccount.appending(path: "wacli.db").path)
         try await waDB.write { db in
             try db.execute(sql: """
                 CREATE TABLE chats(jid TEXT PRIMARY KEY, kind TEXT, name TEXT, archived INTEGER, last_message_ts INTEGER);
@@ -245,7 +245,7 @@ final class PersonalVocabularyExtractorTests: XCTestCase {
                 VALUES('arch@g.us', 'm-arch', 1780000004000, 0, 'Noor', 'ArchivedChatSecret', 0, 0, '', 0);
                 """)
         }
-        let historyDB = try DatabaseQueue(path: waAccount.appendingPathComponent("banana-history.sqlite").path)
+        let historyDB = try DatabaseQueue(path: waAccount.appending(path: "banana-history.sqlite").path)
         try await historyDB.write { db in
             try db.execute(sql: """
                 CREATE TABLE history_classification(chat TEXT NOT NULL, id TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(chat, id, source)) WITHOUT ROWID;
@@ -258,8 +258,8 @@ final class PersonalVocabularyExtractorTests: XCTestCase {
         XCTAssertEqual(waDocs[0].timestampMs, 1_780_000_000_000)
         XCTAssertTrue(waDocs[0].text.contains("HeliosBio"))
 
-        let notesURL = root.appendingPathComponent("notes.sqlite")
-        let notesRepo = try NoteRepository(url: notesURL, legacyURL: root.appendingPathComponent("notes.json"))
+        let notesURL = root.appending(path: "notes.sqlite")
+        let notesRepo = try NoteRepository(url: notesURL, legacyURL: root.appending(path: "notes.json"))
         let activeNote = VoiceNote(
             audioFilename: "a.m4a",
             transcript: "Checked FluidAudio CTC lattice.",
@@ -278,7 +278,7 @@ final class PersonalVocabularyExtractorTests: XCTestCase {
         XCTAssertTrue(noteDocs[0].text.contains("FluidAudio"))
         XCTAssertTrue(noteDocs[0].text.contains("SOC2"))
 
-        let contextDir = root.appendingPathComponent("PersonalContext")
+        let contextDir = root.appending(path: "PersonalContext")
         let contextStore = PersonalContextStore(baseDirectory: contextDir)
         var profile = PersonalContextProfile.empty(account: "noor@plan.example")
         profile.frequentContacts = [
@@ -314,10 +314,10 @@ final class PersonalVocabularyExtractorTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
 
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("VocabSnapshot-\(UUID())")
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "VocabSnapshot-\(UUID())")
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
-        let snapshotURL = tempDir.appendingPathComponent("derived-vocabulary.json")
+        let snapshotURL = tempDir.appending(path: "derived-vocabulary.json")
 
         let vocab = VoiceVocabulary(defaults: defaults, derivedFileURL: snapshotURL)
         vocab.addTerm("CustomPinnedTerm")

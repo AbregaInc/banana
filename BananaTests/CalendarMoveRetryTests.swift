@@ -62,7 +62,7 @@ final class CalendarMoveRetryTests: XCTestCase {
     private var hour: TimeInterval { 3_600 }
 
     override func setUp() async throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -251,7 +251,7 @@ final class CalendarMoveRetryTests: XCTestCase {
             let remote = Remote(start: nine, length: hour)
             remote.failures = failure.map { [$0] } ?? []
             let store = CalendarMoveRecoveryStore(
-                directory: folder.appendingPathComponent(name), now: { [clock] in clock.now }, jitter: { 1 })
+                directory: folder.appending(path: name), now: { [clock] in clock.now }, jitter: { 1 })
             let intent = move(from: nine, to: nine.addingTimeInterval(2 * hour))
             let feedback = await store.perform(intent, prepare: { try remote.prepare($0) },
                                                apply: { try remote.apply($0) },

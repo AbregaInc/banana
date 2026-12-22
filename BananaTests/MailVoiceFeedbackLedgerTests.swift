@@ -216,7 +216,7 @@ final class MailVoiceFeedbackLedgerTests: XCTestCase {
     }
 
     func testFeedbackStoreAppendLoadPruneExportAndPurge() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-ledger-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-ledger-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MailVoiceFeedbackStore(baseDirectory: root)
         let nowMillis: Int64 = 1_765_000_000_000
@@ -265,7 +265,7 @@ final class MailVoiceFeedbackLedgerTests: XCTestCase {
         XCTAssertEqual(active.map(\.id), ["recent-1", "recent-2"])
 
         try store.pruneExpired(account: account, nowMillis: nowMillis)
-        let exportURL = root.appendingPathComponent("exports/kto_train.jsonl")
+        let exportURL = root.appending(path: "exports/kto_train.jsonl")
         let exportedCount = try store.exportKTOJSONL(account: account, to: exportURL, nowMillis: nowMillis)
         XCTAssertEqual(exportedCount, 2)
 
@@ -280,7 +280,7 @@ final class MailVoiceFeedbackLedgerTests: XCTestCase {
     }
 
     func testStoredAccountsDecodeHexAndPurgeAll() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-ledger-all-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-ledger-all-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MailVoiceFeedbackStore(baseDirectory: root)
         let nowMillis: Int64 = 1_765_000_000_000

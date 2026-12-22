@@ -45,11 +45,11 @@ final class TranscriptionCancellationTests: XCTestCase {
     }
 
     func testCancelledDecodeDoesNoFileWorkAndTheAudioCanBeRetried() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let source = folder.appendingPathComponent("input.caf")
-        let destination = folder.appendingPathComponent("output.caf")
+        let source = folder.appending(path: "input.caf")
+        let destination = folder.appending(path: "output.caf")
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
         do {
             let file = try AVAudioFile(forWriting: source, settings: format.settings)
@@ -63,7 +63,7 @@ final class TranscriptionCancellationTests: XCTestCase {
         }
         do { try await cancelled.value; XCTFail("Expired work decoded audio") }
         catch is CancellationError { }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)))
         try AudioSegmentWriter.write(from: source, startSeconds: 0, seconds: 60, to: destination)
         XCTAssertEqual(try AVAudioFile(forReading: destination).length, 960_000)
     }

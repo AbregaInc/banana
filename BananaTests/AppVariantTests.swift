@@ -87,7 +87,7 @@ final class AppVariantTests: XCTestCase {
 
     private static func text(_ path: String) throws -> String {
         let root = SourceTree.root
-        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        return try String(contentsOf: root.appending(path: path), encoding: .utf8)
     }
 
     private static func target(_ name: String, in project: String) -> String? {

@@ -16,8 +16,8 @@ final class MacToolbarTests: XCTestCase {
               !NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == identifier }) else {
             throw NSError(domain: "MacToolbarTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Use an idle dedicated test account and an explicit fixture app; never the owner's desktop."])
         }
-        candidate = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-        candidateInfo = try Data(contentsOf: candidate.appendingPathComponent("Contents/Info.plist"))
+        candidate = URL(filePath: path).resolvingSymlinksInPath()
+        candidateInfo = try Data(contentsOf: candidate.appending(path: "Contents/Info.plist"))
         app = XCUIApplication(url: candidate)
         app.launchArguments = ["--ui-audit", "--disable-icloud", "--mac-section", "plan"]
         if name.contains("Scheduling") {
@@ -51,7 +51,7 @@ final class MacToolbarTests: XCTestCase {
             app.terminate()
         }
         if let candidate, let candidateInfo {
-            XCTAssertEqual(try Data(contentsOf: candidate.appendingPathComponent("Contents/Info.plist")), candidateInfo,
+            XCTAssertEqual(try Data(contentsOf: candidate.appending(path: "Contents/Info.plist")), candidateInfo,
                            "The fixture candidate must not be replaced by an automatic update")
         }
     }

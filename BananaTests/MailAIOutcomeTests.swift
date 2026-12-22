@@ -66,7 +66,7 @@ final class MailAIOutcomeTests: XCTestCase {
     }
 
     func testOvernightOutcomeTableMigratesAndRoundTripsAcrossRestart() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-ai-outcome-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-ai-outcome-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (directories, stores, store) = try await Task.detached {
             let directories = try MailDirectories(root: root)

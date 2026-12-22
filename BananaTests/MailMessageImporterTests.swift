@@ -3,7 +3,7 @@ import GRDB
 
 final class MailMessageImporterTests: XCTestCase {
     private func stores() async throws -> MailStores {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-import-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-import-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
     }
@@ -51,7 +51,7 @@ final class MailMessageImporterTests: XCTestCase {
             let data = try JSONSerialization.data(withJSONObject: ["batchSize": 20,
                 "samplesMS": ["withoutArrivalTriggers": samples[0], "withArrivalTriggers": samples[1]],
                 "scope": "Alternating disk import batches; first then warm; temporary trigger ablation, not UI or eviction acceptance"], options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         }
         budget.expect(samples[0], below: 100, "import without arrival triggers")
         budget.expect(samples[1], below: 100, "import with arrival triggers")
@@ -493,7 +493,7 @@ final class MailMessageImporterTests: XCTestCase {
                 "sameThread20MS": ["perMessageApply": threadSamples[0], "stagedBatch": threadSamples[1]],
                 "cloudFeed100MS": ["perMessageApply": feedSamples[0], "stagedBatch": feedSamples[1]],
             ], options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         }
         budget.expect(threadSamples[1], below: 100, "20-message same-thread staged batch import")
         budget.expect(feedSamples[1], below: 100, "100-entry multi-thread staged batch import")

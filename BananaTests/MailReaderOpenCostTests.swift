@@ -130,7 +130,7 @@ private func seed(_ stores: MailStores) async throws {
 
 @MainActor final class MailReaderOpenCostTests: XCTestCase {
     func testPreparedBodyOpensOnDiskAndAfterEviction() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("reader-open-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "reader-open-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         func open() async throws -> MailStores {
             try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value

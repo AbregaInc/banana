@@ -116,7 +116,7 @@ final class MailCloudPullTests: XCTestCase {
     final class Clock: @unchecked Sendable { var now: Int64 = 30 * 86_400_000 }
 
     private func stores() async throws -> MailStores {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cloud-pull-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "cloud-pull-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
     }
@@ -654,7 +654,7 @@ final class MailCloudPullTests: XCTestCase {
         func cancelMailTokenRequests() {}
     }
     private func source(cloud: MailCloudPullTests.Cloud?, gmail: MailCloudPullTests.Gmail) async throws -> (MailStores, MailLiveSource) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cloud-live-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "cloud-live-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (stores, intent) = try await Task.detached {
             let directories = try MailDirectories(root: root)
@@ -953,7 +953,7 @@ final class MailCloudPullTests: XCTestCase {
     private func conversation(_ m: String) -> MailConversationID { MailConversationID(account: Self.account, thread: "t-" + m) }
 
     private func stored(_ messages: [GmailMessage]) async throws -> (MailStores, GmailConversationLoader, MailCloudPull) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("prepare-ahead-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "prepare-ahead-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let cloud = MailCloudPullTests.Cloud()

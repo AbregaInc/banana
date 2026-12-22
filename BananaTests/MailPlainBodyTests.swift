@@ -149,11 +149,11 @@ final class MailPlainBodyTests: XCTestCase {
     }
 
     func testPrivatePlainReplayKeepsEveryWordWhenPresent() throws {
-        let input = SourceTree.root.appendingPathComponent("private/mail-review/plain-replay/input")
+        let input = SourceTree.root.appending(path: "private/mail-review/plain-replay/input")
         let found = ((try? FileManager.default.contentsOfDirectory(at: input, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "txt" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         try XCTSkipIf(found.isEmpty, "no private plain-text replay on this machine")
-        let out = SourceTree.root.appendingPathComponent("private/mail-review/plain-replay/after")
+        let out = SourceTree.root.appending(path: "private/mail-review/plain-replay/after")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         func words(_ text: String) -> [Substring] {
             text.split(whereSeparator: \.isWhitespace).filter { word in
@@ -173,7 +173,7 @@ final class MailPlainBodyTests: XCTestCase {
                 default: return "[other] " + words
                 }
             }.joined(separator: "\n\n")
-            try shown.write(to: out.appendingPathComponent(file.lastPathComponent), atomically: true, encoding: .utf8)
+            try shown.write(to: out.appending(path: file.lastPathComponent), atomically: true, encoding: .utf8)
             let quoteless = text.replacingOccurrences(of: "\r", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
                 .map { line in line.drop { $0 == ">" || $0 == " " } }.joined(separator: "\n")
             XCTAssertEqual(words(blocks.map { $0.runs.map(\.text).joined() }.joined(separator: "\n")), words(quoteless), file.lastPathComponent)

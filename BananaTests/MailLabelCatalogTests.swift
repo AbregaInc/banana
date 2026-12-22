@@ -3,7 +3,7 @@ import GRDB
 
 final class MailLabelCatalogTests: XCTestCase {
     private func stores() async throws -> MailStores {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-labels-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-labels-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
     }

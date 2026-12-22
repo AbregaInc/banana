@@ -74,7 +74,7 @@ final class FeedTranscriptParserTests: XCTestCase {
         XCTAssertFalse(FeedTranscriptParser.allowed(URL(string: "file:///etc/passwd")!))
         XCTAssertFalse(FeedTranscriptParser.allowed(URL(string: "data:text/vtt,WEBVTT")!))
         XCTAssertFalse(FeedTranscriptParser.allowed(URL(string: "ftp://example.com/t.vtt")!))
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("transcript-\(UUID().uuidString).vtt")
+        let file = FileManager.default.temporaryDirectory.appending(path: "transcript-\(UUID().uuidString).vtt")
         try? "WEBVTT\n\n00:00.000 --> 00:01.000\nx\n".write(to: file, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: file) }
         let got = await FeedTranscriptParser.fetch(file, session: Self.stubbedSession())

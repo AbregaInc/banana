@@ -61,11 +61,11 @@ final class MailColdStartCostTests: XCTestCase {
     func testColdStartStepsBeforeTheFirstInboxRows() async throws {
         let reuse = ProcessInfo.processInfo.environment["MAIL_COLD_START_REUSE"] != nil
         try XCTSkipUnless(reuse, "Set MAIL_COLD_START_REUSE to run the cold-start benchmark")
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(reuse ? (ProcessInfo.processInfo.environment["MAIL_COLD_START_SEARCH_LOG"] != nil ? "mail-cold-search-log" : "mail-cold-reused-checkpointed") : "mail-cold-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: reuse ? (ProcessInfo.processInfo.environment["MAIL_COLD_START_SEARCH_LOG"] != nil ? "mail-cold-search-log" : "mail-cold-reused-checkpointed") : "mail-cold-" + UUID().uuidString)
         if !reuse { addTeardownBlock { try? FileManager.default.removeItem(at: root) } }
-        if !FileManager.default.fileExists(atPath: root.path) { try await populate(root: root, count: 180_000) }
-        print("REUSED_FIXTURE", reuse && FileManager.default.fileExists(atPath: root.appendingPathComponent(".built").path))
-        if reuse { FileManager.default.createFile(atPath: root.appendingPathComponent(".built").path, contents: nil) }
+        if !FileManager.default.fileExists(atPath: root.path(percentEncoded: false)) { try await populate(root: root, count: 180_000) }
+        print("REUSED_FIXTURE", reuse && FileManager.default.fileExists(atPath: root.appending(path: ".built").path))
+        if reuse { FileManager.default.createFile(atPath: root.appending(path: ".built").path, contents: nil) }
 
         var samples: [String: [Double]] = [:]
         func ms(_ duration: Duration) -> Double {

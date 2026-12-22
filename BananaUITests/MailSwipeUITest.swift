@@ -160,9 +160,9 @@ final class MailSwipeUITest: MailUITestCase {
     }()
 
     func testAWideTableScrollsItselfNotThePager() throws {
-        let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mail-swipe-wide-table.html")
+        let file = URL(filePath: NSTemporaryDirectory()).appending(path: "mail-swipe-wide-table.html")
         try Self.wideTable.write(to: file, atomically: true, encoding: .utf8)
-        launch(extra: ["--mail-case", file.path])
+        launch(extra: ["--mail-case", file.path(percentEncoded: false)])
         scrollToRow("receipt")
         openConversation("receipt")
         let receipt = subject()

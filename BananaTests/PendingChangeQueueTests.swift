@@ -17,7 +17,7 @@ final class PendingChangeQueueTests: XCTestCase {
     private var answers: [PendingChangeResult] = []
 
     override func setUp() async throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -25,7 +25,7 @@ final class PendingChangeQueueTests: XCTestCase {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    private var file: URL { folder.appendingPathComponent("changes.json") }
+    private var file: URL { folder.appending(path: "changes.json") }
 
     private func queue(starting: Bool = true) -> PendingChangeQueue<Note> {
         let queue = PendingChangeQueue<Note>(file: file, now: { [clock] in clock.now }, jitter: { 1 })

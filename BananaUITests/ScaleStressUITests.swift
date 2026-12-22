@@ -417,7 +417,7 @@ final class ScaleStressUITests: XCTestCase {
         if clocked { XCTAssertFalse(first.isHittable, "The measured row must open content that was not yet visible.") }
         #if PHYSICAL_STRESS_UI_TESTS
         if let traceRun {
-            let prefix = FileManager.default.temporaryDirectory.appendingPathComponent("mail-trace-" + traceRun.uuidString)
+            let prefix = FileManager.default.temporaryDirectory.appending(path: "mail-trace-" + traceRun.uuidString)
             let ready = prefix.appendingPathExtension("ready")
             let start = prefix.appendingPathExtension("start")
             let token = Data(traceRun.uuidString.utf8)
@@ -1521,10 +1521,10 @@ final class ScaleStressUITests: XCTestCase {
         add(attachment)
         #if PHYSICAL_STRESS_UI_TESTS
         if let key = ProcessInfo.processInfo.environment["STRESS_GEOMETRY_RUN"], let run = UUID(uuidString: key) {
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(run.uuidString)
+            let directory = FileManager.default.temporaryDirectory.appending(path: run.uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let filename = self.name.replacingOccurrences(of: "/", with: "-") + "-" + name + "-" + UUID().uuidString + ".json"
-            try data.write(to: directory.appendingPathComponent(filename), options: .atomic)
+            try data.write(to: directory.appending(path: filename), options: .atomic)
         }
         #endif
     }

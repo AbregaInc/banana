@@ -5,8 +5,8 @@ final class DemoWorkspaceTests: XCTestCase {
     private var fixture: DemoWorkspace { DemoFixtures.review(now: anchor, timeZone: TimeZone(identifier: "America/New_York")!) }
 
     private func directory() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            .appendingPathComponent(DemoRepository.directoryName)
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            .appending(path: DemoRepository.directoryName)
         addTeardownBlock { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         return url
     }
@@ -22,7 +22,7 @@ final class DemoWorkspaceTests: XCTestCase {
     }
 
     func testEditsRelaunchAndResetNeverTouchASiblingPersonalStore() async throws {
-        let dir = try directory(), personal = dir.deletingLastPathComponent().appendingPathComponent("wellness.json")
+        let dir = try directory(), personal = dir.deletingLastPathComponent().appending(path: "wellness.json")
         try FileManager.default.createDirectory(at: dir.deletingLastPathComponent(), withIntermediateDirectories: true)
         let sentinel = Data("personal-record-must-survive".utf8); try sentinel.write(to: personal)
         let repository = try DemoRepository(directory: dir, initial: fixture)
@@ -85,7 +85,7 @@ final class DemoWorkspaceTests: XCTestCase {
 
     func testCorruptSnapshotIsPreservedUntilExplicitReset() async throws {
         let dir = try directory(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent("workspace.json"), corrupt = Data("not-json".utf8)
+        let file = dir.appending(path: "workspace.json"), corrupt = Data("not-json".utf8)
         try corrupt.write(to: file)
         let repository = try DemoRepository(directory: dir, initial: fixture)
         do { _ = try await repository.open(); XCTFail("Corruption must not silently seed over saved data") }
@@ -162,13 +162,13 @@ final class DemoWorkspaceTests: XCTestCase {
     }
 
     func testDemoStorageRejectsPersonalLocationsAndSymbolicLinks() throws {
-        let dir = try directory(), parent = dir.deletingLastPathComponent(), outside = parent.appendingPathComponent("personal")
+        let dir = try directory(), parent = dir.deletingLastPathComponent(), outside = parent.appending(path: "personal")
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
         do { _ = try DemoRepository(directory: outside, initial: fixture); XCTFail("A non-demo directory was accepted") }
         catch { XCTAssertEqual(error as? DemoFailure, .unsafeDirectory) }
         try FileManager.default.createSymbolicLink(at: dir, withDestinationURL: outside)
         do { _ = try DemoRepository(directory: dir, initial: fixture); XCTFail("A symbolic link was accepted") }
         catch { XCTAssertEqual(error as? DemoFailure, .unsafeDirectory) }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: outside.appendingPathComponent("workspace.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outside.appending(path: "workspace.json").path))
     }
 }

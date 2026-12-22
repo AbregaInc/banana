@@ -4,7 +4,7 @@ import XCTest
 
 final class MailVoiceReaderTests: XCTestCase {
     func testQueriesUseIndexesWithoutTableScansOrTempBTrees() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-voice-plan-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-voice-plan-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached {
             try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations())
@@ -63,7 +63,7 @@ final class MailVoiceReaderTests: XCTestCase {
     }
 
     func testReadsDirectSentPreparedBodiesExcludingQuotedAndFineprintBlocks() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-voice-reader-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-voice-reader-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached {
             try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations())
@@ -143,7 +143,7 @@ final class MailVoiceReaderTests: XCTestCase {
     }
 
     func testReadsOlderPreparedVersionsAndTruncatesAtQuoteStartsAt() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-voice-legacy-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-voice-legacy-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached {
             try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations())
@@ -241,7 +241,7 @@ final class MailVoiceReaderTests: XCTestCase {
     }
 
     func testTrainingDatasetExtractsCausalPairsAndNormalizesSenderCasing() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-voice-train-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-voice-train-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached {
             try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations())

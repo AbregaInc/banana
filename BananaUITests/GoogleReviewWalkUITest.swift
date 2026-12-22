@@ -7,10 +7,10 @@ final class GoogleReviewWalkUITest: XCTestCase {
         }
         Self.skipQuiescenceWaits()
         XCUIDevice.shared.orientation = .landscapeLeft
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let data = try Data(contentsOf: URL(filePath: path))
         let spec = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let bundle = spec["bundle"] as? String ?? "com.boris.banana.beta"
-        let out = URL(fileURLWithPath: spec["out"] as? String ?? "/Users/Shared/banana-review-walk")
+        let out = URL(filePath: spec["out"] as? String ?? "/Users/Shared/banana-review-walk")
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let apps: [String: XCUIApplication] = [
             "banana": XCUIApplication(bundleIdentifier: bundle),
@@ -40,7 +40,7 @@ final class GoogleReviewWalkUITest: XCTestCase {
                     let after = e.exists ? e.frame : before
                     let f = w.contains(CGPoint(x: after.midX, y: after.midY)) && !after.isEmpty ? after : before
                     taps += String(format: "%.3f %.1f %.1f %.1f %.1f\n", at, f.midX, f.midY, w.width, w.height)
-                    try? taps.write(to: out.appendingPathComponent("taps.txt"), atomically: true, encoding: .utf8)
+                    try? taps.write(to: out.appending(path: "taps.txt"), atomically: true, encoding: .utf8)
                 } else { result = "TAP TARGET NOT FOUND" }
             }
             if let t = step["type"] as? String { app.typeText(t) }
@@ -59,13 +59,13 @@ final class GoogleReviewWalkUITest: XCTestCase {
             if let p = step["pause"] as? Double { Thread.sleep(forTimeInterval: p) }
             let name = String(format: "%02d", n)
             if step["shot"] as? Bool != false {
-                try? XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent("\(name).png"))
+                try? XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appending(path: "\(name).png"))
             }
             if step["dump"] as? Bool == true {
-                try? app.debugDescription.write(to: out.appendingPathComponent("\(name).txt"), atomically: true, encoding: .utf8)
+                try? app.debugDescription.write(to: out.appending(path: "\(name).txt"), atomically: true, encoding: .utf8)
             }
             log += "\(name) \(step["note"] as? String ?? "") -> \(result)\n"
-            try? log.write(to: out.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
+            try? log.write(to: out.appending(path: "log.txt"), atomically: true, encoding: .utf8)
             if result.contains("NOT FOUND"), step["optional"] as? Bool != true { break }
         }
     }

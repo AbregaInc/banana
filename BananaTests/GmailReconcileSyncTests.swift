@@ -30,7 +30,7 @@ final class GmailReconcileSyncTests: XCTestCase {
         func untrash(token: String, id: String) async throws { XCTFail("Enumeration must not mutate Gmail"); throw GmailError.malformed }
     }
     private func stores() async throws -> MailStores {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("reconcile-sync-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "reconcile-sync-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
     }

@@ -3,7 +3,7 @@ import GRDB
 
 final class MailLocalSearchTests: XCTestCase {
     private func makeReader(count: Int = 6001) async throws -> MailIndexReader {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-search-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-search-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         try await stores.index.write { db in
@@ -340,7 +340,7 @@ final class MailLocalSearchTests: XCTestCase {
         if let path = ProcessInfo.processInfo.environment["MAIL_SEARCH_BENCHMARK_OUTPUT"] {
             let data = try JSONSerialization.data(withJSONObject: ["messages": 180000, "samplesMS": measurements,
                 "scope": "Mac disk query component; first query then seven warm samples, no UI or eviction acceptance"], options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         }
         for (term, samples) in measurements.sorted(by: { $0.key < $1.key }) where !term.hasSuffix("-reference") {
             budget.expect(samples, below: 100, "Search \(term) exceeded local UI ceiling before rendering")

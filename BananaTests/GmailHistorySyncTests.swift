@@ -26,7 +26,7 @@ final class GmailHistorySyncTests: XCTestCase {
         func untrash(token: String, id: String) async throws { XCTFail("History must never mutate Gmail"); throw GmailError.malformed }
     }
     private func stores(checkpoint: String? = "1") async throws -> MailStores {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("history-sync-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "history-sync-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         try await stores.index.write { try $0.execute(sql: "INSERT INTO account(email,checkpoint,last_sync_at) VALUES('a@example.com',?,100)", arguments: [checkpoint]) }

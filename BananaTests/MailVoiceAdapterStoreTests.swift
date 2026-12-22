@@ -8,46 +8,46 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
         config: [String: Any]? = nil
     ) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        try weights.write(to: url.appendingPathComponent("adapters.safetensors"), options: .atomic)
+        try weights.write(to: url.appending(path: "adapters.safetensors"), options: .atomic)
         let cfg = config ?? [
             "fine_tune_type": "lora",
             "num_layers": 8,
             "lora_parameters": ["rank": 8, "scale": 2.0, "dropout": 0.0],
         ]
         let cfgData = try JSONSerialization.data(withJSONObject: cfg, options: [.sortedKeys])
-        try cfgData.write(to: url.appendingPathComponent("adapter_config.json"), options: .atomic)
+        try cfgData.write(to: url.appending(path: "adapter_config.json"), options: .atomic)
     }
 
     func testValidationRejectsMissingEmptyOversizedAndMalformedAdapters() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-adapter-val-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-adapter-val-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let missingWeights = root.appendingPathComponent("missing-weights")
+        let missingWeights = root.appending(path: "missing-weights")
         try FileManager.default.createDirectory(at: missingWeights, withIntermediateDirectories: true)
         XCTAssertThrowsError(try MailVoiceAdapterStore.validateAdapterDirectory(missingWeights)) { error in
             XCTAssertEqual(error as? MailVoiceAdapterValidationError, .missingWeights)
         }
 
-        let emptyWeights = root.appendingPathComponent("empty-weights")
+        let emptyWeights = root.appending(path: "empty-weights")
         try makeAdapterDir(at: emptyWeights, weights: Data())
         XCTAssertThrowsError(try MailVoiceAdapterStore.validateAdapterDirectory(emptyWeights)) { error in
             XCTAssertEqual(error as? MailVoiceAdapterValidationError, .emptyWeights)
         }
 
-        let oversized = root.appendingPathComponent("oversized")
+        let oversized = root.appending(path: "oversized")
         try makeAdapterDir(at: oversized, weights: Data(repeating: 1, count: 128))
         XCTAssertThrowsError(try MailVoiceAdapterStore.validateAdapterDirectory(oversized, maxBytes: 64)) { error in
             XCTAssertEqual(error as? MailVoiceAdapterValidationError, .oversizedWeights)
         }
 
-        let missingConfig = root.appendingPathComponent("missing-config")
+        let missingConfig = root.appending(path: "missing-config")
         try FileManager.default.createDirectory(at: missingConfig, withIntermediateDirectories: true)
-        try Data(repeating: 7, count: 16).write(to: missingConfig.appendingPathComponent("adapters.safetensors"))
+        try Data(repeating: 7, count: 16).write(to: missingConfig.appending(path: "adapters.safetensors"))
         XCTAssertThrowsError(try MailVoiceAdapterStore.validateAdapterDirectory(missingConfig)) { error in
             XCTAssertEqual(error as? MailVoiceAdapterValidationError, .missingConfig)
         }
 
-        let badType = root.appendingPathComponent("bad-type")
+        let badType = root.appending(path: "bad-type")
         try makeAdapterDir(at: badType, config: [
             "fine_tune_type": "dora",
             "num_layers": 8,
@@ -57,7 +57,7 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
             XCTAssertEqual(error as? MailVoiceAdapterValidationError, .invalidConfig)
         }
 
-        let boolLayers = root.appendingPathComponent("bool-layers")
+        let boolLayers = root.appending(path: "bool-layers")
         try makeAdapterDir(at: boolLayers, config: [
             "fine_tune_type": "lora",
             "num_layers": true,
@@ -67,7 +67,7 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
             XCTAssertEqual(error as? MailVoiceAdapterValidationError, .invalidConfig)
         }
 
-        let zeroRank = root.appendingPathComponent("zero-rank")
+        let zeroRank = root.appending(path: "zero-rank")
         try makeAdapterDir(at: zeroRank, config: [
             "fine_tune_type": "lora",
             "num_layers": 8,
@@ -77,14 +77,14 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
             XCTAssertEqual(error as? MailVoiceAdapterValidationError, .invalidConfig)
         }
 
-        let valid = root.appendingPathComponent("valid")
+        let valid = root.appending(path: "valid")
         try makeAdapterDir(at: valid)
         let digest = try MailVoiceAdapterStore.validateAdapterDirectory(valid)
         XCTAssertEqual(digest.count, 64)
     }
 
     func testPromoteSelectionGuardsFailureFallbackAndReset() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-adapter-store-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-adapter-store-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MailVoiceAdapterStore(baseDirectory: root)
         let account = "noor@plan.example"
@@ -92,7 +92,7 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
         XCTAssertFalse(MailVoiceAdapterStore.sftTrainingEnabled)
         XCTAssertFalse(MailVoiceAdapterState().enabled)
 
-        let stage1 = store.stagingDirectory.appendingPathComponent("run-1", isDirectory: true)
+        let stage1 = store.stagingDirectory.appending(path: "run-1", directoryHint: .isDirectory)
         try makeAdapterDir(at: stage1, weights: Data(repeating: 0x11, count: 128))
         let rec1 = try store.promoteVerifiedAdapter(
             from: stage1,
@@ -112,7 +112,7 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
         )
         let dirName = MailVoiceAdapterStore.accountDirectoryName(for: account)
         XCTAssertEqual(rec1.relativePath, "adapters/\(dirName)/adapter-1")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: store.accountAdaptersDirectory(for: account).appendingPathComponent("adapter-1").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.accountAdaptersDirectory(for: account).appending(path: "adapter-1").path))
 
         XCTAssertNil(store.activeSelection(forModelID: "gemma-4-26b-a4b-it-4bit", revision: "rev-a", account: account))
         try store.setEnabled(true)
@@ -123,7 +123,7 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
         XCTAssertNil(store.activeSelection(forModelID: "gemma-4-26b-a4b-it-4bit", revision: "rev-b", account: account))
         XCTAssertNil(store.activeSelection(forModelID: "gemma-4-26b-a4b-it-4bit", revision: "rev-a", account: "other@plan.example"))
 
-        let stage2 = store.stagingDirectory.appendingPathComponent("run-2", isDirectory: true)
+        let stage2 = store.stagingDirectory.appending(path: "run-2", directoryHint: .isDirectory)
         try makeAdapterDir(at: stage2, weights: Data(repeating: 0x22, count: 128))
         let rec2 = try store.promoteVerifiedAdapter(
             from: stage2,
@@ -141,7 +141,7 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
                 account: account
             )
         )
-        XCTAssertFalse(FileManager.default.fileExists(atPath: store.accountAdaptersDirectory(for: account).appendingPathComponent("adapter-1").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.accountAdaptersDirectory(for: account).appending(path: "adapter-1").path))
         XCTAssertEqual(store.activeSelection(forModelID: "gemma-4-26b-a4b-it-4bit", revision: "rev-a", account: account)?.digest, rec2.adapterDigest)
 
         XCTAssertNil(store.resolveSafeDirectory(relativePath: "../escape"))
@@ -174,10 +174,10 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
         XCTAssertNotNil(store.activeSelection(forModelID: "gemma-4-26b-a4b-it-4bit", revision: "rev-a", account: account))
 
         let activeDir = try XCTUnwrap(store.resolveSafeDirectory(relativePath: rec2.relativePath))
-        let backupWeights = try Data(contentsOf: activeDir.appendingPathComponent("adapters.safetensors"))
-        try Data(repeating: 0x7F, count: 128).write(to: activeDir.appendingPathComponent("adapters.safetensors"), options: .atomic)
+        let backupWeights = try Data(contentsOf: activeDir.appending(path: "adapters.safetensors"))
+        try Data(repeating: 0x7F, count: 128).write(to: activeDir.appending(path: "adapters.safetensors"), options: .atomic)
         XCTAssertNil(store.activeSelection(forModelID: "gemma-4-26b-a4b-it-4bit", revision: "rev-a", account: account))
-        try backupWeights.write(to: activeDir.appendingPathComponent("adapters.safetensors"), options: .atomic)
+        try backupWeights.write(to: activeDir.appending(path: "adapters.safetensors"), options: .atomic)
         XCTAssertNotNil(store.activeSelection(forModelID: "gemma-4-26b-a4b-it-4bit", revision: "rev-a", account: account))
 
         try store.recordLoadFailure(account: account, digest: rec2.adapterDigest, reason: "lora_shape_mismatch")
@@ -194,12 +194,12 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
     }
 
     func testPerAccountIsolationAndLegacyMigration() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-adapter-iso-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-adapter-iso-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MailVoiceAdapterStore(baseDirectory: root)
         try store.setEnabled(true)
 
-        let noorStage = store.stagingDirectory.appendingPathComponent("noor-1", isDirectory: true)
+        let noorStage = store.stagingDirectory.appending(path: "noor-1", directoryHint: .isDirectory)
         try makeAdapterDir(at: noorStage, weights: Data(repeating: 0x11, count: 64))
         let noorRec = try store.promoteVerifiedAdapter(
             from: noorStage,
@@ -218,7 +218,7 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
             )
         )
 
-        let workStage = store.stagingDirectory.appendingPathComponent("work-1", isDirectory: true)
+        let workStage = store.stagingDirectory.appending(path: "work-1", directoryHint: .isDirectory)
         try makeAdapterDir(at: workStage, weights: Data(repeating: 0x33, count: 64))
         let workRec = try store.promoteVerifiedAdapter(
             from: workStage,
@@ -243,7 +243,7 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
         XCTAssertEqual(workSel?.digest, workRec.adapterDigest)
         XCTAssertNotEqual(noorSel?.directory, workSel?.directory)
 
-        let noorStage2 = store.stagingDirectory.appendingPathComponent("noor-2", isDirectory: true)
+        let noorStage2 = store.stagingDirectory.appending(path: "noor-2", directoryHint: .isDirectory)
         try makeAdapterDir(at: noorStage2, weights: Data(repeating: 0x44, count: 64))
         let noorRec2 = try store.promoteVerifiedAdapter(
             from: noorStage2,
@@ -261,8 +261,8 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
                 account: "noor@plan.example"
             )
         )
-        XCTAssertFalse(FileManager.default.fileExists(atPath: store.accountAdaptersDirectory(for: "noor@plan.example").appendingPathComponent("noor-v1").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: store.accountAdaptersDirectory(for: "work@acme.example").appendingPathComponent("work-v1").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.accountAdaptersDirectory(for: "noor@plan.example").appending(path: "noor-v1").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.accountAdaptersDirectory(for: "work@acme.example").appending(path: "work-v1").path))
         XCTAssertEqual(store.activeSelection(forModelID: "gemma-4-26b-a4b-it-4bit", revision: "rev-a", account: "noor@plan.example")?.digest, noorRec2.adapterDigest)
         XCTAssertEqual(store.activeSelection(forModelID: "gemma-4-26b-a4b-it-4bit", revision: "rev-a", account: "work@acme.example")?.digest, workRec.adapterDigest)
 
@@ -311,16 +311,16 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
     }
 
     func testDeferred24HourPurgeReconnectAndImmediatePurge() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-retention-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-retention-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let store = MailVoiceAdapterStore(baseDirectory: root.appendingPathComponent("adapters-root", isDirectory: true))
-        let feedback = MailVoiceFeedbackStore(baseDirectory: root.appendingPathComponent("feedback-root", isDirectory: true))
+        let store = MailVoiceAdapterStore(baseDirectory: root.appending(path: "adapters-root", directoryHint: .isDirectory))
+        let feedback = MailVoiceFeedbackStore(baseDirectory: root.appending(path: "feedback-root", directoryHint: .isDirectory))
         let retention = MailVoiceDataRetention(adapterStore: store, feedbackStore: feedback)
         let hour: Int64 = 3_600_000
         let t0: Int64 = 1_765_000_000_000
 
         func seedAccount(_ acct: String, stamp: Int64) throws {
-            let stage = store.stagingDirectory.appendingPathComponent("stage-\(acct)", isDirectory: true)
+            let stage = store.stagingDirectory.appending(path: "stage-\(acct)", directoryHint: .isDirectory)
             try makeAdapterDir(at: stage, weights: Data(repeating: 0x55, count: 64))
             _ = try store.promoteVerifiedAdapter(
                 from: stage,
@@ -408,7 +408,7 @@ final class MailVoiceAdapterStoreTests: XCTestCase {
     }
 
     func testErrorSanitizationAndStructuredCodeExtraction() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-error-san-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-error-san-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MailVoiceAdapterStore(baseDirectory: root)
 
