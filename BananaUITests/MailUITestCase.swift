@@ -271,12 +271,6 @@ class MailUITestCase: XCTestCase {
         return false
     }
 
-    func shortSwipeTrailing(_ row: XCUIElement) {
-        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.05)
-    }
-
     func shortSwipeLeading(_ row: XCUIElement) {
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5))
         let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))

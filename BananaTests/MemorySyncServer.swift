@@ -79,8 +79,6 @@ final class MemorySyncServer: @unchecked Sendable {
         }
     }
 
-    func forgetBlob(_ sha: String) { with { _ = $0.blobs.removeValue(forKey: sha) } }
-
     func handle(_ request: SyncRequest, platform: String? = nil, pageRecords: Int? = nil) throws -> SyncAnswer {
         lock.lock()
         defer { lock.unlock() }
