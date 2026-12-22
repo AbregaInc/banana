@@ -321,11 +321,7 @@ struct AddPodcastSheet: View {
     @EnvironmentObject var wake: WakeStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var query = ""
-    @State private var results: [PodcastSearchResult] = []
-    @State private var searchTask: Task<Void, Never>?
-    @State private var isSearching = false
-    @State private var subscribing = false
+    @StateObject private var model = AddPodcastModel()
 
     static let sleepSuggestions = [
         "Nothing Much Happens", "Get Sleepy", "Sleep With Me",
@@ -335,20 +331,29 @@ struct AddPodcastSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if looksLikeURL {
+                if let error = model.subscriptionError {
                     Section {
-                        Button { subscribe(to: query) } label: {
+                        subscriptionErrorBanner(error)
+                            .listRowInsets(EdgeInsets(top: DS.Space.s, leading: DS.Space.l, bottom: DS.Space.s, trailing: DS.Space.l))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                }
+                if model.looksLikeURL {
+                    Section {
+                        Button { subscribe(to: model.query) } label: {
                             Label("Add feed directly", systemImage: "link")
                         }
                         .tint(DS.Palette.accent)
+                        .disabled(model.isSubscribing)
                     } footer: {
-                        Text(query)
+                        Text(model.query)
                     }
                 }
-                if query.isEmpty && results.isEmpty {
+                if model.query.isEmpty && model.results.isEmpty {
                     Section {
                         ForEach(Self.sleepSuggestions, id: \.self) { name in
-                            Button { query = name } label: {
+                            Button { model.query = name } label: {
                                 Label(name, systemImage: "moon.stars.fill")
                             }
                             .tint(.indigo)
@@ -359,30 +364,69 @@ struct AddPodcastSheet: View {
                         Text("Free calming feeds — tap to search and add.")
                     }
                 }
-                ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
+                ForEach(Array(model.results.enumerated()), id: \.element.id) { index, result in
                     Button { subscribe(to: result.feedURL.absoluteString) } label: {
                         resultRow(result).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(subscribing)
-                    .listRowSeparator(index == 0 && !looksLikeURL ? .hidden : .automatic, edges: .top)
+                    .disabled(model.isSubscribing)
+                    .listRowSeparator(index == 0 && !model.looksLikeURL && model.subscriptionError == nil ? .hidden : .automatic, edges: .top)
                 }
             }
             .listStyle(.plain)
             .overlay { statusOverlay }
             .navigationTitle("Add podcast")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "Search podcasts, or paste an RSS URL")
-            .onChange(of: query) { _, newValue in scheduleSearch(newValue) }
-            .onAppear { if query.isEmpty && !initialQuery.isEmpty { query = initialQuery } }
+            .searchable(text: $model.query, prompt: "Search podcasts, or paste an RSS URL")
+            .onChange(of: model.query) { _, newValue in model.handleQueryChange(newValue) }
+            .onAppear { if model.query.isEmpty && !initialQuery.isEmpty { model.query = initialQuery } }
+            .onDisappear { model.cancel() }
             .toolbar {
                 SheetCancel { dismiss() }
             }
-            .interactiveDismissDisabled(subscribing)
+            .interactiveDismissDisabled(model.isSubscribing)
         }
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 560)
         #endif
+    }
+
+    private func subscriptionErrorBanner(_ error: AddPodcastModel.SubscriptionError) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(alignment: .top, spacing: DS.Space.s) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(DS.Palette.danger)
+                    .accessibilityHidden(true)
+                Text(error.message)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: DS.Space.s) {
+                if error.retryURL != nil {
+                    Button("Retry") { retrySubscribe() }
+                        .buttonStyle(AppButtonStyle(kind: .primary, size: .small, fill: DS.Palette.danger))
+                        .disabled(model.isSubscribing)
+                        .accessibilityIdentifier("addPodcast.subscriptionError.retry")
+                }
+                Button("Dismiss") { model.dismissSubscriptionError() }
+                    .buttonStyle(.secondarySmall)
+                    .disabled(model.isSubscribing)
+                    .accessibilityIdentifier("addPodcast.subscriptionError.dismiss")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(DS.Space.m)
+        .background(
+            DS.Palette.danger.opacity(DS.Tint.subtle),
+            in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                .strokeBorder(DS.Palette.danger.opacity(DS.Tint.soft), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .accessibilityIdentifier("addPodcast.subscriptionError")
     }
 
     private func resultRow(_ result: PodcastSearchResult) -> some View {
@@ -401,46 +445,53 @@ struct AddPodcastSheet: View {
     }
 
     @ViewBuilder private var statusOverlay: some View {
-        if subscribing {
+        if model.isSubscribing {
             VStack(spacing: 10) {
                 ProgressView()
                 Text("Subscribing…").font(.subheadline).foregroundStyle(.secondary)
             }
-        } else if isSearching {
-            ProgressView()
-        } else if results.isEmpty && !looksLikeURL && !query.isEmpty {
-            ContentUnavailableView.search(text: query)
-        }
-    }
-
-    private var looksLikeURL: Bool { query.contains("://") }
-
-    private func scheduleSearch(_ text: String) {
-        searchTask?.cancel()
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains("://") else {
-            results = []
-            isSearching = false
-            return
-        }
-        searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(350))
-            if Task.isCancelled { return }
-            isSearching = true
-            let found = (try? await PodcastSearch.search(trimmed)) ?? []
-            if Task.isCancelled { return }
-            results = found
-            isSearching = false
+        } else {
+            switch model.searchState {
+            case .idle, .debouncing, .loaded:
+                EmptyView()
+            case .searching:
+                ProgressView()
+            case .empty:
+                ContentUnavailableView.search(text: model.query)
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label("Couldn\u{2019}t search podcasts", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Try again") { model.retrySearch() }
+                        .accessibilityIdentifier("addPodcast.search.retry")
+                }
+            }
         }
     }
 
     private func subscribe(to feedURL: String) {
-        subscribing = true
         Task {
-            let newID = await library.addPodcast(from: feedURL)
-            if let newID, wake.source == nil { wake.setPodcast(newID) }
-            subscribing = false
-            if library.errorMessage == nil { dismiss() }
+            let newID = await model.subscribe(to: feedURL) { url in
+                try await library.subscribe(to: url)
+            }
+            if let newID {
+                if wake.source == nil { wake.setPodcast(newID) }
+                dismiss()
+            }
+        }
+    }
+
+    private func retrySubscribe() {
+        Task {
+            let newID = await model.retrySubscription { url in
+                try await library.subscribe(to: url)
+            }
+            if let newID {
+                if wake.source == nil { wake.setPodcast(newID) }
+                dismiss()
+            }
         }
     }
 }
