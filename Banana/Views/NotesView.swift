@@ -253,7 +253,7 @@ struct NotesView: View {
             .buttonStyle(.plain)
             .listRowBackground(shell.state.notes.last == note.id
                                 ? DS.Palette.accent.opacity(DS.Tint.soft)
-                                : Color(.secondarySystemGroupedBackground))
+                                : Color(uiColor: .secondarySystemGroupedBackground))
         } else {
             NavigationLink(value: note.id) {
                 VoiceNoteRow(note: note, terms: matchTerms)
@@ -270,7 +270,7 @@ struct NotesView: View {
             notesList
                 .environment(\.shellFieldInDetail, true)
                 .scrollContentBackground(.hidden)
-                .background(Color(.systemGroupedBackground))
+                .background(Color(uiColor: .systemGroupedBackground))
                 .navigationSplitViewColumnWidth(min: 360, ideal: 400, max: 460)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
@@ -746,7 +746,7 @@ private struct VoiceNoteDetailView: View {
                 } action: { _, offset in
                     NotesPresentation.shared.offsets[noteID] = offset
                 }
-                .background(Color(.systemGroupedBackground))
+                .background(Color(uiColor: .systemGroupedBackground))
                 #if os(iOS)
                 .navigationTitle("Note")
                 .navigationBarTitleDisplayMode(.inline)

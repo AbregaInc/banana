@@ -111,7 +111,7 @@ struct WideNutritionView: View {
         }
         #else
         .navigationBarTitleDisplayMode(.inline)
-        .background(Color(.systemGroupedBackground))
+        .background(Color(uiColor: .systemGroupedBackground))
         .toolbar {
             ReviewToolbarItem(section: .nutrition)
             ToolbarItem(placement: .automatic) { MoreMenu() }

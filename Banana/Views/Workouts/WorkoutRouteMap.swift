@@ -298,7 +298,7 @@ private var previewWindowBackground: Color {
     #if os(macOS)
     Color(nsColor: .windowBackgroundColor)
     #else
-    Color(.systemBackground)
+    Color(uiColor: .systemBackground)
     #endif
 }
 #endif

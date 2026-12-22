@@ -491,7 +491,7 @@ struct BananaApp: App {
                let view = MacDebugSnapshotViews.view(named: arguments[flag + 1], smart: smart) {
                 content = AnyView(
                     ZStack {
-                        Color(.windowBackgroundColor)
+                        Color(nsColor: .windowBackgroundColor)
                         configured(view)
                     }
                     .frame(width: captureWidth, height: captureHeight)
@@ -499,7 +499,7 @@ struct BananaApp: App {
             } else if arguments.contains("--mac-new-event") {
                 content = AnyView(
                     ZStack {
-                        Color(.windowBackgroundColor)
+                        Color(nsColor: .windowBackgroundColor)
                         configured(NewCalendarEventSheet())
                     }
                     .frame(width: captureWidth, height: captureHeight)

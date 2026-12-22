@@ -98,7 +98,7 @@ struct WorkoutDetailScreen: View {
                 }
                 .padding(DS.Space.l)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color(uiColor: .systemGroupedBackground))
             .task(id: RouteLoadKey(id: workout.id, sampleCount: workout.sampleCount)) {
                 fullRatePayload = nil
                 fullRatePayload = await WorkoutRatePayloadLoader.load(for: workout.id, fitness: fitness)
@@ -124,7 +124,7 @@ struct WorkoutDetailScreen: View {
             }
             .padding(DS.Space.l)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Color(uiColor: .systemGroupedBackground))
     }
 
     @ViewBuilder

@@ -199,7 +199,7 @@ struct WideWorkoutsView: View {
                         .padding(.vertical, 20)
                     }
                 }
-                .background(Color(.systemGroupedBackground))
+                .background(Color(uiColor: .systemGroupedBackground))
             }
             .navigationDestination(item: $autoOpen) { WideWorkoutDetailView(workout: $0) }
             .onAppear { openSampleRoute(data) }

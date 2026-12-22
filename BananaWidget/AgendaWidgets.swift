@@ -82,7 +82,7 @@ struct NextMeetingWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "BananaNextMeeting", provider: AgendaProvider()) { entry in
             FamilyReader { NextMeetingView(entry: entry, family: $0) }
-                .containerBackground(for: .widget) { Color(.systemBackground) }
+                .containerBackground(for: .widget) { Color(uiColor: .systemBackground) }
         }
         .configurationDisplayName("Next meeting")
         .description("What's next, and when to leave for it.")
@@ -232,7 +232,7 @@ struct DayGridWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "BananaDayGrid", provider: AgendaProvider()) { entry in
             FamilyReader { AgendaListView(entry: entry, family: $0) }
-                .containerBackground(for: .widget) { Color(.systemBackground) }
+                .containerBackground(for: .widget) { Color(uiColor: .systemBackground) }
         }
         .configurationDisplayName("Up next")
         .description("Your next meetings, and when to leave.")
@@ -430,7 +430,7 @@ struct WidgetGalleryView: View {
     private func home(@ViewBuilder _ content: () -> some View) -> some View {
         content()
             .padding(16)
-            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }
 #endif

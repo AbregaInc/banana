@@ -109,7 +109,7 @@ struct HealthOnlyWorkoutDetail: View {
             .frame(maxWidth: WorkoutMetrics.detailContentMaxWidth)
             .frame(maxWidth: .infinity)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(workout.start.formatted(date: .abbreviated, time: .omitted))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

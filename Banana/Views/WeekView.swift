@@ -396,7 +396,7 @@ struct MacWeekView: View {
                 }
                 #endif
             }
-            .background(Color(.systemBackground))
+            .background(Color(uiColor: .systemBackground))
             .navigationTitle(dateRangeTitle)
             .toolbar(removing: .title)
             .macToolbarLeading { plannerPaging }
@@ -750,7 +750,7 @@ struct MacWeekView: View {
             }
         }
         .frame(height: dayHeaderHeight)
-        .background(Color(.systemBackground))
+        .background(Color(uiColor: .systemBackground))
     }
 
     private var allDayRow: some View {
@@ -799,7 +799,7 @@ struct MacWeekView: View {
             }
         }
         .frame(height: allDayHeight)
-        .background(Color(.systemBackground))
+        .background(Color(uiColor: .systemBackground))
     }
 
     private func gutterLabel(_ text: String) -> some View {
@@ -861,7 +861,7 @@ struct MacWeekView: View {
             }
         }
         .frame(height: reminderRowsHeight)
-        .background(Color(.systemBackground))
+        .background(Color(uiColor: .systemBackground))
         .accessibilityIdentifier("mac.week.reminders")
     }
 
@@ -1041,7 +1041,7 @@ struct MacWeekView: View {
                             .offset(x: -localFrame.minX, y: -localFrame.minY)
                             .frame(width: localFrame.width, height: localFrame.height, alignment: .topLeading)
                             .environment(\.blockedDayBase, blocked
-                                ? Color(.systemBackground) : nil))
+                                ? Color(uiColor: .systemBackground) : nil))
                     }
             }
             let overflow = layout.overflow.map { cluster in
@@ -1138,7 +1138,7 @@ struct MacWeekView: View {
         return HStack(spacing: 0) {
             if let secondaryZone {
                 ZStack(alignment: .topLeading) {
-                    Color(.systemBackground)
+                    Color(uiColor: .systemBackground)
                     ForEach(0..<24, id: \.self) { hour in
                         Text(TripTimeZone.label(forHour: hour, on: days.first?.date ?? Date(),
                                                 primary: .current, zone: secondaryZone))
@@ -1154,7 +1154,7 @@ struct MacWeekView: View {
                 .frame(width: Self.secondaryGutterWidth)
             }
             ZStack(alignment: .topLeading) {
-                Color(.systemBackground)
+                Color(uiColor: .systemBackground)
                 ForEach(0..<24, id: \.self) { hour in
                     let y = CGFloat(hour) * hourHeight
                     Text(hourLabel(hour))
@@ -1212,7 +1212,7 @@ struct MacWeekView: View {
 
     private func dayColumn(_ day: MacWeekDay, width: CGFloat) -> some View {
         let blockedBy = day.items.first(where: \.blocksWholeDay)
-        let background = (day.isToday ? DS.Palette.todayWash : Color(.systemBackground))
+        let background = (day.isToday ? DS.Palette.todayWash : Color(uiColor: .systemBackground))
             .overlay {
                 if let blockedBy { BlockedDayFill(color: blockTint(for: blockedBy)) }
             }
@@ -1267,7 +1267,7 @@ struct MacWeekView: View {
 
             OfferedSlotsOverlay(day: day.date, width: width, hourHeight: hourHeight)
         }
-        .environment(\.blockedDayBase, blockedBy == nil ? nil : Color(.systemBackground))
+        .environment(\.blockedDayBase, blockedBy == nil ? nil : Color(uiColor: .systemBackground))
         .clipped()
         .overlay(alignment: .trailing) { verticalSeparator }
     }
@@ -3322,7 +3322,7 @@ private struct MobileAllDayStrip: View {
                     .padding(.vertical, 3)
                     .frame(width: dayWidth, height: height, alignment: .topLeading)
                     .overlay(alignment: .trailing) {
-                        Rectangle().fill(Color(.separator).opacity(0.35)).frame(width: 0.5)
+                        Rectangle().fill(Color(uiColor: .separator).opacity(0.35)).frame(width: 0.5)
                     }
                     .id(day.id)
                 }
@@ -3334,7 +3334,7 @@ private struct MobileAllDayStrip: View {
         .scrollDisabled(true)
         .scrollPosition($position)
         .frame(height: height)
-        .background(Color(.systemBackground))
+        .background(Color(uiColor: .systemBackground))
         .onChange(of: offset.x, initial: true) { _, x in
             position.scrollTo(x: x)
         }
@@ -3602,7 +3602,7 @@ private struct MobileDayHeaderStrip: View {
                         }
                     }
                     .overlay(alignment: .trailing) {
-                        Rectangle().fill(Color(.separator).opacity(0.35)).frame(width: 0.5)
+                        Rectangle().fill(Color(uiColor: .separator).opacity(0.35)).frame(width: 0.5)
                             .allowsHitTesting(false)
                     }
                 }
@@ -3614,7 +3614,7 @@ private struct MobileDayHeaderStrip: View {
         .scrollDisabled(true)
         .scrollPosition($position)
         .frame(height: 44)
-        .background(Color(.systemBackground))
+        .background(Color(uiColor: .systemBackground))
         .onChange(of: offset.x, initial: true) { _, x in
             position.scrollTo(x: x)
         }
@@ -3635,7 +3635,7 @@ extension CalendarMeetingCell {
         .frame(width: size.width, height: size.height)
         .animation(.snappy(duration: 0.18), value: optimisticStart)
         .accessibilitySortPriority(sortPriority)
-        .environment(\.blockedDayBase, blocked ? Color(.systemBackground) : nil)
+        .environment(\.blockedDayBase, blocked ? Color(uiColor: .systemBackground) : nil)
         if let clip { clip.view(button) } else { button }
     }
 
@@ -3796,7 +3796,7 @@ struct WeekView: View {
                 mobilePlanner
             }
             .dynamicTypeSize(...DS.Typeface.gridLargest)
-            .background(Color(.systemBackground), ignoresSafeAreaEdges: .all)
+            .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: .all)
             .pageNavigationTitle("Plan")
             .modifier(CalendarMoveDialogsModifier(
                 pendingRecurringMove: $pendingRecurringMove,
@@ -4167,7 +4167,7 @@ struct WeekView: View {
                 }
             }
         }
-        .background(Color(.systemBackground))
+        .background(Color(uiColor: .systemBackground))
     }
 
     @ViewBuilder private var mobileCalendarGrid: some View {
@@ -4184,7 +4184,7 @@ struct WeekView: View {
             .padding(.horizontal, DS.Space.m)
             .padding(.vertical, DS.Space.xs + 2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.systemBackground))
+            .background(Color(uiColor: .systemBackground))
             .accessibilityElement(children: .contain)
             Divider()
         }
@@ -4275,7 +4275,7 @@ struct WeekView: View {
             .padding(.horizontal, DS.Space.m)
             .padding(.vertical, DS.Space.xs + 2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.systemBackground))
+            .background(Color(uiColor: .systemBackground))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("mobile.plan.todo")
             Divider()
@@ -4308,7 +4308,7 @@ struct WeekView: View {
             .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(SideBarEdgeClip())
-            .background(Color(.systemBackground))
+            .background(Color(uiColor: .systemBackground))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("mobile.plan.todo")
             Divider()
@@ -4377,8 +4377,8 @@ struct WeekView: View {
             .accessibilityLabel("Open \(reminder.title)")
             .accessibilityIdentifier("mobile.reminder.open.\(reminder.reminderID ?? reminder.id)")
         }
-        .background(Color(.systemBackground), in: Capsule())
-        .overlay { Capsule().strokeBorder(Color(.separator), lineWidth: 0.5) }
+        .background(Color(uiColor: .systemBackground), in: Capsule())
+        .overlay { Capsule().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
         .contextMenu { taskMenu(reminder) }
     }
 
@@ -4408,7 +4408,7 @@ struct WeekView: View {
             VStack(spacing: 0) {
                 if !dayMode {
                 HStack(spacing: 0) {
-                    Color(.systemBackground).frame(width: timeWidth, height: 44)
+                    Color(uiColor: .systemBackground).frame(width: timeWidth, height: 44)
                         .overlay(alignment: .bottomTrailing) {
                             if let zone = mobileSecondaryZone {
                                 TripZoneNames(secondary: zone, date: calendarDays.first?.date ?? Date())
@@ -4433,7 +4433,7 @@ struct WeekView: View {
                     $0.behavior == .allDay
                 } }) {
                     HStack(spacing: 0) {
-                        Color(.systemBackground).frame(width: timeWidth)
+                        Color(uiColor: .systemBackground).frame(width: timeWidth)
                         MobileAllDayStrip(
                             days: calendarDays,
                             dayWidth: dayWidth,
@@ -4471,7 +4471,7 @@ struct WeekView: View {
                                 .frame(width: timeWidth - 5, alignment: .trailing)
                                 .padding(.vertical, 3)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color(.systemBackground))
+                                .background(Color(uiColor: .systemBackground))
                         }
                     }
                 } else {
@@ -4533,10 +4533,10 @@ struct WeekView: View {
                 .id(hour)
             }
         }
-        .background(Color(.systemBackground))
+        .background(Color(uiColor: .systemBackground))
         .frame(width: width, height: gridHeight, alignment: .topLeading)
         .overlay(alignment: .trailing) {
-            Rectangle().fill(Color(.separator).opacity(0.35)).frame(width: 0.5)
+            Rectangle().fill(Color(uiColor: .separator).opacity(0.35)).frame(width: 0.5)
         }
     }
 
@@ -4782,7 +4782,7 @@ struct WeekView: View {
             ? mobileNeighborPlan(placements, width: width, visibleStart: visibleStart, clock: clock) : nil
         let blockedBy = day.items.first(where: \.blocksWholeDay)
         return ZStack(alignment: .topLeading) {
-            (day.isToday && !dayMode ? DS.Palette.todayWash : Color(.systemBackground))
+            (day.isToday && !dayMode ? DS.Palette.todayWash : Color(uiColor: .systemBackground))
                 .overlay {
                     if let blockedBy {
                         BlockedDayFill(color: sourceCalendarColor(blockedBy, colors: smart.calendarColorHex) ?? DS.Palette.info)
@@ -4791,14 +4791,14 @@ struct WeekView: View {
                 .contentShape(Rectangle())
             ForEach(startHour...endHour, id: \.self) { hour in
                 Rectangle()
-                    .fill(Color(.separator).opacity(0.32))
+                    .fill(Color(uiColor: .separator).opacity(0.32))
                     .frame(height: 0.5)
                     .offset(y: CGFloat(hour - startHour) * hourHeight)
                     .allowsHitTesting(false)
             }
             ForEach(startHour..<endHour, id: \.self) { hour in
                 Rectangle()
-                    .fill(Color(.separator).opacity(0.12))
+                    .fill(Color(uiColor: .separator).opacity(0.12))
                     .frame(height: 0.5)
                     .offset(y: (CGFloat(hour - startHour) + 0.5) * hourHeight)
                     .allowsHitTesting(false)
@@ -4875,10 +4875,10 @@ struct WeekView: View {
                 }
             }
         }
-        .environment(\.blockedDayBase, blockedBy == nil ? nil : Color(.systemBackground))
+        .environment(\.blockedDayBase, blockedBy == nil ? nil : Color(uiColor: .systemBackground))
         .frame(width: width, height: CGFloat(endHour - startHour) * hourHeight, alignment: .topLeading)
         .overlay(alignment: .trailing) {
-            Rectangle().fill(Color(.separator).opacity(0.5)).frame(width: 0.5)
+            Rectangle().fill(Color(uiColor: .separator).opacity(0.5)).frame(width: 0.5)
         }
         .clipped()
         .accessibilityElement(children: .contain)
@@ -4978,7 +4978,7 @@ struct WeekView: View {
                     .gesture(mobileMoveGesture(for: occurrence, on: day.date,
                                                columnWidth: width, hourHeight: hourHeight),
                              including: CalendarDayCollectionView.nativeMovementEnabled ? .subviews : .all)
-                    .environment(\.blockedDayBase, blockedBy == nil ? nil : Color(.systemBackground)))
+                    .environment(\.blockedDayBase, blockedBy == nil ? nil : Color(uiColor: .systemBackground)))
                 })
             }
         if day.isToday {
@@ -5469,7 +5469,7 @@ struct WeekView: View {
 
     private func gridPaint(_ occ: Occurrence, height: CGFloat) -> CalendarEventPaint {
         let color = occ.behavior == .event
-            ? (sourceCalendarColor(occ, colors: smart.calendarColorHex) ?? Color(.systemGray))
+            ? (sourceCalendarColor(occ, colors: smart.calendarColorHex) ?? Color(uiColor: .systemGray))
             : occ.tint.color
         let ribbons = EventStateStyle.ribbonColors(occ, tint: color, colors: smart.calendarColorHex)
         let returnCaption: String?
