@@ -62,7 +62,7 @@ export function workoutHTML(entry,{unit='kilometers',entries=[]}={}){
   if(f.poolLengthMeters!=null)stats.push(stat('Pool length',unit==='miles'?`${n(f.poolLengthMeters/0.9144,1)} yd`:`${n(f.poolLengthMeters,1)} m`));
   if(f.outdoorConditions){const w=f.outdoorConditions;stats.push(stat('Weather',`${n(unit==='miles'?w.temperatureF:(w.temperatureF-32)*5/9)}°${unit==='miles'?'F':'C'} · ${w.condition}`),stat('Humidity',`${n(w.humidity*100)}%`));}
   const when=new Date(f.start).toLocaleString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
-  let html=`<h2>${e(f.activity)}</h2><p class="muted">${e(when)} · ${e(f.source||'Banana')}${s?' · Recording available':' · Apple Health'}</p><dl class="detail-data workout-stats">${stats.join('')}</dl>`;
+  let html=`<h2 id="detail-title">${e(f.activity)}</h2><p class="muted">${e(when)} · ${e(f.source||'Banana')}${s?' · Recording available':' · Apple Health'}</p><dl class="detail-data workout-stats">${stats.join('')}</dl>`;
   html+=routeHTML(f.route??[]);
   const charts=summaryCharts(f,unit);if(charts)html+=section('Recorded metrics',`<div class="workout-charts">${charts}</div>`);
   if(f.laps?.length){const laps=lapRows(f.laps,f.strokeSeries??[]),fastest=Math.min(...laps.map(l=>l.duration));html+=section('Pool laps',`<table class="table"><thead><tr><th>Lap</th><th>Time</th><th>Strokes</th><th>SWOLF</th></tr></thead><tbody>${laps.map(l=>`<tr ${l.duration===fastest?'class="fastest-lap"':''}><td>${n(l.number)}</td><td>${exactDuration(l.duration)}</td><td>${l.strokes??'—'}</td><td>${l.swolf??'—'}</td></tr>`).join('')}</tbody></table>`);}

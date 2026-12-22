@@ -35,7 +35,14 @@ async function fixture() {
 test('web: shell is public, personal reads need a distinct web session; nothing is cached',async()=>{
   const {s,who,get}=await fixture();
   const shell=await s.app.request('/app/');
-  assert.equal(shell.status,200);assert.match(await shell.text(),/Continue with Google/);
+  assert.equal(shell.status,200);
+  const shellHTML=await shell.text();
+  assert.match(shellHTML,/Continue with Google/);
+  assert.match(shellHTML,/<p class="login-error" id="login-error" role="alert"><\/p>/);
+  assert.match(shellHTML,/<p id="notice" class="notice" role="status"><\/p>/);
+  assert.match(shellHTML,/<div id="live-filters" role="group" aria-label="Filters"><\/div><div id="filter-issues" role="status" aria-atomic="true"><\/div>/);
+  assert.match(shellHTML,/<p id="content-status" class="loading" role="status">Loading…<\/p><div id="content" aria-busy="true"><\/div>/);
+  assert.match(shellHTML,/<dialog id="detail" aria-labelledby="detail-title">/);
   assert.equal(shell.headers.get('cache-control'),'no-store');
   assert.match(shell.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   assert.equal((await s.app.request('/app/api/account')).status,401);

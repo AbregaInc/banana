@@ -59,8 +59,13 @@
 .feed-intro{margin:16px 0 0;color:var(--dim);font-size:12px;line-height:1.7}
 
 .feed-api-credentials{margin-top:22px;padding:16px;background:var(--paper);border:1px solid var(--line);border-radius:4px}
-.feed-api-credentials h3{margin:0 0 12px;font-size:15px}
+.feed-api-credentials h3,.feed-api-credentials h2,.feed-api-credentials h4,.feed-explanation h2,.feed-explanation h3,.feed-explanation h4{margin:0 0 12px;font-size:15px;line-height:1.6;letter-spacing:0}
+.feed-page>h2,.feed-page>h3,.feed-page>h4{margin:0;font-size:15px;line-height:1.6;letter-spacing:0}
+.feed-reference-content .feed-guide #feed-guide-title{margin:0;font-size:20px;line-height:1.4;letter-spacing:-.04em}
+.feed-guide>h3,.feed-guide>h4,.feed-guide>h5{margin:24px 0 0;font-size:15px;line-height:1.6;letter-spacing:0}
+.analysis-dictionary>h4,.analysis-dictionary>h5,.analysis-dictionary>h6{margin:18px 0 12px;font-size:14px;line-height:1.6;letter-spacing:0}
 .feed-api-credentials .feed-link-row+.feed-url-label{margin-top:12px}
 .feed-api-credentials .feed-footnote code{overflow-wrap:anywhere}
 .feed-developer-links{margin:0 0 12px}
 #share-preview-dialog .share-actions{align-items:center}
+.notice:empty,.login-error:empty,.loading:empty{padding:0;margin:0;border:0}

@@ -44,6 +44,7 @@ test('recording decoder reads the native 33-byte binary contract, ignores future
 test('workout detail exposes all recorded metrics, route, pool laps, SWOLF, weather and raw recording access, with escaped content',()=>{
   const entries=mergeWorkouts([summary('s',{activity:'Pool swim',avgHeartRate:130,route:[{lat:40,lon:-74},{lat:40.1,lon:-74.1}],heartRateSeries:[{t:0,bpm:100},{t:60,bpm:130}],powerSeries:[{t:0,value:100},{t:60,value:120}],laps:[{number:1,duration:30},{number:2,duration:32}],strokeSeries:[{t:30,value:20},{t:62,value:41}],poolLengthMeters:25,insights:{averagePower:110},outdoorConditions:{temperatureF:70,humidity:.4,condition:'<script>alert(1)</script>'},samples:{$blob:'a'.repeat(64),size:2000},sampleCount:60})],null);
   const html=workoutHTML(entries[0]);
+  assert.ok(html.includes('<h2 id="detail-title">Pool swim</h2>'));
   for(const text of ['Active time','Average heart rate','Recorded route','Heart rate','Power','Pool laps','SWOLF','Weather','Humidity','Load full recording'])assert.ok(html.includes(text),text);
   assert.ok(html.includes('&lt;script&gt;'));assert.ok(!html.includes('<script>'));
   assert.match(recordingHTML({counts:{accel:2},route:[],series:{accel:[{t:0,value:1},{t:1,value:2}]}},'miles'),/Acceleration magnitude/);

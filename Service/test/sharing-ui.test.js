@@ -518,4 +518,122 @@ test('app.css unifies feed-page typography, 4px radii, and button hierarchy', ()
   assert.doesNotMatch(css, /\.feed-api-credentials\s+\.button\{/);
   assert.doesNotMatch(css, /border-radius:\s*7px/);
   assert.match(css, /\.row-confirm\{/);
+  assert.match(css, /\.notice:empty,\.login-error:empty,\.loading:empty\{/);
 });
+
+test('preview dialog keeps #share-preview-error mounted without hidden, skips inert notice(), and re-injects repeated identical errors', withFakeEnv(async ({ root }) => {
+  const notices = [];
+  const basePolicy = { calendars: [], sections: { personalPlan: false, workouts: true, health: false, nutrition: false, taken: false, notes: false, listening: false } };
+  const request = async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    if (url === '/app/api/shares' && (opts.method || 'GET') === 'GET') return jsonResponse({ shares: [], emailEnabled: true });
+    if (url === '/app/api/calendars') return jsonResponse({ accounts: [] });
+    if (url === '/app/api/session') return jsonResponse({ shares: [] });
+    if (url === '/app/api/shares' && opts.method === 'POST') {
+      return jsonResponse({ id: 'share-err', email: body.email, status: 'draft', version: 1, publishedVersion: null, draftPolicy: body.policy, previewed: false });
+    }
+    if (url === '/app/api/shares/share-err/preview' && opts.method === 'POST') {
+      return jsonResponse({ url: 'https://service.test/share/share-err?preview=1' });
+    }
+    if (url === '/app/api/shared/share-err/account?preview=1') {
+      return jsonResponse({ audience: 'coach@plan.example', preview: true, canPublish: false, expiresOn: null, views: ['overview', 'workouts'], dataFeedsAllowed: false });
+    }
+    if (url === '/app/api/shares/share-err/send' && opts.method === 'POST') {
+      throw new Error('Could not send invitation.');
+    }
+    throw new Error(`Unexpected request: ${opts.method || 'GET'} ${url}`);
+  };
+  const controls = sharingControls({ request, escape: esc, notice: (msg, err) => notices.push({ msg, err }), rerender: async () => {} });
+
+  root.innerHTML = await controls.render('new');
+  controls.mounted();
+
+  const dialogError = root.querySelector('#share-preview-dialog #share-preview-error');
+  assert.ok(dialogError);
+  assert.equal(dialogError.getAttribute('role'), 'alert');
+  assert.equal(dialogError.hasAttribute('hidden'), false);
+  assert.equal(dialogError.hidden, false);
+
+  const emailInput = root.querySelector('#share-email');
+  emailInput.value = 'coach@plan.example';
+  controls.change(emailInput);
+  const workoutsBox = root.querySelector('input[data-share-section="workouts"]');
+  workoutsBox.checked = true;
+  controls.change(workoutsBox);
+
+  await controls.click(root.querySelector('[data-share-action="preview"]'));
+  const sendBtn = root.querySelector('#share-preview-dialog [data-share-dialog-publish="send"]');
+  await controls.click(sendBtn);
+  assert.equal(dialogError.textContent, 'Could not send invitation.');
+  assert.equal(dialogError.hidden, false);
+  assert.equal(notices.length, 0);
+
+  // Repeating identical error clears synchronously then re-injects
+  await controls.click(sendBtn);
+  assert.equal(dialogError.textContent, '');
+  assert.equal(notices.length, 0);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(dialogError.textContent, 'Could not send invitation.');
+}));
+
+test('row confirmation links consequence warning via aria-describedby on group and buttons', withFakeEnv(async ({ root, getActiveElement }) => {
+  const basePolicy = { calendars: [], sections: { personalPlan: false, workouts: true, health: false, nutrition: false, taken: false, notes: false, listening: false } };
+  const guest = { id: 'share-desc', email: 'guest@plan.example', guestName: 'Noor Guest', status: 'active', version: 1, publishedVersion: 1, policy: basePolicy, draftPolicy: basePolicy, previewed: true };
+  const request = async url => {
+    if (url === '/app/api/shares') return jsonResponse({ shares: [guest], emailEnabled: true });
+    if (url === '/app/api/calendars') return jsonResponse({ accounts: [] });
+    if (url === '/app/api/session') return jsonResponse({ shares: [] });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const controls = sharingControls({ request, escape: esc, notice: () => {}, rerender: async () => {} });
+  root.innerHTML = await controls.render('');
+  controls.mounted();
+
+  await controls.click(root.querySelector('[data-share-revoke="share-desc"]'));
+  const bar = root.querySelector('[data-confirm-bar="revoke-share:share-desc"]');
+  const msg = bar.querySelector('p');
+  const cancelBtn = bar.querySelector('[data-confirm-cancel="share-desc"]');
+  const acceptBtn = bar.querySelector('[data-confirm-accept="share-desc"]');
+  assert.ok(msg.id);
+  assert.equal(bar.getAttribute('aria-describedby'), msg.id);
+  assert.equal(cancelBtn.getAttribute('aria-describedby'), msg.id);
+  assert.equal(acceptBtn.getAttribute('aria-describedby'), msg.id);
+  assert.equal(getActiveElement(), cancelBtn);
+}));
+
+test('shareFeedControls uses sequential headings for #feeds and #sharing and updates persistent response status in place', withFakeEnv(async ({ root }) => {
+  const request = async url => {
+    if (url === '/app/api/feeds') return jsonResponse({ feeds: [] });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const controller = shareFeedControls({ request, escape: esc, notice: () => {} });
+
+  // #feeds mode: heading=false, baseHeadingLevel=2 -> h2, h3, h4
+  await controller.mount(root, '/app/api/shared/s1/feeds', {
+    preview: true,
+    previewManifest: { scope: 'share', access: { sections: ['workouts'], calendars: { busy: 0, details: 0 } }, types: [{ type: 'health.workout' }], calendar: null },
+    previewVersion: '1',
+    heading: false,
+    baseHeadingLevel: 2,
+  });
+  // Trigger preview created to render credentials + guide
+  await root.onsubmit({ target: root.querySelector('[data-feed-form]'), preventDefault() {} });
+  const statusEl = root.querySelector('[data-response-status]');
+  assert.ok(statusEl);
+  assert.equal(statusEl.getAttribute('role'), 'status');
+  assert.equal(statusEl.textContent, '');
+  const feedsHeadings = root.querySelectorAll('h1,h2,h3,h4,h5,h6').map(h => h.tagName);
+  assert.deepEqual(feedsHeadings, ['H2', 'H2']);
+
+  // #sharing mode: heading=true, baseHeadingLevel=3 -> h3, h4
+  await controller.mount(root, '/app/api/feeds', {
+    preview: true,
+    previewManifest: { scope: 'share', access: { sections: ['workouts'], calendars: { busy: 0, details: 0 } }, types: [{ type: 'health.workout' }], calendar: null },
+    previewVersion: '1',
+    heading: true,
+    baseHeadingLevel: 3,
+  });
+  await root.onsubmit({ target: root.querySelector('[data-feed-form]'), preventDefault() {} });
+  const sharingHeadings = root.querySelectorAll('h1,h2,h3,h4,h5,h6').map(h => h.tagName);
+  assert.deepEqual(sharingHeadings, ['H3', 'H4', 'H4']);
+}));
