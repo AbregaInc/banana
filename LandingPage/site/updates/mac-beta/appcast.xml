@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.10 (254)</title>
+      <title>Banana Beta 1.0.11 (255)</title>
       <description>Find settings in one place and see matching options grouped by page.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-254/Banana.dmg" length="422620731" type="application/octet-stream" sparkle:version="254" sparkle:shortVersionString="1.0.10" sparkle:edSignature="0vzeC36WO8aRArlMbnUTpLgKLUUk2jrzqVpVD+bLAHgu5gh9KxkZPeYghrzVch7/J3MvFVkx+IULSe+HeCdVCQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.11-255/Banana.dmg" length="422624168" type="application/octet-stream" sparkle:version="255" sparkle:shortVersionString="1.0.11" sparkle:edSignature="SHPzmaexb73FZR5CUuKquFnWc+VT9w/wg5bSHmSxSYzaF4cRa45ymnL6loiy6OOkNsd86rOWWH8wRGY94LSdCw==" />
     </item>
   </channel>
 </rss>
