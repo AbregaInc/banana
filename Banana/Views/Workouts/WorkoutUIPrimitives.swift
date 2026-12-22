@@ -1,6 +1,19 @@
 #if BANANA_MODULE_WORKOUTS
 import SwiftUI
 
+struct WorkoutMetricGrid<Content: View>: View {
+    @ScaledMetric(relativeTo: .title2) private var metricWidth: CGFloat = 100
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let columns = [GridItem(.adaptive(minimum: metricWidth), spacing: DS.Space.m, alignment: .topLeading)]
+        LazyVGrid(columns: columns, alignment: .leading, spacing: DS.Space.m) {
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct WorkoutMetricTile: View {
     let value: String?
     let label: String
@@ -36,15 +49,20 @@ struct WorkoutChartFrame<Content: View>: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(WorkoutType.chartTitle)
-            Spacer()
-            if let annotation {
-                Text(annotation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(WorkoutType.chartTitle)
+                Spacer(minLength: DS.Space.m)
+                if let annotation { Text(annotation).font(.caption).foregroundStyle(.secondary) }
             }
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Text(title).font(WorkoutType.chartTitle)
+                if let annotation { Text(annotation).font(.caption).foregroundStyle(.secondary) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private var annotation: String? {

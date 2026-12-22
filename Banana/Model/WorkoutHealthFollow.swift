@@ -43,6 +43,7 @@ final class WorkoutHealthFollow {
     }
 
     func settle() async {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         guard DeviceRole.current.isHub, let fitness, let health else { return }
         guard !settling else { askedAgain = true; return }
         settling = true
@@ -50,7 +51,9 @@ final class WorkoutHealthFollow {
         repeat {
             askedAgain = false
             for (key, span) in pending {
+                guard FeatureAccessStore.fitnessAllowed else { return }
                 guard let id = UUID(uuidString: key), let session = await fitness.session(for: id) else {
+                    guard FeatureAccessStore.fitnessAllowed else { return }
                     pending[key] = nil
                     continue
                 }

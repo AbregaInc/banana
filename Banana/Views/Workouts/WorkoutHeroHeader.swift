@@ -1,81 +1,65 @@
 #if BANANA_MODULE_WORKOUTS
 import SwiftUI
 
+struct WorkoutIdentityRow: View {
+    let activity: String
+    let start: Date
+    var source: String = ""
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                Circle().fill(Color.secondary.opacity(DS.Tint.soft))
+                Image(systemName: WorkoutActivityKind(activity: activity).systemImage)
+                    .font(.system(size: WorkoutMetrics.heroGlyphSize * 0.45, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: WorkoutMetrics.heroGlyphSize, height: WorkoutMetrics.heroGlyphSize)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(activity)
+                    .font(WorkoutType.heroActivity)
+                    .accessibilityAddTraits(.isHeader)
+                Text(start.formatted(.dateTime.weekday(.wide).hour().minute()))
+                    .font(WorkoutType.heroWhen)
+                    .foregroundStyle(.secondary)
+                if !source.isEmpty {
+                    Text(source).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct WorkoutHeroHeader: View {
     let workout: FitnessSessionSummary
 
     @Environment(AppSettings.self) private var settings
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    #endif
-
     private var activityKind: WorkoutActivityKind { WorkoutActivityKind(activity: workout.activity) }
-
-    private var columns: Int {
-        #if os(macOS)
-        6
-        #else
-        sizeClass == .regular ? 6 : 4
-        #endif
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            identityRow
+            WorkoutIdentityRow(activity: workout.activity, start: workout.start)
             statCard
-        }
-    }
-
-    private var identityRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            ZStack {
-                Circle().fill(WorkoutPalette.accent.opacity(DS.Tint.soft))
-                Image(systemName: activityKind.systemImage)
-                    .font(.system(size: WorkoutMetrics.heroGlyphSize * 0.45, weight: .semibold))
-                    .foregroundStyle(WorkoutPalette.accent)
-            }
-            .frame(width: WorkoutMetrics.heroGlyphSize, height: WorkoutMetrics.heroGlyphSize)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(workout.activity).font(WorkoutType.heroActivity)
-                ViewThatFits(in: .horizontal) {
-                    Text(workout.start.formatted(date: .complete, time: .shortened))
-                    Text(workout.start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year().hour().minute()))
-                }
-                .font(WorkoutType.heroWhen)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
         }
     }
 
     private var statCard: some View {
         let all = stats
-        let rows = stride(from: 0, to: all.count, by: columns).map { Array(all[$0..<min($0 + columns, all.count)]) }
-        return Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
-            ForEach(rows.indices, id: \.self) { r in
-                if r > 0 {
-                    Divider().gridCellUnsizedAxes(.horizontal)
-                }
-                GridRow {
-                    ForEach(0..<columns, id: \.self) { c in
-                        if c < rows[r].count {
-                            WorkoutMetricTile(value: rows[r][c].value, label: rows[r][c].label, alignment: .leading)
-                        } else {
-                            Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                        }
-                    }
-                }
+        return WorkoutMetricGrid {
+            ForEach(all.indices, id: \.self) { index in
+                WorkoutMetricTile(value: all[index].value, label: all[index].label, alignment: .leading)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(DS.Space.l)
         .dsCard()
     }
 
     private var stats: [(label: String, value: String)] {
         var out: [(label: String, value: String)] = []
-        out.append(("Time", durationText(workout.activeDuration)))
+        out.append(("Active time", durationText(workout.activeDuration)))
         if let s = distanceOrLaps { out.append(s) }
         if let s = paceOrSpeed { out.append(s) }
         if let hr = workout.avgHeartRate, hr > 0 {

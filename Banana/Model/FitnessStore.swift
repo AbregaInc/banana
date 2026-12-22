@@ -1,5 +1,6 @@
 #if BANANA_MODULE_WORKOUTS
 import Foundation
+import Combine
 import SwiftUI
 import os
 
@@ -14,6 +15,12 @@ final class FitnessStore: ObservableObject {
     @Published private(set) var summaries: [FitnessSessionSummary] = [] {
         didSet { summariesRevision += 1 }
     }
+    private var recordedSummaries: [FitnessSessionSummary] = [] {
+        didSet {
+            if FeatureAccessStore.fitnessAllowed { summaries = recordedSummaries }
+        }
+    }
+    private var accessObservation: AnyCancellable?
     private var summariesRevision = 0
     private var workoutProjections: [WorkoutProjectionKey: [WorkoutEntry]] = [:]
 
@@ -87,7 +94,7 @@ final class FitnessStore: ObservableObject {
     }
 
     private func logOrphanedSampleFilesIfAny() {
-        let knownIDs = Set(summaries.map(\.id))
+        let knownIDs = Set(recordedSummaries.map(\.id))
         let directory = dir
         Task.detached(priority: .utility) {
             guard let entries = try? FileManager.default.contentsOfDirectory(
@@ -107,6 +114,13 @@ final class FitnessStore: ObservableObject {
     }
 
     init() {
+        accessObservation = FeatureAccessStore.shared.$fitnessDeadline
+            .map { _ in FeatureAccessStore.fitnessAllowed }.removeDuplicates().dropFirst()
+            .sink { [weak self] allowed in
+                guard let self else { return }
+                self.workoutProjections.removeAll()
+                self.summaries = allowed ? self.recordedSummaries : []
+            }
         let url = indexURL
         Task.detached(priority: .userInitiated) { [weak self] in
             var decoded: [FitnessSessionSummary] = []
@@ -135,12 +149,12 @@ final class FitnessStore: ObservableObject {
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 if mustRefuseSaves { self.saveIsUnsafe = true }
-                if self.summaries.isEmpty {
-                    self.summaries = decoded
+                if self.recordedSummaries.isEmpty {
+                    self.recordedSummaries = decoded
                 } else if !decoded.isEmpty {
-                    let existing = Set(self.summaries.map(\.id))
-                    self.summaries.append(contentsOf: decoded.filter { !existing.contains($0.id) })
-                    self.summaries.sort { $0.start > $1.start }
+                    let existing = Set(self.recordedSummaries.map(\.id))
+                    self.recordedSummaries.append(contentsOf: decoded.filter { !existing.contains($0.id) })
+                    self.recordedSummaries.sort { $0.start > $1.start }
                 }
                 self.removeLeakedPreviewFixture()
                 self.migrateLegacyIfNeeded()
@@ -172,9 +186,10 @@ final class FitnessStore: ObservableObject {
 
     @discardableResult
     func ingest(_ session: FitnessSession, stagedSamplesURL: URL? = nil) -> Bool {
+        guard FeatureAccessStore.fitnessAllowed else { return false }
         guard let inserted = install(session, stagedSamplesURL: stagedSamplesURL) else { return false }
         saveIndex()
-        if inserted, let summary = summaries.first(where: { $0.id == session.id }) {
+        if inserted, let summary = recordedSummaries.first(where: { $0.id == session.id }) {
             sendEverywhere(summary)
         }
         if inserted { ingested(session) }
@@ -182,10 +197,11 @@ final class FitnessStore: ObservableObject {
     }
 
     func ingestFromWatch(_ session: FitnessSession, stagedSamplesURL: URL?) async -> Bool {
+        guard FeatureAccessStore.fitnessAllowed else { return false }
         guard let inserted = install(session, stagedSamplesURL: stagedSamplesURL) else { return false }
         let persisted = await persistIndexNow()
         guard persisted else { return false }
-        if inserted, let summary = summaries.first(where: { $0.id == session.id }) {
+        if inserted, let summary = recordedSummaries.first(where: { $0.id == session.id }) {
             sendEverywhere(summary)
         }
         if inserted { ingested(session) }
@@ -194,7 +210,7 @@ final class FitnessStore: ObservableObject {
 
     private func install(_ session: FitnessSession, stagedSamplesURL: URL?) -> Bool? {
         let destination = samplesURL(session.id)
-        let alreadyKnown = summaries.contains(where: { $0.id == session.id })
+        let alreadyKnown = recordedSummaries.contains(where: { $0.id == session.id })
 
         if alreadyKnown, FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
             if let stagedSamplesURL { try? FileManager.default.removeItem(at: stagedSamplesURL) }
@@ -213,13 +229,14 @@ final class FitnessStore: ObservableObject {
         }
         guard FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) else { return nil }
         guard !alreadyKnown else { return false }
-        summaries.insert(FitnessSessionSummary(session: session), at: 0)
-        summaries.sort { $0.start > $1.start }
+        recordedSummaries.insert(FitnessSessionSummary(session: session), at: 0)
+        recordedSummaries.sort { $0.start > $1.start }
         return true
     }
 
     func session(for id: UUID) async -> FitnessSession? {
-        guard let s = summaries.first(where: { $0.id == id }) else { return nil }
+        guard FeatureAccessStore.fitnessAllowed else { return nil }
+        guard let s = recordedSummaries.first(where: { $0.id == id }) else { return nil }
         let samples = await samples(for: id)
         return FitnessSession(id: s.id, start: s.start, end: s.end, activity: s.activity,
                               avgHeartRate: s.avgHeartRate, totalEnergy: s.totalEnergy,
@@ -228,6 +245,7 @@ final class FitnessStore: ObservableObject {
     }
 
     func samples(for id: UUID, kinds: Set<FitnessSample.Kind>? = nil) async -> [FitnessSample] {
+        guard FeatureAccessStore.fitnessAllowed else { return [] }
         let url = samplesURL(id)
         return await Task.detached {
             guard let data = try? Data(contentsOf: url) else { return [] }
@@ -243,7 +261,7 @@ final class FitnessStore: ObservableObject {
     func adoptCloudWorkout(_ summary: FitnessSessionSummary, samplesAssetURL: URL?) async -> Bool {
         var summary = summary
         let id = summary.id
-        let local = (cloudBatchWorking ?? summaries).first { $0.id == id }
+        let local = (cloudBatchWorking ?? recordedSummaries).first { $0.id == id }
         let original = originalSummary(id)
         let destination = samplesURL(id)
         let replacesRecording = samplesAssetURL != nil && FileManager.default.fileExists(atPath: destination.path(percentEncoded: false))
@@ -301,16 +319,17 @@ final class FitnessStore: ObservableObject {
     private func sendSoon(_ id: UUID) {
         Task { @MainActor [weak self] in
             await Task.yield()
-            guard let self, let summary = self.summaries.first(where: { $0.id == id }) else { return }
+            guard let self, let summary = self.recordedSummaries.first(where: { $0.id == id }) else { return }
             self.sendEverywhere(summary)
         }
     }
 
     func delete(_ id: UUID) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         try? FileManager.default.removeItem(at: samplesURL(id))
         try? FileManager.default.removeItem(at: backupSamplesURL(id))
         try? FileManager.default.removeItem(at: backupSummaryURL(id))
-        summaries.removeAll { $0.id == id }
+        recordedSummaries.removeAll { $0.id == id }
         saveIndex()
         MoveOver.deleted(type: Self.spaceType, ids: [id.uuidString])
     }
@@ -337,7 +356,7 @@ final class FitnessStore: ObservableObject {
     }
 
     private func applySpaceChange(_ change: ([FitnessSessionSummary]) -> [FitnessSessionSummary]) {
-        var current = summaries
+        var current = recordedSummaries
         var working = cloudBatchWorking
         let open = cloudBatchDepth > 0
         guard FitnessSpaceChanges.apply(change, summaries: &current, working: &working, batchOpen: open) else { return }
@@ -345,7 +364,7 @@ final class FitnessStore: ObservableObject {
             cloudBatchWorking = working
             cloudBatchIndexDirty = true
         } else {
-            summaries = current
+            recordedSummaries = current
             saveIndex()
         }
     }
@@ -366,6 +385,7 @@ final class FitnessStore: ObservableObject {
     var fetchSpaceSamples: ((UUID) async -> Bool)?
 
     func ensureSamples(_ id: UUID) async -> Bool {
+        guard FeatureAccessStore.fitnessAllowed else { return false }
         if hasLocalSamples(id) { return true }
         guard let fetch = fetchSpaceSamples else { return false }
         return await fetch(id) && hasLocalSamples(id)
@@ -374,7 +394,7 @@ final class FitnessStore: ObservableObject {
     func applyingCloudBatch(_ body: () async -> Void) async {
         cloudBatchDepth += 1
         if cloudBatchDepth == 1 {
-            cloudBatchWorking = summaries
+            cloudBatchWorking = recordedSummaries
         }
         await body()
         cloudBatchDepth -= 1
@@ -384,7 +404,7 @@ final class FitnessStore: ObservableObject {
         let dirty = cloudBatchIndexDirty
         cloudBatchIndexDirty = false
         if let working, dirty {
-            summaries = working
+            recordedSummaries = working
             saveIndex()
         }
         let changes = cloudBatchRecordingChanges
@@ -397,7 +417,7 @@ final class FitnessStore: ObservableObject {
 
     func adoptCloudSummary(_ summary: FitnessSessionSummary) {
         guard cloudBatchDepth == 0 else {
-            var working = cloudBatchWorking ?? summaries
+            var working = cloudBatchWorking ?? recordedSummaries
             if let index = working.firstIndex(where: { $0.id == summary.id }) {
                 working[index] = summary
             } else {
@@ -408,12 +428,12 @@ final class FitnessStore: ObservableObject {
             cloudBatchIndexDirty = true
             return
         }
-        if let index = summaries.firstIndex(where: { $0.id == summary.id }) {
-            summaries[index] = summary
+        if let index = recordedSummaries.firstIndex(where: { $0.id == summary.id }) {
+            recordedSummaries[index] = summary
         } else {
-            summaries.append(summary)
+            recordedSummaries.append(summary)
         }
-        summaries.sort { $0.start > $1.start }
+        recordedSummaries.sort { $0.start > $1.start }
         saveIndex()
     }
 
@@ -421,7 +441,7 @@ final class FitnessStore: ObservableObject {
     private var derivedBackfillURL: URL { dir.appending(path: "derived-backfill.json") }
 
     private func backfillDerivedSeriesIfPossible() {
-        let candidates = summaries.filter(Self.needsDerivedBackfill)
+        let candidates = recordedSummaries.filter(Self.needsDerivedBackfill)
         guard !candidates.isEmpty else { return }
         let sampleURLs = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, samplesURL($0.id)) })
         let doneURL = derivedBackfillURL
@@ -453,7 +473,7 @@ final class FitnessStore: ObservableObject {
 
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                var next = self.summaries
+                var next = self.recordedSummaries
                 var changedIDs: [UUID] = []
                 for candidate in rebuilt {
                     guard let index = next.firstIndex(where: { $0.id == candidate.id }),
@@ -464,9 +484,9 @@ final class FitnessStore: ObservableObject {
                     changedIDs.append(candidate.id)
                 }
                 guard !changedIDs.isEmpty else { return }
-                self.summaries = next
+                self.recordedSummaries = next
                 for id in changedIDs {
-                    if let summary = self.summaries.first(where: { $0.id == id }) { self.sendEverywhere(summary) }
+                    if let summary = self.recordedSummaries.first(where: { $0.id == id }) { self.sendEverywhere(summary) }
                 }
                 self.saveIndex()
             }
@@ -539,12 +559,12 @@ final class FitnessStore: ObservableObject {
                 guard let self else { return }
                 var marked: [FitnessSessionSummary] = []
                 for id in ids {
-                    guard let index = self.summaries.firstIndex(where: { $0.id == id }),
-                          self.summaries[index].edit == nil,
+                    guard let index = self.recordedSummaries.firstIndex(where: { $0.id == id }),
+                          self.recordedSummaries[index].edit == nil,
                           let original = self.originalSummary(id),
-                          !WorkoutEdits.sameRecording(original, self.summaries[index]) else { continue }
-                    self.summaries[index].edit = SessionEdit(original: original, at: Date())
-                    marked.append(self.summaries[index])
+                          !WorkoutEdits.sameRecording(original, self.recordedSummaries[index]) else { continue }
+                    self.recordedSummaries[index].edit = SessionEdit(original: original, at: Date())
+                    marked.append(self.recordedSummaries[index])
                 }
                 UserDefaults.standard.set(true, forKey: Self.editMarksKey)
                 guard !marked.isEmpty else { return }
@@ -555,8 +575,9 @@ final class FitnessStore: ObservableObject {
     }
 
     func trim(_ id: UUID, startOffset: TimeInterval, endOffset: TimeInterval) async {
-        guard let idx = summaries.firstIndex(where: { $0.id == id }), endOffset > startOffset else { return }
-        let original = summaries[idx]
+        guard FeatureAccessStore.fitnessAllowed else { return }
+        guard let idx = recordedSummaries.firstIndex(where: { $0.id == id }), endOffset > startOffset else { return }
+        let original = recordedSummaries[idx]
         let samples = await samples(for: id)
         guard !samples.isEmpty else { return }
 
@@ -596,10 +617,10 @@ final class FitnessStore: ObservableObject {
                 return false
             }
         }.value
-        guard wrote, let current = summaries.firstIndex(where: { $0.id == id }) else { return }
+        guard wrote, let current = recordedSummaries.firstIndex(where: { $0.id == id }) else { return }
         var summary = trimmed.summary
         summary.edit = SessionEdit(original: originalSummary(id) ?? original, at: Date())
-        summaries[current] = summary
+        recordedSummaries[current] = summary
         saveIndex()
         sendEverywhere(summary)
         onRecordingChanged?(id, original.start, original.end ?? original.start)
@@ -675,8 +696,9 @@ final class FitnessStore: ObservableObject {
 
     @discardableResult
     func replaceSession(_ session: FitnessSession) async -> Bool {
-        guard let idx = summaries.firstIndex(where: { $0.id == session.id }) else { return false }
-        let original = summaries[idx]
+        guard FeatureAccessStore.fitnessAllowed else { return false }
+        guard let idx = recordedSummaries.firstIndex(where: { $0.id == session.id }) else { return false }
+        let original = recordedSummaries[idx]
         let id = session.id
         if !hasOriginal(id) {
             let source = samplesURL(id), backupSamples = backupSamplesURL(id), backupSummary = backupSummaryURL(id)
@@ -699,20 +721,21 @@ final class FitnessStore: ObservableObject {
         let wrote = await Task.detached(priority: .utility) {
             (try? FitnessSample.encodeBinary(samples).write(to: destination, options: .atomic)) != nil
         }.value
-        guard wrote, let current = summaries.firstIndex(where: { $0.id == id }) else { return false }
+        guard wrote, let current = recordedSummaries.firstIndex(where: { $0.id == id }) else { return false }
         var corrected = FitnessSessionSummary(session: session)
         corrected.edit = SessionEdit(original: originalSummary(id) ?? original, at: Date())
-        summaries[current] = corrected
+        recordedSummaries[current] = corrected
         saveIndex()
-        sendEverywhere(summaries[current])
+        sendEverywhere(recordedSummaries[current])
         return true
     }
 
     @discardableResult
     func revertTrim(_ id: UUID) -> Bool {
-        guard let idx = summaries.firstIndex(where: { $0.id == id }),
+        guard FeatureAccessStore.fitnessAllowed else { return false }
+        guard let idx = recordedSummaries.firstIndex(where: { $0.id == id }),
               var original = originalSummary(id) else { return false }
-        let edited = summaries[idx]
+        let edited = recordedSummaries[idx]
         let files = FileManager.default
         let destination = samplesURL(id)
         let staged = dir.appending(path: ".\(id.uuidString).samples.revert")
@@ -729,7 +752,7 @@ final class FitnessStore: ObservableObject {
             return false
         }
         original.edit = nil
-        summaries[idx] = original
+        recordedSummaries[idx] = original
         try? files.removeItem(at: backupSamplesURL(id))
         try? files.removeItem(at: backupSummaryURL(id))
         saveIndex()
@@ -767,7 +790,7 @@ final class FitnessStore: ObservableObject {
             Self.log.fault("saveIndex() refused: no backup of a previously-corrupt summaries.json exists yet, so writing now would risk destroying the only copy. Resolve by hand and relaunch.")
             return
         }
-        let snapshot = summaries
+        let snapshot = recordedSummaries
         let url = indexURL
         Self.persistenceQueue.async {
             guard let data = try? JSONEncoder().encode(snapshot) else { return }
@@ -780,7 +803,7 @@ final class FitnessStore: ObservableObject {
             Self.log.fault("persistIndexNow() refused: no backup of a previously-corrupt summaries.json exists yet, so writing now would risk destroying the only copy. Resolve by hand and relaunch.")
             return false
         }
-        let snapshot = summaries
+        let snapshot = recordedSummaries
         let url = indexURL
         return await withCheckedContinuation { continuation in
             Self.persistenceQueue.async {
@@ -809,7 +832,7 @@ final class FitnessStore: ObservableObject {
             for id in snapshot.rejectedImplausibleIDs {
                 Self.log.error("summaries.json: rejected workout \(id.uuidString, privacy: .public) — implausible start date; not loaded into the index.")
             }
-            summaries = snapshot.summaries
+            recordedSummaries = snapshot.summaries
         case let .corrupt(error, quarantinedTo):
             if let quarantinedTo {
                 Self.log.error("summaries.json failed to decode (\(String(describing: error), privacy: .public)); original preserved at \(quarantinedTo.lastPathComponent, privacy: .public).")
@@ -821,7 +844,7 @@ final class FitnessStore: ObservableObject {
     }
 
     private func removeLeakedPreviewFixture() {
-        for id in [Self.previewSessionID, Self.previewGymSessionID] where summaries.contains(where: { $0.id == id }) {
+        for id in [Self.previewSessionID, Self.previewGymSessionID] where recordedSummaries.contains(where: { $0.id == id }) {
             delete(id)
         }
     }
@@ -1466,7 +1489,7 @@ final class FitnessStore: ObservableObject {
 
     func injectSampleForPreview() {
         let id = Self.previewSessionID
-        guard !summaries.contains(where: { $0.id == id }) else { return }
+        guard !recordedSummaries.contains(where: { $0.id == id }) else { return }
         var samples: [FitnessSample] = []
         for i in 0..<360 { samples.append(FitnessSample(t: Double(i) * 10, kind: .heartRate, v1: 142 + sin(Double(i) / 40) * 12, v2: nil, v3: nil)) }
         for (i, point) in Self.bananaRoute().enumerated() {
@@ -1476,13 +1499,13 @@ final class FitnessStore: ObservableObject {
         let session = FitnessSession(id: id, start: Date().addingTimeInterval(-3600 * 3), end: Date(),
                                      activity: "Cycling", avgHeartRate: 138, totalEnergy: 1980,
                                      totalDistance: 82241, samples: samples)
-        summaries.insert(FitnessSessionSummary(session: session), at: 0)
+        recordedSummaries.insert(FitnessSessionSummary(session: session), at: 0)
         injectGymSampleForPreview()
     }
 
     private func injectGymSampleForPreview() {
         let id = Self.previewGymSessionID
-        guard !summaries.contains(where: { $0.id == id }) else { return }
+        guard !recordedSummaries.contains(where: { $0.id == id }) else { return }
         let gym = (latitude: 37.3861, longitude: -122.0839)
         var samples: [FitnessSample] = []
         for i in 0..<120 {
@@ -1498,8 +1521,8 @@ final class FitnessStore: ObservableObject {
                                      activity: "Strength", avgHeartRate: 121, totalEnergy: 310,
                                      totalDistance: nil, samples: samples)
         let summary = FitnessSessionSummary(session: session)
-        let at = summaries.firstIndex { $0.start < start } ?? summaries.endIndex
-        summaries.insert(summary, at: at)
+        let at = recordedSummaries.firstIndex { $0.start < start } ?? recordedSummaries.endIndex
+        recordedSummaries.insert(summary, at: at)
     }
     #endif
 

@@ -1,10 +1,46 @@
 import Foundation
 import CoreMotion
+import Combine
 import WatchConnectivity
 import WidgetKit
 import os
 
 private let syncLog = Logger(subsystem: "com.boris.banana", category: "sync")
+
+@MainActor
+final class WatchFitnessAccess: ObservableObject {
+    static let shared = WatchFitnessAccess()
+    @Published private(set) var available = allowed
+    private var expiration: Task<Void, Never>?
+
+    private nonisolated static var remaining: TimeInterval? {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return nil }
+        let expiry = WCSession.default.receivedApplicationContext["fitnessExpiresAt"] as? Double
+        return WorkoutStartGate.remainingAccess(expiresAt: expiry, now: Date())
+    }
+
+    nonisolated static var allowed: Bool {
+        #if BANANA_BETA
+        remaining != nil
+        #else
+        true
+        #endif
+    }
+
+    func refresh() {
+        #if BANANA_BETA
+        expiration?.cancel()
+        let remaining = Self.remaining
+        let enabled = remaining != nil
+        if available != enabled { available = enabled }
+        guard let remaining else { return }
+        expiration = Task {
+            do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+            refresh()
+        }
+        #endif
+    }
+}
 
 final class WatchSyncManager: NSObject, WCSessionDelegate {
     static let shared = WatchSyncManager()
@@ -57,6 +93,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
     }
 
     func sendWorkoutPlanCompletion(_ completion: WorkoutCompletion) {
+        guard WatchFitnessAccess.allowed else { return }
         guard let data = try? JSONEncoder().encode(completion), WCSession.isSupported() else { return }
         WCSession.default.transferUserInfo(["type": "guidedWorkoutCompletion", "completion": data])
     }
@@ -73,6 +110,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         flushResend()
     }
     private func flushResend() {
+        guard WatchFitnessAccess.allowed else { return }
         guard WCSession.default.activationState == .activated else { return }
         let inFlight = Set(WCSession.default.outstandingFileTransfers.compactMap {
             $0.file.metadata?["id"] as? String
@@ -149,6 +187,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
     }
 
     func announceWorkoutStarted(id: UUID, start: Date) {
+        guard WatchFitnessAccess.allowed else { return }
         guard WCSession.isSupported() else { return }
         let payload: [String: Any] = ["type": "workoutStarted", "cmd": "workoutStarted",
                                       "id": id.uuidString, "start": start.timeIntervalSince1970]
@@ -159,6 +198,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
     }
 
     func announceWorkoutEnded(_ summary: WorkoutSummary) {
+        guard WatchFitnessAccess.allowed else { return }
         guard WCSession.isSupported(), WCSession.default.activationState == .activated,
               WCSession.default.isReachable else { return }
         WCSession.default.sendMessage([
@@ -170,6 +210,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
     }
 
     func sendWorkout(fileURL: URL, summary: WorkoutSummary) {
+        guard WatchFitnessAccess.allowed else { return }
         guard WCSession.isSupported() else { return }
         var meta: [String: Any] = [
             "type": "fitness",
@@ -213,7 +254,10 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         syncLog.notice("watch: activation completed state=\(activationState.rawValue) error=\(error?.localizedDescription ?? "none")")
-        flushResend()
+        Task { @MainActor in
+            WatchFitnessAccess.shared.refresh()
+            self.flushResend()
+        }
         flushDiagnosticSnapshots()
         resendVoiceNotes()
         let ctx = session.receivedApplicationContext
@@ -239,6 +283,15 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
 
     private func apply(context: [String: Any]) {
         Task { @MainActor in
+            #if BANANA_BETA
+            let access = WatchFitnessAccess.shared
+            let previouslyAllowed = access.available
+            access.refresh()
+            if !previouslyAllowed && access.available {
+                self.resendPending(WorkoutRecorder.shared.savedSessions)
+                NightMotionHarvester.shared.harvestIfDue()
+            }
+            #endif
             if let data = context["guidedWorkoutPlan"] as? Data {
                 WatchWorkoutPlanStore.shared.apply(data)
             }
@@ -502,6 +555,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
     private static let log = Logger(subsystem: "com.boris.banana", category: "nightmotion")
 
     func harvestIfDue(now: Date = Date()) {
+        guard WatchFitnessAccess.allowed else { return }
         guard !running, CMPedometer.isStepCountingAvailable(),
               CMPedometer.authorizationStatus() != .denied, CMPedometer.authorizationStatus() != .restricted else { return }
         if let last = UserDefaults.standard.object(forKey: Self.lastRunKey) as? Date,
@@ -534,6 +588,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
             if end < now { completeThrough = max(completeThrough, end) }
         }
         report.probe = await read(now.addingTimeInterval(-2 * 3_600), now)
+        guard WatchFitnessAccess.allowed else { return }
         UserDefaults.standard.set(now, forKey: Self.lastRunKey)
         guard WCSession.isSupported(), WCSession.default.activationState == .activated,
               let data = try? JSONEncoder().encode(report) else { return }

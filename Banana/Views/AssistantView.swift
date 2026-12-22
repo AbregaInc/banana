@@ -3,6 +3,7 @@ import Combine
 import SwiftUI
 
 struct AssistantView: View {
+    @ObservedObject private var bodyAccess = ModuleStore.shared
     @ObservedObject private var assistant = AssistantStore.shared
     @State private var composerState = AssistantComposerDraftState()
     @FocusState private var composerFocused: Bool
@@ -597,7 +598,21 @@ struct AssistantView: View {
         #endif
     }
 
-    private var hasObject: Bool { assistant.hasSurface || !(assistant.workspace?.allActions.isEmpty ?? true) }
+    private var visibleActions: [AssistantAction] {
+        let actions = assistant.workspace?.allActions ?? []
+        guard !bodyAccess.fitnessEligible else { return actions }
+        func requiresBody(_ raw: String?) -> Bool {
+            raw.flatMap(AppSection.init(rawValue:))?.requiresBodyAccess == true
+        }
+        return actions.compactMap { action in
+            guard action.kind != .meal, !requiresBody(action.section) else { return nil }
+            var visible = action
+            visible.results = action.results?.filter { !requiresBody($0.section) }
+            return visible
+        }
+    }
+
+    private var hasObject: Bool { (bodyAccess.fitnessEligible && assistant.hasSurface) || !visibleActions.isEmpty }
 
     @ViewBuilder private var workspaceContent: some View {
         if hasObject {
@@ -614,7 +629,7 @@ struct AssistantView: View {
     }
 
     @ViewBuilder private func objectContent(showsRequest: Bool = true) -> some View {
-        let actions = assistant.workspace?.allActions ?? []
+        let actions = visibleActions
         if !actions.isEmpty {
             Color.clear.frame(height: 0).id("assistant.workspace.top")
             ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
@@ -629,7 +644,7 @@ struct AssistantView: View {
 
     @ViewBuilder private var nutritionContent: some View {
         #if BANANA_MODULE_FOOD
-        if let surface = assistant.surface {
+        if bodyAccess.fitnessEligible, let surface = assistant.surface {
             Color.clear.frame(height: 0).id("assistant.surface.top")
             AssistantNutritionView(surface: surface)
         }

@@ -4,6 +4,8 @@
 <dict>
 	<key>BananaTeamID</key>
 	<string>$(DEVELOPMENT_TEAM)</string>
+	<key>BananaWidgetAgendaGroup</key>
+	<string>$(BANANA_WIDGET_AGENDA_GROUP)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

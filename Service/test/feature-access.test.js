@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, device } from './helpers.js';
-import { featureAllowed, featurePolicy, googleCapabilities, POLICY_TTL } from '../src/feature-access.js';
+import { ACCOUNT_FEATURES, FITNESS_ACCESS, featureAllowed, featurePolicy, googleCapabilities, POLICY_TTL } from '../src/feature-access.js';
 async function account(s, suffix) {
   s.google.person(`code-${suffix}`, `sub-${suffix}`, `${suffix}@plan.example`);
   return (await s.signIn(`code-${suffix}`, device(`device-${suffix}`))).json;
@@ -9,6 +9,32 @@ async function account(s, suffix) {
 async function grant(s, id, feature, enabled = 1, expires = null) {
   await s.db.run('INSERT INTO feature_access VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id, feature) DO UPDATE SET enabled=excluded.enabled, expires_at=excluded.expires_at, updated_at=excluded.updated_at', id, feature, enabled, expires, s.now());
 }
+test('fitness requires its own account grant and supports revocation independently of provider grants', async () => {
+  const s = setup();
+  const a = await account(s, 'noor'), b = await account(s, 'other');
+  await grant(s, b.account.id, 'email');
+  assert.equal(await featureAllowed(s.deps, b.account.id, 'fitness'), false);
+  await s.db.run('INSERT INTO fitness_access VALUES (?,1,NULL,?)', a.account.id, s.now());
+  const policy = (await s.call('GET', '/v1/account', {session: a.session})).json.featureAccess;
+  assert.deepEqual(policy.enabled, ['fitness']);
+  assert.deepEqual(policy.persistent, ['fitness']);
+  assert.equal(await featureAllowed(s.deps, a.account.id, 'fitness'), true);
+  assert.deepEqual((await featurePolicy(s.deps, b.account.id)).enabled, ['email']);
+  await s.db.run('UPDATE fitness_access SET enabled=0 WHERE account_id=?', a.account.id);
+  assert.deepEqual((await featurePolicy(s.deps, a.account.id)).enabled, []);
+  await s.db.run('UPDATE fitness_access SET enabled=1, expires_at=? WHERE account_id=?', s.now()+3000, a.account.id);
+  assert.equal((await featurePolicy(s.deps, a.account.id)).expiresAt, s.now()+3000);
+  s.advance(3000);
+  assert.equal(await featureAllowed(s.deps, a.account.id, 'fitness'), false);
+});
+test('fitness lookup and account policy use indexed account searches', async () => {
+  const s = setup();
+  for (const [query, args] of [[FITNESS_ACCESS, ['account']], [ACCOUNT_FEATURES, ['account','account']]]) {
+    const plan = (await s.db.all('EXPLAIN QUERY PLAN ' + query, ...args)).map(row => row.detail).join('\n');
+    assert.match(plan, /SEARCH fitness_access USING INDEX/);
+    assert.doesNotMatch(plan, /SCAN (fitness_access|feature_access)/);
+  }
+});
 test('no implicit eligibility from Google login, scopes, or another account', async () => {
   const s = setup(); const a = await account(s, 'noor'), b = await account(s, 'other');
   assert.deepEqual(a.account.featureAccess.enabled, []);

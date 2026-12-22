@@ -59,6 +59,27 @@ enum HealthWorkoutRemoval: Sendable, Equatable {
     }
 }
 
+struct WorkoutCleanupResult: Equatable, Sendable {
+    let message: String
+    let complete: Bool
+
+    static func duplicates(_ outcomes: [HealthWorkoutRemoval], requested: Int) -> Self {
+        let deleted = outcomes.filter { $0 == .deletedFromHealth }.count
+        let skipped = requested - deleted - outcomes.filter { $0.failure != nil }.count
+        var message = HealthWorkoutRemoval.cleanupResult(outcomes)
+        if skipped > 0 { message += " Skipped \(skipped)." }
+        return Self(message: message, complete: requested > 0 && deleted == requested)
+    }
+
+    static func swims(requested: Int, corrected: Int, updatedInHealth: Int) -> Self {
+        let complete = requested > 0 && corrected == requested && updatedInHealth == requested
+        let message = complete
+            ? "Corrected \(corrected) \(corrected == 1 ? "swim" : "swims") to 25 yd."
+            : "Corrected \(corrected) of \(requested) in Banana. Updated \(updatedInHealth) of \(requested) in Apple Health."
+        return Self(message: message, complete: complete)
+    }
+}
+
 struct PendingRemoval: Codable, Hashable, Sendable {
     var start: Date
     var expiresAt: Date

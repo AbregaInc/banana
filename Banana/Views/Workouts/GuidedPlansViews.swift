@@ -5,14 +5,14 @@ struct WorkoutPlansView: View {
     @EnvironmentObject private var wellness: WellnessStore
     @State private var showBuilder = false
 
-    private static let builderNote = "Apple Intelligence runs on this device. Banana never sends workout details to an external AI provider. If Apple Intelligence is unavailable, Banana builds from its offline exercise catalog."
+    private static let builderNote = "Plans are built on this device, using Apple Intelligence when available. No workout details go to an external AI provider."
 
     var body: some View {
         List {
             Section {
                 Button { showBuilder = true } label: {
                     Label {
-                        Text("Build a workout")
+                        Text("Build a workout").foregroundStyle(Color.primary)
                     } icon: {
                         BananaAIIcon(placement: .leading)
                     }
@@ -61,62 +61,31 @@ struct WorkoutPlansView: View {
 struct WorkoutBuilderView: View {
     @EnvironmentObject private var wellness: WellnessStore
     @Environment(\.dismiss) private var dismiss
-    @State private var focus: WorkoutFocus = .mixed
-    @State private var experience: WorkoutExperience = .beginner
-    @State private var duration = 30
-    @State private var equipment: Set<WorkoutEquipment> = [.bodyweight]
-    @State private var avoidExerciseIDs: Set<String> = []
-    @State private var notes = ""
+    @State private var preferences = WorkoutPreferences()
     @State private var building = false
     @State private var result: WorkoutBuildResult?
+    @State private var builtFor: WorkoutPreferences?
+
+    private var preview: WorkoutBuildResult? { builtFor == preferences ? result : nil }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Workout") {
-                    Picker("Focus", selection: $focus) { ForEach(WorkoutFocus.allCases, id: \.self) { Text($0.title).tag($0) } }
-                    Picker("Experience", selection: $experience) { ForEach(WorkoutExperience.allCases, id: \.self) { Text($0.title).tag($0) } }
-                    Stepper("\(duration) minutes", value: $duration, in: 10...90, step: 5)
-                }
-                Section("Equipment") {
-                    ForEach(WorkoutEquipment.allCases, id: \.self) { item in
-                        Toggle(item.title, isOn: equipmentBinding(for: item))
-                            .disabled(item == .bodyweight)
+            ScrollViewReader { proxy in
+                editor
+                    .onChange(of: building) { _, busy in
+                        if !busy, let preview { proxy.scrollTo(preview.plan.id, anchor: .top) }
                     }
-                    NavigationLink {
-                        ExerciseExclusionsView(selection: $avoidExerciseIDs)
-                    } label: {
-                        LabeledContent("Avoid movements", value: avoidExerciseIDs.isEmpty ? "None" : "\(avoidExerciseIDs.count)")
-                    }
-                }
-                Section {
-                    TextField("Preferences or context", text: $notes, axis: .vertical).lineLimit(3...6)
-                } header: {
-                    Text("Anything to account for?")
-                } footer: { Text("This is not medical care or rehabilitation. Stop for sharp pain, dizziness, numbness, or symptoms that concern you.") }
-
-                if let result {
-                    Section("Ready") {
-                        Text(result.plan.title).font(.headline)
-                        Text(result.note).font(.caption).foregroundStyle(.secondary)
-                        ForEach(result.plan.exercises) { item in
-                            if let exercise = ExerciseCatalog.exercise(item.exerciseID) {
-                                Text("\(exercise.name) · \(setDescription(item))")
-                            }
-                        }
-                        Button("Save plan") { wellness.saveWorkoutPlan(result.plan); dismiss() }
-                            .buttonStyle(.primary)
-                            .disabled(result.plan.exercises.isEmpty)
-                    }
-                }
             }
-            .editingFormStyle()
             .navigationTitle("Workout builder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 SheetCancel { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(building ? "Building…" : "Build") { Task { await build() } }.sheetConfirm().disabled(building)
+                    if let preview, !preview.plan.exercises.isEmpty {
+                        Button("Rebuild") { Task { await build() } }
+                    } else {
+                        Button(building ? "Building…" : "Build") { Task { await build() } }.sheetConfirm().disabled(building)
+                    }
                 }
             }
         }
@@ -125,26 +94,68 @@ struct WorkoutBuilderView: View {
         #endif
     }
 
+    private var editor: some View {
+        Form {
+            Section("Workout") {
+                Picker("Focus", selection: $preferences.focus) { ForEach(WorkoutFocus.allCases, id: \.self) { Text($0.title).tag($0) } }
+                Picker("Experience", selection: $preferences.experience) { ForEach(WorkoutExperience.allCases, id: \.self) { Text($0.title).tag($0) } }
+                Stepper("\(preferences.durationMinutes) minutes", value: $preferences.durationMinutes, in: 10...90, step: 5)
+            }
+            Section("Equipment") {
+                LabeledContent(WorkoutEquipment.bodyweight.title, value: "Included")
+                ForEach(WorkoutEquipment.allCases.filter { $0 != .bodyweight }, id: \.self) { item in
+                    Toggle(item.title, isOn: equipmentBinding(for: item))
+                }
+            }
+            Section {
+                NavigationLink {
+                    ExerciseExclusionsView(selection: $preferences.avoidExerciseIDs)
+                } label: {
+                    LabeledContent("Avoid movements", value: preferences.avoidExerciseIDs.isEmpty ? "None" : "\(preferences.avoidExerciseIDs.count)")
+                }
+                TextField("Other preferences", text: $preferences.notes, axis: .vertical).lineLimit(3...6)
+            } footer: { Text("This is not medical care or rehabilitation. Stop for sharp pain, dizziness, numbness, or symptoms that concern you.") }
+
+            if let result = preview, result.plan.exercises.isEmpty {
+                Section { Text(result.note).id(result.plan.id) }
+            } else if let result = preview {
+                Section {
+                    Text(result.plan.title).font(.headline).id(result.plan.id)
+                    ForEach(result.plan.exercises) { item in
+                        if let exercise = ExerciseCatalog.exercise(item.exerciseID) {
+                            LabeledContent(exercise.name, value: setDescription(item))
+                        }
+                    }
+                    Button("Save plan") { wellness.saveWorkoutPlan(result.plan); dismiss() }
+                        .buttonStyle(.primary)
+                } header: {
+                    Text("Preview")
+                } footer: {
+                    Text(result.note)
+                }
+            }
+        }
+        .editingFormStyle()
+    }
+
     @MainActor private func build() async {
-        building = true; result = nil
-        result = await WorkoutPlanBuilder.build(preferences: .init(
-            focus: focus,
-            experience: experience,
-            durationMinutes: duration,
-            equipment: equipment,
-            avoidExerciseIDs: avoidExerciseIDs,
-            notes: notes))
+        guard !building else { return }
+        let request = preferences
+        building = true
+        result = nil
+        result = await WorkoutPlanBuilder.build(preferences: request)
+        builtFor = request
         building = false
     }
 
     private func equipmentBinding(for item: WorkoutEquipment) -> Binding<Bool> {
         Binding(
-            get: { equipment.contains(item) },
+            get: { preferences.equipment.contains(item) },
             set: { enabled in
                 if enabled {
-                    equipment.insert(item)
-                } else if item != WorkoutEquipment.bodyweight {
-                    equipment.remove(item)
+                    preferences.equipment.insert(item)
+                } else {
+                    preferences.equipment.remove(item)
                 }
             })
     }
@@ -170,9 +181,11 @@ private struct ExerciseExclusionsView: View {
                                 Spacer()
                                 if selection.contains(exercise.id) {
                                     Image(systemName: "checkmark").foregroundStyle(DS.Palette.accent)
+                                        .accessibilityHidden(true)
                                 }
                             }
                         }
+                        .accessibilityAddTraits(selection.contains(exercise.id) ? .isSelected : [])
                     }
                 }
             }
@@ -189,8 +202,13 @@ struct WorkoutPlanDetailView: View {
             Section {
                 Text(plan.rationale).foregroundStyle(.secondary)
                 NavigationLink(value: ShellState.WorkoutsRoute.coach(plan.id)) {
-                    Label(sessions.session(for: plan.id) == nil ? "Start guided workout" : "Resume guided workout",
-                          systemImage: "play.circle.fill").font(.headline).foregroundStyle(DS.Palette.accent)
+                    Label {
+                        Text(sessions.session(for: plan.id) == nil ? "Start guided workout" : "Resume guided workout")
+                            .foregroundStyle(Color.primary)
+                    } icon: {
+                        Image(systemName: "play.circle.fill").foregroundStyle(DS.Palette.accent)
+                    }
+                    .font(.headline)
                 }
                 .accessibilityIdentifier("wellness.startCoach")
             }
@@ -227,14 +245,16 @@ struct WorkoutCoachView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    Text(session.resting ? "REST" : "EXERCISE \(session.index + 1) OF \(plan.exercises.count)").font(.caption.weight(.bold)).tracking(0.8).foregroundStyle(DS.Palette.accent)
-                    Spacer(); Text("Set \(session.setNumber)/\(item.sets)").font(.subheadline).foregroundStyle(.secondary)
+                LabeledContent {
+                    Text("Set \(session.setNumber) of \(item.sets)")
+                } label: {
+                    Text(session.resting ? "Rest" : "Exercise \(session.index + 1) of \(plan.exercises.count)")
                 }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
                 if session.resting {
                     VStack(spacing: 16) {
-                        Image(systemName: "timer").font(.system(size: 54)).foregroundStyle(DS.Palette.accent)
-                        countdown { Text("\($0)").font(.system(size: 64, weight: .bold, design: .rounded)).monospacedDigit() }
+                        countdown { Text("\($0) sec").font(.largeTitle.bold()).monospacedDigit() }
                         Text("Up next: \(ExerciseCatalog.exercise(plan.exercises[session.pendingIndex].exerciseID)?.name ?? "Exercise")").foregroundStyle(.secondary)
                         Button("Skip rest") { sessions.update { $0.endRest(in: plan, at: Date()) } }.buttonStyle(.secondary)
                     }.frame(maxWidth: .infinity).padding(.vertical, 30)
@@ -253,7 +273,7 @@ struct WorkoutCoachView: View {
                         ForEach(exercise.instructions, id: \.self) { Label($0, systemImage: "circle.fill").font(.subheadline).symbolRenderingMode(.hierarchical) }
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("FORM CUES").font(.caption.weight(.bold)).foregroundStyle(DS.Palette.accent)
+                        Text("Form cues").font(.headline).accessibilityAddTraits(.isHeader)
                         ForEach(exercise.formCues, id: \.self) { Label($0, systemImage: "checkmark.circle.fill").foregroundStyle(.secondary) }
                     }
                     if item.reps != nil {

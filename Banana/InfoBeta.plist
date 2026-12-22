@@ -30,6 +30,8 @@
 	<string>$(BANANA_SOURCE_COMMIT)</string>
 	<key>BananaTeamID</key>
 	<string>$(DEVELOPMENT_TEAM)</string>
+	<key>BananaWidgetAgendaGroup</key>
+	<string>$(BANANA_BUNDLE_ID).beta.widget.agenda</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

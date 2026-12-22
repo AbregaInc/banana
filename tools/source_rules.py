@@ -511,6 +511,7 @@ OBSERVABLE_OBJECT_ALLOWLIST = frozenset({
     'BananaWatch/WatchDownloadManager.swift',
     'BananaWatch/WatchEpisodeStore.swift',
     'BananaWatch/WatchPhoneRemote.swift',
+    'BananaWatch/WatchSyncManager.swift',
     'BananaWatch/WatchVoiceRecorder.swift',
     'BananaWatch/WatchWorkoutPlanStore.swift',
     'BananaWatch/WorkoutRecorder.swift',

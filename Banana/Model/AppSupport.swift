@@ -210,5 +210,15 @@ enum AppVariant: Equatable {
         return list == fenced
     }
 
-    var mayWriteHealth: Bool { self == .production }
+    func permitsHealthWrite(granted: Bool) -> Bool {
+        self == .production || granted
+    }
+
+    var mayWriteHealth: Bool {
+        #if BANANA_BETA && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        permitsHealthWrite(granted: FeatureAccessStore.fitnessAllowed)
+        #else
+        permitsHealthWrite(granted: false)
+        #endif
+    }
 }

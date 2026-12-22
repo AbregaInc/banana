@@ -14,11 +14,13 @@ final class ModuleStore: ObservableObject {
     @Published private(set) var whatsAppEligible = false
     private var featureObservation: AnyCancellable?
     private var whatsAppObservation: AnyCancellable?
+    @Published private(set) var fitnessEligible = FeatureAccessStore.fitnessAllowed
+    private var fitnessObservation: AnyCancellable?
 
     var emailAlwaysOn: Bool { AppModule.email.isAvailable && emailVisible }
 
-    var effectiveChoice: ModuleChoice { choice.resolved(emailVisible: emailVisible) }
-    var selectable: [AppModule] { AppModule.selectable }
+    var effectiveChoice: ModuleChoice { choice.resolved(emailVisible: emailVisible).allowingFitness(fitnessEligible) }
+    var selectable: [AppModule] { AppModule.selectable.filter { fitnessEligible || !AppModule.healthConsentModules.contains($0) } }
 
     private var emailVisible: Bool { emailEligible || Self.fixtureEmail }
     private static let fixtureEmail: Bool = {
@@ -45,6 +47,11 @@ final class ModuleStore: ObservableObject {
         LaunchClock.mark("banana-local-ai-built-in")
         #endif
         choice = Self.stored() ?? .everything
+        fitnessObservation = FeatureAccessStore.shared.$fitnessDeadline.map { _ in FeatureAccessStore.fitnessAllowed }
+            .removeDuplicates().sink { [weak self] allowed in
+                guard self?.fitnessEligible != allowed else { return }
+                self?.fitnessEligible = allowed
+            }
         featureObservation = FeatureAccessStore.shared.$emailOffered.removeDuplicates().sink { [weak self] allowed in
             guard self?.emailEligible != allowed else { return }
             self?.emailEligible = allowed

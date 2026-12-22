@@ -5,6 +5,7 @@ import MapKit
 
 struct PostWorkoutReviewView: View {
     let subject: WorkoutReviewSubject
+    var fromDetail = false
 
     @EnvironmentObject private var fitness: FitnessStore
     @EnvironmentObject private var health: HealthKitStore
@@ -51,8 +52,8 @@ struct PostWorkoutReviewView: View {
                     #endif
                 }
             }
-            .navigationTitle(praise)
-            .navigationSubtitle("\(subject.activity) · \(whenText)")
+            .navigationTitle(subject.activity)
+            .navigationSubtitle(whenText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 SheetClose { dismiss() }
@@ -63,24 +64,12 @@ struct PostWorkoutReviewView: View {
         #endif
     }
 
-    private var praise: String {
-        let a = subject.activity.lowercased()
-        if a.contains("run") { return "Nice run" }
-        if a.contains("swim") || a.contains("open water") { return "Nice swim" }
-        if a.contains("cycl") || a.contains("bike") { return "Nice ride" }
-        if a.contains("walk") { return "Nice walk" }
-        if a.contains("hik") { return "Nice hike" }
-        if a.contains("row") { return "Nice row" }
-        if a.contains("yoga") { return "Nice session" }
-        return "Workout done"
-    }
-
     private var whenText: String {
         let cal = Calendar.current
         let day: String
         if cal.isDateInToday(subject.start) { day = "Today" }
         else if cal.isDateInYesterday(subject.start) { day = "Yesterday" }
-        else { day = subject.start.formatted(.dateTime.weekday(.wide)) }
+        else { day = subject.start.formatted(date: .abbreviated, time: .omitted) }
         let from = subject.start.formatted(date: .omitted, time: .shortened)
         let to = subject.end.formatted(date: .omitted, time: .shortened)
         return "\(day) \(from)–\(to)"
@@ -109,7 +98,7 @@ struct PostWorkoutReviewView: View {
 
     private var statRows: [StatRow] {
         var rows: [StatRow] = []
-        rows.append(StatRow(title: "Time", value: durationText(subject.duration)))
+        rows.append(StatRow(title: subject.summary == nil ? "Duration" : "Active time", value: durationText(subject.duration)))
         if let laps = lapCount, laps > 0, let summary = subject.summary {
             let avg = summary.laps.isEmpty ? summary.activeDuration / Double(laps)
                                             : summary.laps.map(\.duration).reduce(0, +) / Double(laps)
@@ -138,27 +127,10 @@ struct PostWorkoutReviewView: View {
         return rows
     }
 
-    private static let statColumns = 3
-
     private var statCard: some View {
-        let all = statRows
-        let columns = Self.statColumns
-        let rows = stride(from: 0, to: all.count, by: columns).map { Array(all[$0..<min($0 + columns, all.count)]) }
-        return Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 12) {
-            ForEach(rows.indices, id: \.self) { r in
-                if r > 0 {
-                    Divider().gridCellUnsizedAxes(.horizontal)
-                }
-                GridRow {
-                    ForEach(0..<columns, id: \.self) { c in
-                        if c < rows[r].count {
-                            WorkoutMetricTile(value: rows[r][c].value, label: rows[r][c].title,
-                                              alignment: .leading, footnote: rows[r][c].detail)
-                        } else {
-                            Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                        }
-                    }
-                }
+        WorkoutMetricGrid {
+            ForEach(statRows) { stat in
+                WorkoutMetricTile(value: stat.value, label: stat.title, alignment: .leading, footnote: stat.detail)
             }
         }
         .padding(DS.Space.l)
@@ -304,23 +276,25 @@ struct PostWorkoutReviewView: View {
     }
 
     @ViewBuilder private var fullAnalysisLink: some View {
-        #if os(iOS)
-        NavigationLink {
-            WorkoutDetailScreen(entry: WorkoutEntry(health: subject.health, summary: subject.summary))
-        } label: {
-            Label("Full analysis", systemImage: "chart.xyaxis.line")
-        }
-        .buttonStyle(.primaryPage)
-        #else
-        if let summary = subject.summary {
+        if let title = subject.detailLinkTitle(fromDetail: fromDetail) {
+            #if os(iOS)
             NavigationLink {
-                WideWorkoutDetailView(workout: summary)
+                WorkoutDetailScreen(entry: WorkoutEntry(health: subject.health, summary: subject.summary))
             } label: {
-                Label("Full analysis", systemImage: "chart.xyaxis.line")
+                Label(title, systemImage: subject.summary == nil ? "heart.text.square" : "chart.xyaxis.line")
             }
             .buttonStyle(.primaryPage)
+            #else
+            if let summary = subject.summary {
+                NavigationLink {
+                    WideWorkoutDetailView(workout: summary)
+                } label: {
+                    Label(title, systemImage: "chart.xyaxis.line")
+                }
+                .buttonStyle(.primaryPage)
+            }
+            #endif
         }
-        #endif
     }
 
     private func durationText(_ s: TimeInterval) -> String {

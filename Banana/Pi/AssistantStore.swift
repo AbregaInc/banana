@@ -329,7 +329,7 @@ final class AssistantStore: ObservableObject {
             }
         })
         #endif
-        moduleObservation = ModuleStore.shared.$choice.map { _ in () }
+        moduleObservation = ModuleStore.shared.$choice.combineLatest(ModuleStore.shared.$fitnessEligible).map { _ in () }
             .merge(with: FeatureAccessStore.shared.$emailOffered.removeDuplicates().map { _ in () })
             .dropFirst()
             .sink { [weak self] _ in

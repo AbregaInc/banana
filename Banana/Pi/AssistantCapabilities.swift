@@ -586,6 +586,7 @@ enum AssistantCapabilities {
 
     static func readWorkouts(_ args: [String: Any], now: Date = Date()) async throws -> String {
         #if BANANA_MODULE_WORKOUTS
+        guard FeatureAccessStore.fitnessAllowed else { throw AssistantFailure(message: "Body is unavailable for this account.") }
         let calendar = Calendar.app
         let request = try AssistantHealthQuery.Workouts.Request.parse(args, now: now, calendar: calendar)
         await FitnessStore.shared.whenLoaded()
@@ -624,6 +625,7 @@ enum AssistantCapabilities {
 
     static func readSleepHealth(_ args: [String: Any], now: Date = Date()) async throws -> String {
         #if BANANA_MODULE_WORKOUTS
+        guard FeatureAccessStore.fitnessAllowed else { throw AssistantFailure(message: "Body is unavailable for this account.") }
         let calendar = Calendar.app
         let request = try AssistantHealthQuery.SleepAndHealth.Request.parse(args, now: now, calendar: calendar)
         let health = OccurrenceStore.shared.health

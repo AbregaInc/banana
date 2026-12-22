@@ -107,12 +107,13 @@ class TestFlightFeatureTests(unittest.TestCase):
             (app / "wacli-LICENSE").write_text("license")
             entitlements = {"com.apple.developer.icloud-container-identifiers": [CLOUD],
                             "application-identifier": "prefix." + PRIMARY,
-                            "keychain-access-groups": ["prefix." + BETA]}
+                            "keychain-access-groups": ["prefix." + BETA, "prefix." + BETA + ".widget.agenda"]}
             with mock.patch.object(modules, "entitlements", return_value=entitlements), \
                  mock.patch.object(modules.subprocess, "run", return_value=mock.Mock(stdout="")), \
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(modules.check(archive), 1)
-                with mock.patch.object(modules, "watch_problems", return_value=[]):
+                with mock.patch.object(modules, "watch_problems", return_value=[]), \
+                     mock.patch.object(modules, "agenda_widget_problems", return_value=[]):
                     self.assertEqual(modules.check(archive), 0)
                     for key in entitlements:
                         with self.subTest(key=key), mock.patch.dict(entitlements, {key: ""}):
@@ -122,6 +123,31 @@ class TestFlightFeatureTests(unittest.TestCase):
                         missing = path.rename(path.with_suffix(".missing"))
                         self.assertEqual(modules.check(archive), 1)
                         missing.rename(path)
+
+    def test_agenda_widget_can_read_only_the_beta_snapshot(self):
+        group = BETA + ".widget.agenda"
+        info = dict(CFBundleIdentifier=PRIMARY, CFBundleVersion="123", CFBundleShortVersionString="1.2.3",
+                    BananaWidgetAgendaGroup=group)
+        widget = dict(info, CFBundleIdentifier=PRIMARY + ".widget", CFBundleExecutable="Agenda",
+                      NSExtension={"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"})
+        signed = {"application-identifier": "prefix." + PRIMARY + ".widget", "keychain-access-groups": ["prefix." + group]}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(modules, "entitlements", return_value=signed):
+            app = Path(tmp)
+            bundle = app / "PlugIns/Agenda.appex"
+            def problems():
+                return modules.agenda_widget_problems(app, info, "prefix.")
+            self.assertTrue(problems())
+            bundle.mkdir(parents=True)
+            for key in widget:
+                (bundle / "Info.plist").write_bytes(plistlib.dumps({k: v for k, v in widget.items() if k != key}))
+                self.assertTrue(problems(), key)
+            (bundle / "Info.plist").write_bytes(plistlib.dumps(widget))
+            self.assertEqual(problems(), [])
+            for other in (PRIMARY + ".widget.agenda", BETA, BETA + ".watch.calendar"):
+                with mock.patch.dict(signed, {"keychain-access-groups": ["prefix." + other]}):
+                    self.assertTrue(problems(), other)
+            with mock.patch.dict(info, {"BananaWidgetAgendaGroup": PRIMARY + ".widget.agenda"}):
+                self.assertTrue(problems())
 
     def test_watch_and_widget_match_primary_identity_and_versions_with_beta_storage(self):
         info = dict(CFBundleIdentifier=PRIMARY, CFBundleVersion="123", CFBundleShortVersionString="1.2.3")

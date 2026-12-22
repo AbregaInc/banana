@@ -56,10 +56,12 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
         WCSession.default.transferUserInfo(["type": "deleteEpisode", "episodeID": episodeID])
     }
 
-    private var lastWorkoutTitles: [String] = []
+    private var fitnessObservation: AnyCancellable?
+    private var lastWorkoutTitles: [String]?
 
     func syncWorkoutSource() {
-        let titles = (RoutineStore.shared.workoutCue?.podcastIDs ?? []).compactMap { library?.podcast($0)?.title }
+        let ids = FeatureAccessStore.fitnessAllowed ? RoutineStore.shared.workoutCue?.podcastIDs ?? [] : []
+        let titles = ids.compactMap { library?.podcast($0)?.title }
         guard titles != lastWorkoutTitles else { return }
         lastWorkoutTitles = titles
         mergeContext(["workoutPodcasts": titles, "workoutPodcast": titles.first ?? ""])
@@ -75,7 +77,7 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func syncWorkoutPlan() {
-        let plan = Features.guidedPlans ? WellnessStore.shared.latestWorkoutPlan : nil
+        let plan = Features.guidedPlans && FeatureAccessStore.fitnessAllowed ? WellnessStore.shared.latestWorkoutPlan : nil
         let data = plan.flatMap { try? JSONEncoder().encode($0) } ?? Data()
         mergeContext(["guidedWorkoutPlan": data])
     }
@@ -235,6 +237,13 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
 
     func activate() {
         guard DeviceRole.current.isHub, WCSession.isSupported() else { Log.sync.error("phone: WCSession unsupported"); return }
+        #if BANANA_BETA && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        fitnessObservation = FeatureAccessStore.shared.$fitnessDeadline.sink { [weak self] deadline in
+            self?.mergeContext(["fitnessExpiresAt": deadline?.timeIntervalSince1970 ?? 0.0])
+            self?.syncWorkoutSource()
+            self?.syncWorkoutPlan()
+        }
+        #endif
         WCSession.default.delegate = self
         WCSession.default.activate()
         Log.sync.notice("phone: WCSession activate() called")
@@ -288,6 +297,7 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
               stamp <= Date().timeIntervalSince1970 + 60 else { return }
         let start = Date(timeIntervalSince1970: stamp)
         Task { @MainActor in
+            guard FeatureAccessStore.fitnessAllowed else { return }
             ExceptionStore.shared.completeWorkoutRoutines(startedAt: start, routines: RoutineStore.shared.routines)
             await OccurrenceStore.shared.recompute()
         }
@@ -298,6 +308,7 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
         if cmd == "workoutStarted" { completeWorkoutRoutine(message); return }
         if cmd == "workoutEnded", let start = message["start"] as? Double, let end = message["end"] as? Double {
             Task { @MainActor in
+                guard FeatureAccessStore.fitnessAllowed else { return }
                 PlaybackDiagnostics.shared.log("🏋️ workout", "the Watch says one ended at \(Date(timeIntervalSince1970: end).formatted(date: .omitted, time: .shortened))")
                 AnchoredTimingHub.shared.workoutEnded(start: Date(timeIntervalSince1970: start),
                                                       end: Date(timeIntervalSince1970: end))
@@ -376,7 +387,10 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
         if userInfo["type"] as? String == "guidedWorkoutCompletion",
            let data = userInfo["completion"] as? Data,
            let completion = try? JSONDecoder().decode(WorkoutCompletion.self, from: data) {
-            Task { @MainActor in WellnessStore.shared.recordWorkoutCompletion(completion) }
+            Task { @MainActor in
+                guard FeatureAccessStore.fitnessAllowed else { return }
+                WellnessStore.shared.recordWorkoutCompletion(completion)
+            }
             return
         }
         if userInfo["type"] as? String == "showSpeed",
@@ -384,7 +398,7 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
             Task { @MainActor in self.adoptSpeedFromWatch(speed, podcastTitle: title) }
             return
         }
-        if userInfo["type"] as? String == "nightMotion",
+        if userInfo["type"] as? String == "nightMotion", FeatureAccessStore.fitnessAllowed,
            let data = userInfo["report"] as? Data,
            let report = try? JSONDecoder().decode(NightMotionReport.self, from: data) {
             Self.journal(report)
@@ -517,6 +531,7 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
             return
         }
 
+        guard FeatureAccessStore.fitnessAllowed else { return }
         guard (file.metadata?["type"] as? String) == "fitness",
               let meta = file.metadata,
               let idString = meta["id"] as? String, let id = UUID(uuidString: idString),
