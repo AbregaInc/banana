@@ -873,3 +873,239 @@ test('shared records endpoint filters by date window, validates bounds, and enfo
   assert.deepEqual((await (await f.call('GET', `/app/api/shared/${d2.id}/records?type=food.dose&fromDay=2026-10-19&toDay=2026-10-19&from=${dayStart}&to=${dayEnd}`, null, guest2.cookie)).json()).records, []);
 });
 
+test('unified feed routes call webStatus twice and export health snapshots via direct R2 reads with zero webBlob RPCs', async () => {
+  const f = await fixture(), p = policy('workouts', 'health'); p.allowFeeds = true;
+  const shas = [];
+  for (let i = 0; i < 12; i++) {
+    const ref = await f.blob('health.snapshot', {
+      workouts: [{ id: `w-${i}`, activity: `Run ${i}` }, { id: `hidden-${i}`, activity: 'PRIVATE' }],
+      hiddenWorkoutIDs: [`hidden-${i}`],
+      trends: { steps: { today: 100 + i } },
+      futurePrivate: 'PRIVATE',
+    });
+    shas.push(ref.$blob);
+    await f.put('health.snapshot', `snap-${String(i).padStart(2, '0')}`, { v: ref });
+  }
+  await f.put('health.snapshot', 'snap-inline', { v: { workouts: [{ id: 'inline', activity: 'Swim' }], trends: { steps: { today: 999 } }, futurePrivate: 'PRIVATE' } });
+  const d = await f.draft(p); await f.send(d);
+  const guest = await f.login('trainer', d.id);
+  const feed = await (await f.call('POST', `/app/api/shares/${d.id}/feeds`, { name: 'Snapshots' })).json();
+
+  let webStatusCalls = 0, browseCalls = 0, webBlobCalls = 0;
+  const origGet = f.s.deps.spaces.get.bind(f.s.deps.spaces);
+  f.s.deps.spaces.get = id => {
+    const stub = origGet(id);
+    return new Proxy(stub, {
+      get(target, prop) {
+        if (prop === 'webStatus') return (...args) => { webStatusCalls++; return target.webStatus(...args); };
+        if (prop === 'browse') return (...args) => { browseCalls++; return target.browse(...args); };
+        if (prop === 'webBlob') return (...args) => { webBlobCalls++; return target.webBlob(...args); };
+        const value = target[prop];
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  };
+
+  const expectedIds = [...Array.from({ length: 12 }, (_, i) => `snap-${String(i).padStart(2, '0')}`), 'snap-inline'];
+
+  const unifiedUrl = new URL(feed.dataURL);
+  unifiedUrl.searchParams.set('types', 'health.snapshot');
+  const unifiedRes = await f.s.app.request(unifiedUrl);
+  assert.equal(unifiedRes.status, 200);
+  const unifiedText = await unifiedRes.text();
+  const unified = JSON.parse(unifiedText);
+  assert.equal(webStatusCalls, 2);
+  assert.equal(browseCalls, 1);
+  assert.equal(webBlobCalls, 0);
+  assert.deepEqual(unified.records.map(r => r.id), expectedIds);
+  assert.equal(unified.records[0].data.workouts[0].activity, 'Run 0');
+  assert.equal(unified.records[12].data.workouts[0].activity, 'Swim');
+  assert.doesNotMatch(unifiedText, /PRIVATE/);
+  for (const sha of shas) assert.equal(unifiedText.includes(sha), false);
+
+  webStatusCalls = 0; browseCalls = 0; webBlobCalls = 0;
+  const previewRes = await f.call('GET', `/app/api/shared/${d.id}/feed-preview?preview=${d.version}&types=health.snapshot&format=json`);
+  assert.equal(previewRes.status, 200);
+  assert.equal(webStatusCalls, 2);
+  assert.equal(browseCalls, 1);
+  assert.equal(webBlobCalls, 0);
+
+  webStatusCalls = 0; browseCalls = 0; webBlobCalls = 0;
+  const exportRes = await f.call('GET', `/app/api/shared/${d.id}/export-data?types=health.snapshot&format=json`, null, guest.cookie);
+  assert.equal(exportRes.status, 200);
+  assert.equal(webStatusCalls, 2);
+  assert.equal(browseCalls, 1);
+  assert.equal(webBlobCalls, 0);
+
+  webStatusCalls = 0; browseCalls = 0; webBlobCalls = 0;
+  const manifest = await (await f.s.app.request(feed.url)).json();
+  const recordsEndpoint = manifest.types.find(t => t.type === 'health.snapshot').json;
+  browseCalls = 0; webBlobCalls = 0;
+  const recordsRes = await f.s.app.request(recordsEndpoint);
+  assert.equal(recordsRes.status, 200);
+  const recordsText = await recordsRes.text();
+  const recordsPage = JSON.parse(recordsText);
+  assert.equal(browseCalls, 1);
+  assert.equal(webBlobCalls, 0);
+  assert.deepEqual(recordsPage.records.map(r => r.id), expectedIds);
+  for (const sha of shas) assert.equal(recordsText.includes(sha), false);
+
+  const apiRecordsRes = await f.call('GET', view(d.id, 'records?type=health.snapshot'), null, guest.cookie);
+  assert.equal(apiRecordsRes.status, 200);
+  const apiRecordsText = await apiRecordsRes.text();
+  const apiRecords = JSON.parse(apiRecordsText);
+  assert.deepEqual(apiRecords.records[0].fields.v, { $blob: 'shared-health-snapshot', ext: 'json' });
+  for (const sha of shas) assert.equal(apiRecordsText.includes(sha), false);
+
+  webBlobCalls = 0;
+  const apiBlobRes = await f.call('GET', view(d.id, 'blob?type=health.snapshot&id=snap-00&field=v'), null, guest.cookie);
+  assert.equal(apiBlobRes.status, 200);
+  assert.equal(webBlobCalls, 1);
+});
+
+test('bounded parallel snapshot export caps concurrency, preserves record order, and stops dispatching on 413 or 503', async () => {
+  const f = await fixture(), p = policy('workouts', 'health'); p.allowFeeds = true;
+  const shas = [];
+  for (let i = 0; i < 20; i++) {
+    const ref = await f.blob('health.snapshot', { workouts: [{ id: `w-${i}`, activity: `Run ${i}` }], trends: { steps: { today: i } } });
+    shas.push(ref.$blob);
+    await f.put('health.snapshot', `snap-${String(i).padStart(2, '0')}`, { v: ref });
+  }
+  const d = await f.draft(p); await f.send(d);
+  const feed = await (await f.call('POST', `/app/api/shares/${d.id}/feeds`, { name: 'Parallel' })).json();
+
+  let inFlight = 0, maxInFlight = 0, totalReads = 0;
+  const origBlobsGet = f.s.deps.blobs.get.bind(f.s.deps.blobs);
+  f.s.deps.blobs.get = async key => {
+    totalReads++;
+    inFlight++;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    const sha = key.split('/').at(-1);
+    const idx = shas.indexOf(sha);
+    const delayMs = idx >= 0 ? Math.max(1, 20 - idx) : 1;
+    await new Promise(r => setTimeout(r, delayMs));
+    try { return await origBlobsGet(key); }
+    finally { inFlight--; }
+  };
+
+  const url = new URL(feed.dataURL);
+  url.searchParams.set('types', 'health.snapshot');
+  url.searchParams.set('limit', '20');
+  const res = await f.s.app.request(url);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.deepEqual(data.records.map(r => r.id), Array.from({ length: 20 }, (_, i) => `snap-${String(i).padStart(2, '0')}`));
+  assert.ok(maxInFlight > 1, `expected parallel reads, saw maxInFlight=${maxInFlight}`);
+  assert.ok(maxInFlight <= 6, `expected bounded concurrency <= 6, saw maxInFlight=${maxInFlight}`);
+  assert.equal(totalReads, 20);
+
+  totalReads = 0;
+  const missingSha = shas[2];
+  f.s.deps.blobs.get = async key => {
+    totalReads++;
+    await new Promise(r => setTimeout(r, 5));
+    if (key.endsWith(`/${missingSha}`)) return null;
+    return origBlobsGet(key);
+  };
+  const errRes = await f.s.app.request(url);
+  assert.equal(errRes.status, 503);
+  assert.equal((await errRes.json()).error, 'data_unavailable');
+  assert.ok(totalReads < 20, `expected stop-dispatch on blob error, saw ${totalReads} reads`);
+
+  const manifest = await (await f.s.app.request(feed.url)).json();
+  const recordsUrl = new URL(manifest.types.find(t => t.type === 'health.snapshot').json);
+  recordsUrl.searchParams.set('limit', '20');
+  totalReads = 0;
+  const recErrRes = await f.s.app.request(recordsUrl);
+  assert.equal(recErrRes.status, 503);
+  assert.equal((await recErrRes.json()).error, 'data_unavailable');
+  assert.ok(totalReads < 20, `expected stop-dispatch on /records.json blob error, saw ${totalReads} reads`);
+
+  const f2 = await fixture(), p2 = policy('workouts'); p2.allowFeeds = true;
+  const bigActivity = 'x'.repeat(1_500_000);
+  for (let i = 0; i < 14; i++) {
+    const ref = await f2.blob('health.snapshot', { workouts: [{ id: `big-${i}`, activity: bigActivity }] });
+    await f2.put('health.snapshot', `big-${String(i).padStart(2, '0')}`, { v: ref });
+  }
+  const d2 = await f2.draft(p2); await f2.send(d2);
+  const feed2 = await (await f2.call('POST', `/app/api/shares/${d2.id}/feeds`, { name: 'Big' })).json();
+  let bigReads = 0;
+  const origBigGet = f2.s.deps.blobs.get.bind(f2.s.deps.blobs);
+  f2.s.deps.blobs.get = async key => {
+    bigReads++;
+    await new Promise(r => setTimeout(r, 5));
+    return origBigGet(key);
+  };
+  const bigUrl = new URL(feed2.dataURL);
+  bigUrl.searchParams.set('types', 'health.snapshot');
+  bigUrl.searchParams.set('limit', '14');
+  const bigRes = await f2.s.app.request(bigUrl);
+  assert.equal(bigRes.status, 413);
+  assert.ok(bigReads < 14, `expected stop-dispatch on 413 byte limit, saw ${bigReads} reads`);
+});
+
+test('calendarResponse fetches linked Google accounts concurrently while preserving 4-calendar batching and sorted unavailable entries', async () => {
+  const f = await fixture(), p = policy('nutrition'); p.allowFeeds = true;
+  f.s.google.person('work', 'work-sub', 'work@example.com', 'work-refresh', { name: 'Alex Work' });
+  await f.s.signIn('work', device('phone-owner-0001'), f.owner.session);
+  f.s.google.person('extra', 'extra-sub', 'extra@example.com', 'extra-refresh', { name: 'Alex Extra' });
+  await f.s.signIn('extra', device('phone-owner-0001'), f.owner.session);
+
+  const ownerCals = [1, 2, 3, 4, 5, 6].map(i => ({ id: `owner-cal-${i}`, summary: `Owner ${i}`, accessRole: 'owner' }));
+  f.s.google.calendars.set('owner-refresh', ownerCals);
+  f.s.google.calendars.set('work-refresh', [{ id: 'work-cal-1', summary: 'Work 1', accessRole: 'owner' }, { id: 'work-cal-missing', summary: 'Work Missing', accessRole: 'owner' }]);
+  f.s.google.calendars.set('extra-refresh', [{ id: 'extra-cal-1', summary: 'Extra 1', accessRole: 'owner' }]);
+
+  const start = new Date(f.s.now() + 3_600_000).toISOString(), end = new Date(f.s.now() + 7_200_000).toISOString();
+  for (const i of [1, 2, 3, 4, 5, 6]) {
+    f.s.google.events.set(`owner-cal-${i}`, [{ id: `owner-ev-${i}`, summary: `Owner Event ${i}`, start: { dateTime: start }, end: { dateTime: end } }]);
+  }
+  f.s.google.events.set('work-cal-1', [{ id: 'work-ev-1', summary: 'Work Event 1', start: { dateTime: start }, end: { dateTime: end } }]);
+  f.s.google.events.set('extra-cal-1', [{ id: 'extra-ev-1', summary: 'Extra Event 1', start: { dateTime: start }, end: { dateTime: end } }]);
+
+  p.calendars = [
+    ...ownerCals.map(c => ({ sub: 'owner-sub', id: c.id, access: 'details' })),
+    { sub: 'work-sub', id: 'work-cal-1', access: 'details' },
+    { sub: 'work-sub', id: 'work-cal-missing', access: 'details' },
+    { sub: 'extra-sub', id: 'extra-cal-1', access: 'details' },
+  ];
+  const d = await f.draft(p); await f.send(d);
+  const guest = await f.login('trainer', d.id);
+
+  let activeRefreshes = 0, maxActiveRefreshes = 0;
+  let ownerEventsInFlight = 0, maxOwnerEventsInFlight = 0;
+  const origRefresh = f.s.deps.google.refresh.bind(f.s.deps.google);
+  f.s.deps.google.refresh = async token => {
+    activeRefreshes++;
+    if (activeRefreshes > maxActiveRefreshes) maxActiveRefreshes = activeRefreshes;
+    await new Promise(r => setTimeout(r, 20));
+    try { return await origRefresh(token); }
+    finally { activeRefreshes--; }
+  };
+  const origListEvents = f.s.deps.google.listEvents.bind(f.s.deps.google);
+  f.s.deps.google.listEvents = async (accessToken, calendarId, opts) => {
+    const isOwner = calendarId.startsWith('owner-cal-');
+    if (isOwner) {
+      ownerEventsInFlight++;
+      if (ownerEventsInFlight > maxOwnerEventsInFlight) maxOwnerEventsInFlight = ownerEventsInFlight;
+    }
+    await new Promise(r => setTimeout(r, 10));
+    try {
+      if (calendarId === 'owner-cal-2') throw Object.assign(new Error('server error'), { status: 500 });
+      if (calendarId === 'work-cal-missing') throw Object.assign(new Error('not found'), { status: 404 });
+      return await origListEvents(accessToken, calendarId, opts);
+    } finally {
+      if (isOwner) ownerEventsInFlight--;
+    }
+  };
+
+  const res = await f.call('GET', view(d.id, `calendar?from=${f.s.now()}&to=${f.s.now() + DAY}`), null, guest.cookie);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.ok(maxActiveRefreshes >= 2, `expected concurrent account refreshes, saw ${maxActiveRefreshes}`);
+  assert.ok(maxOwnerEventsInFlight > 1 && maxOwnerEventsInFlight <= 4, `expected 4-calendar batching per account, saw ${maxOwnerEventsInFlight}`);
+  assert.equal(body.events.length, 7);
+  assert.deepEqual(body.unavailable.map(u => [u.calendarIndex, u.reason]), [[3, 'retry'], [9, 'unavailable']]);
+});
+
+
