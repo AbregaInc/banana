@@ -292,4 +292,35 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(machine.state, .empty)
         XCTAssertTrue(machine.state.canContinue)
     }
+
+    func testCalendarLoadCanDeferOnlyWhenFailed() {
+        XCTAssertFalse(OnboardingCalendarLoadState.loading.canDefer)
+        XCTAssertFalse(OnboardingCalendarLoadState.loaded.canDefer)
+        XCTAssertFalse(OnboardingCalendarLoadState.empty.canDefer)
+        XCTAssertTrue(OnboardingCalendarLoadState.failed("Network offline").canDefer)
+        XCTAssertFalse(OnboardingCalendarLoadState.failed("Network offline").canContinue)
+    }
+
+    func testDeferredCalendarReceiptDistinguishesDeferredFromEmpty() {
+        let rows = CalendarChoices.rows(three, settings: SmartScheduleSettings())
+        let deferred = OnboardingReceipt(choices: rows, copies: .off, accounts: ["noor@plan.example"],
+                                         email: .on, calendarsDeferred: true)
+        XCTAssertTrue(deferred.calendarsDeferred)
+        XCTAssertEqual(deferred.calendarLine, "noor@plan.example")
+        XCTAssertEqual(deferred.emailLine, "Connected")
+        XCTAssertEqual(deferred.shownLine, "Set up later")
+        XCTAssertEqual(deferred.busyLine, "Set up later")
+        XCTAssertEqual(deferred.copiesLine, "Off")
+
+        let empty = OnboardingReceipt(choices: [], copies: .off, accounts: ["noor@plan.example"],
+                                      email: .on, calendarsDeferred: false)
+        XCTAssertFalse(empty.calendarsDeferred)
+        XCTAssertEqual(empty.shownLine, "None")
+        XCTAssertEqual(empty.busyLine, "None")
+
+        let loaded = OnboardingReceipt(choices: rows, copies: .off, accounts: ["noor@plan.example"],
+                                       email: .on, calendarsDeferred: false)
+        XCTAssertEqual(loaded.shownLine, "Personal, Work, Family")
+        XCTAssertEqual(loaded.busyLine, "Personal, Work")
+    }
 }
