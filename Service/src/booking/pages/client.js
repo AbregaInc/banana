@@ -35,7 +35,7 @@ export function core(K, D) {
     if (!gridEl) return;
     ds = K.days(starts, zone);
     if (!ds.some((d) => d.k === sel)) sel = (ds.find((d) => d.s.indexOf(D.cur) >= 0) || ds[0] || {}).k || null;
-    pick(sel);
+    pick(sel, false, true);
     const soon = $("#soon");
     if (soon) { soon.hidden = !starts.length; if (starts.length) { soon.dataset.s = starts[0]; $("#soon time").textContent = K.when(starts[0], zone, loc, Date.now()) + " " + K.time(starts[0], zone, loc); } }
     const none = $("#none");
@@ -46,9 +46,17 @@ export function core(K, D) {
   function month(m, focusLabel) {
     if (!calEl) return;
     calEl.innerHTML = K.cal(ds, sel, loc, m);
-    if (focusLabel) (calEl.querySelector('.mn[aria-label="' + focusLabel + '"]:not(:disabled)') || calEl.querySelector(".d:not(:disabled)") || calEl.querySelector(".mn:not(:disabled)")).focus();
+    if (focusLabel) {
+      const h = calEl.querySelector("h3");
+      if (h) say(h.textContent);
+      const f = calEl.querySelector('.mn[aria-label="' + focusLabel + '"]:not(:disabled)') ||
+        calEl.querySelector('.d:not(:disabled):not([tabindex="-1"])') ||
+        calEl.querySelector(".d:not(:disabled)") ||
+        calEl.querySelector(".mn:not(:disabled)");
+      if (f) f.focus();
+    }
   }
-  function pick(k, focus) {
+  function pick(k, focus, redraw) {
     sel = k;
     const d = ds.find((x) => x.k === k);
     const n = d ? d.s.length : 1;
@@ -57,6 +65,17 @@ export function core(K, D) {
     gridEl.style.setProperty("--r4", Math.ceil(n / 4));
     gridEl.innerHTML = K.grid(d, zone, loc, D.cur);
     $("#day").textContent = k ? K.dayName(k, loc) : "";
+    const curBtn = !redraw && k && calEl && calEl.querySelector('.d[data-k="' + k + '"]:not(:disabled)');
+    if (curBtn) {
+      for (const el of calEl.querySelectorAll(".d:not(:disabled)")) {
+        const on = el === curBtn;
+        el.setAttribute("aria-pressed", on ? "true" : "false");
+        if (on) el.removeAttribute("tabindex");
+        else el.setAttribute("tabindex", "-1");
+      }
+      if (focus) curBtn.focus();
+      return;
+    }
     month(k ? k.slice(0, 7) : null);
     const b = k && calEl && calEl.querySelector('.d[data-k="' + k + '"]');
     if (b && focus) b.focus();
@@ -77,7 +96,7 @@ export function core(K, D) {
     for (const h of H) if (h(t, t.dataset)) return;
   });
   H.push((t, d) => {
-    if (d.k) { pick(d.k); if (innerWidth < 768) $("#day").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); return 1; }
+    if (d.k) { pick(d.k, true); if (innerWidth < 768) $("#day").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); return 1; }
     if (d.m) return month(d.m, t.getAttribute("aria-label")), 1;
     if ("x" in d) return t.closest("dialog").close(), 1;
     if (d.copy) return navigator.clipboard.writeText(d.copy).then(() => { t.textContent = "Copied"; say("Copied"); setTimeout(() => { t.textContent = "Copy"; }, 2000); }), 1;
@@ -87,8 +106,8 @@ export function core(K, D) {
     const n = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 7, ArrowUp: -7 }[e.key];
     if (!n || !e.target.dataset || !e.target.dataset.k) return;
     e.preventDefault();
-    const i = ds.findIndex((d) => d.k === sel), want = K.step(sel, n);
-    const to = Math.abs(n) === 1 ? ds[i + n] : n > 0 ? ds.find((d) => d.k >= want) : ds.slice().reverse().find((d) => d.k <= want);
+    const from = e.target.dataset.k, i = ds.findIndex((d) => d.k === from), want = K.step(from, n);
+    const to = Math.abs(n) === 1 ? (i >= 0 ? ds[i + n] : null) : n > 0 ? ds.find((d) => d.k >= want) : ds.slice().reverse().find((d) => d.k <= want);
     if (to) pick(to.k, true);
   });
 }
