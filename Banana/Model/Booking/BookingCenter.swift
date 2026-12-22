@@ -10,22 +10,38 @@ import AppKit
 final class BookingCenter: ObservableObject {
     static let shared = BookingCenter()
 
+    enum ClaimStatus: Equatable, Sendable {
+        case idle
+        case claiming(String)
+        case refused(handle: String, problem: BookingHandle.Problem)
+        case failed(String)
+    }
+
     @Published private(set) var state: BananaService.BookingState
     @Published private(set) var pendingHandle: String?
-    @Published private(set) var refusal: (handle: String, problem: BookingHandle.Problem)?
+    @Published private(set) var claimStatus: ClaimStatus = .idle
     @Published private(set) var upcoming: [BananaService.UpcomingBookings.Booking] = []
     private var lastUpcomingRefresh: Date?
     private var refreshingUpcoming: Task<Void, Never>?
+    private var claimTask: Task<Void, Never>?
 
     let isPreview: Bool
+    private var previewFailsNextClaim = false
+    private var previewAlwaysFailsClaim = false
     private let defaults: UserDefaults
+    private let callService: @MainActor (BananaService.Call) async -> (data: Data, status: Int)?
     private var accountWatch: AnyCancellable?
     private static let stateKey = "booking.state.v1"
     private static let pendingKey = "booking.pendingHandle.v1"
     private static let accountKey = "booking.account.v1"
 
-    init(defaults: UserDefaults = .standard, arguments: [String] = ProcessInfo.processInfo.arguments) {
+    init(
+        defaults: UserDefaults = .standard,
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        callService: (@MainActor (BananaService.Call) async -> (data: Data, status: Int)?)? = nil
+    ) {
         self.defaults = defaults
+        self.callService = callService ?? { await BananaAccount.shared.bookingCall($0) }
         #if DEBUG
         isPreview = (arguments.contains("--booking-preview") || arguments.contains("--booking-fixture"))
         #else
@@ -34,16 +50,35 @@ final class BookingCenter: ObservableObject {
         if isPreview {
             state = Self.previewState(linked: arguments.contains("--booking-linked"))
             pendingHandle = nil
+            previewFailsNextClaim = arguments.contains("--booking-claim-fail-once")
+            previewAlwaysFailsClaim = arguments.contains("--booking-claim-fail")
             return
         }
         state = defaults.data(forKey: Self.stateKey)
             .flatMap { try? JSONDecoder().decode(BananaService.BookingState.self, from: $0) } ?? .init()
         pendingHandle = defaults.string(forKey: Self.pendingKey)
-        accountWatch = BananaAccount.shared.$account.dropFirst().sink { [weak self] account in
-            guard let self else { return }
-            self.objectWillChange.send()
-            self.accountChanged(to: account?.id, signedIn: BananaAccount.shared.isSignedIn)
+        if callService == nil {
+            accountWatch = BananaAccount.shared.$account.dropFirst().sink { [weak self] account in
+                guard let self else { return }
+                self.objectWillChange.send()
+                self.accountChanged(to: account?.id, signedIn: BananaAccount.shared.isSignedIn)
+            }
         }
+    }
+
+    var refusal: (handle: String, problem: BookingHandle.Problem)? {
+        if case let .refused(handle, problem) = claimStatus { return (handle, problem) }
+        return nil
+    }
+
+    var isClaiming: Bool {
+        if case .claiming = claimStatus { return true }
+        return false
+    }
+
+    var failedHandle: String? {
+        if case let .failed(handle) = claimStatus { return handle }
+        return nil
     }
 
     var isAvailable: Bool { isPreview || (BananaService.isAvailable && BananaAccount.shared.isSignedIn) }
@@ -75,7 +110,7 @@ final class BookingCenter: ObservableObject {
     func refresh() async {
         guard !isPreview, isAvailable else { return }
         if let pendingHandle { await send(pendingHandle) }
-        guard let answer = await BananaAccount.shared.bookingCall(.booking), answer.status == 200,
+        guard let answer = await callService(.booking), answer.status == 200,
               let fresh = try? JSONDecoder().decode(BananaService.BookingState.self, from: answer.data) else { return }
         keep(fresh)
     }
@@ -89,7 +124,7 @@ final class BookingCenter: ObservableObject {
         if !force, let lastUpcomingRefresh, Date().timeIntervalSince(lastUpcomingRefresh) < 30 { return }
         let task = Task { @MainActor in
             defer { self.refreshingUpcoming = nil }
-            guard let answer = await BananaAccount.shared.bookingCall(.upcomingBookings),
+            guard let answer = await self.callService(.upcomingBookings),
                   answer.status == 200,
                   let decoded = try? BananaService.UpcomingBookings.decode(answer.data) else { return }
             self.upcoming = decoded.bookings
@@ -108,14 +143,33 @@ final class BookingCenter: ObservableObject {
     func claim(_ typed: String) -> Bool {
         let handle = BookingHandle.normalised(typed)
         if let problem = BookingHandle.problem(handle) {
-            refusal = (handle, problem)
+            claimStatus = .refused(handle: handle, problem: problem)
             return false
         }
-        refusal = nil
-        guard handle != self.handle else { return true }
+        if handle == self.handle {
+            if pendingHandle == handle, failedHandle == handle {
+                retryClaim()
+                return true
+            }
+            claimStatus = .idle
+            return true
+        }
         setPending(handle)
-        Task { await send(handle) }
+        claimStatus = .claiming(handle)
+        claimTask = Task { await send(handle) }
         return true
+    }
+
+    @discardableResult
+    func retryClaim() -> Bool {
+        guard let handle = pendingHandle, !isClaiming else { return false }
+        claimStatus = .claiming(handle)
+        claimTask = Task { await send(handle) }
+        return true
+    }
+
+    func waitForClaim() async {
+        await claimTask?.value
     }
 
     func shared(_ url: URL) {
@@ -143,12 +197,17 @@ final class BookingCenter: ObservableObject {
     }
 
     private func send(_ handle: String) async {
+        claimStatus = .claiming(handle)
         if isPreview { return previewAnswer(handle) }
-        guard var answer = await BananaAccount.shared.bookingCall(.claimHandle(handle: handle, timeZone: BookingType.deviceZone())) else {
+        guard var answer = await callService(.claimHandle(handle: handle, timeZone: BookingType.deviceZone())) else {
+            if pendingHandle == handle { claimStatus = .failed(handle) }
             return
         }
         if BananaService.zoneRefused(status: answer.status, data: answer.data) {
-            guard let again = await BananaAccount.shared.bookingCall(.claimHandle(handle: handle, timeZone: nil)) else { return }
+            guard let again = await callService(.claimHandle(handle: handle, timeZone: nil)) else {
+                if pendingHandle == handle { claimStatus = .failed(handle) }
+                return
+            }
             answer = again
         }
         guard pendingHandle == handle else { return }
@@ -158,16 +217,19 @@ final class BookingCenter: ObservableObject {
             next.link = claimed.link
             next.suggested = []
             setPending(nil)
+            claimStatus = .idle
             keep(next)
         } else if let problem = BananaService.handleRefusal(status: answer.status, data: answer.data) {
-            refusal = (handle, problem)
+            claimStatus = .refused(handle: handle, problem: problem)
             setPending(nil)
             if problem == .taken { await refreshSuggestions() }
+        } else {
+            claimStatus = .failed(handle)
         }
     }
 
     private func refreshSuggestions() async {
-        guard let answer = await BananaAccount.shared.bookingCall(.booking), answer.status == 200,
+        guard let answer = await callService(.booking), answer.status == 200,
               let fresh = try? JSONDecoder().decode(BananaService.BookingState.self, from: answer.data) else { return }
         keep(fresh)
     }
@@ -198,7 +260,7 @@ final class BookingCenter: ObservableObject {
 
     private func forget() {
         state = .init()
-        refusal = nil
+        claimStatus = .idle
         upcoming = []
         lastUpcomingRefresh = nil
         setPending(nil)
@@ -217,11 +279,17 @@ final class BookingCenter: ObservableObject {
     private func previewAnswer(_ handle: String) {
         guard pendingHandle == handle else { return }
         if ["sam", "taken"].contains(handle) {
-            refusal = (handle, .taken)
+            claimStatus = .refused(handle: handle, problem: .taken)
             setPending(nil)
             return
         }
+        if previewAlwaysFailsClaim || previewFailsNextClaim {
+            previewFailsNextClaim = false
+            claimStatus = .failed(handle)
+            return
+        }
         setPending(nil)
+        claimStatus = .idle
         var next = state
         next.handle = handle
         next.link = BookingHandle.link(base: site, handle: handle)

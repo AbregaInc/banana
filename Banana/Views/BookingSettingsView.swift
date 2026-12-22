@@ -9,18 +9,14 @@ struct BookingSettingsView: View {
     @ObservedObject private var store = BookingTypeStore.shared
     @ObservedObject private var account = BananaAccount.shared
     @State private var draft = ""
-    @State private var editing: Target?
+    @State private var editing: String?
+    @State private var addingType = false
     @State private var copied = false
     @FocusState private var handleFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     #if os(iOS)
     @State private var shareAnchor = ShareAnchor()
     #endif
-
-    enum Target: Hashable, Identifiable {
-        case type(String), new
-        var id: String { if case .type(let id) = self { id } else { "new" } }
-    }
 
     var body: some View {
         Form {
@@ -32,11 +28,16 @@ struct BookingSettingsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .navigationDestination(item: $editing) { target in
-            switch target {
-            case .type(let id): BookingTypeEditor(id: id)
-            case .new: BookingTypeEditor(id: nil)
+        .navigationDestination(item: $editing) { id in
+            BookingTypeEditor(id: id)
+        }
+        .sheet(isPresented: $addingType) {
+            NavigationStack {
+                BookingTypeEditor(id: nil)
             }
+            #if os(macOS)
+            .frame(width: 500, height: 620)
+            #endif
         }
         .onAppear {
             store.openedBooking()
@@ -44,7 +45,7 @@ struct BookingSettingsView: View {
             #if DEBUG
             if center.isPreview, ProcessInfo.processInfo.arguments.contains("--booking-editor"), editing == nil,
                let first = store.types.first {
-                editing = .type(first.id)
+                editing = first.id
             }
             #endif
         }
@@ -67,17 +68,35 @@ struct BookingSettingsView: View {
                     .accessibilityIdentifier("booking.connect")
             } else {
                 handleRow
-                if let link = center.link, !showsUse {
+                if let link = center.link, !showsUse, center.pendingHandle == nil {
                     shareRow(link)
                 }
             }
         } header: {
             Text("Your link")
         } footer: {
-            if let refusal = center.refusal, refusal.handle == typed {
-                Text(Self.words(for: refusal.problem))
+            linkFooter
+        }
+    }
+
+    @ViewBuilder private var linkFooter: some View {
+        if let refusal = center.refusal, refusal.handle == typed {
+            Text(Self.words(for: refusal.problem))
+                .foregroundStyle(DS.Palette.danger)
+                .accessibilityIdentifier("booking.handleProblem")
+        } else if let failed = center.failedHandle, failed == typed {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+                : AnyLayout(HStackLayout(spacing: DS.Space.s))
+            layout {
+                Label("Couldn\u{2019}t save link.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(DS.Palette.danger)
-                    .accessibilityIdentifier("booking.handleProblem")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("booking.claimError")
+                if !typeSize.isAccessibilitySize { Spacer(minLength: DS.Space.s) }
+                Button("Retry") { center.retryClaim() }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("booking.claimRetry")
             }
         }
     }
@@ -119,7 +138,11 @@ struct BookingSettingsView: View {
     }
 
     @ViewBuilder private var useButton: some View {
-        if showsUse {
+        if center.isClaiming {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityIdentifier("booking.claiming")
+        } else if showsUse {
             Button("Use", action: use)
                 .buttonStyle(.primarySmall)
                 .accessibilityIdentifier("booking.use")
@@ -180,7 +203,7 @@ struct BookingSettingsView: View {
         Section("Types") {
             ForEach(store.types) { entry in
                 HStack(spacing: DS.Space.m) {
-                    Button { editing = .type(entry.id) } label: {
+                    Button { editing = entry.id } label: {
                         HStack(spacing: DS.Space.s) {
                             Text(entry.type.title.isEmpty ? "Untitled" : entry.type.title)
                                 .foregroundStyle(entry.type.active ? .primary : .secondary)
@@ -202,7 +225,7 @@ struct BookingSettingsView: View {
                     .accessibilityIdentifier("booking.type.\(entry.type.slug).active")
                 }
             }
-            Button { editing = .new } label: {
+            Button { addingType = true } label: {
                 Label("Add type", systemImage: "plus")
             }
             .accessibilityIdentifier("booking.addType")
@@ -213,20 +236,26 @@ struct BookingSettingsView: View {
 struct BookingTypeEditor: View {
     @ObservedObject private var store = BookingTypeStore.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var id: String?
+    private let id: String?
+    private let initialDraft: BookingType
     @State private var draft: BookingType
     @State private var showsHours = false
     @State private var showsMore = false
+    @State private var confirmingDiscard = false
     @FocusState private var titleFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
     init(id: String?) {
-        _id = State(initialValue: id)
+        self.id = id
         let existing = id.flatMap { BookingTypeStore.shared.entry($0)?.type }
         var fresh = BookingType.standard(zone: BookingTypeStore.shared.types.first?.type.timeZone ?? BookingType.deviceZone())
         fresh.title = ""
-        _draft = State(initialValue: existing ?? fresh)
+        let initial = existing ?? fresh
+        initialDraft = initial
+        _draft = State(initialValue: initial)
     }
+
+    private var hasUnsavedChanges: Bool { id == nil && draft != initialDraft }
 
     var body: some View {
         Form {
@@ -234,7 +263,6 @@ struct BookingTypeEditor: View {
                 TextField("Title", text: $draft.title)
                     .focused($titleFocused)
                     .submitLabel(.done)
-                    .onSubmit(makeIfNew)
                     .accessibilityIdentifier("booking.editor.title")
                 Toggle("Bookable", isOn: $draft.active)
                     .accessibilityIdentifier("booking.editor.active")
@@ -255,19 +283,43 @@ struct BookingTypeEditor: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .toolbar {
+            if id == nil {
+                SheetCancel(id: "booking.editor.cancel", cancel)
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .sheetConfirm()
+                        .disabled(!draft.canSave)
+                        .accessibilityIdentifier("booking.editor.save")
+                }
+            }
+        }
+        .interactiveDismissDisabled(hasUnsavedChanges)
+        .confirmationDialog("Discard new type?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) { dismiss() }
+            Button("Keep editing", role: .cancel) {}
+        }
         .onAppear { if id == nil { titleFocused = true } }
         .onChange(of: draft) { _, changed in
             guard let id else { return }
-            store.update(id) { $0 = changed }
+            store.updateIfValid(id, to: changed)
         }
-        .onDisappear(perform: makeIfNew)
     }
 
-    private func makeIfNew() {
-        guard id == nil, !draft.title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        draft.title = draft.title.trimmingCharacters(in: .whitespaces)
-        id = store.add(draft)
-        if let made = id.flatMap(store.entry) { draft = made.type }
+    private func save() {
+        guard id == nil, draft.canSave else { return }
+        var created = draft
+        created.title = created.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = store.add(created)
+        dismiss()
+    }
+
+    private func cancel() {
+        if hasUnsavedChanges {
+            confirmingDiscard = true
+        } else {
+            dismiss()
+        }
     }
 
     private func delete(_ id: String) {
@@ -502,6 +554,7 @@ private struct BookingPlacesSection: View {
 
     @ViewBuilder private func linkField(_ title: String, _ place: BookingPlace, kind: BookingPlace.Kind) -> some View {
         let text = place.url ?? ""
+        let invalid = !text.isEmpty && BookingPlace.httpsURL(text) == nil
         HStack(spacing: DS.Space.s) {
             TextField(title, text: Binding(get: { text }, set: { type.set(kind, to: BookingPlace(kind: kind, url: $0)) }))
                 .textContentType(.URL)
@@ -510,7 +563,7 @@ private struct BookingPlacesSection: View {
                 .textInputAutocapitalization(.never)
                 .keyboardType(.URL)
                 #endif
-                .foregroundStyle(text.isEmpty || BookingPlace.httpsURL(text) != nil ? Color.primary : DS.Palette.danger)
+                .foregroundStyle(invalid ? DS.Palette.danger : Color.primary)
             if text.isEmpty {
                 PasteButton(payloadType: String.self) { strings in
                     guard let first = strings.first else { return }
@@ -519,6 +572,13 @@ private struct BookingPlacesSection: View {
                 .labelStyle(.iconOnly)
                 .buttonBorderShape(.capsule)
             }
+        }
+        if invalid {
+            Label("Use a full https:// link", systemImage: "exclamationmark.triangle")
+                .font(.callout)
+                .foregroundStyle(DS.Palette.danger)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("booking.editor.place.\(kind.placeID).notice")
         }
     }
 }

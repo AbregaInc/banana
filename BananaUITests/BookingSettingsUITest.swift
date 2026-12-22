@@ -160,4 +160,72 @@ final class BookingSettingsUITest: XCTestCase {
         XCTAssertFalse(element(app, "booking.share").exists)
         keep("plan-no-account")
     }
+
+    func testFailedHandleClaimShowsErrorAndRetries() throws {
+        let app = launch(["--booking-claim-fail-once"])
+        let use = element(app, "booking.use")
+        XCTAssertTrue(use.waitForExistence(timeout: 20))
+        use.tap()
+
+        let error = element(app, "booking.claimError")
+        let retry = element(app, "booking.claimRetry")
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        keep("booking-claim-failed")
+
+        retry.tap()
+        XCTAssertTrue(element(app, "booking.copy").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "booking.shareLink").exists)
+        XCTAssertFalse(error.exists)
+        keep("booking-claim-retried")
+    }
+
+    func testAddingANewTypeUsesASheetWithValidationAndDiscardProtection() throws {
+        let app = launch(["--booking-linked"])
+        let add = element(app, "booking.addType")
+        XCTAssertTrue(add.waitForExistence(timeout: 20))
+        add.tap()
+
+        let title = app.textFields["booking.editor.title"]
+        let save = element(app, "booking.editor.save")
+        let cancel = element(app, "booking.editor.cancel")
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(save.exists)
+        XCTAssertTrue(cancel.exists)
+        XCTAssertFalse(save.isEnabled)
+
+        title.tap()
+        title.typeText("Design review")
+        XCTAssertTrue(waitUntil { save.isEnabled })
+
+        cancel.tap()
+        let keepEditing = app.buttons["Keep editing"]
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        keep("new-type-discard-dialog")
+        keepEditing.tap()
+        XCTAssertTrue(title.exists)
+
+        let zoom = element(app, "booking.editor.place.zoom")
+        for _ in 0..<3 where !zoom.isHittable { app.swipeUp() }
+        XCTAssertTrue(zoom.waitForExistence(timeout: 5))
+        zoom.tap()
+
+        let zoomField = app.textFields["Zoom link"]
+        XCTAssertTrue(zoomField.waitForExistence(timeout: 5))
+        zoomField.tap()
+        zoomField.typeText("http://zoom.us/j/123")
+
+        let notice = element(app, "booking.editor.place.zoom.notice")
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled)
+        keep("new-type-invalid-url")
+
+        let typed = (zoomField.value as? String) ?? ""
+        zoomField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count + 2) + "https://us02web.zoom.us/j/123")
+        XCTAssertTrue(waitUntil { !notice.exists && save.isEnabled })
+
+        save.tap()
+        XCTAssertTrue(element(app, "booking.type.design-review").waitForExistence(timeout: 5))
+        keep("new-type-saved")
+    }
 }

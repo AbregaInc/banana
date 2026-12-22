@@ -113,6 +113,13 @@ final class BookingTypeStore: ObservableObject, BookingTypeSyncSource {
         report([id], [])
     }
 
+    @discardableResult
+    func updateIfValid(_ id: String, to type: BookingType) -> Bool {
+        guard type.canSave else { return false }
+        update(id) { $0 = type }
+        return true
+    }
+
     func remove(_ id: String) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         let gone = entries.remove(at: index)
