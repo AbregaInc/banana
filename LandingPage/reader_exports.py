@@ -23,7 +23,7 @@ def export_readers(out: Path, origin: str) -> None:
         html = file.read_text()
         soup = BeautifulSoup(html, "html.parser")
         main = soup.main
-        for node in main.select("nav, script, style, svg, dialog, [aria-hidden=true]"):
+        for node in main.select("nav, script, style, svg, dialog, [aria-hidden=true], .diagram-open"):
             node.decompose()
         for node in main.select("summary"):
             node.name = "h3"

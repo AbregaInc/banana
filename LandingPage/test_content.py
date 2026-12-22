@@ -113,6 +113,44 @@ class PublishingTests(unittest.TestCase):
         rendered=MD.render(f'```diagram\nsrc: {src}\ncaption: A diagram\n```\n')
         self.assertIn(f'<a class="diagram-full" href="{src}">Open full size</a>',rendered)
         self.assertIn('.diagram-full',(Path(__file__).parent/'site/editorial.js').read_text())
+
+    def test_diagram_separates_svg_from_enlarge_button(self):
+        from bs4 import BeautifulSoup
+
+        src = '/assets/blog/optimizing-calendar-rendering-with-ai/calendar-viewport.svg'
+        rendered = MD.render(f'```diagram\nsrc: {src}\nalt: Viewport flowchart\ncaption: A diagram\n```\n')
+        soup = BeautifulSoup(rendered, 'html.parser')
+        figure = soup.select_one('figure[data-diagram]')
+        self.assertIsNotNone(figure)
+        frame = figure.select_one('.diagram-frame')
+        self.assertIsNotNone(frame)
+        self.assertIsNotNone(frame.find('svg'))
+        button = figure.select_one('button.diagram-open')
+        self.assertIsNotNone(button)
+        self.assertIsNone(button.find('svg'))
+        visible = button.get_text(' ', strip=True)
+        self.assertEqual(visible, 'Enlarge diagram')
+        self.assertTrue((button.get('aria-label') or '').startswith(visible))
+
+    def test_published_blog_diagrams_separate_svg_from_enlarge_button(self):
+        from bs4 import BeautifulSoup
+
+        site_dir = REPO / 'LandingPage/site/blog'
+        checked = 0
+        for page_path in sorted(site_dir.glob('*/index.html')):
+            soup = BeautifulSoup(page_path.read_text(), 'html.parser')
+            for figure in soup.select('figure[data-diagram]'):
+                frame = figure.select_one('.diagram-frame')
+                button = figure.select_one('button.diagram-open')
+                self.assertIsNotNone(frame, str(page_path))
+                self.assertIsNotNone(frame.find('svg'), str(page_path))
+                self.assertIsNotNone(button, str(page_path))
+                self.assertIsNone(button.find('svg'), str(page_path))
+                visible = button.get_text(' ', strip=True)
+                self.assertEqual(visible, 'Enlarge diagram', str(page_path))
+                self.assertTrue((button.get('aria-label') or '').startswith(visible), str(page_path))
+                checked += 1
+        self.assertGreaterEqual(checked, 6)
     def test_no_duplicate_h1_or_unsized_markdown_image(self):
         for extra in ['\n# Another title\n','\n![image](/assets/img/social.png)\n']:
             with TemporaryDirectory() as temp:

@@ -62,7 +62,7 @@ struct CalendarViewportItem {
 
 The `content` closure lets us describe an event's frame without building its view upfront. On iOS, [UIHostingConfiguration](https://developer.apple.com/documentation/swiftui/uihostingconfiguration) puts the SwiftUI content inside each reusable UIKit cell. Mac uses a separate AppKit `NSCollectionView` host.
 
-How the calendar chooses which event views to build · [Open full size](https://bananatheapp.com/assets/blog/optimizing-calendar-rendering-with-ai/calendar-viewport.svg)
+How the calendar chooses which event views to build [Open full size](https://bananatheapp.com/assets/blog/optimizing-calendar-rendering-with-ai/calendar-viewport.svg)
 
 Splitting those three layers gave the agent smaller experiments to run. It could swap the scroll host without touching placement or drawing, then test drawing changes on their own.
 
@@ -120,7 +120,7 @@ We read the app update intervals from Animation Hitches. The old host is `UIScro
 | Day | Old host | 630, 637 | 1.9, 2.0 ms | 3.1, 3.1 ms | 157, 159 ms | 8, 8 |
 | Day | New host | 665, 634 | 2.0, 2.2 ms | 7.7, 7.4 ms | 149, 144 ms | 29, 22 |
 
-Share of app updates finishing within a given time, old host versus new, on the iPhone 14 Pro. Dashed line marks one 120 Hz frame. · [Open full size](https://bananatheapp.com/assets/blog/optimizing-calendar-rendering-with-ai/update-intervals-iphone14pro.svg)
+Share of app updates finishing within a given time, old host versus new, on the iPhone 14 Pro. Dashed line marks one 120 Hz frame. [Open full size](https://bananatheapp.com/assets/blog/optimizing-calendar-rendering-with-ai/update-intervals-iphone14pro.svg)
 
 Week is where virtualization pays off. On the old host, the median update took 15 ms, not a single update fit inside a 120 Hz frame, and the screen dropped to 60 Hz and below. On the new host, the median dropped to 2.3 ms, p95 stayed at 7.2 ms, the worst update hit 12.7 ms, and the display mostly held its 8.3 ms cadence.
 

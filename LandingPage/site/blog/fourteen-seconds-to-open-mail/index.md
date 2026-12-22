@@ -43,7 +43,7 @@ Even after storage finished in 9 to 10 ms, the text sat idle for **21 to 33 ms**
 
 We recorded the main thread on the iPhone 14 Pro during one cold open.
 
-One cold open on the iPhone 14 Pro. Read each stack from the bottom up. Each panel has its own scale. · [Open full size](https://bananatheapp.com/assets/blog/fourteen-seconds-to-open-mail/mail-flames.svg)
+One cold open on the iPhone 14 Pro. Read each stack from the bottom up. Each panel has its own scale. [Open full size](https://bananatheapp.com/assets/blog/fourteen-seconds-to-open-mail/mail-flames.svg)
 
 Our own code (`MailReaderModel.received(_:)`) appeared in 3 of the 47 selection samples. SwiftUI appeared in all 47, with its layout engine (`AttributeGraph`) in 34 while it built the reader screen. When the body appeared, 10 of 15 samples were `AttributeGraph` and 5 were `CoreText`. You can open the full [selection graph](https://bananatheapp.com/assets/blog/fourteen-seconds-to-open-mail/selection-update.svg) and [body appearance graph](https://bananatheapp.com/assets/blog/fourteen-seconds-to-open-mail/body-appearance-update.svg).
 

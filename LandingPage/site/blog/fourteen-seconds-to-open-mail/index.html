@@ -20,7 +20,7 @@
 <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=cf254d244c07">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=cf254d244c07">
 <link rel="alternate" type="application/rss+xml" title="Banana blog" href="/blog/feed.xml">
-<link rel="stylesheet" href="/editorial.css?v=ebab49d50864">
+<link rel="stylesheet" href="/editorial.css?v=4af1d4896662">
 <script src="/editorial.js" defer></script>
 <meta property="article:published_time" content="2026-12-09">
 <meta property="article:modified_time" content="2026-12-09">
@@ -73,7 +73,7 @@
 <p>Next we sped up storage and parsing directly. <code>MailBlobStore.forDisplay</code> now hands text to the screen before writing the cached copy back to disk, decodes the first 256 paragraphs of large messages before reading the rest, and runs a faster HTML parser. On the same 1,200 paragraph cold open, the storage call dropped to <strong>9 to 10 ms</strong> on both the iPhone 14 Pro and the M1 iPad Pro.</p>
 <p>Even after storage finished in 9 to 10 ms, the text sat idle for <strong>21 to 33 ms</strong> on the phone and 18 to 24 ms on the iPad, waiting to return to the main thread while UIKit and SwiftUI built the reader screen. In a Time Profiler capture on the phone, that wait reached 59.5 ms.</p>
 <p>We recorded the main thread on the iPhone 14 Pro during one cold open.</p>
-<figure class="media-figure diagram-figure" data-diagram><button type="button" class="diagram-open" aria-label="Enlarge diagram: Two main-thread flame graphs. During selection, 34 of 47 samples included AttributeGraph and three included MailReaderModel.received. When the body appeared, five of 15 included CoreText."><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 650 330" role="img" aria-label="Two main-thread CPU flame graphs from one Mail open"><rect width="650" height="330" fill="#fffaf1"/>
+<figure class="media-figure diagram-figure" data-diagram><div class="diagram-frame"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 650 330" role="img" aria-label="Two main-thread CPU flame graphs from one Mail open"><rect width="650" height="330" fill="#fffaf1"/>
 <text x="16" y="25" font-family="system-ui,sans-serif" font-size="21" fill="#271d16">Selecting the message  ·  47 samples</text>
 <g><title>SwiftUI · 47 of 47 samples</title><rect x="16.00" y="130" width="618.00" height="27" fill="#ffcc85" stroke="#fffaf1"/></g>
 <text x="19" y="149" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">SwiftUI</text>
@@ -92,7 +92,7 @@
 <text x="19" y="248" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">CoreText</text>
 <g><title>CoreText · 2 of 15 samples</title><rect x="428.00" y="257" width="82.40" height="27" fill="#ed8a65" stroke="#fffaf1"/></g>
 <text x="431.0" y="276" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">CoreText</text>
-</svg></button><figcaption>One cold open on the iPhone 14 Pro. Read each stack from the bottom up. Each panel has its own scale. · <a class="diagram-full" href="/assets/blog/fourteen-seconds-to-open-mail/mail-flames.svg">Open full size</a></figcaption></figure><dialog class="diagram-dialog" aria-label="Two main-thread flame graphs. During selection, 34 of 47 samples included AttributeGraph and three included MailReaderModel.received. When the body appeared, five of 15 included CoreText."><div class="diagram-stage" style="--diagram-aspect:1.9697"></div><button type="button" class="diagram-close">Close</button></dialog>
+</svg></div><figcaption>One cold open on the iPhone 14 Pro. Read each stack from the bottom up. Each panel has its own scale. <span class="diagram-actions"><button type="button" class="diagram-open" aria-label="Enlarge diagram: Two main-thread flame graphs. During selection, 34 of 47 samples included AttributeGraph and three included MailReaderModel.received. When the body appeared, five of 15 included CoreText.">Enlarge diagram</button><a class="diagram-full" href="/assets/blog/fourteen-seconds-to-open-mail/mail-flames.svg">Open full size</a></span></figcaption></figure><dialog class="diagram-dialog" aria-label="Two main-thread flame graphs. During selection, 34 of 47 samples included AttributeGraph and three included MailReaderModel.received. When the body appeared, five of 15 included CoreText."><div class="diagram-stage" style="--diagram-aspect:1.9697"></div><button type="button" class="diagram-close">Close</button></dialog>
 <p>Our own code (<code>MailReaderModel.received(_:)</code>) appeared in 3 of the 47 selection samples. SwiftUI appeared in all 47, with its layout engine (<code>AttributeGraph</code>) in 34 while it built the reader screen. When the body appeared, 10 of 15 samples were <code>AttributeGraph</code> and 5 were <code>CoreText</code>. You can open the full <a href="/assets/blog/fourteen-seconds-to-open-mail/selection-update.svg">selection graph</a> and <a href="/assets/blog/fourteen-seconds-to-open-mail/body-appearance-update.svg">body appearance graph</a>.</p>
 <p>Once disk work dropped to 10 ms, we knew where to spend time next. Cold opens are no longer slow because of SQLite or HTML parsing. They wait on SwiftUI building the reader screen, and that is where the next background run starts.</p>
 <div class="article-end"><a href="/blog/">← Blog</a> · <a href="/support">Questions? Contact us</a></div></div></article></main>
