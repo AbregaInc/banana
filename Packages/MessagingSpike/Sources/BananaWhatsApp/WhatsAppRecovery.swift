@@ -72,12 +72,22 @@ struct WhatsAppRecovery: Equatable {
     }
 }
 
-struct WhatsAppHistoryRepair {
+struct WhatsAppHistoryRepair: Sendable {
+    struct Fingerprint: Equatable, Sendable {
+        enum Entry: Equatable, Sendable {
+            case missing
+            case present(device: Int64, inode: UInt64, size: Int64,
+                         modifiedSeconds: Int64, modifiedNanoseconds: Int64, header: [UInt8])
+        }
+        let entries: [Entry]
+    }
+
     let store: URL
     #if os(macOS)
     var desktop = FileManager.default.homeDirectoryForCurrentUser
         .appending(path: "Library/Group Containers/group.net.whatsapp.WhatsApp.shared")
     #endif
+    var onDatabaseOpen: (@Sendable () -> Void)? = nil
 
     private let schema = """
     CREATE TABLE IF NOT EXISTS history_classification
@@ -91,11 +101,80 @@ struct WhatsAppHistoryRepair {
     LEFT JOIN ZWAMEDIAITEM i ON i.Z_PK=m.ZMEDIAITEM WHERE m.ZSTANZAID=? AND c.ZCONTACTJID=? LIMIT 2
     """
 
+    private static func databaseTargets(for file: URL) -> [(String, Int)] {
+        let base = file.path(percentEncoded: false)
+        return [
+            (base, 100),
+            (base + "-wal", 32),
+            (base + "-shm", 96),
+            (base + "-journal", 32),
+        ]
+    }
+
+    private static func readHeader(descriptor: Int32, count: Int) -> [UInt8]? {
+        guard count > 0 else { return [] }
+        var buffer = [UInt8](repeating: 0, count: count)
+        var offset = 0
+        while offset < count {
+            let received = buffer.withUnsafeMutableBytes { raw in
+                guard let base = raw.baseAddress else { return -1 }
+                return pread(descriptor, base.advanced(by: offset), count - offset, off_t(offset))
+            }
+            if received < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if received == 0 { return nil }
+            offset += received
+        }
+        return buffer
+    }
+
+    private static func entry(at path: String, headerBytes: Int) -> Fingerprint.Entry? {
+        let descriptor = open(path, O_RDONLY | O_CLOEXEC)
+        if descriptor < 0 {
+            let code = errno
+            return (code == ENOENT || code == ENOTDIR) ? .missing : nil
+        }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        let size = Int64(info.st_size)
+        guard size >= 0 else { return nil }
+        let want = Int(min(size, Int64(headerBytes)))
+        guard let header = readHeader(descriptor: descriptor, count: want) else { return nil }
+        return .present(
+            device: Int64(info.st_dev),
+            inode: UInt64(info.st_ino),
+            size: size,
+            modifiedSeconds: Int64(info.st_mtimespec.tv_sec),
+            modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec),
+            header: header
+        )
+    }
+
+    func fingerprint() -> Fingerprint? {
+        var targets = Self.databaseTargets(for: store.appending(path: "wacli.db"))
+            + Self.databaseTargets(for: store.appending(path: "banana-history.sqlite"))
+        #if os(macOS)
+        targets += Self.databaseTargets(for: desktop.appending(path: "ChatStorage.sqlite"))
+        targets.append((desktop.appending(path: "Library/Preferences/group.net.whatsapp.WhatsApp.shared.plist").path(percentEncoded: false), 256))
+        #endif
+        var entries: [Fingerprint.Entry] = []
+        entries.reserveCapacity(targets.count)
+        for (path, headerBytes) in targets {
+            guard let item = Self.entry(at: path, headerBytes: headerBytes) else { return nil }
+            entries.append(item)
+        }
+        return Fingerprint(entries: entries)
+    }
+
     private func withDatabase<T>(_ file: URL, writable: Bool = false, _ body: (OpaquePointer) -> T?) -> T? {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
         let mode = writable ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY | SQLITE_OPEN_URI
         guard sqlite3_open_v2(writable ? file.path(percentEncoded: false) : WhatsAppDatabase.readOnlyURI(file), &db, mode | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let db else { return nil }
+        onDatabaseOpen?()
         sqlite3_busy_timeout(db, writable ? 2000 : 20)
         return body(db)
     }
