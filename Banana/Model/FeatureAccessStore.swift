@@ -26,8 +26,12 @@ final class FeatureAccessStore: ObservableObject {
     var reportTransition: ((String) -> Void)?
     private var lastTransition: String?
 
-    init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) {
+    private let releasedFeatures: [String]?
+
+    init(defaults: UserDefaults = .standard, releasedFeatures: [String]? = FeatureAccessPolicy.productionFeatures,
+         now: @escaping () -> Date = Date.init) {
         self.defaults = defaults; self.now = now
+        self.releasedFeatures = releasedFeatures
     }
     private var context: String?
     private var cached: FeatureAccessCache?
@@ -42,6 +46,11 @@ final class FeatureAccessStore: ObservableObject {
         cached = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(FeatureAccessCache.self, from: $0) }
         reportTransition?("binding signedIn=\(next != nil) cachedPolicy=\(cached != nil) cacheMatches=\(cached?.context == next)")
         if cached?.context != next { cached = nil; defaults.removeObject(forKey: key) }
+        if let releasedFeatures, var restored = cached {
+            restored.policy = restored.policy.scoped(to: releasedFeatures)
+            restored.lastOffers = nil
+            cached = restored
+        }
         publish()
     }
 
@@ -50,7 +59,7 @@ final class FeatureAccessStore: ObservableObject {
             if let policy, cached?.accepts(account: account, policy: policy) == false { return }
             let floor = cached?.policy.issuedAt ?? 0
             let policy = policy ?? FeatureAccessPolicy(version: 0, issuedAt: floor, expiresAt: floor, enabled: [])
-            cached = FeatureAccessCache(context: context, account: account, policy: policy,
+            cached = FeatureAccessCache(context: context, account: account, policy: policy.scoped(to: releasedFeatures),
                                         receivedAt: now(), previous: cached)
             cached?.mailAccounts = mailAccounts
             if let data = try? JSONEncoder().encode(cached) { defaults.set(data, forKey: key) }

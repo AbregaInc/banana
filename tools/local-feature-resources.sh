@@ -19,10 +19,20 @@ if [ "${ACTION:-}" = install ]; then
     echo "error: The owner device build is never archived."; exit 1
   elif [ "${BANANA_RELEASE_CHANNEL:-}" = testflight ]; then
     python3 "$SRCROOT/tools/modules/modules.py" testflight-target "${TARGET_NAME:-}"
+  elif [ "${BANANA_RELEASE_CHANNEL:-}" = appstore ] || [ "${BANANA_RELEASE_CHANNEL:-}" = stable ]; then
+    case "${CONFIGURATION:-}:${TARGET_NAME:-}:${BANANA_RELEASE_CHANNEL:-}" in
+      AppStore:Banana:appstore|AppStore:BananaMac:appstore|Release:Banana:stable|Release:BananaMac:stable|Release:BananaMacDirect:stable) ;;
+      *) echo "error: Unexpected production target or configuration."; exit 1 ;;
+    esac
+    if [ -z "${BANANA_BUNDLE_ID:-}" ] || [ "${PRODUCT_BUNDLE_IDENTIFIER:-}" != "$BANANA_BUNDLE_ID" ] ||
+       [ "${BANANA_LOCAL_EMAIL:-NO}" != YES ] || [ "${BANANA_MODULES:-}" != BANANA_MODULE_EMAIL ] ||
+       [ "${BANANA_SERVICE_HOST:-}" != api.bananatheapp.com ]; then
+      echo "error: Production requires the primary identity, production service and only the Email module."; exit 1
+    fi
   elif [ "${BANANA_LOCAL_EMAIL:-NO}" = YES ] || [ "$whatsapp_enabled" = YES ] || [ "$voice_enabled" = YES ]; then
     if [ -z "${BANANA_BUNDLE_ID:-}" ] || [ "${PRODUCT_BUNDLE_IDENTIFIER:-}" != "$BANANA_BUNDLE_ID.beta" ] ||
        [ "${BANANA_RELEASE_CHANNEL:-}" != beta ] || [ "${TARGET_NAME:-}" != BananaMacBetaDirect ]; then
-      echo "error: Email, WhatsApp, and Voice require a dedicated Beta target."; exit 1
+      echo "error: Unexpected distribution target for local features."; exit 1
     fi
   fi
 fi

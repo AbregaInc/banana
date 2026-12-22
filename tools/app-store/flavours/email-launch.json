@@ -1,8 +1,6 @@
 {
   "xcconfig": "tools/app-store/flavours/email-launch.xcconfig",
-  "modules": [
-    "BANANA_MODULE_EMAIL"
-  ],
+  "modules_setting": "BANANA_APP_STORE_MODULES",
   "metadata": "metadata/email-launch/en-US",
   "output": "AppStore/Generated/email-launch",
   "landing": "LandingPage/assets/screenshots/email-launch",
