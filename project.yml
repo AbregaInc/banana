@@ -877,6 +877,9 @@ targets:
       - path: Banana/Model/AlertClearOutbox.swift
       - path: Banana/Model/Sync/HealthConsentSender.swift
       - path: Shared/VoiceNoteHandoff.swift
+      - path: Shared/DiagnosticsTracing.swift
+      - path: Shared/VoiceCaptureSupport.swift
+      - path: Shared/ListenProgressMessage.swift
       - path: Banana/Model/ProblemReports/ProblemReport.swift
       - path: Banana/Model/ProblemReports/ReportScrubber.swift
       - path: Banana/Model/ProblemReports/ReportedConversation.swift
@@ -1030,6 +1033,8 @@ targets:
       - path: Shared/PodcastSkipPlan.swift
       - path: Shared/PodcastSkipCorrections.swift
       - path: Shared/VoiceNoteHandoff.swift
+      - path: Shared/VoiceCaptureSupport.swift
+      - path: Shared/ListenProgressMessage.swift
     info:
       path: BananaWatch/Info.plist
       properties:

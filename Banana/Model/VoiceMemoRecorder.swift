@@ -7,50 +7,6 @@ import AudioToolbox
 import CoreAudio
 #endif
 
-struct VoiceCaptureResult {
-    let reportedDuration: TimeInterval
-    let playableDuration: TimeInterval
-    let fileBytes: Int
-    let audioFrames: AVAudioFramePosition
-
-    static let empty = VoiceCaptureResult(
-        reportedDuration: 0,
-        playableDuration: 0,
-        fileBytes: 0,
-        audioFrames: 0)
-
-    var containsPlayableAudio: Bool {
-        audioFrames > 0 && playableDuration > 0.05 && fileBytes > 0
-    }
-
-    var diagnosticAttributes: [String: String] {
-        [
-            "reported_duration_ms": String(Int(reportedDuration * 1_000)),
-            "playable_duration_ms": String(Int(playableDuration * 1_000)),
-            "file_bytes": String(fileBytes),
-            "audio_frames": String(audioFrames),
-        ]
-    }
-
-    static func inspect(url: URL, reportedDuration: TimeInterval) -> VoiceCaptureResult {
-        let bytes = (try? FileManager.default.attributesOfItem(
-            atPath: url.path(percentEncoded: false))[.size] as? Int) ?? 0
-        guard let file = try? AVAudioFile(forReading: url),
-              file.processingFormat.sampleRate > 0 else {
-            return VoiceCaptureResult(
-                reportedDuration: reportedDuration,
-                playableDuration: 0,
-                fileBytes: bytes,
-                audioFrames: 0)
-        }
-        return VoiceCaptureResult(
-            reportedDuration: reportedDuration,
-            playableDuration: Double(file.length) / file.processingFormat.sampleRate,
-            fileBytes: bytes,
-            audioFrames: file.length)
-    }
-}
-
 @MainActor
 final class VoiceMemoRecorder: NSObject, ObservableObject {
     @Published private(set) var isRecording = false
@@ -61,6 +17,9 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
     private var meter: Timer?
     private var startedAt: Date?
     private var diagnosticSpan: DiagnosticSpan?
+    private lazy var recorderDelegate = VoiceRecorderDiagnosticDelegate { [weak self] in
+        self?.diagnosticSpan
+    }
     #if os(macOS) && BANANA_FEATURE_VOICE
     private var dualEngine: AVAudioEngine?
     private var dualMicFile: AVAudioFile?
@@ -108,7 +67,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         let diagnostic = DiagnosticJournal.shared.startSpan(
             "voiceNote.audioRecord",
             parent: parent,
-            attributes: Self.audioRouteAttributes())
+            attributes: VoiceCaptureAudio.audioRouteAttributes())
         diagnosticSpan = diagnostic
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
@@ -129,7 +88,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         DiagnosticJournal.shared.checkpoint(
             diagnostic,
             "audio_session_active",
-            attributes: Self.audioRouteAttributes())
+            attributes: VoiceCaptureAudio.audioRouteAttributes())
         #endif
 
         let filename = "\(UUID().uuidString).m4a"
@@ -277,16 +236,10 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
     #endif
 
     private func startMonoRecorder(url: URL, filename: String, diagnostic: DiagnosticSpan?) -> String? {
-        let settings: [String: Any] = [
-            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 44_100,
-            AVNumberOfChannelsKey: 1,
-            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-        ]
         do {
-            let r = try AVAudioRecorder(url: url, settings: settings)
+            let r = try AVAudioRecorder(url: url, settings: VoiceCaptureAudio.aacRecorderSettings)
             r.isMeteringEnabled = true
-            r.delegate = self
+            r.delegate = recorderDelegate
             guard r.record() else {
                 PlaybackDiagnostics.shared.log("voice note: record() returned false")
                 try? FileManager.default.removeItem(at: url)
@@ -296,7 +249,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
                         diagnostic,
                         status: .failed,
                         reason: "record_returned_false",
-                        attributes: Self.audioRouteAttributes())
+                        attributes: VoiceCaptureAudio.audioRouteAttributes())
                 }
                 diagnosticSpan = nil
                 return nil
@@ -390,7 +343,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
                 status: result.containsPlayableAudio ? .succeeded : .failed,
                 reason: result.containsPlayableAudio ? "audio_validated" : "audio_validation_failed",
                 attributes: result.diagnosticAttributes.merging(
-                    Self.audioRouteAttributes()) { _, route in route })
+                    VoiceCaptureAudio.audioRouteAttributes()) { _, route in route })
         }
         diagnosticSpan = nil
         return result
@@ -415,18 +368,6 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
                 if let s = self.startedAt { self.elapsed = Date().timeIntervalSince(s) }
             }
         }
-    }
-
-    private static func audioRouteAttributes() -> [String: String] {
-        #if os(iOS)
-        let route = AVAudioSession.sharedInstance().currentRoute
-        return [
-            "audio_inputs": route.inputs.map(\.portType.rawValue).joined(separator: ","),
-            "audio_outputs": route.outputs.map(\.portType.rawValue).joined(separator: ","),
-        ]
-        #else
-        return [:]
-        #endif
     }
 
     private static func restorePlaybackSessionAfterFailedStart() {
@@ -455,31 +396,4 @@ private final class DualMeterBox: @unchecked Sendable {
     }
 }
 #endif
-
-extension VoiceMemoRecorder: AVAudioRecorderDelegate {
-    nonisolated func audioRecorderDidFinishRecording(
-        _ recorder: AVAudioRecorder,
-        successfully flag: Bool
-    ) {
-        Task { @MainActor in
-            guard let diagnosticSpan else { return }
-            DiagnosticJournal.shared.checkpoint(
-                diagnosticSpan,
-                flag ? "recorder_delegate_finished" : "recorder_delegate_failed")
-        }
-    }
-
-    nonisolated func audioRecorderEncodeErrorDidOccur(
-        _ recorder: AVAudioRecorder,
-        error: Error?
-    ) {
-        Task { @MainActor in
-            guard let diagnosticSpan else { return }
-            DiagnosticJournal.shared.checkpoint(
-                diagnosticSpan,
-                "recorder_encode_error",
-                attributes: ["error": error?.localizedDescription ?? "unknown"])
-        }
-    }
-}
 #endif
