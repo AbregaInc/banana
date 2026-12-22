@@ -19,28 +19,68 @@ enum DetailsLoadState: Equatable, Sendable {
     }
 }
 
+struct EventDetailLoadKey: Equatable, Sendable {
+    let meetingID: String
+    let attempt: Int
+}
+
+enum EventDetailLoadOverride: Equatable, Sendable {
+    case loadedWithoutDetails(notes: AttributedString? = nil)
+}
+
 struct EventDetailLoadTracker<Details: Sendable>: Sendable {
     private(set) var details: Details?
     private(set) var loadState: DetailsLoadState = .loading
+    private(set) var notesText: AttributedString?
 
     mutating func beginLoad() {
         details = nil
+        notesText = nil
         loadState = .loading
     }
 
-    mutating func finishLoad(_ loaded: Details) {
+    mutating func finishLoad(_ loaded: Details, notes: AttributedString? = nil) {
         details = loaded
+        notesText = notes
         loadState = .loaded
     }
 
-    mutating func markLoadedWithoutDetails() {
+    mutating func markLoadedWithoutDetails(notes: AttributedString? = nil) {
+        notesText = notes
         loadState = .loaded
     }
 
     mutating func failLoad(_ error: Error, isCancelled: Bool = false) {
         guard let next = DetailsLoadState.afterFailure(error, isCancelled: isCancelled) else { return }
         details = nil
+        notesText = nil
         loadState = next
+    }
+
+    @MainActor
+    static func reload(
+        override: EventDetailLoadOverride? = nil,
+        fetch: () async throws -> Details,
+        notes: (Details) -> AttributedString? = { _ in nil },
+        apply: ((inout EventDetailLoadTracker<Details>) -> Void) -> Void
+    ) async {
+        apply { $0.beginLoad() }
+        if let override {
+            switch override {
+            case .loadedWithoutDetails(let previewNotes):
+                apply { $0.markLoadedWithoutDetails(notes: previewNotes) }
+            }
+            return
+        }
+        do {
+            let loaded = try await fetch()
+            guard !Task.isCancelled else { return }
+            let renderedNotes = notes(loaded)
+            apply { $0.finishLoad(loaded, notes: renderedNotes) }
+        } catch {
+            let cancelled = Task.isCancelled
+            apply { $0.failLoad(error, isCancelled: cancelled) }
+        }
     }
 }
 
