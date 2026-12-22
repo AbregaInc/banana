@@ -1,4 +1,5 @@
 import { chromium } from 'playwright-core';
+import axe from 'axe-core';
 import { mkdirSync,writeFileSync } from 'node:fs';
 const base=process.argv[2] || 'http://127.0.0.1:8897';
 const out=new URL(process.argv[3] || '../docs/blog/calendar-renderer/evidence/',import.meta.url);
@@ -231,6 +232,70 @@ try{
    await compare.getByRole('heading',{name:'Local AI in Banana'}).isVisible()});
  }
  await compare.close();
+ const interactivePost=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
+ const interactiveResponse=await interactivePost.goto(base+'/blog/four-local-models-one-private-assistant/',{waitUntil:'networkidle'});
+ const tablist=interactivePost.locator('[role="tablist"]');
+ await tablist.waitFor();
+ await interactivePost.addScriptTag({content:axe.source});
+ const axeResult=await interactivePost.evaluate(()=>window.axe.run(document,{runOnly:{type:'rule',values:['color-contrast','aria-prohibited-attr']}}));
+ const meterCheck=await interactivePost.locator('[role="meter"]').evaluateAll(meters=>
+  meters.length===4&&meters.every(meter=>{
+   const min=Number(meter.getAttribute('aria-valuemin'));
+   const max=Number(meter.getAttribute('aria-valuemax'));
+   const now=Number(meter.getAttribute('aria-valuenow'));
+   return min===0&&max>0&&now>=min&&now<=max&&
+    Boolean(meter.getAttribute('aria-valuetext'))&&Boolean(meter.getAttribute('aria-label'));
+  }));
+ const tabs=tablist.locator('[role="tab"]');
+ const tabCount=await tabs.count();
+ const firstTab=tabs.nth(0);
+ const secondTab=tabs.nth(1);
+ const lastTab=tabs.nth(tabCount-1);
+ const panel=interactivePost.locator('[role="tabpanel"]');
+ const panelId=await panel.getAttribute('id');
+ const activeTab=tablist.locator('[role="tab"][aria-selected="true"]');
+ const initialTabsValid=tabCount===6&&
+  await activeTab.count()===1&&
+  await activeTab.getAttribute('tabindex')==='0'&&
+  await tablist.locator('[role="tab"][tabindex="-1"]').count()===5&&
+  await panel.getAttribute('aria-labelledby')===await activeTab.getAttribute('id')&&
+  await tabs.evaluateAll((els,id)=>els.every(el=>el.getAttribute('aria-controls')===id),panelId);
+ await activeTab.focus();
+ await interactivePost.keyboard.press('Home');
+ const afterHome=await firstTab.evaluate(el=>document.activeElement===el)&&
+  await firstTab.getAttribute('aria-selected')==='true'&&
+  await firstTab.getAttribute('tabindex')==='0'&&
+  await panel.getAttribute('aria-labelledby')===await firstTab.getAttribute('id');
+ await interactivePost.keyboard.press('ArrowRight');
+ const afterArrowRight=await secondTab.evaluate(el=>document.activeElement===el)&&
+  await secondTab.getAttribute('aria-selected')==='true'&&
+  await secondTab.getAttribute('tabindex')==='0'&&
+  await firstTab.getAttribute('tabindex')==='-1'&&
+  await panel.getAttribute('aria-labelledby')===await secondTab.getAttribute('id');
+ await interactivePost.keyboard.press('End');
+ const afterEnd=await lastTab.evaluate(el=>document.activeElement===el)&&
+  await lastTab.getAttribute('aria-selected')==='true';
+ await interactivePost.keyboard.press('ArrowRight');
+ const afterWrapRight=await firstTab.evaluate(el=>document.activeElement===el)&&
+  await firstTab.getAttribute('aria-selected')==='true';
+ await interactivePost.keyboard.press('ArrowLeft');
+ const afterWrapLeft=await lastTab.evaluate(el=>document.activeElement===el)&&
+  await lastTab.getAttribute('aria-selected')==='true';
+ results.push({
+  case:'interactive-post-accessibility',
+  path:'/blog/four-local-models-one-private-assistant/',
+  passed:interactiveResponse.status()===200&&axeResult.violations.length===0&&meterCheck&&
+   initialTabsValid&&afterArrowRight&&afterEnd&&afterWrapRight&&afterWrapLeft&&afterHome,
+  axeViolations:axeResult.violations.map(v=>({id:v.id,count:v.nodes.length})),
+  meterCheck,
+  initialTabsValid,
+  afterArrowRight,
+  afterEnd,
+  afterWrapRight,
+  afterWrapLeft,
+  afterHome
+ });
+ await interactivePost.close();
  writeFileSync(new URL('layout.json',out),JSON.stringify(results,null,2)+'\n');
  console.log(JSON.stringify({checks:results.length,failures:results.filter(r=>!r.passed)},null,2));
  if(results.some(r=>!r.passed))process.exitCode=1;
