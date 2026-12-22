@@ -8,8 +8,10 @@ import xml.etree.ElementTree as ET
 from bs4 import BeautifulSoup
 from markdownify import markdownify
 
+import store_links
 
-def export_readers(out: Path, origin: str) -> None:
+
+def export_readers(out: Path, origin: str, store: str | None = None) -> None:
     pages = {}
     for loc in ET.parse(out / "sitemap.xml").findall(".//{*}loc"):
         path = urlsplit(loc.text).path
@@ -45,7 +47,7 @@ def export_readers(out: Path, origin: str) -> None:
         desc = soup.find("meta", attrs={"name": "description"})["content"]
         group = next((label for prefix, label in [("/compare/", "Comparisons"), ("/guides/", "Guides"), ("/blog/", "Engineering")] if path.startswith(prefix)), "Product" if path in ("/", "/calendar/", "/email/", "/local-ai/") else "Company and support")
         entries.setdefault(group, []).append(f"- [{title}]({origin}{md_path}): {desc}")
-        directory = footer(pages)
+        directory = footer(pages, store)
         html = re.sub(r"<!--directory-->.*?<!--/directory-->", lambda _: "<!--directory-->" + directory + "<!--/directory-->", html, flags=re.S)
         head = (f'<link rel="alternate" type="text/markdown" href="{md_path}">\n'
                 '<link rel="describedby" href="/llms.txt">\n<link rel="stylesheet" href="/directory.css">')
@@ -70,11 +72,11 @@ def export_readers(out: Path, origin: str) -> None:
         headers.write_text(base + "\n\n# Generated Markdown routes\n" + "\n".join(rules) + "\n")
 
 
-def footer(pages: dict) -> str:
+def footer(pages: dict, store: str | None = None) -> str:
     groups = {
         "Calendar": [("Calendar overview", "/calendar/"), ("Calendar guides", "/guides/"), ("Compare calendar apps", "/compare/#calendar")],
         "Email": [("Email overview", "/email/"), ("Compare AI email apps", "/compare/#email")],
-        "Banana": [("Local AI", "/local-ai/"), ("Assistant", "/#ask-banana"), ("Booking", "/#booking-feature"), ("About", "/about"), ("Engineering blog", "/blog/"), ("Support", "/support"), ("FAQ", "/#faq"), ("TestFlight", "https://testflight.apple.com/join/47yxmU8U")],
+        "Banana": [("Local AI", "/local-ai/"), ("Assistant", "/#ask-banana"), ("Booking", "/#booking-feature"), ("About", "/about"), ("Engineering blog", "/blog/"), ("Support", "/support"), ("FAQ", "/#faq"), *store_links.footer_links(store)],
         "Resources": [("RSS", "/blog/feed.xml"), ("Privacy", "/privacy"), ("Terms", "/terms")],
     }
     for path, (file, _) in pages.items():

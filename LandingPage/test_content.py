@@ -236,12 +236,86 @@ class StoreSwitchTests(unittest.TestCase):
 
         home = BeautifulSoup((self.SITE / 'index.html').read_text(), 'html.parser')
         email = BeautifulSoup((self.SITE / 'email/index.html').read_text(), 'html.parser')
+        local_ai = BeautifulSoup((self.SITE / 'local-ai/index.html').read_text(), 'html.parser')
         self.assertIsNotNone(home.select_one('#email-feature a[href="/email/"]'))
-        for page in (home, email):
+        for page in (home, email, local_ai):
             links = [link['href'] for link in page.select('.intro .download-actions a')]
             self.assertEqual(links, [store_links.app_store_url(), store_links.MAC])
             self.assertEqual(page.select_one('.intro .download-actions + .beta-link a')['href'], store_links.TESTFLIGHT)
             self.assertIsNone(page.select_one('a[href="/download/mac-beta"]'))
+
+    def test_subpage_headers_local_ai_and_footers_follow_store_switch(self):
+        from bs4 import BeautifulSoup
+        import store_links
+
+        comparison_source = (
+            '+++\n'
+            'title = "Banana vs Sample"\n'
+            'description = "Compare Banana with Sample."\n'
+            'published = 2026-10-27\n'
+            'updated = 2026-10-27\n'
+            'author = "Banana team"\n'
+            'category = "Calendar comparison"\n'
+            'draft = false\n'
+            'competitor = "Sample"\n'
+            'question = "How do they compare?"\n'
+            'summary = "A short summary."\n'
+            'banana_fit = "Fits Banana."\n'
+            'competitor_fit = "Fits Sample."\n'
+            '+++\n'
+            'Comparison body paragraph.\n'
+        )
+        for store_url in (self.URL, None):
+            with self.subTest(store=store_url), TemporaryDirectory() as temp:
+                root = Path(temp)
+                posts = root / 'posts'
+                guides = root / 'guides'
+                compare = root / 'compare'
+                for folder in (posts, guides, compare):
+                    folder.mkdir()
+                (posts / 'note.md').write_text(SOURCE)
+                (guides / 'guide.md').write_text(SOURCE.replace('Engineering', 'Calendar guide'))
+                (compare / 'banana-vs-sample.md').write_text(comparison_source)
+                (compare / 'banana-vs-mail.md').write_text(comparison_source.replace('Calendar comparison', 'Email comparison'))
+                out = root / 'site'
+                build(out, posts, TODAY, store=store_url)
+                subpages = [
+                    'about.html',
+                    'blog/index.html',
+                    'blog/note/index.html',
+                    'guides/index.html',
+                    'guides/guide/index.html',
+                    'compare/index.html',
+                    'compare/banana-vs-sample/index.html',
+                    'compare/banana-vs-mail/index.html',
+                    'calendar/index.html',
+                    'email/index.html',
+                    'local-ai/index.html',
+                ]
+                expected_href = store_url or store_links.MAC
+                expected_label = 'App Store' if store_url else 'Download for Mac'
+                expected_footer = store_links.footer_links(store_url)
+                for rel in subpages:
+                    soup = BeautifulSoup((out / rel).read_text(), 'html.parser')
+                    cta = soup.select_one('header.top nav a.button')
+                    self.assertIsNotNone(cta, rel)
+                    self.assertEqual(cta['href'], expected_href, rel)
+                    self.assertEqual(cta.get_text(strip=True), expected_label, rel)
+                    header_hrefs = [a['href'] for a in soup.select('header.top a[href]')]
+                    self.assertNotIn('https://app.bananatheapp.com/', header_hrefs, rel)
+                    footer_pairs = [(a.get_text(strip=True), a['href']) for a in soup.select('footer .site-directory a')]
+                    for pair in expected_footer:
+                        self.assertIn(pair, footer_pairs, rel)
+                    if store_url is None:
+                        self.assertFalse(any('apps.apple.com' in href for _, href in footer_pairs), rel)
+                local_ai = BeautifulSoup((out / 'local-ai/index.html').read_text(), 'html.parser')
+                actions = [a['href'] for a in local_ai.select('.intro .download-actions a')]
+                self.assertEqual(actions, [store_url, store_links.MAC] if store_url else [store_links.MAC])
+                if store_url:
+                    self.assertIsNotNone(local_ai.select_one('.intro a.app-store-badge img[alt="Download on the App Store"]'))
+                else:
+                    self.assertIsNone(local_ai.select_one('.intro a.app-store-badge'))
+                self.assertEqual(local_ai.select_one('.intro .beta-link a')['href'], store_links.TESTFLIGHT)
 
     def test_launch_pages_treat_email_as_part_of_the_release(self):
         from bs4 import BeautifulSoup
