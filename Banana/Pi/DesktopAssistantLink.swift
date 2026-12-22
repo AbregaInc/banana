@@ -114,14 +114,6 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     private static let cloudEnabledKey = "desktopLink.cloudEnabled"
     private static let bootstrapSecretAccount = "desktop-bootstrap-v2"
 
-    static var hasSavedPairing: Bool {
-        #if os(macOS)
-        !UserDefaults.standard.bool(forKey: hostingDisabledKey)
-        #else
-        UserDefaults.standard.bool(forKey: "desktopLink.hasPairing")
-        #endif
-    }
-
     @Published private(set) var isPaired = false
 
     private var started = false
@@ -162,11 +154,6 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         didSet {
             isPaired = targetHost != nil
             PlaybackDiagnostics.shared.log("🖥 link", "host \(targetHost?.name ?? "none"), \(availableHosts.count) available")
-            if targetHost != nil {
-                UserDefaults.standard.set(true, forKey: "desktopLink.hasPairing")
-            } else {
-                UserDefaults.standard.removeObject(forKey: "desktopLink.hasPairing")
-            }
         }
     }
     @Published private(set) var availableHosts: [DiscoveredHost] = []
@@ -591,10 +578,6 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         savePersistedState()
         rebuildLinkedDevicesList()
         postDidChange()
-    }
-
-    func enableHosting() throws {
-        setHostingEnabled(true)
     }
 
     func startHosting() {
