@@ -7,6 +7,7 @@ import { readBusy } from '../src/booking/busy.js';
 import { calendarInfoID } from '../src/calendar-preferences.js';
 import { createVault } from '../src/crypto.js';
 import { createSigner } from '../src/booking/sign.js';
+import { GoogleRefused } from '../src/google.js';
 import { lzfseDecompress } from '../public/app/assets/vendor/lzfse.js';
 
 async function fixture() {
@@ -446,5 +447,122 @@ test('web: /app/api/records validates window parameters, honors Health consent, 
   await stub.withdrawConsent('health');
   assert.deepEqual((await(await get(`/app/api/records?type=food.meal&from=${dayStart}&to=${dayEnd}`)).json()).records,[]);
   assert.deepEqual((await(await get(`/app/api/records?type=food.dose&fromDay=2026-10-19&toDay=2026-10-19&from=${dayStart}&to=${dayEnd}`)).json()).records,[]);
+});
+
+test('web: OAuth error redirects preserve validated share destinations on single-domain sign-in', async () => {
+  const share = 'AbCdEfGhIjKlMnOpQrStUv';
+  const unconfigured = setup({ config: { googleClientId: '' } });
+  const missingConfig = await unconfigured.app.request(`/app/auth/google?share=${share}`);
+  assert.equal(missingConfig.status, 303);
+  assert.equal(missingConfig.headers.get('location'), `https://service.test/share/${share}?error=unavailable`);
+  const invalidShare = await unconfigured.app.request('/app/auth/google?share=..%2Fevil');
+  assert.equal(invalidShare.status, 303);
+  assert.equal(invalidShare.headers.get('location'), 'https://service.test/app/?error=unavailable');
+
+  const { s } = await fixture();
+  s.google.person('other', 'other-sub', 'other@example.com');
+  async function startShare() {
+    const start = await s.app.request(`/app/auth/google?share=${share}`);
+    const state = new URL(start.headers.get('location')).searchParams.get('state');
+    const cookie = start.headers.get('set-cookie').split(';')[0];
+    return { state, cookie };
+  }
+
+  let flow = await startShare();
+  let r = await s.app.request(`/v1/google/callback?${new URLSearchParams({ state: flow.state, code: 'other' })}`, { headers: { cookie: flow.cookie } });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('location'), `https://service.test/share/${share}?error=no_account`);
+
+  flow = await startShare();
+  r = await s.app.request(`/v1/google/callback?${new URLSearchParams({ state: flow.state, error: 'access_denied' })}`, { headers: { cookie: flow.cookie } });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('location'), `https://service.test/share/${share}?error=cancelled`);
+
+  flow = await startShare();
+  r = await s.app.request(`/v1/google/callback?${new URLSearchParams({ state: flow.state, code: 'ann' })}`, { headers: { cookie: '__Host-banana-web-login=wrong.nonce' } });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('location'), `https://service.test/share/${share}?error=expired`);
+
+  const originalExchange = s.google.exchangeCode.bind(s.google);
+  s.google.exchangeCode = async () => { throw new GoogleRefused('refused'); };
+  flow = await startShare();
+  r = await s.app.request(`/v1/google/callback?${new URLSearchParams({ state: flow.state, code: 'ann' })}`, { headers: { cookie: flow.cookie } });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('location'), `https://service.test/share/${share}?error=refused`);
+
+  s.google.exchangeCode = async () => { throw new Error('network down'); };
+  flow = await startShare();
+  r = await s.app.request(`/v1/google/callback?${new URLSearchParams({ state: flow.state, code: 'ann' })}`, { headers: { cookie: flow.cookie } });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('location'), `https://service.test/share/${share}?error=unavailable`);
+
+  s.google.exchangeCode = originalExchange;
+  const originalBatch = s.deps.db.batch.bind(s.deps.db);
+  s.deps.db.batch = async () => [{ changes: 0 }];
+  flow = await startShare();
+  r = await s.app.request(`/v1/google/callback?${new URLSearchParams({ state: flow.state, code: 'ann' })}`, { headers: { cookie: flow.cookie } });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('location'), `https://service.test/share/${share}?error=expired`);
+  s.deps.db.batch = originalBatch;
+});
+
+test('app domain: OAuth callback and handoff errors preserve validated share destinations', async () => {
+  const share = 'ZyXwVuTsRqPoNmLkJiHgFe';
+  const unconfigured = setup({ config: { publicUrl: 'https://api.service.test', webUrl: 'https://app.service.test', googleClientId: '' } });
+  const missingConfig = await unconfigured.app.request(`https://app.service.test/app/auth/google?share=${share}`);
+  assert.equal(missingConfig.status, 303);
+  assert.equal(missingConfig.headers.get('location'), `https://app.service.test/share/${share}?error=unavailable`);
+
+  const s = setup({ config: { publicUrl: 'https://api.service.test', webUrl: 'https://app.service.test' } });
+  s.google.person('ann', 'ann-sub', 'ann@example.com', null);
+  await s.signIn('ann', device('phone-ann-share-err'));
+  s.google.person('other', 'other-sub', 'other@example.com', null);
+
+  async function startTwoDomain() {
+    const start = await s.app.request(`https://app.service.test/app/auth/google?share=${share}`);
+    const appNonce = start.headers.get('set-cookie').split(';')[0];
+    const atApi = await s.app.request(start.headers.get('location'));
+    const apiNonce = atApi.headers.get('set-cookie').split(';')[0];
+    const state = new URL(atApi.headers.get('location')).searchParams.get('state');
+    return { appNonce, apiNonce, state };
+  }
+
+  let flow = await startTwoDomain();
+  let r = await s.app.request(`https://api.service.test/v1/google/callback?${new URLSearchParams({ state: flow.state, code: 'other' })}`, { headers: { cookie: flow.apiNonce } });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('location'), `https://app.service.test/share/${share}?error=no_account`);
+
+  flow = await startTwoDomain();
+  r = await s.app.request(`https://api.service.test/v1/google/callback?${new URLSearchParams({ state: flow.state, error: 'access_denied' })}`, { headers: { cookie: flow.apiNonce } });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('location'), `https://app.service.test/share/${share}?error=cancelled`);
+
+  const originalExchange = s.google.exchangeCode.bind(s.google);
+  s.google.exchangeCode = async () => { throw new GoogleRefused('refused'); };
+  flow = await startTwoDomain();
+  r = await s.app.request(`https://api.service.test/v1/google/callback?${new URLSearchParams({ state: flow.state, code: 'ann' })}`, { headers: { cookie: flow.apiNonce } });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('location'), `https://app.service.test/share/${share}?error=refused`);
+
+  s.google.exchangeCode = async () => { throw new Error('provider down'); };
+  flow = await startTwoDomain();
+  r = await s.app.request(`https://api.service.test/v1/google/callback?${new URLSearchParams({ state: flow.state, code: 'ann' })}`, { headers: { cookie: flow.apiNonce } });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('location'), `https://app.service.test/share/${share}?error=unavailable`);
+  s.google.exchangeCode = originalExchange;
+
+  flow = await startTwoDomain();
+  const handoff = await s.app.request(`https://api.service.test/v1/google/callback?${new URLSearchParams({ state: flow.state, code: 'ann' })}`, { headers: { cookie: flow.apiNonce } });
+  const completeUrl = handoff.headers.get('location');
+  assert.ok(completeUrl.startsWith('https://app.service.test/app/auth/complete?code='));
+
+  const mismatch = await s.app.request(completeUrl, { headers: { cookie: '__Host-banana-web-login=other-browser' } });
+  assert.equal(mismatch.status, 303);
+  assert.equal(mismatch.headers.get('location'), `https://app.service.test/share/${share}?error=expired`);
+
+  await s.db.run("UPDATE google_links SET status = 'unlinked' WHERE sub = ?", 'ann-sub');
+  const insertFailed = await s.app.request(completeUrl, { headers: { cookie: flow.appNonce } });
+  assert.equal(insertFailed.status, 303);
+  assert.equal(insertFailed.headers.get('location'), `https://app.service.test/share/${share}?error=expired`);
 });
 

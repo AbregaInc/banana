@@ -26,7 +26,9 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
   const callback = `${origin}/v1/google/callback`;
   const home = deps.config.webUrl ? `${webOrigin}/` : `${origin}/app/`;
   const vault = createVault(deps.config.tokenKey, deps.random);
-  const fail = (c, reason) => c.redirect(`${home}?error=${reason}`, 303);
+  const shareID = v => typeof v === 'string' && /^[A-Za-z0-9_-]{22}$/.test(v) ? v : null;
+  const destination = id => id ? `${webOrigin}/share/${id}` : home;
+  const fail = (c, reason, share) => c.redirect(`${destination(shareID(share))}?error=${reason}`, 303);
   const noCache = async (c, next) => {
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
@@ -82,12 +84,10 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
   app.get("/", (c) => deps.config.webUrl && new URL(c.req.url).origin === webOrigin ? c.html(page({ homePath: "/" })) : c.notFound());
   app.get("/app", (c) => c.redirect(home, 302));
   app.get("/app/", (c) => deps.config.webUrl ? c.redirect(home, 302) : c.html(page()));
-  const shareID = v => typeof v === 'string' && /^[A-Za-z0-9_-]{22}$/.test(v) ? v : null;
-  const destination = id => id ? `${webOrigin}/share/${id}` : home;
   app.get('/share/:id', c => shareID(c.req.param('id')) ? c.html(page({ homePath: deps.config.webUrl ? '/' : '/app/' })) : c.notFound());
   app.get("/app/auth/google", async (c) => {
-    if (!deps.config.googleClientId || !origin) return fail(c, "unavailable");
     let browser, share = shareID(c.req.query('share'));
+    if (!deps.config.googleClientId || !origin) return fail(c, "unavailable", share);
     if (deps.config.webUrl) {
       if (new URL(c.req.url).origin === webOrigin) {
         browser = newSecret(deps.random);
@@ -96,7 +96,7 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
         return c.redirect(`${origin}/app/auth/google?flow=${encodeURIComponent(flow)}`, 302);
       }
       const flow = await signer.unseal("web-start", c.req.query("flow"), deps.now());
-      if (!flow?.n) return c.redirect(`${webOrigin}/app/auth/google`, 302);
+      if (!flow?.n) return c.redirect(`${webOrigin}/app/auth/google${share ? `?share=${share}` : ''}`, 302);
       browser = flow.n;
       share = shareID(flow.share);
     }
@@ -113,20 +113,20 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
     const [nonce, verifier] = (getCookie(c, NONCE) ?? "").split(".");
     deleteCookie(c, NONCE, options);
     const state = await signer.unseal("web-login", c.req.query("state"), deps.now());
-    if (!nonce || !state || state.n !== nonce || (state.p && !verifier)) return fail(c, "expired");
-    if (c.req.query("error")) return fail(c, "cancelled");
+    if (!nonce || !state || state.n !== nonce || (state.p && !verifier)) return fail(c, "expired", state?.share);
+    if (c.req.query("error")) return fail(c, "cancelled", state.share);
     const code = c.req.query("code");
-    if (!code || code.length > 4096) return fail(c, "expired");
+    if (!code || code.length > 4096) return fail(c, "expired", state.share);
     let who;
     try { who = await deps.google.exchangeCode(code, { redirectUri: callback, ...(state.p ? { codeVerifier: verifier } : {}) }); }
-    catch (e) { return fail(c, e instanceof GoogleRefused ? "refused" : "unavailable"); }
+    catch (e) { return fail(c, e instanceof GoogleRefused ? "refused" : "unavailable", state.share); }
     const link = await deps.db.first(`SELECT g.account_id FROM google_links g JOIN accounts a ON a.id = g.account_id
       WHERE g.sub = ? AND g.status <> 'unlinked' AND a.kind = 'person'`, who.sub);
     let accountID = link?.account_id;
     if (!accountID) {
       const invitation = await deps.db.first(`SELECT id FROM web_shares WHERE status IN ('invited', 'active') AND policy IS NOT NULL
         AND (guest_sub = ? OR (guest_sub IS NULL AND email = ?)) LIMIT 1`, who.sub, who.email);
-      if (!invitation) return fail(c, "no_account");
+      if (!invitation) return fail(c, "no_account", state.share);
       accountID = await guestAccount(deps, who.email, { name: who.name, verified: true });
     }
     const identity = { sub: who.sub, email: who.email, name: who.name ?? null };
@@ -137,7 +137,7 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
         { sql: "INSERT INTO sessions (token_hash, account_id, kind, created_at, last_used_at, profile, google_sub) SELECT ?, ?, 'web-handoff', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts a WHERE a.id=? AND (a.kind='guest' OR EXISTS (SELECT 1 FROM google_links g WHERE g.account_id=a.id AND g.sub=? AND g.status<>'unlinked')))",
           params: [await sha256Hex(handoff), accountID, deps.now(), deps.now(), JSON.stringify({ n: state.browser, identity, share: shareID(state.share) }), who.sub,accountID,who.sub] },
       ]);
-      if (!issued[1].changes) return fail(c, "expired");
+      if (!issued[1].changes) return fail(c, "expired", state.share);
       return c.redirect(`${webOrigin}/app/auth/complete?code=${handoff}`, 303);
     }
     const previous = await heldSession(c);
@@ -147,7 +147,7 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
       params: [hash, accountID, deps.now(), deps.now(), JSON.stringify(identity), who.sub,accountID,who.sub] }];
     if (previous) statements.push({ sql: "DELETE FROM sessions WHERE token_hash = ? AND kind = 'web'", params: [previous] });
     const issued = await deps.db.batch(statements);
-    if (!issued[0].changes) return fail(c, "expired");
+    if (!issued[0].changes) return fail(c, "expired", state.share);
     setCookie(c, SESSION, token, { ...options, maxAge: WEB_SESSION_LIFE / 1000 });
     return c.redirect(destination(shareID(state.share)), 303);
   });
@@ -160,10 +160,10 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
       await sha256Hex(code), deps.now() - WEB_HANDOFF_LIFE);
     let profile;
     try { profile = JSON.parse(ticket?.profile ?? '{}'); } catch { return fail(c, 'expired'); }
-    if (profile.n !== browser || !ticket.sub || ticket.sub !== profile.identity?.sub) return fail(c, 'expired');
+    if (profile.n !== browser || !ticket.sub || ticket.sub !== profile.identity?.sub) return fail(c, 'expired', profile?.share);
     const row = await deps.db.first("DELETE FROM sessions WHERE token_hash = ? AND kind = 'web-handoff' AND created_at > ? AND profile = ? RETURNING account_id",
       await sha256Hex(code), deps.now() - WEB_HANDOFF_LIFE, ticket.profile);
-    if (!row) return fail(c, "expired");
+    if (!row) return fail(c, "expired", profile?.share);
     deleteCookie(c, NONCE, options);
     const previous = await heldSession(c);
     const token = newSessionToken(deps.random);
@@ -173,7 +173,7 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
       params: [await sha256Hex(token), deps.now(), deps.now(), JSON.stringify(profile.identity ?? {}), ticket.sub, row.account_id, ticket.sub] }];
     if (previous) statements.push({sql: "DELETE FROM sessions WHERE token_hash = ? AND kind = 'web'", params: [previous]});
     const issued = await deps.db.batch(statements);
-    if (!issued[0].changes) return fail(c, "expired");
+    if (!issued[0].changes) return fail(c, "expired", profile?.share);
     setCookie(c, SESSION, token, { ...options, maxAge: WEB_SESSION_LIFE / 1000 });
     return c.redirect(destination(shareID(profile.share)), 303);
   });
