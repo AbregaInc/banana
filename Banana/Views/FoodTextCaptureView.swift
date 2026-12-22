@@ -14,6 +14,7 @@ struct FoodTextCaptureView: View {
     private let reviewingInboxID: UUID?
     private let day: Date?
     private let photoIDs: [UUID]
+    private let initialDirtySnapshot: FoodCaptureDirtySnapshot?
 
     @State private var showingRecentMeals = false
     @State private var phrase: String
@@ -29,7 +30,7 @@ struct FoodTextCaptureView: View {
     @State private var parsedPhrase = ""
     @State private var parsedItems: [ResolvedFoodItem] = []
     @State private var usualNow: [UsualFoods.Food] = []
-    @State private var usualRowIDs: Set<UUID> = []
+    @State private var confirmingDiscard = false
     @State private var eatenAt: Date?
     private var parseOnOpen = false
     @FocusState private var focus: Field?
@@ -69,6 +70,7 @@ struct FoodTextCaptureView: View {
         reviewingInboxID = nil
         self.day = day
         photoIDs = []
+        initialDirtySnapshot = nil
         self.parseOnOpen = parseOnOpen && !initialPhrase.isEmpty
         _phrase = State(initialValue: initialPhrase.isEmpty ? Drafts.foodPhrase : initialPhrase)
         _mealName = State(initialValue: "")
@@ -82,6 +84,7 @@ struct FoodTextCaptureView: View {
         reviewingInboxID = nil
         self.day = day
         photoIDs = []
+        initialDirtySnapshot = nil
         startsWithSearch = true
         _phrase = State(initialValue: "")
         _mealName = State(initialValue: "")
@@ -96,6 +99,7 @@ struct FoodTextCaptureView: View {
         reviewingInboxID = nil
         self.day = day
         photoIDs = []
+        initialDirtySnapshot = nil
         startsWithSearch = true
         startsWithScan = true
         _phrase = State(initialValue: "")
@@ -111,6 +115,7 @@ struct FoodTextCaptureView: View {
         reviewingInboxID = nil
         self.day = day
         photoIDs = []
+        initialDirtySnapshot = nil
         startsWithSearch = true
         startsByHand = true
         _phrase = State(initialValue: "")
@@ -128,11 +133,13 @@ struct FoodTextCaptureView: View {
         photoIDs = meal.photoIDs
         _phrase = State(initialValue: "")
         _mealName = State(initialValue: meal.name)
-        let rows = meal.items.map(EditableFoodRow.init(saved:))
+        let rows = meal.items.map { EditableFoodRow(saved: $0, provenance: .existing) }
         _rows = State(initialValue: rows)
         _openRows = State(initialValue: Self.firstToOpen(rows))
         _confirmed = State(initialValue: true)
         _hasParsed = State(initialValue: true)
+        initialDirtySnapshot = FoodCaptureDirtySnapshot(mealName: meal.name, eatenAt: meal.date,
+                                                        rows: rows.map(\.dirtySnapshot))
     }
 
     init(copying meal: MealEntry, on day: Date, operationID: UUID, embedded: Bool = false) {
@@ -147,9 +154,12 @@ struct FoodTextCaptureView: View {
         startsWithSearch = true
         _phrase = State(initialValue: "")
         _mealName = State(initialValue: meal.name)
-        _rows = State(initialValue: meal.items.map(EditableFoodRow.init(saved:)))
+        let rows = meal.items.map { EditableFoodRow(saved: $0, provenance: .existing) }
+        _rows = State(initialValue: rows)
         _confirmed = State(initialValue: meal.isConfident)
         _hasParsed = State(initialValue: true)
+        initialDirtySnapshot = FoodCaptureDirtySnapshot(mealName: meal.name, eatenAt: nil,
+                                                        rows: rows.map(\.dirtySnapshot))
     }
 
     init(assistantItems: [ResolvedFoodItem], name: String, day: Date, operationID: UUID, embedded: Bool = false) {
@@ -161,11 +171,14 @@ struct FoodTextCaptureView: View {
         copyingMeal = true; startsWithSearch = true; copyOperationID = operationID
         _phrase = State(initialValue: "")
         _mealName = State(initialValue: name)
-        _rows = State(initialValue: assistantItems.map(EditableFoodRow.init))
+        let rows = assistantItems.map { EditableFoodRow($0, provenance: .extracted) }
+        _rows = State(initialValue: rows)
         _parsedItems = State(initialValue: assistantItems)
         _openRows = State(initialValue: Set(assistantItems.filter { !$0.isConfident }.map(\.id)))
         _confirmed = State(initialValue: false)
         _hasParsed = State(initialValue: true)
+        initialDirtySnapshot = FoodCaptureDirtySnapshot(mealName: name, eatenAt: nil,
+                                                        rows: rows.map(\.dirtySnapshot))
     }
 
     init(reviewing item: MealInboxItem, opening itemID: UUID? = nil) {
@@ -174,12 +187,15 @@ struct FoodTextCaptureView: View {
         day = nil
         photoIDs = item.photos.map(\.id)
         _phrase = State(initialValue: "")
-        _mealName = State(initialValue: item.proposal?.name ?? "")
-        let rows = (item.proposal?.items ?? []).map(EditableFoodRow.init(saved:))
+        let mealName = item.proposal?.name ?? ""
+        _mealName = State(initialValue: mealName)
+        let rows = (item.proposal?.items ?? []).map { EditableFoodRow(saved: $0, provenance: .existing) }
         _rows = State(initialValue: rows)
         _openRows = State(initialValue: itemID.map { [$0] } ?? Self.firstToOpen(rows))
         _confirmed = State(initialValue: true)
         _hasParsed = State(initialValue: true)
+        initialDirtySnapshot = FoodCaptureDirtySnapshot(mealName: mealName, eatenAt: nil,
+                                                        rows: rows.map(\.dirtySnapshot))
     }
 
     private var isEditingExisting: Bool { editingMealID != nil || reviewingInboxID != nil }
@@ -255,9 +271,9 @@ struct FoodTextCaptureView: View {
                         #if os(iOS)
                         keyboardControls
                         #endif
-                        SheetCancel { Drafts.foodPhrase = ""; closeScanToast(); dismiss() }
+                        SheetCancel { requestCancel() }
                         ToolbarItem(placement: .confirmationAction) {
-                            if needsEstimate {
+                            if FoodCaptureToolbar.showsToolbarEstimate(readsPhrase: readsPhrase, hasParsed: hasParsed) {
                                 Button("Estimate") { Task { await parse() } }
                                     .sheetConfirm()
                                     .disabled(!canParse)
@@ -267,6 +283,9 @@ struct FoodTextCaptureView: View {
                             }
                         }
                     }
+                }
+                .unsavedDraftGuard(hasUnsavedChanges: hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) {
+                    discardAndDismiss()
                 }
             }
         }
@@ -330,13 +349,13 @@ struct FoodTextCaptureView: View {
                 .lineLimit(1...4)
                 .submitLabel(.done)
                 .focused($focus, equals: .phrase)
-                .onSubmit { Task { await parse() } }
+                .onSubmit { if canParse { Task { await parse() } } }
                 .accessibilityIdentifier("foodText.phrase")
             if !embedded {
                 TimeField("Time", selection: Binding(get: { logDate }, set: { eatenAt = $0 }))
                     .accessibilityIdentifier("foodText.time")
             }
-            if embedded {
+            if FoodCaptureToolbar.showsInlineEstimate(embedded: embedded, hasParsed: hasParsed, phraseChanged: phraseChanged) {
                 Button {
                     Task { await parse() }
                 } label: {
@@ -387,9 +406,8 @@ struct FoodTextCaptureView: View {
         let item = food.item
         let row = ResolvedFoodItem(id: item.id, name: item.name, serving: item.serving, macros: item.macros,
                                    confidence: 1, source: .saved, grams: item.grams, reference: item.reference)
-        rows.append(EditableFoodRow(row))
+        rows.append(EditableFoodRow(row, provenance: .usual))
         parsedItems.append(row)
-        usualRowIDs.insert(row.id)
         hasParsed = true
     }
 
@@ -711,7 +729,7 @@ struct FoodTextCaptureView: View {
     }
 
     private func applySearch(_ item: MealItem, replacing target: UUID?) {
-        let row = EditableFoodRow(saved: item)
+        let row = EditableFoodRow(saved: item, provenance: .searched)
         if let id = target, let index = rows.firstIndex(where: { $0.id == id }) {
             openRows.remove(id)
             rows[index] = row
@@ -733,7 +751,7 @@ struct FoodTextCaptureView: View {
         let before = rows
         let beforeOpen = openRows
         let beforeReplaced = scanReplaced
-        let row = EditableFoodRow(saved: result.item)
+        let row = EditableFoodRow(saved: result.item, provenance: .scanned)
         let message: String
         if let id = result.replacing, let index = rows.firstIndex(where: { $0.id == id }) {
             let old = rows[index].name
@@ -817,10 +835,35 @@ struct FoodTextCaptureView: View {
 
     private var phraseChanged: Bool { trimmedPhrase != parsedPhrase.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var needsEstimate: Bool { readsPhrase && (!hasParsed || phraseChanged) }
-
     private var canParse: Bool {
         !trimmedPhrase.isEmpty && !thinking && (!hasParsed || phraseChanged)
+    }
+
+    private var hasUnsavedChanges: Bool {
+        if let initialDirtySnapshot {
+            let current = FoodCaptureDirtySnapshot(mealName: mealName, eatenAt: eatenAt,
+                                                   rows: rows.map(\.dirtySnapshot))
+            return FoodCaptureDirtyState.hasUnsavedChangesForExistingMeal(current: current,
+                                                                          initial: initialDirtySnapshot)
+        }
+        return FoodCaptureDirtyState.hasUnsavedChangesForNewMeal(phrase: phrase, mealName: mealName,
+                                                                 eatenAt: eatenAt,
+                                                                 rows: rows.map(\.dirtySnapshot))
+    }
+
+    private func requestCancel() {
+        if hasUnsavedChanges {
+            confirmingDiscard = true
+        } else {
+            closeScanToast()
+            dismiss()
+        }
+    }
+
+    private func discardAndDismiss() {
+        if !isEditingExisting { Drafts.foodPhrase = "" }
+        closeScanToast()
+        dismiss()
     }
 
     private var hasNamedRow: Bool {
@@ -853,14 +896,39 @@ struct FoodTextCaptureView: View {
         parseRoute = Intelligence.route(.knowledge, given: Intelligence.current)
         let resolved = await FoodTextExtractor.extract(phrase, learned: wellness.learnedLookup(),
                                                        myFoods: MyFoodsStore.shared.foods)
-        let kept = rows.filter { usualRowIDs.contains($0.id) }
-        rows = kept + resolved.map(EditableFoodRow.init)
-        parsedItems = parsedItems.filter { usualRowIDs.contains($0.id) } + resolved
-        openRows = Set(resolved.first { !$0.isConfident }.map { [$0.id] } ?? [])
+        let before = FoodCaptureParseSnapshot(rows: rows, parsedItems: parsedItems, openRows: openRows,
+                                              parsedPhrase: parsedPhrase, confirmed: confirmed, hasParsed: hasParsed)
+        let shouldOfferUndo = before.hasParsed || !before.rows.isEmpty
+        let merged = FoodCaptureMerge.merge(
+            existing: rows,
+            existingParsedItems: parsedItems,
+            existingOpenRows: openRows,
+            newExtracted: resolved.map { EditableFoodRow($0, provenance: .extracted) },
+            newResolvedItems: resolved,
+            id: \.id,
+            provenance: \.provenance,
+            isEdited: \.wasEditedForPreservation
+        )
+        rows = merged.rows
+        parsedItems = merged.parsedItems
+        openRows = merged.openRows
         parsedPhrase = phrase
         hasParsed = true
         confirmed = false
         thinking = false
+        if shouldOfferUndo {
+            Task {
+                await ToastCenter.shared.offerUndo("Updated estimate", hostID: scanToastHost) { @MainActor in
+                    rows = before.rows
+                    parsedItems = before.parsedItems
+                    openRows = before.openRows
+                    parsedPhrase = before.parsedPhrase
+                    confirmed = before.confirmed
+                    hasParsed = before.hasParsed
+                    return nil
+                }
+            }
+        }
     }
 
     private var logDate: Date {
@@ -933,8 +1001,9 @@ private struct EditableFoodRow: Identifiable {
     let reference: FoodReference?
     let portions: [FoodPortion]
     var amount: FoodSearch.Amount
+    var provenance: FoodRowProvenance
 
-    @MainActor init(_ given: ResolvedFoodItem) {
+    @MainActor init(_ given: ResolvedFoodItem, provenance: FoodRowProvenance = .extracted) {
         let resolved = CatalogFoodLink.link(given)
         id = resolved.id
         original = resolved
@@ -950,6 +1019,7 @@ private struct EditableFoodRow: Identifiable {
         reference = resolved.reference
         portions = Self.portions(of: resolved.reference)
         amount = Self.amount(of: resolved.asMealItem(), portions: portions)
+        self.provenance = provenance
     }
 
     var isWeighed: Bool { reference != nil || (baseGrams ?? 0) > 0 }
@@ -991,10 +1061,11 @@ private struct EditableFoodRow: Identifiable {
     }
 
     @MainActor init() {
-        self.init(.init(name: "", serving: "1 serving", macros: .init(), confidence: 0, source: .manual))
+        self.init(.init(name: "", serving: "1 serving", macros: .init(), confidence: 0, source: .manual),
+                  provenance: .manual)
     }
 
-    @MainActor init(saved item: MealItem) {
+    @MainActor init(saved item: MealItem, provenance: FoodRowProvenance = .existing) {
         id = item.id
         name = item.name
         serving = item.serving
@@ -1009,6 +1080,7 @@ private struct EditableFoodRow: Identifiable {
         reference = item.reference
         portions = Self.portions(of: item.reference)
         amount = Self.amount(of: item, portions: portions)
+        self.provenance = provenance
         original = .init(id: id, name: name, serving: serving, macros: macros, confidence: savedConfidence, source: source,
                          grams: item.grams, reference: item.reference)
     }
@@ -1041,6 +1113,26 @@ private struct EditableFoodRow: Identifiable {
         let trimmedServing = serving.trimmingCharacters(in: .whitespacesAndNewlines)
         return macros.sanitized != original.macros.sanitized
             || trimmedName != original.name || trimmedServing != original.serving
+    }
+
+    var wasEditedForPreservation: Bool {
+        if wasEditedFromProposal { return true }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedServing = serving.trimmingCharacters(in: .whitespacesAndNewlines)
+        return macros.sanitized != original.macros.sanitized
+            || trimmedName != original.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            || trimmedServing != original.serving.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var dirtySnapshot: FoodCaptureRowSnapshot {
+        FoodCaptureRowSnapshot(
+            id: id,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            serving: serving.trimmingCharacters(in: .whitespacesAndNewlines),
+            macros: macros.sanitized,
+            grams: grams,
+            provenance: provenance
+        )
     }
 
     func resolved() -> ResolvedFoodItem {

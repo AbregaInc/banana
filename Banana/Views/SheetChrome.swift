@@ -12,6 +12,40 @@ extension View {
     func sheetSpansSideBar() -> some View {
         modifier(SheetSpansSideBar())
     }
+
+    func unsavedDraftGuard(
+        hasUnsavedChanges: Bool,
+        isConfirmingDiscard: Binding<Bool>,
+        message: String = "Closing this sheet will discard your changes.",
+        onDiscard: @escaping () -> Void
+    ) -> some View {
+        modifier(UnsavedDraftGuard(
+            hasUnsavedChanges: hasUnsavedChanges,
+            isConfirmingDiscard: isConfirmingDiscard,
+            message: message,
+            onDiscard: onDiscard
+        ))
+    }
+}
+
+private struct UnsavedDraftGuard: ViewModifier {
+    let hasUnsavedChanges: Bool
+    @Binding var isConfirmingDiscard: Bool
+    let message: String
+    let onDiscard: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .interactiveDismissDisabled(hasUnsavedChanges)
+            .confirmationDialog("Discard unsaved edits?", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
+                Button("Discard edits", role: .destructive, action: onDiscard)
+                    .accessibilityIdentifier("sheet.discardEdits")
+                Button("Keep editing", role: .cancel) {}
+                    .accessibilityIdentifier("sheet.keepEditing")
+            } message: {
+                Text(message)
+            }
+    }
 }
 
 private struct SheetSpansSideBar: ViewModifier {
