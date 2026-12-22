@@ -21,7 +21,10 @@ struct WidgetAgenda: Codable, Equatable {
     var events: [Event]
 
     static let widgetKinds = ["BananaNextMeeting", "BananaDayGrid"]
-    private static let keychain = CalendarSnapshotKeychain(service: "com.boris.banana.widget.agenda", account: "agenda")
+    private static let keychain = CalendarSnapshotKeychain(
+        service: Bundle.main.object(forInfoDictionaryKey: "BananaWidgetAgendaGroup") as? String ?? "com.boris.banana.widget.agenda",
+        account: "agenda"
+    )
 
     static func accessGroup(team: String?) -> [String: Any] { keychain.accessGroup(team: team) }
 

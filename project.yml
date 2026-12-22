@@ -401,6 +401,11 @@ targets:
   BananaBeta:
     templates: [BetaMobileApplication]
     dependencies:
+      - target: BananaWidgetExtension
+        embed: true
+        copy:
+          destination: productsDirectory
+          subpath: $(BANANA_BETA_WIDGET_EMBED_PATH)
       - target: BananaWatch
         embed: true
         copy:
@@ -1110,6 +1115,7 @@ targets:
       path: BananaWidget/Info.plist
       properties:
         BananaTeamID: $(DEVELOPMENT_TEAM)
+        BananaWidgetAgendaGroup: $(BANANA_WIDGET_AGENDA_GROUP)
         CFBundleDisplayName: Banana
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -1118,7 +1124,7 @@ targets:
     entitlements:
       path: BananaWidget/BananaWidget.entitlements
       properties:
-        keychain-access-groups: [$(AppIdentifierPrefix)com.boris.banana.widget.agenda]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(BANANA_WIDGET_AGENDA_GROUP)]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).widget
@@ -1280,6 +1286,7 @@ targetTemplates:
       path: Banana/InfoBeta.plist
       properties:
         BananaTeamID: $(DEVELOPMENT_TEAM)
+        BananaWidgetAgendaGroup: $(BANANA_BUNDLE_ID).beta.widget.agenda
         BananaCloudContainer: $(BANANA_ICLOUD_CONTAINER_BETA)
         BananaReleaseChannel: $(BANANA_RELEASE_CHANNEL)
         BananaPrimaryBundleIdentifier: $(BANANA_BUNDLE_ID)

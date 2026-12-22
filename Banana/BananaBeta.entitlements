@@ -5,6 +5,7 @@
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)$(BANANA_BUNDLE_ID).beta</string>
+		<string>$(AppIdentifierPrefix)$(BANANA_BUNDLE_ID).beta.widget.agenda</string>
 	</array>
 	<key>aps-environment</key>
 	<string>development</string>
