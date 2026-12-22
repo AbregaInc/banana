@@ -161,5 +161,156 @@ final class NotesViewStateTests: XCTestCase {
             "Couldn\u{2019}t play this recording. Unsupported format"
         )
     }
+
+    func testSpeakerTurnsCacheMatchesDirectComputationAndSkipsNonTranscriptEdits() {
+        var note = makeLongTranscriptNote(wordCount: 80)
+        let cache = SpeakerTurnsCache()
+
+        let initialTurns = cache.turns(for: note)
+        XCTAssertEqual(initialTurns, note.speakerTurns())
+        XCTAssertEqual(cache.recomputationCount, 1)
+
+        XCTAssertEqual(cache.turns(for: note), initialTurns)
+        XCTAssertEqual(cache.recomputationCount, 1)
+
+        note.userNotes = "Follow up on Friday"
+        note.updatedAt = Date().addingTimeInterval(5)
+        note.summary = MeetingSummary(overview: "Weekly sync")
+
+        XCTAssertEqual(cache.turns(for: note), initialTurns)
+        XCTAssertEqual(cache.recomputationCount, 1)
+    }
+
+    func testSpeakerTurnsCacheRefreshesOnSpeakerRenameTranscriptionAndNoteSwitch() {
+        let cache = SpeakerTurnsCache()
+        var note = VoiceNote(audioFilename: "meeting.m4a", status: .pendingTranscription)
+
+        XCTAssertTrue(cache.turns(for: note).isEmpty)
+        XCTAssertEqual(cache.recomputationCount, 1)
+
+        note.transcript = "Hello team let us begin"
+        note.timedWords = [
+            TranscriptWord(text: "Hello", start: 0.0, end: 0.3, speaker: 0),
+            TranscriptWord(text: "team", start: 0.4, end: 0.7, speaker: 0),
+            TranscriptWord(text: "let", start: 1.0, end: 1.2, speaker: 1),
+            TranscriptWord(text: "us", start: 1.3, end: 1.5, speaker: 1),
+            TranscriptWord(text: "begin", start: 1.6, end: 1.9, speaker: 1),
+        ]
+        note.status = .transcribed
+
+        let transcribedTurns = cache.turns(for: note)
+        XCTAssertEqual(transcribedTurns, note.speakerTurns())
+        XCTAssertEqual(transcribedTurns.first?.speaker, "Speaker 1")
+        XCTAssertEqual(cache.recomputationCount, 2)
+
+        note.speakerNames = [0: "Noor"]
+        let renamedTurns = cache.turns(for: note)
+        XCTAssertEqual(renamedTurns, note.speakerTurns())
+        XCTAssertEqual(renamedTurns.first?.speaker, "Noor")
+        XCTAssertEqual(cache.recomputationCount, 3)
+
+        var plainNote = VoiceNote(audioFilename: "", transcript: "First draft", status: .transcribed)
+        XCTAssertEqual(cache.turns(for: plainNote), plainNote.speakerTurns())
+        XCTAssertEqual(cache.recomputationCount, 4)
+
+        plainNote.transcript = "Updated draft"
+        let updatedPlainTurns = cache.turns(for: plainNote)
+        XCTAssertEqual(updatedPlainTurns, plainNote.speakerTurns())
+        XCTAssertEqual(updatedPlainTurns.first?.text, "Updated draft")
+        XCTAssertEqual(cache.recomputationCount, 5)
+
+        cache.invalidate()
+        XCTAssertEqual(cache.turns(for: plainNote), updatedPlainTurns)
+        XCTAssertEqual(cache.recomputationCount, 6)
+    }
+
+    func testPlaybackAndTypingEliminateRedundantSegmentationAndFileChecksOnLongTranscript() throws {
+        let audioURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notes-view-state-bench-\(UUID().uuidString).m4a")
+        try Data([0x00, 0x01]).write(to: audioURL)
+        defer { try? FileManager.default.removeItem(at: audioURL) }
+
+        var note = makeLongTranscriptNote(wordCount: 1200, audioFilename: audioURL.lastPathComponent)
+        let expectedTurns = note.speakerTurns()
+        XCTAssertGreaterThanOrEqual(expectedTurns.count, 40)
+
+        let playbackTicks = 25
+        let typingKeystrokes = 30
+        let totalUncachedRenders = 1 + playbackTicks + typingKeystrokes
+
+        var beforeSegmentationCount = 0
+        var beforeFileExistsCount = 0
+        let beforeStart = CFAbsoluteTimeGetCurrent()
+        for renderIndex in 0..<totalUncachedRenders {
+            if renderIndex > playbackTicks {
+                note.userNotes = String(repeating: "a", count: renderIndex - playbackTicks)
+                note.updatedAt = Date()
+            }
+            _ = note.speakerTurns()
+            beforeSegmentationCount += 1
+            let turns = note.speakerTurns()
+            beforeSegmentationCount += 1
+            for _ in 0..<(turns.count + 2) {
+                _ = FileManager.default.fileExists(atPath: audioURL.path)
+                beforeFileExistsCount += 1
+            }
+        }
+        let beforeElapsed = CFAbsoluteTimeGetCurrent() - beforeStart
+
+        let cache = SpeakerTurnsCache()
+        var draftState = PersonalNotesDraftState(draft: "")
+        var afterFileExistsCount = 0
+        let afterStart = CFAbsoluteTimeGetCurrent()
+
+        let cachedAudioAvailable = FileManager.default.fileExists(atPath: audioURL.path)
+        afterFileExistsCount += 1
+        var lastCachedTurns = cache.turns(for: note)
+
+        for keystroke in 1...typingKeystrokes {
+            let text = String(repeating: "a", count: keystroke)
+            draftState.edit(text) { updated in
+                note.userNotes = updated
+                note.updatedAt = Date()
+                return true
+            }
+            lastCachedTurns = cache.turns(for: note)
+        }
+        let afterElapsed = CFAbsoluteTimeGetCurrent() - afterStart
+
+        XCTAssertTrue(cachedAudioAvailable)
+        XCTAssertEqual(lastCachedTurns, expectedTurns)
+        XCTAssertEqual(beforeSegmentationCount, totalUncachedRenders * 2)
+        XCTAssertEqual(cache.recomputationCount, 1)
+        XCTAssertEqual(beforeFileExistsCount, totalUncachedRenders * (expectedTurns.count + 2))
+        XCTAssertEqual(afterFileExistsCount, 1)
+        XCTAssertLessThan(cache.recomputationCount, beforeSegmentationCount)
+        XCTAssertLessThan(afterFileExistsCount, beforeFileExistsCount)
+        XCTAssertLessThan(afterElapsed, beforeElapsed)
+    }
+
+    private func makeLongTranscriptNote(wordCount: Int, audioFilename: String = "recording.m4a") -> VoiceNote {
+        var words: [TranscriptWord] = []
+        words.reserveCapacity(wordCount)
+        for index in 0..<wordCount {
+            let speaker = (index / 20) % 2
+            let start = TimeInterval(index) * 0.4
+            words.append(
+                TranscriptWord(
+                    text: "word\(index)",
+                    start: start,
+                    end: start + 0.35,
+                    speaker: speaker
+                )
+            )
+        }
+        let transcript = words.map(\.text).joined(separator: " ")
+        return VoiceNote(
+            audioFilename: audioFilename,
+            transcript: transcript,
+            kind: .meeting,
+            status: .transcribed,
+            timedWords: words
+        )
+    }
 }
 #endif

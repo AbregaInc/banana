@@ -687,7 +687,9 @@ private struct VoiceNoteDetailView: View {
     @State private var audioError: String?
     @State private var lastAudioTargetSecond: Int?
     @State private var contextError: String?
-    @State private var audioPosition: TimeInterval = 0
+    @State private var seekRevision = 0
+    @State private var hasPlayableAudio = false
+    @State private var turnsCache = SpeakerTurnsCache()
     @State private var position: ScrollPosition
     @State private var notesDraft: PersonalNotesDraftState
     @State private var renamingSpeakerID: Int?
@@ -705,18 +707,18 @@ private struct VoiceNoteDetailView: View {
         _position = State(initialValue: ScrollPosition(y: NotesPresentation.shared.offsets[noteID] ?? 0))
         _notesDraft = State(initialValue: PersonalNotesDraftState(draft: VoiceNoteStore.shared.note(noteID)?.userNotes ?? ""))
     }
-    @State private var ticker: AnyCancellable?
 
     private var note: VoiceNote? { store.note(noteID) }
 
     var body: some View {
         Group {
             if let note {
+                let turns = turnsCache.turns(for: note)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
-                        detailHeader(note)
+                        detailHeader(note, canPlayAudio: hasPlayableAudio)
                         #if BANANA_AI && BANANA_FEATURE_VOICE
-                        summarySection(note)
+                        summarySection(note, turns: turns)
                         #endif
                         if note.displaysAsWrittenNote, let text = note.transcript, !text.isEmpty {
                             Text(text)
@@ -727,7 +729,7 @@ private struct VoiceNoteDetailView: View {
                             personalNotesSection(note)
                         } else {
                             personalNotesSection(note)
-                            transcript(note)
+                            transcript(note, turns: turns, canPlayAudio: hasPlayableAudio)
                         }
                         if let context = note.context,
                            context.episodeID != nil || context.podcastTitle != nil || context.transcriptExcerpt != nil {
@@ -756,6 +758,7 @@ private struct VoiceNoteDetailView: View {
                 #endif
                 .onAppear {
                     notesDraft.syncFromStoreIfSafe(note.userNotes, storageError: store.storageError)
+                    hasPlayableAudio = canPlayAudio(note)
                 }
                 .onChange(of: note.id) { _, _ in
                     notesDraft.resetForNote(store.note(noteID)?.userNotes)
@@ -763,10 +766,14 @@ private struct VoiceNoteDetailView: View {
                     audioPlayer?.stop()
                     audioPlayer = nil
                     playing = false
-                    audioPosition = 0
+                    seekRevision &+= 1
                     audioError = nil
                     lastAudioTargetSecond = nil
                     contextError = nil
+                    hasPlayableAudio = canPlayAudio(note)
+                }
+                .onChange(of: note.audioFilename) { _, _ in
+                    hasPlayableAudio = canPlayAudio(note)
                 }
                 .alert(
                     "Rename speaker",
@@ -796,33 +803,12 @@ private struct VoiceNoteDetailView: View {
                 ContentUnavailableView("Note unavailable", systemImage: "quote.bubble")
             }
         }
-        .onChange(of: playing) { _, isPlaying in
-            if isPlaying { startTicker() } else { stopTicker() }
-        }
         .onDisappear {
             cancelAudioFetch()
-            stopTicker()
             audioPlayer?.stop()
+            playing = false
+            turnsCache.invalidate()
         }
-    }
-
-    private func startTicker() {
-        ticker = Timer.publish(every: 0.2, on: .main, in: .common).autoconnect().sink { _ in
-            guard let audioPlayer else { return }
-            audioPosition = audioPlayer.currentTime
-            if playing && !audioPlayer.isPlaying {
-                playing = false
-                audioPosition = audioPlayer.duration
-            }
-        }
-    }
-
-    private func stopTicker() {
-        if let audioPlayer, audioPosition < audioPlayer.duration {
-            audioPosition = audioPlayer.currentTime
-        }
-        ticker?.cancel()
-        ticker = nil
     }
 
     private func noteActions(_ note: VoiceNote) -> some View {
@@ -848,7 +834,7 @@ private struct VoiceNoteDetailView: View {
         .accessibilityIdentifier("notes.more")
     }
 
-    @ViewBuilder private func detailHeader(_ note: VoiceNote) -> some View {
+    @ViewBuilder private func detailHeader(_ note: VoiceNote, canPlayAudio: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if note.kind == .meeting {
                 HStack(spacing: 8) {
@@ -883,7 +869,7 @@ private struct VoiceNoteDetailView: View {
             }
 
             HStack(spacing: DS.Space.m) {
-                if canPlayAudio(note) {
+                if canPlayAudio {
                     Button { toggleAudio(note) } label: {
                         if loadingAudio {
                             HStack(spacing: DS.Space.s) {
@@ -928,34 +914,19 @@ private struct VoiceNoteDetailView: View {
                 .accessibilityIdentifier("note.audio.error")
             }
 
-            if canPlayAudio(note), let audioPlayer, audioPlayer.duration > 0 {
-                VStack(spacing: 4) {
-                    Slider(value: Binding(
-                        get: { min(audioPosition, audioPlayer.duration) },
-                        set: {
-                            audioPosition = $0
-                            audioPlayer.currentTime = $0
-                        }
-                    ), in: 0...audioPlayer.duration)
-                    .accessibilityLabel("Recording position")
-                    .accessibilityValue("\(VoiceNote.Context.clock(audioPosition)) of \(VoiceNote.Context.clock(audioPlayer.duration))")
-
-                    HStack {
-                        Text(VoiceNote.Context.clock(audioPosition))
-                        Spacer()
-                        Text(VoiceNote.Context.clock(audioPlayer.duration))
-                    }
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: 360)
+            if canPlayAudio, let audioPlayer, audioPlayer.duration > 0 {
+                VoiceNoteAudioScrubber(
+                    audioPlayer: audioPlayer,
+                    playing: $playing,
+                    seekRevision: seekRevision
+                )
             }
         }
     }
 
     #if BANANA_AI && BANANA_FEATURE_VOICE
-    @ViewBuilder private func summarySection(_ note: VoiceNote) -> some View {
-        let hasTranscript = !note.speakerTurns().isEmpty || !(note.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    @ViewBuilder private func summarySection(_ note: VoiceNote, turns: [SpeakerTurnLine]) -> some View {
+        let hasTranscript = !turns.isEmpty || !(note.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if note.summary != nil || hasTranscript {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -1079,9 +1050,8 @@ private struct VoiceNoteDetailView: View {
         return note.source?.title ?? "Captured note"
     }
 
-    @ViewBuilder private func transcript(_ note: VoiceNote) -> some View {
-        let turns = note.speakerTurns()
-        VStack(alignment: .leading, spacing: 10) {
+    @ViewBuilder private func transcript(_ note: VoiceNote, turns: [SpeakerTurnLine], canPlayAudio: Bool) -> some View {
+        LazyVStack(alignment: .leading, spacing: 10) {
             Text(note.displaysAsWrittenNote ? "Note" : "Transcript")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -1094,7 +1064,7 @@ private struct VoiceNoteDetailView: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .buttonStyle(.plain)
-                        .disabled(!canPlayAudio(note) || loadingAudio)
+                        .disabled(!canPlayAudio || loadingAudio)
 
                         VStack(alignment: .leading, spacing: 2) {
                             if let speakerID = turn.speakerID {
@@ -1205,6 +1175,7 @@ private struct VoiceNoteDetailView: View {
             }
             let fetched = await store.ensureAudio(for: note)
             guard !Task.isCancelled else { return }
+            hasPlayableAudio = fetched != nil || canPlayAudio(note)
             guard let fetched else {
                 audioError = NotesAudioFeedback.downloadFailedMessage
                 return
@@ -1224,10 +1195,10 @@ private struct VoiceNoteDetailView: View {
         if let targetSecond {
             let clamped = min(TimeInterval(max(0, targetSecond)), max(0, player.duration - 0.1))
             player.currentTime = clamped
-            audioPosition = player.currentTime
         } else if player.currentTime >= player.duration {
             player.currentTime = 0
         }
+        seekRevision &+= 1
         if player.play() {
             playing = true
             audioError = nil
@@ -1336,6 +1307,77 @@ private struct VoiceNoteDetailView: View {
         case .mac: "laptopcomputer"
         case nil: "waveform"
         }
+    }
+}
+
+private struct VoiceNoteAudioScrubber: View {
+    let audioPlayer: AVAudioPlayer
+    @Binding var playing: Bool
+    let seekRevision: Int
+
+    @State private var audioPosition: TimeInterval
+    @State private var ticker: AnyCancellable?
+
+    init(audioPlayer: AVAudioPlayer, playing: Binding<Bool>, seekRevision: Int) {
+        self.audioPlayer = audioPlayer
+        self._playing = playing
+        self.seekRevision = seekRevision
+        _audioPosition = State(initialValue: audioPlayer.currentTime)
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Slider(value: Binding(
+                get: { min(audioPosition, audioPlayer.duration) },
+                set: {
+                    audioPosition = $0
+                    audioPlayer.currentTime = $0
+                }
+            ), in: 0...audioPlayer.duration)
+            .accessibilityLabel("Recording position")
+            .accessibilityValue("\(VoiceNote.Context.clock(audioPosition)) of \(VoiceNote.Context.clock(audioPlayer.duration))")
+
+            HStack {
+                Text(VoiceNote.Context.clock(audioPosition))
+                Spacer()
+                Text(VoiceNote.Context.clock(audioPlayer.duration))
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: 360)
+        .onAppear {
+            audioPosition = audioPlayer.currentTime
+            if playing { startTicker() }
+        }
+        .onChange(of: playing) { _, isPlaying in
+            if isPlaying { startTicker() } else { stopTicker() }
+        }
+        .onChange(of: seekRevision) { _, _ in
+            audioPosition = audioPlayer.currentTime
+        }
+        .onDisappear {
+            stopTicker()
+        }
+    }
+
+    private func startTicker() {
+        ticker?.cancel()
+        ticker = Timer.publish(every: 0.2, on: .main, in: .common).autoconnect().sink { _ in
+            audioPosition = audioPlayer.currentTime
+            if playing && !audioPlayer.isPlaying {
+                playing = false
+                audioPosition = audioPlayer.duration
+            }
+        }
+    }
+
+    private func stopTicker() {
+        if audioPosition < audioPlayer.duration {
+            audioPosition = audioPlayer.currentTime
+        }
+        ticker?.cancel()
+        ticker = nil
     }
 }
 #endif
