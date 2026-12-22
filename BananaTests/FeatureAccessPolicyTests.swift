@@ -2,6 +2,50 @@ import XCTest
 import CryptoKit
 
 final class FeatureAccessPolicyTests: XCTestCase {
+    func testOnlyProductionUsesTheCompiledFeatureSet() {
+        for channel in ["stable", "appstore"] {
+            XCTAssertEqual(FeatureAccessPolicy.releasedFeatures(channel: channel, includesEmail: true), ["calendarCloud", "email"])
+            XCTAssertEqual(FeatureAccessPolicy.releasedFeatures(channel: channel, includesEmail: false), ["calendarCloud"])
+        }
+        for channel in ["testflight", "beta", "owner", "dev", ""] {
+            XCTAssertNil(FeatureAccessPolicy.releasedFeatures(channel: channel, includesEmail: true))
+        }
+        XCTAssertNil(FeatureAccessPolicy.releasedFeatures(channel: nil, includesEmail: true))
+    }
+
+    @MainActor
+    func testProductionIgnoresCachedAndNewTrialDecisionsButKeepsSessionsSeparate() throws {
+        let suite = "ProductionModules-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clock = now
+        let released = try XCTUnwrap(FeatureAccessPolicy.releasedFeatures(channel: "appstore", includesEmail: true))
+        let previous = FeatureAccessStore(defaults: defaults, releasedFeatures: nil, now: { clock })
+        previous.bind(session: "first", host: "service.plan.example")
+        let trial = FeatureAccessPolicy(version: 1, issuedAt: 1000, expiresAt: 901_000, enabled: ["fitness", "whatsapp"])
+        previous.receive(account: "one", policy: trial)
+        XCTAssertFalse(previous.emailAvailable)
+        XCTAssertTrue(previous.whatsAppAvailable)
+        let current = FeatureAccessStore(defaults: defaults, releasedFeatures: released, now: { clock })
+        current.bind(session: "first", host: "service.plan.example")
+        XCTAssertTrue(current.emailOffered)
+        XCTAssertTrue(current.emailAvailable)
+        XCTAssertTrue(current.allows("calendarCloud"))
+        XCTAssertFalse(current.whatsAppOffered)
+        XCTAssertNil(current.fitnessDeadline)
+        current.bind(session: "second", host: "service.plan.example")
+        XCTAssertNil(current.mailContext)
+        XCTAssertFalse(current.emailAvailable)
+        current.receive(account: "two", policy: trial)
+        XCTAssertTrue(current.emailAvailable)
+        XCTAssertFalse(current.allows("fitness"))
+        XCTAssertFalse(current.whatsAppAvailable)
+        current.receive(account: "two", policy: nil)
+        XCTAssertNil(current.mailContext)
+        current.bind(session: nil, host: nil)
+        XCTAssertFalse(current.emailOffered)
+    }
+
     func testFitnessHasNoGraceOrPermanentOfflineGrant() {
         let policy = FeatureAccessPolicy(version: 1, issuedAt: 0, expiresAt: 900_000, enabled: ["fitness"], persistent: ["fitness"])
         let granted = FeatureAccessCache(context: "current", account: "owner", policy: policy, receivedAt: now)
