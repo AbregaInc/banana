@@ -4,6 +4,7 @@ import { setup, device, DAY, TOKEN_KEY as TOKEN } from "./helpers.js";
 import { createVault } from "../src/crypto.js";
 import { providerOperation, operationFailure } from "../src/provider-operation.js";
 import { sweepStaleOperations, settleOperation, SWEEP_AFTER, SWEEP_BATCH, SWEEP_PER_ACCOUNT, NEVER_REPLAY_UNSENT, interleave, ACCOUNTS_SQL, CANDIDATES_SQL, EARLIER_SQL, SUPERSEDED_SQL } from "../src/operation-sweep.js";
+import { DB_BATCH_CHUNK, MAX_GOOGLE_CONCURRENCY } from "../src/pool.js";
 
 async function world() {
   const s = setup();
@@ -199,4 +200,235 @@ test("account selection reaches a second account beyond the former candidate win
   s.advance(SWEEP_AFTER+1);
   await sweepStaleOperations(s.deps,vault,handlers);
   assert.ok(sent.includes(later.operationID));
+});
+
+test("CANDIDATES_SQL query plan uses provider_operations_sweep_order and provider_operations_item with no SCAN", async () => {
+  const { s } = await world();
+  const plan = (await s.deps.db.all("EXPLAIN QUERY PLAN " + CANDIDATES_SQL, "a", 1, 1, 1, 1, 100))
+    .map((r) => r.detail)
+    .join("\n");
+  assert.match(plan, /SEARCH.*provider_operations_sweep_order/);
+  const itemSearches = plan.match(/SEARCH.*provider_operations_item \(account_id=\? AND resource_key=\?/g) ?? [];
+  assert.equal(itemSearches.length, 2, `expected 2 indexed provider_operations_item searches, got:\n${plan}`);
+  assert.doesNotMatch(plan, /SCAN/);
+});
+
+test("blocked and superseded candidates defer through chunked deps.db.batch instead of serial deps.db.run", async () => {
+  const { s, vault, account, handlers, stuck, run } = await world();
+  const deferredIds = [];
+  for (let i = 0; i < 30; i++) {
+    const staleOp = op(4000 + i, `sup-${i}`);
+    await stuck(staleOp, account);
+    deferredIds.push(staleOp.operationID);
+  }
+  s.advance(1000);
+  for (let i = 0; i < 30; i++) {
+    assert.equal((await run(true, op(4100 + i, `sup-${i}`), account)).status, 200);
+  }
+  s.advance(SWEEP_AFTER + 1000);
+  for (let i = 0; i < 30; i++) {
+    await stuck(op(4200 + i, `blk-${i}`), account);
+  }
+  s.advance(1000);
+  for (let i = 0; i < 30; i++) {
+    const blockedOp = op(4300 + i, `blk-${i}`);
+    await stuck(blockedOp, account);
+    deferredIds.push(blockedOp.operationID);
+    await s.deps.db.run(
+      "UPDATE provider_operations SET updated_at=? WHERE account_id=? AND operation_id=?",
+      s.deps.now() - SWEEP_AFTER - 5000,
+      account,
+      blockedOp.operationID,
+    );
+  }
+  const batchChunks = [];
+  let deferRunCalls = 0;
+  let firstCalls = 0;
+  const baseDb = s.deps.db;
+  const instrumentedDeps = {
+    ...s.deps,
+    db: {
+      all: (...args) => baseDb.all(...args),
+      first: (...args) => { firstCalls++; return baseDb.first(...args); },
+      run: (sql, ...params) => {
+        if (String(sql).includes("SET sweep_after=?")) deferRunCalls++;
+        return baseDb.run(sql, ...params);
+      },
+      batch: (statements) => {
+        batchChunks.push(statements.length);
+        return baseDb.batch(statements);
+      },
+    },
+  };
+  const out = await sweepStaleOperations(instrumentedDeps, vault, handlers);
+  assert.deepEqual(out, { replayed: 0, settled: 0, skipped: 0, failed: 0 });
+  assert.equal(deferRunCalls, 0);
+  assert.deepEqual(batchChunks, [DB_BATCH_CHUNK, 10]);
+  assert.equal(firstCalls, 1);
+  const expectedSweepAfter = s.deps.now() + SWEEP_AFTER;
+  const updated = await baseDb.all(
+    "SELECT operation_id, sweep_after FROM provider_operations WHERE account_id=? AND sweep_after=?",
+    account,
+    expectedSweepAfter,
+  );
+  assert.equal(updated.length, 60);
+  assert.deepEqual(new Set(updated.map((r) => r.operation_id)), new Set(deferredIds));
+});
+
+test("disjoint operations replay concurrently up to the cap while same-resource operations stay oldest-first one per sweep", async () => {
+  const { s, vault, account, other, stuck, run } = await world();
+  await stuck(op(5001, "shared"), account);
+  s.advance(1000);
+  await stuck(op(5002, "shared"), account);
+  for (let i = 0; i < 9; i++) {
+    s.advance(100);
+    await stuck(op(5010 + i, `a-${i}`), account);
+  }
+  for (let i = 0; i < 6; i++) {
+    s.advance(100);
+    await stuck(op(5030 + i, `b-${i}`), other);
+  }
+  s.advance(SWEEP_AFTER + 1000);
+  const sent = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const delayedHandlers = [
+    {
+      parse: (x) => x?.kind === "label",
+      run: async (_d, _v, acct, req) => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        sent.push(req.operationID);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        inFlight--;
+        return run(true, req, acct);
+      },
+      maxUnsentAge: null,
+    },
+  ];
+  const depsCapped = { ...s.deps, config: { ...s.deps.config, jobGoogleConcurrency: 4 } };
+  const first = await sweepStaleOperations(depsCapped, vault, delayedHandlers);
+  assert.equal(first.replayed, SWEEP_PER_ACCOUNT + 6);
+  assert.ok(maxInFlight >= 2, `expected concurrent replays, got maxInFlight=${maxInFlight}`);
+  assert.ok(maxInFlight <= 4, `expected concurrency <= 4, got maxInFlight=${maxInFlight}`);
+  assert.ok(sent.includes(op(5001, "shared").operationID));
+  assert.ok(!sent.includes(op(5002, "shared").operationID));
+  const second = await sweepStaleOperations(depsCapped, vault, delayedHandlers);
+  assert.equal(second.replayed, 1);
+  assert.equal(sent.at(-1), op(5002, "shared").operationID);
+
+  for (let i = 0; i < 10; i++) {
+    s.advance(100);
+    await stuck(op(5100 + i, `cap-${i}`), account);
+  }
+  s.advance(SWEEP_AFTER + 1000);
+  maxInFlight = 0;
+  const depsOverCap = { ...s.deps, config: { ...s.deps.config, jobGoogleConcurrency: 20 } };
+  const third = await sweepStaleOperations(depsOverCap, vault, delayedHandlers);
+  assert.equal(third.replayed, 10);
+  assert.ok(maxInFlight >= 2, `expected concurrent replays under default cap, got ${maxInFlight}`);
+  assert.ok(maxInFlight <= MAX_GOOGLE_CONCURRENCY, `expected cap <= ${MAX_GOOGLE_CONCURRENCY}, got ${maxInFlight}`);
+});
+
+test("a throwing handler increments failed without cancelling sibling operations in runPool", async () => {
+  const { s, vault, account, stuck, run, rows } = await world();
+  for (let i = 0; i < 10; i++) {
+    await stuck(op(6000 + i, `iso-${i}`), account);
+    s.advance(10);
+  }
+  s.advance(SWEEP_AFTER + 1000);
+  const throwingId = op(6001, "iso-1").operationID;
+  const status500Id = op(6004, "iso-4").operationID;
+  const handlers = [
+    {
+      parse: (x) => x?.kind === "label",
+      run: async (_d, _v, acct, req) => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        if (req.operationID === throwingId) throw new Error("transient failure");
+        if (req.operationID === status500Id) return { status: 500, body: { error: "boom" } };
+        return run(true, req, acct);
+      },
+      maxUnsentAge: null,
+    },
+  ];
+  const out = await sweepStaleOperations(s.deps, vault, handlers);
+  assert.deepEqual(out, { replayed: 8, settled: 0, skipped: 0, failed: 2 });
+  const allRows = await rows();
+  assert.equal(allRows.filter((r) => r.state === "done").length, 8);
+  assert.equal(allRows.find((r) => r.operation_id === throwingId).state, "pending");
+  assert.equal(allRows.find((r) => r.operation_id === status500Id).state, "pending");
+});
+
+test("25-account blocked backlog cuts D1 round trips to bounded candidate fetches plus chunked deferral batches", async () => {
+  const s = setup();
+  const vault = createVault(TOKEN, s.deps.random);
+  const accounts = [];
+  for (let a = 0; a < SWEEP_BATCH; a++) {
+    const code = `code-${a}`;
+    const sub = `sub-${a}`;
+    s.google.person(code, sub, `user${a}@example.com`);
+    const signed = (await s.signIn(code, device(`phone-${String(a).padStart(4, "0")}`))).json;
+    accounts.push({ id: signed.account.id, sub });
+  }
+  const runFor = (reachable, request, acct) => providerOperation(s.deps, vault, {
+    account: acct.id,
+    operationID: request.operationID,
+    googleSub: acct.sub,
+    provider: "test",
+    resource: { item: request.item },
+    request,
+    enabled: async () => true,
+    prepare: async () => (reachable ? null : operationFailure(502, "temporarily unavailable")),
+    dispatch: async () => ({ status: 200, body: { sent: request.operationID } }),
+    reconcile: async () => ({ retry: true }),
+  });
+  let seq = 1;
+  for (let a = 0; a < accounts.length; a++) {
+    for (let j = 0; j < 16; j++) {
+      await runFor(false, op(seq++, `res-${j}`), accounts[a]);
+    }
+  }
+  s.advance(1000);
+  for (let a = 0; a < accounts.length; a++) {
+    for (let j = 0; j < 16; j++) {
+      assert.equal((await runFor(true, op(seq++, `res-${j}`), accounts[a])).status, 200);
+    }
+  }
+  s.advance(SWEEP_AFTER + 1000);
+
+  const metrics = { all: 0, first: 0, run: 0, batch: 0, batchStatements: 0, maxAllInFlight: 0 };
+  let allInFlight = 0;
+  const baseDb = s.deps.db;
+  const delayMs = 2;
+  const wait = () => new Promise((resolve) => setTimeout(resolve, delayMs));
+  const instrumentedDeps = {
+    ...s.deps,
+    db: {
+      all: async (...args) => {
+        metrics.all++;
+        allInFlight++;
+        metrics.maxAllInFlight = Math.max(metrics.maxAllInFlight, allInFlight);
+        await wait();
+        try { return await baseDb.all(...args); }
+        finally { allInFlight--; }
+      },
+      first: async (...args) => { metrics.first++; await wait(); return baseDb.first(...args); },
+      run: async (...args) => { metrics.run++; await wait(); return baseDb.run(...args); },
+      batch: async (stmts) => { metrics.batch++; metrics.batchStatements += stmts.length; await wait(); return baseDb.batch(stmts); },
+    },
+  };
+  const started = Date.now();
+  const out = await sweepStaleOperations(instrumentedDeps, vault, []);
+  const elapsedMs = Date.now() - started;
+
+  assert.deepEqual(out, { replayed: 0, settled: 0, skipped: 0, failed: 0 });
+  assert.equal(metrics.first, 1);
+  assert.equal(metrics.batch, 8);
+  assert.equal(metrics.batchStatements, 400);
+  assert.ok(metrics.maxAllInFlight >= 2, `expected parallel candidate fetches, got ${metrics.maxAllInFlight}`);
+  assert.ok(metrics.maxAllInFlight <= MAX_GOOGLE_CONCURRENCY, `expected candidate fetch cap <= ${MAX_GOOGLE_CONCURRENCY}, got ${metrics.maxAllInFlight}`);
+  const totalRoundTrips = metrics.all + metrics.first + metrics.run + metrics.batch;
+  assert.ok(totalRoundTrips <= 40, `expected <= 40 total D1 round trips vs >1200 serial baseline, got ${totalRoundTrips}`);
+  const estimatedSerialMs = (25 + 400 * 3) * delayMs;
+  assert.ok(elapsedMs < estimatedSerialMs / 4, `expected sweep (${elapsedMs}ms) to be >4x faster than serial baseline (${estimatedSerialMs}ms)`);
 });
