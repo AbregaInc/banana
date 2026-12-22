@@ -10,20 +10,24 @@ import time
 
 SERVICE = pathlib.Path(__file__).resolve().parents[1]
 WRANGLER = ['npx', '--yes', 'wrangler@4.158.0']
+FEATURES = ('email', 'calendarCloud', 'whatsapp', 'fitness')
 
 
 def statement(account, feature, enabled, expires_at, now):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', account):
         raise ValueError('Invalid account identifier')
-    if feature not in ('email', 'calendarCloud', 'whatsapp'):
+    if feature not in FEATURES:
         raise ValueError('Unknown feature')
     ready = " AND NOT EXISTS (SELECT 1 FROM devices WHERE account_id=accounts.id AND provider_protocol<1)" if enabled else ""
     expiry = 'NULL' if expires_at is None else str(int(expires_at))
     if enabled and expires_at is not None and expires_at <= now:
         raise ValueError('Grant expiry must be in the future')
-    return f"""INSERT INTO feature_access (account_id, feature, enabled, expires_at, updated_at)
-SELECT id, '{feature}', {int(enabled)}, {expiry}, {int(now)} FROM accounts WHERE id = '{account}'{ready}
-ON CONFLICT(account_id, feature) DO UPDATE SET enabled=excluded.enabled,
+    table = 'fitness_access' if feature == 'fitness' else 'feature_access'
+    keys = 'account_id' if feature == 'fitness' else 'account_id, feature'
+    values = 'id' if feature == 'fitness' else f"id, '{feature}'"
+    return f"""INSERT INTO {table} ({keys}, enabled, expires_at, updated_at)
+SELECT {values}, {int(enabled)}, {expiry}, {int(now)} FROM accounts WHERE id = '{account}'{ready}
+ON CONFLICT({keys}) DO UPDATE SET enabled=excluded.enabled,
 expires_at=excluded.expires_at, updated_at=excluded.updated_at;
 SELECT changes() AS accounts_updated,
  EXISTS(SELECT 1 FROM accounts WHERE id = '{account}') AS account_exists,
@@ -53,11 +57,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--environment', required=True, choices=['stable', 'beta'])
     parser.add_argument('--account', required=True, help='Existing Banana account ID in this environment, not a Google email')
-    parser.add_argument('--feature', required=True, choices=['email', 'calendarCloud', 'whatsapp'])
+    parser.add_argument('--feature', required=True, choices=FEATURES)
     parser.add_argument('--access', required=True, choices=['grant', 'revoke'])
     parser.add_argument('--expires', help='Grant expiry as an ISO 8601 timestamp with timezone')
     parser.add_argument('--apply', action='store_true', help='Execute remotely; otherwise validate only')
     args = parser.parse_args()
+    if args.feature == 'fitness' and args.environment != 'beta':
+        parser.error('Fitness grants are available only on Beta.')
     expires = None
     if args.expires:
         value = datetime.datetime.fromisoformat(args.expires.replace('Z', '+00:00'))
