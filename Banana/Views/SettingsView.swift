@@ -1585,7 +1585,7 @@ struct SettingsView: View {
     @ViewBuilder private var phoneStatusSection: some View {
         let text = phoneStatus
         Section {
-            LabeledContent("Apple Health", value: text.healthLine)
+            if modules.fitnessEligible { LabeledContent("Apple Health", value: text.healthLine) }
             LabeledContent("Alarms", value: text.alarmsLine)
             LabeledContent("Notifications", value: text.notificationsLine)
             LabeledContent("Apple Watch", value: text.watchLine)

@@ -12,6 +12,14 @@ final class FeatureAccessStore: ObservableObject {
     @Published private(set) var whatsAppAvailable = FeatureAccessStore.picturesMessages
     @Published private(set) var whatsAppOffered = false
     @Published private(set) var policyLoaded = false
+    @Published private(set) var fitnessDeadline: Date?
+    nonisolated static var fitnessAllowed: Bool {
+        #if BANANA_BETA && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        network.allows("fitness")
+        #else
+        true
+        #endif
+    }
     private let key = "featureAccess.sessionPolicy.v1"
     private let defaults: UserDefaults
     private let now: () -> Date
@@ -77,6 +85,8 @@ final class FeatureAccessStore: ObservableObject {
         Self.network.update(cached, context: context)
         expiry?.cancel()
         let time = now()
+        let nextFitness = cached?.fitnessDeadline(context: context, now: time)
+        if fitnessDeadline != nextFitness { fitnessDeadline = nextFitness }
         let offered = cached?.offers("email", context: context, now: time) == true
         if emailOffered != offered { emailOffered = offered }
         let available = allows("email")
@@ -104,6 +114,7 @@ final class FeatureAccessStore: ObservableObject {
         let authorizationEnd = needsTimedAuthDeadline ? cached.receivedAt.addingTimeInterval(cached.policy.lifetime) : nil
         let deadlines = [
             authorizationEnd,
+            nextFitness,
             cached.visibilityDeadline("email", context: context),
             cached.visibilityDeadline("whatsapp", context: context)
         ].compactMap { $0 }

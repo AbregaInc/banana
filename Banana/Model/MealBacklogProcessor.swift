@@ -19,6 +19,7 @@ final class MealBacklogProcessor: ObservableObject {
     private let photos: MealPhotoStore
     private weak var wellness: WellnessStore?
     private var photoWatch: AnyCancellable?
+    private var accessObservation: AnyCancellable?
     private var recheck: Timer?
 
     init(inbox: MealInboxStore = .shared, photos: MealPhotoStore = .shared) {
@@ -32,6 +33,14 @@ final class MealBacklogProcessor: ObservableObject {
     private var leftToMac: Set<UUID> = []
 
     func start(wellness: WellnessStore) {
+        if accessObservation == nil {
+            accessObservation = ModuleStore.shared.$fitnessEligible.dropFirst().filter { $0 }
+                .sink { [weak self, weak wellness] _ in
+                    guard let self, let wellness else { return }
+                    self.startIfNeeded(wellness: wellness)
+                }
+        }
+        guard FeatureAccessStore.fitnessAllowed else { return }
         guard self.wellness == nil else { return kick() }
         self.wellness = wellness
         let raw = (try? String(contentsOf: inFlightURL, encoding: .utf8)) ?? ""
@@ -88,6 +97,7 @@ final class MealBacklogProcessor: ObservableObject {
     }
 
     func publishStatus() {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         let here = here
         let device: String
         switch DeviceRole.current {
@@ -101,6 +111,7 @@ final class MealBacklogProcessor: ObservableObject {
     }
 
     var pendingHere: Set<UUID> {
+        guard FeatureAccessStore.fitnessAllowed else { return [] }
         let here = here
         let estimators = MealEstimators.shared.all
         let next = inbox.items.filter {
@@ -128,6 +139,7 @@ final class MealBacklogProcessor: ObservableObject {
     }
 
     func kick() {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         guard wellness != nil else { return }
         let here = here
         let estimators = MealEstimators.shared.all
@@ -255,7 +267,7 @@ final class MealBacklogProcessor: ObservableObject {
             noteInFlight()
             kick()
         }
-        guard let wellness else { return }
+        guard FeatureAccessStore.fitnessAllowed, let wellness else { return }
         let note = item.note
 
         if !item.trimmedNote.isEmpty, let past = RepeatMeal.match(note, in: wellness.meals) {

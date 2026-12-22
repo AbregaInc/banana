@@ -100,6 +100,7 @@ enum MealPhotoNotifications {
     static func handle(_ response: UNNotificationResponse) -> Bool {
         let content = response.notification.request.content
         guard content.categoryIdentifier == category else { return false }
+        guard ModuleStore.shared.includes(.food) else { return true }
         guard let raw = content.userInfo[itemKey] as? String, let id = UUID(uuidString: raw) else { return true }
         let inbox = MealInboxStore.shared
         switch response.actionIdentifier {
@@ -127,8 +128,8 @@ enum MealPhotoNotifications {
             .sink { waiting in
                 Task { await removeAnswered(keeping: waiting) }
             }
-        moduleWatch = ModuleStore.shared.$choice
-            .map { $0.includes(.food) }
+        moduleWatch = ModuleStore.shared.$choice.combineLatest(ModuleStore.shared.$fitnessEligible)
+            .map { $0.includes(.food) && $1 }
             .removeDuplicates()
             .filter { !$0 }
             .sink { _ in Task { await removeAnswered(keeping: []) } }

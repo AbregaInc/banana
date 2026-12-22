@@ -99,6 +99,15 @@ enum ModuleChoice: Equatable, Sendable {
 
     var isEverything: Bool { self == .everything }
 
+    func allowingFitness(_ granted: Bool) -> ModuleChoice {
+        guard !granted else { return self }
+        let body = AppModule.healthConsentModules.map(\.rawValue)
+        switch self {
+        case .everything: return .only(Set(AppModule.allCases.map(\.rawValue)).subtracting(body))
+        case .only(let names): return .only(names.subtracting(body))
+        }
+    }
+
     static func choosing(_ modules: Set<AppModule>) -> ModuleChoice {
         Set(AppModule.selectable).isSubset(of: modules) ? .everything : .only(Set(modules.map(\.rawValue)))
     }
@@ -157,6 +166,8 @@ extension ModuleChoice: Codable {
 }
 
 extension AppSection {
+    var requiresBodyAccess: Bool { module.map(AppModule.healthConsentModules.contains) ?? false }
+
     var module: AppModule? {
         switch self {
         case .workouts, .sleep, .trends: .workouts

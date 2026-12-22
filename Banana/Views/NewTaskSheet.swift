@@ -370,6 +370,7 @@ extension NewTaskSheet {
                 return .reminder(id: occurrence.reminderExternalID ?? occurrence.title, title: occurrence.title)
             }
         #if BANANA_MODULE_FOOD
+        guard FeatureAccessStore.fitnessAllowed else { return reminders }
         return reminders + AnchoredTimingHub.otherMoments(excluding: nil, supplements: WellnessStore.shared.supplements)
         #else
         return reminders

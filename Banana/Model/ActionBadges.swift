@@ -34,6 +34,7 @@ final class ActionBadges: ObservableObject {
         WellnessStore.shared.$supplementLogs.dropFirst().sink { [weak self] _ in self?.recountSoon() }.store(in: &watches)
         #endif
         AnchoredTimingHub.shared.$version.dropFirst().sink { [weak self] _ in self?.recountSoon() }.store(in: &watches)
+        ModuleStore.shared.$fitnessEligible.dropFirst().sink { [weak self] _ in self?.recountSoon() }.store(in: &watches)
         ModuleStore.shared.$choice.dropFirst().sink { [weak self] _ in self?.recountSoon() }.store(in: &watches)
         FeatureAccessStore.shared.$emailOffered.removeDuplicates().dropFirst()
             .sink { [weak self] _ in self?.recountSoon() }.store(in: &watches)

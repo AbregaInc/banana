@@ -172,6 +172,7 @@ final class WellnessStore: ObservableObject {
     var latestWorkoutPlan: WorkoutPlan? { workoutPlans.first }
 
     func addMeal(_ meal: MealEntry) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         var sanitized = meal
         sanitized.name = String(sanitized.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
         sanitized.items = sanitized.items.map(MealEntry.sanitizedItem)
@@ -198,7 +199,7 @@ final class WellnessStore: ObservableObject {
         await whenLoaded()
         while true {
             try Task.checkCancellation()
-            guard !saveIsUnsafe else { throw CocoaError(.fileWriteNoPermission) }
+            guard FeatureAccessStore.fitnessAllowed, !saveIsUnsafe else { throw CocoaError(.fileWriteNoPermission) }
             let revision = saveRevision
             var current = currentSnapshot()
             switch edit {
@@ -232,6 +233,7 @@ final class WellnessStore: ObservableObject {
 
     @discardableResult
     func addAssistantMeal(_ meal: MealEntry) throws -> MealEntry {
+        guard FeatureAccessStore.fitnessAllowed else { throw AssistantFailure(message: "Food is unavailable for this account.") }
         guard isLoaded, !saveIsUnsafe else {
             throw AssistantFailure(message: "Meals are not ready to save. Try again after the existing meals have loaded.")
         }
@@ -290,6 +292,7 @@ final class WellnessStore: ObservableObject {
     }
 
     func updateMeal(id: UUID, items: [MealItem], name: String, date: Date? = nil) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         let updated = MealEntry.applyingUpdate(id: id, items: items, name: name, date: date, to: meals)
         guard updated != meals else { return }
         meals = updated.sorted { $0.date > $1.date }
@@ -298,12 +301,14 @@ final class WellnessStore: ObservableObject {
     }
 
     func deleteMeal(_ id: UUID) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         meals.removeAll { $0.id == id }
         save()
         deleted([.meal(id)])
     }
 
     func upsertSupplement(_ supplement: SupplementSchedule) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         var sanitized = supplement
         sanitized.name = String(sanitized.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
         if sanitized.name.isEmpty { sanitized.name = sanitized.kind.label }
@@ -326,6 +331,7 @@ final class WellnessStore: ObservableObject {
     }
 
     func deleteSupplement(_ id: UUID) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         let doses = Set(supplementLogs.filter { $0.supplementID == id }.map { WellnessCloudRecord.dose($0).name })
             .compactMap(WellnessCloudRecord.init(name:))
         supplements.removeAll { $0.id == id }
@@ -341,6 +347,7 @@ final class WellnessStore: ObservableObject {
     }
 
     func logSupplement(_ id: UUID, status: SupplementLog.Status, at date: Date = Date(), calendar: Calendar = .current) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         let day = WellnessCloudRecord.dayKey(date, calendar: calendar)
         let key = WellnessCloudChanges.DoseKey(supplementID: id, day: day)
         let entry = SupplementLog(supplementID: id, date: date, status: status, day: day)
@@ -351,6 +358,7 @@ final class WellnessStore: ObservableObject {
     }
 
     func importSupplementLogs(_ logs: [SupplementLog], calendar: Calendar = .current) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         var taken = Set(supplementLogs.map { WellnessCloudRecord.doseKey($0, calendar: calendar) })
         let fresh = logs.filter { taken.insert(WellnessCloudRecord.doseKey($0, calendar: calendar)).inserted }
         guard !fresh.isEmpty else { return }
@@ -410,6 +418,7 @@ final class WellnessStore: ObservableObject {
     }
 
     func saveWorkoutPlan(_ plan: WorkoutPlan) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         workoutPlans.removeAll { $0.id == plan.id }
         workoutPlans.insert(plan, at: 0)
         workoutPlans = Array(workoutPlans.prefix(30))
@@ -420,6 +429,7 @@ final class WellnessStore: ObservableObject {
 
     @discardableResult
     func deleteWorkoutPlan(_ id: UUID) -> Removed<WorkoutPlan>? {
+        guard FeatureAccessStore.fitnessAllowed else { return nil }
         let removed = workoutPlans.take { $0.id == id }
         save()
         onWorkoutPlansChanged?()
@@ -428,6 +438,7 @@ final class WellnessStore: ObservableObject {
     }
 
     func restoreWorkoutPlan(_ removed: Removed<WorkoutPlan>) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         workoutPlans.putBack(removed)
         save()
         onWorkoutPlansChanged?()
@@ -435,6 +446,7 @@ final class WellnessStore: ObservableObject {
     }
 
     func recordWorkoutCompletion(_ completion: WorkoutCompletion) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         workoutCompletions.insert(completion, at: 0)
         workoutCompletions = Array(workoutCompletions.prefix(100))
         save()
@@ -447,6 +459,7 @@ final class WellnessStore: ObservableObject {
     }
 
     func recordEdit(name: String, macros: NutritionMacros, serving: String, grams: Double? = nil) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         FoodCorrectionBook.recordEdit(name: name, macros: macros, serving: serving, grams: grams, into: &foodCorrections)
         save()
         let key = FoodCorrectionBook.normalize(name)

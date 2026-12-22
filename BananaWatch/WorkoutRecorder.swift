@@ -235,6 +235,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
     }
 
     func deleteSession(_ id: UUID) {
+        guard WatchFitnessAccess.allowed else { return }
         savedSessions.removeAll { $0.id == id }
         summaryStore.save(savedSessions)
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -257,6 +258,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
     }
 
     func refreshAuthorization() async {
+        guard WatchFitnessAccess.allowed else { return }
         guard HKHealthStore.isHealthDataAvailable() else { return }
         let status: HKAuthorizationRequestStatus = await withCheckedContinuation { continuation in
             healthStore.getRequestStatusForAuthorization(toShare: shareTypes, read: readTypes) { status, _ in
@@ -267,6 +269,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
     }
 
     func requestAuthorization() async {
+        guard WatchFitnessAccess.allowed else { return }
         guard HKHealthStore.isHealthDataAvailable() else {
             lastError = "Health data isn't available on this device."
             return
@@ -275,6 +278,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         let read = readTypes
         do {
             try await healthStore.requestAuthorization(toShare: share, read: read)
+            guard WatchFitnessAccess.allowed else { return }
             isAuthorized = true
             locationManager.requestWhenInUseAuthorization()
         } catch {
@@ -292,6 +296,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         swimmingLocation: HKWorkoutSwimmingLocationType? = nil,
         lapLengthMeters: Double? = nil
     ) {
+        guard WatchFitnessAccess.allowed else { return }
         switch WorkoutStartGate.decision(
             isRecording: isRecording, isRecovering: isRecovering, hasSession: session != nil,
             hasBuilder: builder != nil, healthKitEndRequestedAt: healthKitEndRequestedAt, now: Date()

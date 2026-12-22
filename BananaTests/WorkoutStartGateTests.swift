@@ -15,6 +15,14 @@ final class WorkoutStartGateTests: XCTestCase {
             healthKitEndRequestedAt: endRequestedAt, now: now)
     }
 
+    func testWatchRequiresAnUnexpiredPhoneGrantWithinPolicyLifetime() {
+        for invalid in [nil, 0, 999, 1000, 1901, Double.infinity, Double.nan] {
+            XCTAssertNil(WorkoutStartGate.remainingAccess(expiresAt: invalid, now: now))
+        }
+        XCTAssertEqual(WorkoutStartGate.remainingAccess(expiresAt: 1900, now: now), 900)
+        XCTAssertEqual(WorkoutStartGate.remainingAccess(expiresAt: 1001, now: now), 1)
+    }
+
     func testAnIdleRecorderStarts() {
         XCTAssertEqual(decide(), .proceed)
     }

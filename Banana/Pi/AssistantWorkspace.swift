@@ -17,6 +17,7 @@ enum AssistantWorkspace {
         guard action.title.count <= 200 else { throw AssistantFailure(message: "Use a shorter title.") }
         switch kind {
         case .meal:
+            guard FeatureAccessStore.fitnessAllowed else { throw AssistantFailure(message: "Food is unavailable for this account.") }
             guard let foods = action.foods, (1...12).contains(foods.count), foods.allSatisfy({
                 !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.name.count <= 120 && !$0.quantity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.quantity.count <= 80
             }) else { throw AssistantFailure(message: "List one to twelve foods with their amounts for review.") }
@@ -420,6 +421,9 @@ enum AssistantWorkspace {
             }
         case .navigation:
             guard let raw = action.section, let section = AppSection(rawValue: raw) else { throw AssistantFailure(message: "Choose a Banana page to open.") }
+            if section.requiresBodyAccess && !FeatureAccessStore.fitnessAllowed {
+                throw AssistantFailure(message: "Body is unavailable for this account.")
+            }
             if section == .mail, !ModuleStore.shared.includes(.email) {
                 throw AssistantFailure(message: "Email is unavailable in this build or is turned off.")
             }
@@ -927,6 +931,7 @@ enum AssistantWorkspace {
     #endif
 
     static func open(_ section: AppSection, itemID: String? = nil, mailQuery: String? = nil) {
+        guard !section.requiresBodyAccess || FeatureAccessStore.fitnessAllowed else { return }
         guard section != .mail || ModuleStore.shared.includes(.email) else { return }
         let shell = ShellNavigation.shared
         #if BANANA_MODULE_FOOD
@@ -988,6 +993,7 @@ enum AssistantWorkspace {
         var counts: [AppSection: Int] = [:]
         var hasMore = false
         func add(_ id: String, _ title: String, _ detail: String, _ section: AppSection, matched: Bool = false) {
+            guard !section.requiresBodyAccess || FeatureAccessStore.fitnessAllowed else { return }
             guard matched || (title + " " + detail).localizedStandardContains(query) else { return }
             guard results.count < 30, counts[section, default: 0] < 6 else {
                 hasMore = true
@@ -1004,7 +1010,8 @@ enum AssistantWorkspace {
         }
         #endif
         #if BANANA_MODULE_FOOD
-        for meal in WellnessStore.shared.meals.sorted(by: { $0.date > $1.date }) {
+        let meals = FeatureAccessStore.fitnessAllowed ? WellnessStore.shared.meals : []
+        for meal in meals.sorted(by: { $0.date > $1.date }) {
             let foods = meal.items.map(\.name).joined(separator: ", ")
             add("meal:\(meal.id)", meal.name.isEmpty ? foods : meal.name,
                 meal.date.formatted(.dateTime.month(.abbreviated).day()) + " · \(Int(meal.totals.calories.rounded())) kcal"

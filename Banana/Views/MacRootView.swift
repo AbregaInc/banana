@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -454,6 +455,9 @@ private struct MacPayoffPresenter: View {
                 }
             }
             #if BANANA_MODULE_WORKOUTS
+            .onReceive(ModuleStore.shared.$fitnessEligible.removeDuplicates()) { allowed in
+                if !allowed { review.pending = nil }
+            }
             .onChange(of: fitness.summaries.count) { _, _ in checkWorkoutReview() }
             .onChange(of: health.workouts.count) { _, _ in checkWorkoutReview() }
             #endif
@@ -533,6 +537,7 @@ private struct MacPayoffPresenter: View {
         guard !WorkoutReviewCoordinator.isSuppressedByLaunchArguments else { return }
         #endif
         guard scenePhase == .active, !nav.showMorningBriefing else { return }
+        guard FeatureAccessStore.fitnessAllowed else { return }
         review.check(summaries: fitness.summaries, healthWorkouts: health.workouts)
     }
     #endif

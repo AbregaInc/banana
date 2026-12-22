@@ -904,6 +904,9 @@ private struct WorkoutReviewPresenter: View {
             .onAppear { check() }
             .onChange(of: visibility.isActive) { _, active in if active { check() } }
             .onChange(of: suppressed) { _, now in if !now { check() } }
+            .onReceive(ModuleStore.shared.$fitnessEligible.removeDuplicates()) { allowed in
+                if !allowed { review.pending = nil }
+            }
             .onChange(of: fitness.summaries.count) { _, _ in check() }
             .onChange(of: health.workouts.count) { _, _ in check() }
     }
@@ -913,6 +916,7 @@ private struct WorkoutReviewPresenter: View {
         guard !WorkoutReviewCoordinator.isSuppressedByLaunchArguments else { return }
         #endif
         guard DeviceRole.current.isHub, visibility.isActive, !suppressed else { return }
+        guard FeatureAccessStore.fitnessAllowed else { return }
         review.check(summaries: fitness.summaries, healthWorkouts: health.workouts)
     }
 }

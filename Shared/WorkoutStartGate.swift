@@ -10,6 +10,13 @@ enum WorkoutStartDecision: Equatable {
 enum WorkoutStartGate {
     static let healthKitEndTimeout: TimeInterval = 10
 
+    static func remainingAccess(expiresAt: TimeInterval?, now: Date) -> TimeInterval? {
+        guard let expiresAt else { return nil }
+        let remaining = expiresAt - now.timeIntervalSince1970
+        guard remaining.isFinite, remaining > 0, remaining <= 15 * 60 else { return nil }
+        return remaining
+    }
+
     static func decision(
         isRecording: Bool,
         isRecovering: Bool,

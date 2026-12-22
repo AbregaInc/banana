@@ -43,6 +43,28 @@ and Mail endpoints enforce those gates against current account policy. The regis
 protocol guard rejects provider migration while a known older client remains; it does
 not revoke Google credentials held by an old installation.
 
+## Body on Beta
+
+The Beta service uses migration `0049_fitness_access.sql`. Apply it before deploying the
+policy reader. The table starts empty. Use the administration command below with
+`--environment beta --feature fitness` for the confirmed Banana account. Verify a single
+enabled account and the registered devices before distributing. Never grant access to a
+second account during this trial.
+
+The grant controls Workouts, Sleep, Trends, Food, Taken and Watch fitness together. The client
+requires a current policy even for an open-ended grant. There is no visibility grace period.
+Sign-out, revocation on refresh and expiry hide Body while preserving module preferences,
+local records, pending edits and sync consent. Core wake plans remain independent. The Watch
+receives the phone policy deadline, without an account identifier. Open Beta on the paired
+iPhone to renew access before starting an offline workout. Active recordings can finish.
+Unacknowledged recordings remain on the Watch for retry. Podcasts and Agenda remain available.
+
+The account grant does not provide Apple Health permission or sync consent. The iPhone can
+save a recorded workout and its available route only with permission. Apple Health is a
+system store shared across builds. Use synthetic records on a test device for write checks.
+Pi and Dev keep Health writing disabled. Previously installed builds retain their earlier
+behavior until updated.
+
 ## Administration
 
 Use the account ID from the selected deployment's authenticated account/administrative
@@ -68,7 +90,7 @@ Grants are not deployed as seeds, inferred from email addresses, or enabled for 
 | Scheme | Configuration | Purpose |
 |---|---|---|
 | BananaAppStore / BananaMacAppStore | AppStore | Production service and primary identity with the approved feature set |
-| BananaBeta | TestFlight | Primary identity, Beta service and data, account-gated Email, Watch companion and widget |
+| BananaBeta | TestFlight | Primary identity, Beta service and data, account-gated Email and Body, Watch companion and complication, Calendar widgets and alarm Live Activity |
 | BananaMacBetaDirect | Release | Direct Mac download with the Beta service, separate identity and Sparkle updates |
 | BananaDev / BananaMacDev | DevelopmentCloud | Separate `.dev` identity, explicit Dev OAuth/service settings, no legacy iCloud |
 | Existing local Beta/Pi presets | Existing local configuration | Fixtures and local experiments; not distribution archives |

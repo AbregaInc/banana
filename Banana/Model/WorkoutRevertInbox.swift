@@ -37,6 +37,7 @@ final class WorkoutRevertInbox {
     }
 
     func settle() async {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         guard let fitness else { return }
         await fitness.whenLoaded()
         let now = Date()

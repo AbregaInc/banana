@@ -35,10 +35,11 @@ working on. Run the script from the corresponding checkout/worktree.
 
 ## What both apps still share
 
-Both read the real system: **calendars, reminders, Health, contacts**. Both apps use
-Google’s calendar permissions. Use **Reconnect** in Settings › Accounts to renew Google access.
-Reminders go to the **Banana Beta** list. Beta saves nothing to Health, keeps separate Calendar
-sign-ins, and announces its own nearby-device service. Notifications come from each app under
+Both apps use system permissions and Google’s calendar permissions. Use **Reconnect** in
+Settings › Accounts to renew Google access. Beta can use all Reminders lists. It keeps separate
+Calendar sign-ins and announces its own nearby-device service. Mac Beta shows Body only with the
+[account grant](design/FEATURE-ACCESS.md#body-on-beta). The iPhone handles Apple Health access
+and workout writes. Sync also requires the user’s separate consent. Notifications come from each app under
 its own name. Gmail reads and writes use the Banana account’s Email access and Google’s Gmail
 modify grant on every device.
 

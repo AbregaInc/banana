@@ -43,9 +43,9 @@ tools/mac-install.sh prod
 `tools/mac-install.sh dev`. These require an explicitly selected target and permission to install.
 See [build presets](design/FEATURE-ACCESS.md#build-presets).
 
-**Beta fences Health writes (while allowing all Apple Reminders lists)** (`AppVariant` in
-`Banana/Model/AppSupport.swift`, held by `AppVariantTests`). Both apps are on the same devices
-and read the same real calendar, reminders and Health, so what Beta may *change* is fenced:
+**Beta requires an account grant for Body.** The grant covers Workouts, Sleep, Trends,
+Food and Taken. Health access also requires the appropriate Apple permissions. The paired Watch
+receives a time limit from iPhone. See [feature access](design/FEATURE-ACCESS.md#body-on-beta).
 
 | Outside the app | Stable | Beta |
 |---|---|---|
@@ -53,7 +53,7 @@ and read the same real calendar, reminders and Health, so what Beta may *change*
 | Gmail | Email disabled | account-level Email access and a Gmail modify grant from Google |
 | Google sign-ins (keychain) | `com.boris.banana.google-accounts` | `com.boris.banana.beta.google-accounts`: signing in or out of one never touches the other |
 | Apple Reminders | every list | reads and changes every list (including "Banana Beta"; isolated Dev/Pi builds stay fenced to "Banana Dev" / "Banana Pi") |
-| Apple Health | reads and saves | reads; saves nothing |
+| Apple Health | Omitted in the App Store preset | Eligible iPhone users can read and save with permission. Pi and Dev keep writes off. |
 | Nearby devices | `_banana-audio._tcp` | `_banana-beta._tcp` |
 
 App-specific write rules are covered by `AppVariantTests`. Reconnect in Settings › Accounts renews Google permissions.
@@ -62,8 +62,9 @@ App-specific write rules are covered by `AppVariantTests`. Reconnect in Settings
 `iCloud.com.boris.banana.beta` and the matching KVS identity, so settings, progress, backups, voice
 notes, and transcripts sync between them exactly as they do in production. Neither Beta App ID is
 entitled for `iCloud.com.boris.banana`, and Beta code has no legacy-container fallback, so it cannot
-read or write production sync data. Beta embeds no Watch app or widget — those are singletons keyed
-by bundle id and a second copy would fight production for the same slot.
+read or write production sync data. TestFlight embeds the Watch app and complication, Calendar
+widgets and alarm Live Activity. The Beta agenda and Watch calendar each have a separate keychain
+group. A local development install does not add a second copy of the TestFlight widgets.
 
 ## Never do these
 

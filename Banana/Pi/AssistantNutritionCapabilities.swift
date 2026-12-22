@@ -4,6 +4,7 @@ import Foundation
 
 extension AssistantNutrition {
     @MainActor static func readNutrients(_ args: [String: Any]) async throws -> String {
+        guard FeatureAccessStore.fitnessAllowed else { throw AssistantFailure(message: "Body is unavailable for this account.") }
         guard let nutrient = args["nutrient"] as? String, !nutrient.isEmpty, nutrient.count <= 80 else {
             throw AssistantFailure(message: "Name a nutrient to read from your logged foods.")
         }
@@ -37,6 +38,7 @@ extension AssistantNutrition {
     }
 
     @MainActor static func validateRequest(_ args: [String: Any]) throws -> String {
+        guard FeatureAccessStore.fitnessAllowed else { throw AssistantFailure(message: "Body is unavailable for this account.") }
         let data = try JSONSerialization.data(withJSONObject: args)
         let decoded = try JSONDecoder().decode(AssistantNutritionSurface.self, from: data)
         var surface = try resolve(decoded, period: args["period"] as? String)

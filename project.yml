@@ -1066,6 +1066,9 @@ targets:
         TARGETED_DEVICE_FAMILY: "4"
         ENABLE_PREVIEWS: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        TestFlight:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_BETA"
     dependencies:
       - target: BananaWatchWidget
         embed: true

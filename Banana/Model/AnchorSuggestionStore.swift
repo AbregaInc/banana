@@ -56,6 +56,9 @@ final class AnchorSuggestionStore: ObservableObject {
             declined = []
             notNowIDs = []
             watchStores()
+        ModuleStore.shared.$fitnessEligible.dropFirst().sink { [weak self] _ in
+            self?.recompute()
+        }.store(in: &watches)
             recomputeSoon()
             let arguments = ProcessInfo.processInfo.arguments
             Task { @MainActor [weak self] in
@@ -91,6 +94,9 @@ final class AnchorSuggestionStore: ObservableObject {
 
     private func startWatching() {
         watchStores()
+        ModuleStore.shared.$fitnessEligible.dropFirst().sink { [weak self] _ in
+            self?.recompute()
+        }.store(in: &watches)
         #if os(iOS)
         let forward = UIApplication.didBecomeActiveNotification
         #else
@@ -162,13 +168,15 @@ final class AnchorSuggestionStore: ObservableObject {
         if previewing { publishPreview(); return }
         #endif
         #if BANANA_MODULE_FOOD
+        let allowed = FeatureAccessStore.fitnessAllowed
         let wellness = WellnessStore.shared
+        let supplements = allowed ? wellness.supplements : []
         #endif
         let anchors = ReminderAnchors.shared
         let since = calendar.date(byAdding: .day, value: -AnchorSuggestions.days, to: calendar.startOfDay(for: now)) ?? now
         let recentTicks = ticks.filter { ($0.completedAt ?? .distantPast) >= since }
         #if BANANA_MODULE_FOOD
-        let doses = wellness.supplementLogs.filter { $0.date >= since }
+        let doses = allowed ? wellness.supplementLogs.filter { $0.date >= since } : []
         #endif
 
         var moments: [AnchorSuggestions.Moment] = []
@@ -179,7 +187,7 @@ final class AnchorSuggestionStore: ObservableObject {
         ]
         #endif
         #if BANANA_MODULE_FOOD
-        let meals = wellness.meals.map(\.date).filter { $0 >= since }
+        let meals = allowed ? wellness.meals.map(\.date).filter { $0 >= since } : []
         for part in [MealTextPart.breakfast, .lunch, .dinner] {
             moments.append(.init(.meal(part.rawValue),
                                  times: meals.filter { AnchoredTiming.mealPart(at: $0, calendar: calendar) == part }))
@@ -196,13 +204,13 @@ final class AnchorSuggestionStore: ObservableObject {
                                  anchoredTo: anchors.anchor(externalID: live?.externalID, title: title)?.moment))
         }
         #if BANANA_MODULE_FOOD
-        for supplement in wellness.supplements {
+        for supplement in supplements {
             moments.append(.init(.dose(id: supplement.id, name: supplement.name),
                                  times: AnchorSuggestions.observed(doses, for: supplement, calendar: calendar),
                                  anchoredTo: supplement.anchor?.moment))
         }
 
-        var items = wellness.supplements.map { supplement in
+        var items = supplements.map { supplement in
             AnchorSuggestions.Item(subject: .taken(supplement.id), name: supplement.name,
                                    done: AnchorSuggestions.observed(doses, for: supplement, calendar: calendar),
                                    anchored: supplement.anchor != nil)
@@ -220,7 +228,7 @@ final class AnchorSuggestionStore: ObservableObject {
             .filter { !declined.contains($0.id) && !moved.contains(AnchorSuggestions.key($0.subject)) }
 
         #if BANANA_MODULE_FOOD
-        let inTaken = Set(wellness.supplements.map { Self.titleKey($0.name) })
+        let inTaken = Set(supplements.map { Self.titleKey($0.name) })
         let offers = repeating
             .filter { reminder in
                 ReminderToTaken.isCandidate(title: reminder.title, recurrence: reminder.recurrence, completed: reminder.isCompleted)
@@ -239,7 +247,8 @@ final class AnchorSuggestionStore: ObservableObject {
             .filter { !notNowIDs.contains($0.id) && !moved.contains($0.id) && !inTaken.contains(Self.titleKey($0.name)) }
 
         publish(taken: learned.filter(\.subject.isTaken), reminders: learned.filter { !$0.subject.isTaken },
-                moves: offers)
+                moves: allowed ? offers : [])
+        guard allowed else { return }
 
         let unknown = repeating.filter { reminder in
             !ReminderToTaken.readsAsTaken(reminder.title) && !ReminderToTaken.mentionsNotTaken(reminder.title)
@@ -285,6 +294,7 @@ final class AnchorSuggestionStore: ObservableObject {
         switch suggestion.subject {
         #if BANANA_MODULE_FOOD
         case .taken(let id):
+            guard FeatureAccessStore.fitnessAllowed else { return }
             let wellness = WellnessStore.shared
             guard var item = wellness.supplements.first(where: { $0.id == id }) else { return }
             let before = item.anchor
@@ -323,6 +333,7 @@ final class AnchorSuggestionStore: ObservableObject {
 
     #if BANANA_MODULE_FOOD
     func move(reminder occurrence: Occurrence) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         guard let id = occurrence.reminderID else { return }
         let anchors = ReminderAnchors.shared
         let external = occurrence.reminderExternalID
@@ -376,6 +387,7 @@ final class AnchorSuggestionStore: ObservableObject {
 
     #if BANANA_MODULE_FOOD
     func move(_ offer: ReminderToTaken.Offer, now: Date = Date()) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         let wellness = WellnessStore.shared
         let schedule = ReminderToTaken.schedule(for: offer)
         let logs = ReminderToTaken.logs(for: schedule.id,

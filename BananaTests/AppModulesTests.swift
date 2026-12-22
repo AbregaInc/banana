@@ -194,6 +194,18 @@ final class AppModulesTests: XCTestCase {
         XCTAssertTrue(BodyPage.isShown(with: foodOnly))
     }
 
+    func testBodyAccessCoversEveryBodyRouteWithoutRemovingOtherModules() {
+        let body: Set<AppSection> = [.workouts, .sleep, .trends, .nutrition]
+        XCTAssertEqual(Set(AppSection.allCases.filter(\.requiresBodyAccess)), body)
+        let denied = ModuleChoice.everything.allowingFitness(false)
+        XCTAssertTrue(body.allSatisfy { $0.shown(with: denied) == .plan })
+        XCTAssertFalse(BodyPage.isShown(with: denied))
+        XCTAssertEqual(ReviewSubject.shown(with: denied), ReviewSubject.shown(with: .everything).filter { $0 == .listening })
+        XCTAssertEqual(denied.includes(.podcasts), AppModule.podcasts.isAvailable)
+        XCTAssertEqual(denied.includes(.notes), AppModule.notes.isAvailable)
+        XCTAssertEqual(denied.includes(.email), AppModule.email.isAvailable)
+    }
+
     func testEveryModuleOwnsAPlace() {
         for module in AppModule.allCases {
             XCTAssertTrue(AppSection.allCases.contains { $0.module == module }, "\(module)")

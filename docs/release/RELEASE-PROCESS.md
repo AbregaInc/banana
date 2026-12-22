@@ -62,8 +62,11 @@ people and agents keep, and nothing stops a script that is run anyway.
 ### Shared App Store Connect record
 
 Use the existing Banana app and its **Banana Public Beta** external group. The iOS TestFlight build
-includes the Watch app and widget under the primary phone identifier. The Beta app support directory,
-keychain group, cloud container, Watch calendar group and service remain specific to Beta. A
+includes the Watch companion and complication, Calendar widgets and alarm Live Activity under
+the primary phone identifier. Verify the Beta agenda group in both the app and widget. The Beta
+app support directory, keychain group, cloud container, Watch calendar group and service remain
+specific to Beta. Verify the [Body grant](../design/FEATURE-ACCESS.md#body-on-beta) separately
+from Health permissions and sync consent. A
 [TestFlight install replaces the App Store version on that device](https://testflight.apple.com/).
 System permissions and preferences may persist. Verify sign-in, push delivery and switching between
 versions on a test device before claiming those flows work. Mac Beta uses Developer ID, notarization

@@ -128,8 +128,9 @@ final class SpaceSyncTests: XCTestCase {
 
     private func engine(_ device: String, hub: Bool, store: TestStore, mirror: RecordMirror? = nil,
                         skew: TimeInterval = 0, transport: (any SyncTransport)? = nil,
-                        downloadsAtOnce: Int? = nil) async throws -> SpaceSync {
+                        downloadsAtOnce: Int? = nil, bodyAccess: @escaping @Sendable () -> Bool = { true }) async throws -> SpaceSync {
         var config = SpaceSync.Configuration(device: device, isHub: hub, catalog: catalog)
+        config.bodyAccess = bodyAccess
         if skew != 0 { config.now = { Date().addingTimeInterval(skew) } }
         if let downloadsAtOnce { config.downloadsAtOnce = downloadsAtOnce }
         config.debounce = .seconds(3_600)
@@ -285,6 +286,35 @@ final class SpaceSyncTests: XCTestCase {
         XCTAssertEqual(left, 0)
         XCTAssertEqual(store.items[extra]?["a"], ["title": .string("A")], "the store keeps it")
         XCTAssertTrue(logs.all.contains { $0.contains("refused: too_large") })
+    }
+
+    func testBodyAccessPausesFoodAndWorkoutSyncIndependentlyOfConsent() async throws {
+        let grant = FeatureAccessGate()
+        let store = TestStore(types: ["food.meal", "health.workout", extra])
+        let phone = try await engine("phone", hub: true, store: store, bodyAccess: { grant.allows("fitness") })
+        server.consent = true
+        await phone.setHealthConsent(true)
+        let value: [String: JSONValue] = ["title": .string("Sample")]
+        for type in ["food.meal", "health.workout", extra] { store.items[type] = ["one": value] }
+        await phone.seed(types: ["food.meal", "health.workout", extra])
+        XCTAssertEqual(server.visible(type: extra)["one"], value)
+        XCTAssertNil(server.record("food.meal", "one"))
+        XCTAssertNil(server.record("health.workout", "one"))
+        let status = await phone.status()
+        XCTAssertTrue(status.healthConsent)
+        let policy = FeatureAccessPolicy(version: 1, issuedAt: 0, expiresAt: 900_000, enabled: ["fitness"])
+        let cache = FeatureAccessCache(context: "session", account: "owner", policy: policy, receivedAt: Date())
+        grant.update(cache, context: "session")
+        await phone.syncNow(reason: "grant")
+        XCTAssertEqual(server.visible(type: "food.meal")["one"], value)
+        XCTAssertEqual(server.visible(type: "health.workout")["one"], value)
+        grant.update(nil, context: nil)
+        store.set("food.meal", "two", value)
+        await phone.syncNow(reason: "pause")
+        XCTAssertNil(server.record("food.meal", "two"))
+        grant.update(cache, context: "session")
+        await phone.syncNow(reason: "resume")
+        XCTAssertEqual(server.visible(type: "food.meal")["two"], value)
     }
 
     func testWithoutTheConsentHealthStaysHereAndSeedsOnceItComes() async throws {
