@@ -148,3 +148,29 @@ test('definitive provider refusal carries a persisted operation receipt',async()
  assert.deepEqual(answer.json.bananaOperation,{id,state:'done'});
  assert.deepEqual((await call(s,a)).json,answer.json);assert.equal(writes,1);
 });
+const copy={iCalUID:'call-1@plan.example',summary:'Call',start:{dateTime:'2026-12-15T18:00:00Z'},end:{dateTime:'2026-12-15T18:30:00Z'},
+ organizer:{email:'host@plan.example'},attendees:[{email:'noor@plan.example',responseStatus:'accepted'}],
+ extendedProperties:{private:{bananaInvitationCopy:'noor@plan.example'}}};
+test('an invitation copy imports with its iCalUID and no event identity of its own',async()=>{
+ assert.ok(parseCalendarOperation(request({action:'import',body:copy})));
+ for(const extra of [{action:'import',body:{...copy,iCalUID:undefined}},{action:'import',body:{...copy,id:'abcde'}},
+  {action:'import',eventID:'event1',body:copy},{action:'import',body:null}])assert.equal(parseCalendarOperation(request(extra)),null);
+ const s=setup(),a=await signed(s);let sent;
+ s.google.calendarMutation=async(token,r)=>{sent=r;return {status:200,body:{id:'imported',...r.body}};};
+ const result=await call(s,a,request({action:'import',body:copy}));
+ assert.equal(result.status,200);assert.equal(sent.action,'import');assert.equal(sent.body.id,undefined);
+ assert.equal(sent.body.iCalUID,copy.iCalUID);assert.equal(sent.body.extendedProperties.private.bananaInvitationCopy,'noor@plan.example');
+ assert.equal(sent.body.extendedProperties.private.bananaCloudOperation,id);
+});
+test('a lost import acknowledgement reconciles by iCalUID and marker without importing twice',async()=>{
+ const s=setup(),a=await signed(s);let imported,writes=0;
+ s.google.calendarMutation=async(token,r)=>{writes++;imported={id:'imported',...r.body};throw new Error('lost');};
+ s.google.calendarRead=async(token,r)=>{
+  assert.equal(r.calendarID,'work');assert.deepEqual(r.query[0],{name:'iCalUID',value:copy.iCalUID});
+  return {status:200,body:{items:imported?[{id:'other',iCalUID:copy.iCalUID},imported]:[]}};
+ };
+ const r=request({action:'import',body:copy});
+ assert.equal((await call(s,a,r)).status,502);
+ const retried=await call(s,a,r);
+ assert.equal(retried.status,200);assert.equal(retried.json.id,'imported');assert.equal(writes,1);
+});

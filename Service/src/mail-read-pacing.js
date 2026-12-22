@@ -2,7 +2,7 @@ export const MAIL_READ_UNITS_PER_MINUTE = 5000;
 export function mailReadUnits(request) {
  const format=request.query.find(x=>x.name==='format')?.value ?? 'full';
  switch(request.resource) {
- case 'profile': case 'labels': return 1;
+ case 'profile': case 'labels': case 'sendAs': return 1;
  case 'history': return 2;
  case 'messages': case 'drafts': return 5;
  case 'attachment': return 20;
