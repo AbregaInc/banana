@@ -114,7 +114,7 @@ Guest in Los Angeles · Host in New York
 
 ### Which email accounts can I use?
 
-Connect Gmail or a Google Workspace account with Gmail enabled. Overnight reply drafts run on your Mac. [Email setup and help](https://bananatheapp.com/support#email).
+Banana 1.1 includes Email on iPhone, iPad and Mac. Connect Gmail or a Google Workspace account with Gmail enabled. Overnight reply drafts run on your Mac. [Email setup and help](https://bananatheapp.com/support#email).
 
 
 

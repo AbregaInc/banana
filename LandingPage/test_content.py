@@ -310,6 +310,25 @@ class StoreSwitchTests(unittest.TestCase):
             page = BeautifulSoup((self.SITE / name.lstrip('/')).read_text(), 'html.parser')
             self.assertIsNotNone(page.select_one('footer a[href="/local-ai/"]'), path)
 
+    def test_email_launch_uses_the_public_app_and_the_native_settings_routes(self):
+        home = (self.SITE / 'index.html').read_text()
+        support = (self.SITE / 'support.html').read_text()
+        email = (self.SITE / 'email/index.html').read_text()
+        for page in (home, support, email):
+            self.assertIn('Banana 1.1', page)
+            self.assertIn('Gmail', page)
+        for page in (support, email):
+            self.assertIn('Settings › Accounts &amp; calendars', page)
+            self.assertIn('Settings › Mail', page)
+            self.assertNotIn('Email accounts menu', page)
+        privacy = (self.SITE / 'privacy.html').read_text()
+        self.assertIn('before you open them', privacy)
+        self.assertIn('Cloudflare', privacy)
+        self.assertIn('checks Gmail for changes', privacy)
+        for page in (support, privacy):
+            self.assertIn('href="https://myaccount.google.com/permissions">Google account permissions</a>', page)
+            self.assertNotIn('>myaccount.google.com/permissions</a>', page)
+
     def test_configured_switch_matches_the_published_pages(self):
         import store_links
         url = store_links.app_store_url()

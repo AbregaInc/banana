@@ -68,7 +68,7 @@ def regions(url: str | None) -> dict[str, str]:
         "header": f'<a class="btn small" href="{url}">App Store</a>',
         "hero": f'<div class="download-actions">{badge}{direct}</div>\n    {beta}\n    <p class="compatibility">iPhone · iPad · Mac</p>',
         "end": buttons + f'\n    {beta}\n    <p class="fine">iPhone and iPad: iOS 26.1+. Mac: Apple silicon, macOS 26+. Calendar and Email require a Google account.</p>',
-        "get": f'<h2>Getting Banana</h2>\n    <p>Get Banana on the <a href="{url}">App Store</a> for iPhone, iPad and Mac. The <a href="{MAC}">Mac download</a> and the <a href="{TESTFLIGHT}">iPhone and iPad TestFlight beta</a> are also available. In the Mac download, update controls are in Settings → About → Updates. For feedback, write to us; TestFlight users can also send a screenshot through TestFlight.</p>',
+        "get": f'<h2>Getting Banana</h2>\n    <p>Get Banana on the <a href="{url}">App Store</a> for iPhone, iPad and Mac. You can also <a href="{MAC}">download Banana for Mac</a> and update it in Settings → About → Updates.</p>\n    <p>To try upcoming features on iPhone and iPad, <a href="{TESTFLIGHT}">join the TestFlight beta</a>.</p>',
     }
 
 
