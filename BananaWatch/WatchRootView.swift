@@ -181,7 +181,7 @@ struct WatchWorkoutView: View {
                             }
                             .tint(.orange)
                         } footer: {
-                            Text("Records heart rate, motion, and GPS during a workout for later analysis on your iPhone.")
+                            Text("Banana records heart rate and motion during workouts. Outdoor workouts also use GPS.")
                         }
                     }
 

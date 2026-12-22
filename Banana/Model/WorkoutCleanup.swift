@@ -114,6 +114,17 @@ enum PoolLengthCorrection {
     }
 }
 
+enum WorkoutTrimHandle {
+    case start, end
+
+    func offset(_ proposed: TimeInterval, opposite: TimeInterval, duration: TimeInterval) -> TimeInterval {
+        switch self {
+        case .start: max(0, min(proposed, opposite - 30))
+        case .end: min(duration, max(proposed, opposite + 30))
+        }
+    }
+}
+
 enum TrimmedLaps {
     static func kept(_ laps: [FitnessLap], startOffset: TimeInterval, endOffset: TimeInterval) -> [FitnessLap] {
         var elapsed: TimeInterval = 0

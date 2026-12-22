@@ -41,7 +41,7 @@ enum WorkoutPlanBuilder {
         #endif
         let note = fallback.exercises.isEmpty
             ? "No catalog exercises match those equipment and avoidance choices. Re-enable a movement to build a plan."
-            : "Built locally from your settings. Apple Intelligence was unavailable."
+            : "Built on this device from Banana’s exercise catalog."
         return .init(plan: fallback, usedOnDeviceModel: false, note: note)
     }
 

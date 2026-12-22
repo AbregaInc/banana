@@ -33,7 +33,9 @@ struct WorkoutDetailScreen: View {
         return fitness.summaries.first { $0.id == summary.id } ?? summary
     }
 
-    private var activity: String { health?.activity ?? liveSummary?.activity ?? "Workout" }
+    private var title: String {
+        (liveSummary?.start ?? health?.start)?.formatted(date: .abbreviated, time: .omitted) ?? "Workout"
+    }
     private var canTrim: Bool { (liveSummary?.sampleCount ?? 0) > 0 }
 
     var body: some View {
@@ -45,11 +47,11 @@ struct WorkoutDetailScreen: View {
                 healthOnlyDetail
             }
         }
-        .navigationTitle(activity)
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
         .sheet(isPresented: $showReview) {
-            PostWorkoutReviewView(subject: WorkoutReviewSubject(summary: liveSummary, health: health))
+            PostWorkoutReviewView(subject: WorkoutReviewSubject(summary: liveSummary, health: health), fromDetail: true)
         }
         .sheet(isPresented: $showTrim) {
             if let workout = liveSummary {

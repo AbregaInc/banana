@@ -1188,14 +1188,13 @@ struct SettingsView: View {
             #if os(iOS)
             if DeviceRole.current.isHub {
             Section {
-                LabeledContent("Status") {
-                    HStack(spacing: DS.Space.xs + 2) {
-                        StatusDot(status: health.hasData ? .ok : .off)
-                        Text(health.hasData ? "Connected" : "No data")
-                    }
+                if health.isImporting {
+                    LabeledContent("Importing health data") { ProgressView() }
+                } else if !health.hasData {
+                    Text("No health data imported").foregroundStyle(.secondary)
                 }
                 if health.hasData {
-                    LabeledContent("Workouts", value: "\(WorkoutEntry.merge(summaries: [], health: health.workouts).count)")
+                    LabeledContent("Imported workouts", value: "\(WorkoutEntry.merge(summaries: [], health: health.workouts).count)")
                 }
                 NavigationLink {
                     WorkoutCleanupView()
@@ -1205,7 +1204,12 @@ struct SettingsView: View {
                 Button {
                     Task { await health.connect() }
                 } label: {
-                    Text(health.isImporting ? "Checking…" : "Check / reconnect access")
+                    Label {
+                        Text(health.didAttemptImport || health.hasData ? "Update Apple Health access" : "Connect Apple Health")
+                            .foregroundStyle(Color.primary)
+                    } icon: {
+                        Image(systemName: "arrow.clockwise.heart")
+                    }
                 }
                 .disabled(health.isImporting)
                 #if os(iOS)
@@ -1214,13 +1218,15 @@ struct SettingsView: View {
                         UIApplication.shared.open(url)
                     }
                 } label: {
-                    Text("Open iOS Settings")
+                    Label { Text("Open iOS Settings").foregroundStyle(Color.primary) } icon: { Image(systemName: "gear") }
                 }
                 #endif
             } header: {
                 Text("Apple Health")
             } footer: {
-                Text("Workouts missing? Allow them in Settings › Privacy & Security › Health.")
+                if health.didAttemptImport && !health.hasData && !health.isImporting {
+                    Text("Check workout access in Settings › Privacy & Security › Health › Banana.")
+                }
             }
             }
             #endif
@@ -1235,15 +1241,15 @@ struct SettingsView: View {
                             Text(quality.label).tag(quality)
                         }
                     }
-                    LabeledContent("Apple Watch", value: phoneStatus.watchLine)
+                    LabeledContent("Status", value: phoneStatus.watchLine)
                     Button {
                         HubStatusStore.shared.request(.watchResync)
                         ToastCenter.shared.notify("Your iPhone will send them to the Watch")
                     } label: {
-                        Text("Send downloads to Apple Watch")
+                        watchDownloadsLabel
                     }
                 } footer: {
-                    Text("Your iPhone sends them next time it\u{2019}s open.")
+                    Text("Your iPhone sends downloads the next time you open Banana.")
                 }
             }
             #if os(iOS)
@@ -1271,7 +1277,7 @@ struct SettingsView: View {
                         downloads.resyncWatch()
                         connectivity.refreshTransferCount()
                     } label: {
-                        Text("Send downloads to Apple Watch")
+                        watchDownloadsLabel
                     }
                 }
             } footer: {
@@ -1279,6 +1285,14 @@ struct SettingsView: View {
             }
             }
             #endif
+    }
+
+    private var watchDownloadsLabel: some View {
+        Label {
+            Text("Send downloads to Apple Watch").foregroundStyle(Color.primary)
+        } icon: {
+            Image(systemName: "arrow.up.circle")
+        }
     }
     #endif
     @ViewBuilder private var diagnosticsSection: some View {

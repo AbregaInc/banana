@@ -93,6 +93,34 @@ final class WorkoutEntryTests: XCTestCase {
                        "Removed 1 extra copy from Apple Health. Couldn\u{2019}t remove 1.")
     }
 
+    func testCleanupDistinguishesFailedAndSkippedHealthRemovals() {
+        let partial = WorkoutCleanupResult.duplicates([.deletedFromHealth, .failed("Unavailable"), .notFound], requested: 4)
+        XCTAssertFalse(partial.complete)
+        XCTAssertEqual(partial.message, "Removed 1 extra copy from Apple Health. Couldn’t remove 1. Skipped 2.")
+        XCTAssertFalse(WorkoutCleanupResult.duplicates([.hiddenInBanana], requested: 1).complete)
+        XCTAssertTrue(WorkoutCleanupResult.duplicates([.deletedFromHealth], requested: 1).complete)
+    }
+
+    func testCleanupReportsHealthUpdatesSeparatelyFromLocalSwimCorrections() {
+        let partial = WorkoutCleanupResult.swims(requested: 3, corrected: 2, updatedInHealth: 1)
+        XCTAssertFalse(partial.complete)
+        XCTAssertEqual(partial.message, "Corrected 2 of 3 in Banana. Updated 1 of 3 in Apple Health.")
+        XCTAssertFalse(WorkoutCleanupResult.swims(requested: 1, corrected: 1, updatedInHealth: 0).complete)
+        let complete = WorkoutCleanupResult.swims(requested: 1, corrected: 1, updatedInHealth: 1)
+        XCTAssertTrue(complete.complete)
+        XCTAssertEqual(complete.message, "Corrected 1 swim to 25 yd.")
+    }
+
+    func testWorkoutTrimHandlesRespectRecordingAndMinimumInterval() {
+        XCTAssertEqual(WorkoutTrimHandle.start.offset(-5, opposite: 120, duration: 120), 0)
+        XCTAssertEqual(WorkoutTrimHandle.start.offset(95, opposite: 120, duration: 120), 90)
+        XCTAssertEqual(WorkoutTrimHandle.end.offset(80, opposite: 60, duration: 120), 90)
+        XCTAssertEqual(WorkoutTrimHandle.end.offset(125, opposite: 60, duration: 120), 120)
+        XCTAssertEqual(WorkoutTrimHandle.start.offset(5, opposite: 12, duration: 12), 0)
+        XCTAssertEqual(WorkoutTrimHandle.end.offset(5, opposite: 0, duration: 12), 12)
+        XCTAssertEqual(WorkoutTrimHandle.start.offset(25, opposite: 120, duration: 120), 25)
+    }
+
     func testPendingRemovalMatchesWithinWindow() {
         let start = date(0)
         let tombstone = PendingRemoval(start: start, now: start)

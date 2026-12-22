@@ -791,6 +791,7 @@ targets:
       - path: Banana/Views/Controls.swift
       - path: Banana/Model/GoogleEventSync.swift
       - path: Banana/Model/TripTimeZone.swift
+      - path: Shared/AgendaEventTiming.swift
       - path: Shared/WidgetAgenda.swift
       - path: Shared/WatchCalendarSnapshot.swift
       - path: Shared/CalendarSnapshotKeychain.swift
@@ -1070,6 +1071,7 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: BananaWatchWidget
+      - path: Shared/AgendaEventTiming.swift
       - path: Shared/DateComparisonCompatibility.swift
       - path: Shared/WatchCalendarSnapshot.swift
       - path: Shared/CalendarSnapshotKeychain.swift
