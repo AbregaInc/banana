@@ -285,14 +285,6 @@ final class MacGlobalHotKeyController {
         self.onAction = onAction
     }
 
-    var isTapActive: Bool {
-        eventTap != nil
-    }
-
-    var isSecureInputActive: Bool {
-        secureInputActive
-    }
-
     func updatePreset(_ newPreset: DictationShortcutPreset) {
         guard preset != newPreset else { return }
         preset = newPreset

@@ -396,14 +396,6 @@ final class MacPasteTransactionController {
         }.value
     }
 
-    static func focusedTargetSnapshot() -> FocusedTargetSnapshot? {
-        guard AXIsProcessTrusted(),
-              let frontmost = NSWorkspace.shared.frontmostApplication else {
-            return nil
-        }
-        return probeFocusedTargetSync(fallbackPID: frontmost.processIdentifier).snapshot
-    }
-
     nonisolated private static func probeFocusedTargetSync(fallbackPID: pid_t) -> FocusedTargetProbe {
         guard AXIsProcessTrusted() else {
             return FocusedTargetProbe(

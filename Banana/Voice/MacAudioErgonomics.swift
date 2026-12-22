@@ -92,8 +92,6 @@ final class AudioDuckingController {
         self.duckedVolume = duckedVolume
     }
 
-    var isDucked: Bool { snapshot != nil }
-
     func beginDucking(enabled: Bool) {
         guard enabled, snapshot == nil else { return }
         guard client.isAudioPlayingOrActive(), let deviceID = client.defaultOutputDeviceID() else { return }

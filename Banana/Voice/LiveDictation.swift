@@ -47,8 +47,6 @@ final class LiveDictation {
         self.onPartial = onPartial
     }
 
-    var partialInFlight: Bool { partialTask != nil }
-
     func observe(
         seconds: Int,
         chunks: [[Float]],

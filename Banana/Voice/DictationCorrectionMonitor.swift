@@ -357,14 +357,6 @@ final class SystemDictationCorrectionWatcher {
             MacPasteTransactionController.readTextValue(from: boxed.element)
         }.value
     }
-
-    static func readValue(from element: AXUIElement) -> String? {
-        MacPasteTransactionController.readTextValue(from: element)
-    }
-
-    static func isNonSecureElement(_ element: AXUIElement) -> Bool {
-        MacPasteTransactionController.isNonSecureElement(element)
-    }
 }
 #endif
 #endif
