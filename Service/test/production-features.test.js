@@ -11,6 +11,7 @@ import { setup, device } from './helpers.js';
 
 const production = { productionFeatures: true };
 const released = ['calendarCloud', 'email'];
+const headers = { 'X-Banana-Calendar-Transport': 'cloud' };
 
 test('only the production deployment uses the universal module set', () => {
   const file = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
@@ -44,20 +45,41 @@ test('production ignores stale trials and still requires Google consent for the 
   s.google.person('one', 'sub-one', 'noor@plan.example', 'refresh-one',
     {scopes:'openid email https://www.googleapis.com/auth/gmail.modify'});
   s.google.person('two', 'sub-two', 'other@plan.example');
-  const a = (await s.signIn('one', device('device-one'))).json;
-  const b = (await s.signIn('two', device('device-two'))).json;
+  const a = (await s.call('POST', '/v1/google', {headers, body:{code:'one', device:device('device-one')}})).json;
+  const b = (await s.call('POST', '/v1/google', {headers, body:{code:'two', device:device('device-two')}})).json;
   for (const person of [a, b]) {
     assert.deepEqual(person.account.featureAccess.enabled, released);
     for (const feature of ['email', 'whatsapp']) {
       await s.db.run('INSERT INTO feature_access VALUES (?,?,?,NULL,?)', person.account.id, feature, Number(feature === 'whatsapp'), s.now());
     }
-    const refreshed = await s.call('GET', '/v1/account', {session:person.session});
+    const refreshed = await s.call('GET', '/v1/account', {session:person.session, headers});
     assert.deepEqual(refreshed.json.featureAccess.enabled, released);
   }
   assert.ok(await mailWriteLink(s.deps, a.account.id, 'noor@plan.example'));
   assert.equal(await mailWriteLink(s.deps, b.account.id, 'noor@plan.example'), null);
   assert.equal(await mailWriteLink(s.deps, b.account.id, 'other@plan.example'), null);
   assert.equal((await s.call('GET', '/v1/account')).status, 401);
+});
+
+test('the same account keeps direct Calendar on older apps without withholding Mail or changing Beta', async () => {
+  const s = setup({config:production});
+  s.google.person('legacy', 'legacy-sub', 'noor@plan.example');
+  const {account, session} = (await s.signIn('legacy', device('device-legacy'))).json;
+  assert.deepEqual(account.featureAccess.enabled, ['email']);
+  for (const transport of [undefined, 'direct', 'cloud', 'unknown', 'cloud']) {
+    const requestHeaders = transport ? {'X-Banana-Calendar-Transport':transport} : {};
+    const result = await s.call('GET', '/v1/account', {session, headers:requestHeaders});
+    const features = result.json.featureAccess;
+    assert.deepEqual(features.enabled, transport === 'cloud' ? released : ['email']);
+    assert.deepEqual(features.persistent, features.enabled);
+    assert.equal(await featureAllowed(s.deps, account.id, 'calendarCloud'), true);
+    assert.equal(await mailWriteLink(s.deps, account.id, 'noor@plan.example'), null);
+  }
+  const beta = setup();
+  beta.google.person('beta', 'beta-sub', 'noor@plan.example');
+  const betaUser = (await beta.signIn('beta', device('device-beta'))).json;
+  const result = await beta.call('GET', '/v1/account', {session:betaUser.session, headers});
+  assert.deepEqual(result.json.featureAccess.enabled, []);
 });
 
 test('production sender photos require a live Contacts grant and current epoch, using indexed lookup', async () => {

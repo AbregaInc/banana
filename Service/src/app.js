@@ -7,7 +7,7 @@ import {parseFeedQuery,mailFeed,parseMailCheck,mailCheck,wipeMailbox,parseMailCo
 import { parseCalendarOperation, calendarOperation } from "./calendar-operation.js";
 import { parseCalendarRead, calendarRead } from "./calendar-read.js";
 import { readCalendarWindow, readCalendarSnapshot, validCalendarWindow } from './calendar-window.js';
-import { featureAllowed, featurePolicy, linkedGoogleCapabilities, linkedGoogleScopes } from "./feature-access.js";
+import { featureAllowed, accountPolicy, linkedGoogleCapabilities, linkedGoogleScopes } from "./feature-access.js";
 
 import { Hono } from "hono";
 import { rows as usageRows } from "./usage.js";
@@ -169,7 +169,7 @@ export function createApp(deps) {
     return out;
   }
 
-  async function summary(account) {
+  async function summary(account, request) {
     const links = await db.all(
       `SELECT g.email, g.status, g.scopes, g.refresh_token IS NOT NULL AS has_token,
               (SELECT COUNT(*) FROM watches w WHERE w.google_sub = g.sub AND w.status = 'live' AND w.expires_at > ?) AS watching
@@ -179,7 +179,7 @@ export function createApp(deps) {
       id: account,
       google: links.map((l) => ({ email: l.email, status: l.status, watching: Number(l.watching), access: Boolean(l.has_token) && l.status === "ok", capabilities: linkedGoogleCapabilities(l), permissionScopes: linkedGoogleScopes(l) })),
       devices: Number(devices?.n ?? 0),
-      featureAccess: await featurePolicy(deps, account),
+      featureAccess: await accountPolicy(deps, account, request.header("X-Banana-Calendar-Transport")),
       ...(await syncSummary(deps, account)),
     };
   }
@@ -313,10 +313,10 @@ export function createApp(deps) {
       if (String(error.message).includes("device_taken")) return c.json({ error:"device_taken" },409);
       throw error;
     }
-    return c.json({ ...(session ? { session } : {}), account: await summary(account) });
+    return c.json({ ...(session ? { session } : {}), account: await summary(account, c.req) });
   }
 
-  app.get("/v1/account", signedIn, async (c) => c.json(await summary(c.get("account"))));
+  app.get("/v1/account", signedIn, async (c) => c.json(await summary(c.get("account"), c.req)));
 
   app.get("/v1/account/link-key", signedIn, async (c) => {
     c.header("Cache-Control", "no-store");
