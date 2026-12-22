@@ -9,6 +9,7 @@ import { visibleDays, eventOnDay, layoutEvents, stepDay, authoredEvents } from '
 import {metrics, period, inPeriod, readings, summary as metricSummary, nights, awakeMinutes, sleepVariation, refreshKind, doseInPeriod, displayMetric, latestReading, defaultHiddenMetrics, STATUS_INTERVAL_MS, shouldCheckStatus} from './health-model.js';
 import { sharingControls } from './sharing.js';
 import { canViewPage } from './sharing-navigation.js';
+import { captureFocus, cssEscape, isDialogOpen, restoreFocus } from './focus-coordinator.js';
 
 const appHome = document.querySelector('meta[name="app-home"]').content;
 const $ = (s) => document.querySelector(s);
@@ -216,10 +217,10 @@ function matches(r) {
   const text=view==='notes'?[f.transcript,f.context?.episodeTitle,f.context?.podcastTitle,f.context?.transcriptExcerpt].filter(Boolean).join('\n'):view==='workouts'?f.activity:JSON.stringify(f);
   return livePredicate({text,date:f.createdAt??f.date??f.start,kind:f.activity,duration:view==='workouts'?activeDuration(f):undefined,archived:Boolean(f.archivedAt)});
 }
-function filterControls(){
+function filterControls(force=false){
   livePredicate=prepareFilters(liveFilter,{firstWeekday:account?.weekStartWeekday??2});
   const mount=$('#live-filters');if(!mount)return;
-  if(mount.contains(document.activeElement)&&document.activeElement.classList.contains('filter-inline-editor'))return;
+  if(!force&&mount.contains(document.activeElement)&&document.activeElement.classList.contains('filter-inline-editor'))return;
   mount.hidden=$('#tools').hidden;
   mount.innerHTML=`<div class="filter-chips">${liveFilter.terms.map((t,i)=>`<span class="filter-chip"><button data-edit-filter="${i}" title="Edit filter">${escape(filterTitle(t))}</button><button data-remove-filter="${i}" aria-label="Remove ${escape(filterTitle(t))}">×</button></span>`).join('')}</div>${liveFilter.issues.map(s=>`<p class="filter-issue" role="status">${escape(s)}</p>`).join('')}`;
 }
@@ -279,6 +280,10 @@ function applyCalendarLayout(){
   for(const el of document.querySelectorAll('[data-hour]'))el.style.top=`${Number(el.dataset.hour)*58}px`;
   for(const el of document.querySelectorAll('[data-now]'))el.style.top=`${Number(el.dataset.now)/60*58}px`;
   const shell=$('.calendar-shell'),kept=calendarScroll.get(shell.dataset.period);
+  const headHeight=$('.calendar-day-head')?.getBoundingClientRect().height??0;
+  const allHeight=Math.max(0,...[...document.querySelectorAll('.calendar-all')].map(el=>el.getBoundingClientRect().height));
+  const stickyHeight=Math.ceil(headHeight+allHeight);
+  if(stickyHeight>0)shell.style.scrollPaddingTop=`${stickyHeight}px`;
   shell.scrollTop=kept?.top??(8*58);shell.scrollLeft=kept?.left??0;
 }
 async function agenda(){
@@ -468,9 +473,12 @@ async function calendars() {
   )).join('');
   return warning + (body || empty('No connected calendars', 'Connect Google Calendar in Banana on your iPhone or Mac.')) + '<p class="subtle">Turn off Include in Banana to exclude events and availability. Turn off Notify me to keep events and busy time without Banana alerts. Other calendar apps manage their own notifications.</p>';
 }
-async function render(keepContent=false) {
+async function render(keepContent=false,options={}) {
+  if(typeof keepContent==='object'&&keepContent!==null){options=keepContent;keepContent=Boolean(options.keepContent);}
+  const focusFallback=options.focusFallback??null;
   const current=generation,selected=view,pass=++renderId;
   const info=pages[view];
+  const focusSnapshot=captureFocus($('#content'),{fallbackSelectors:focusFallback??[]});
   $('#page-title').textContent=view==='overview'?(account.shared?`Shared by ${account.ownerName}`:`Hello${account.name?`, ${account.name.split(' ')[0]}`:''}.`):info.name;
   $('#page-date').textContent=date(Date.now(),{weekday:'short',month:'short',day:'numeric'});
   document.title=`Banana · ${info.name}`;
@@ -486,7 +494,7 @@ async function render(keepContent=false) {
     const html=await renders[view]();
     if(pass===renderId && current===generation && selected===view && html!==undefined){ $('#content').innerHTML=html; if(selected==='plans')applyCalendarLayout();if(selected==='sharing')sharing.mounted();if(selected==='feeds')receivedFeeds.mount($('#received-feed-controls'),`/app/api/shared/${sharedContext.id}/feeds`,{preview:account.preview,previewManifest:account.feedPreview,sharedAccess:account.feedAccess,sharedTypes:account.allowedTypes,editShareURL:account.previewBack,previewVersion:sharedContext.preview,heading:false}); }
   }catch(e){if(pass===renderId && current===generation && selected===view && account)$('#content').innerHTML=empty('Could not load this view',e.message)+'<button class="button error-action" data-retry>Try again</button>';}
-  finally{if(pass===renderId && current===generation && selected===view){$('#content').setAttribute('aria-busy','false');$('#content').inert=false;}}
+  finally{if(pass===renderId && current===generation && selected===view){$('#content').setAttribute('aria-busy','false');$('#content').inert=false;restoreFocus($('#content'),focusSnapshot);}}
 }
 function navigate() {
   if(!account)return;
@@ -548,7 +556,7 @@ function showAccessUnavailable() {
   $('#shared-home').innerHTML=`<main class="shared-landing"><h1>Access unavailable</h1><p class="description">Access may have expired, been removed, or belong to another Google account.</p><a class="button" href="/app/auth/google?share=${sharedContext.id}">Switch Google account ↗</a><p><a href="${appHome}">Back to Banana</a></p></main>`;
   $('.skip').href='#shared-home';
 }
-async function refresh({quiet=false}={}) {
+async function refresh({quiet=false,focusFallback=null}={}) {
   if(guestHomeSession)return boot();
   if(refreshing||(quiet&&!shouldCheckStatus(Date.now(),lastStatusCheck,document.hidden)))return;lastStatusCheck=Date.now();refreshing=true;$('#refresh').disabled=true;
   try {
@@ -567,7 +575,7 @@ async function refresh({quiet=false}={}) {
     if(quiet)next=applyPreferences(await(await request(dataURL('account'))).json());
     if(!account)return;
     account=next;loadMetricPreferences();if(!canView(view)){view="overview";location.hash="overview";}updateAccount();
-    generation++;detailGeneration++;$('#detail').close();$('#detail-content').replaceChildren();cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;agendas.clear();workoutEntries=[];workoutEntriesMemo=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;await render();
+    generation++;detailGeneration++;$('#detail').close();$('#detail-content').replaceChildren();cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;agendas.clear();workoutEntries=[];workoutEntriesMemo=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;await render(false,focusFallback?{focusFallback}:{});
     $('#refresh').textContent='Refresh';$('#refresh').removeAttribute('aria-label');
     if(!quiet)showNotice(account.shared?'The shared view is up to date.':'Up to date. Changes made in Banana appear here after your devices sync.');
   }catch(e){if(!quiet&&account)showNotice(e.message,true);}
@@ -662,8 +670,15 @@ async function showDetail(r) {
     html=heading(f.name||f.title||human(r.type.split('.').at(-1)))+(f.note||f.notes?`<p class="detail-note">${escape(f.note||f.notes)}</p>`:'');
     html+=`<dl class="detail-data">${Object.entries(f).filter(([k,v])=>!['id','name','title','note','notes'].includes(k)&&v!=null&&['string','number','boolean'].includes(typeof v)).map(([k,v])=>stat(human(k),typeof v==='boolean'?(v?'Yes':'No'):v)).join('')}</dl>`;
   }
+  const wasOpen=dialog.open;
   $('#detail-content').innerHTML=html;
-  if(!dialog.open)dialog.showModal();
+  if(!wasOpen){
+    dialog.showModal();
+  }else{
+    const title=$('#detail-content h2');
+    if(title){title.setAttribute('tabindex','-1');title.focus();}
+    else $('#close-detail')?.focus();
+  }
   if(r.type==='podcast.transcript'){
     try{
       const data=await packed(r,'body');
@@ -719,15 +734,16 @@ $('#content').addEventListener('change',async e=>{
 $('#content').addEventListener('change',async e => {
   const input=e.target.closest('[data-calendar-choice]');if(!input)return;
   const enabled=input.checked;
+  const choiceSelector=`[data-calendar-choice="${cssEscape(input.dataset.calendarChoice)}"][data-calendar-id="${cssEscape(input.dataset.calendarId)}"]`;
   const controls=[...$('#content').querySelectorAll('[data-calendar-choice]')];controls.forEach(c=>c.disabled=true);
   try {
     await request('/app/api/calendars',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({calendarID:input.dataset.calendarId,preference:input.dataset.calendarChoice,enabled})});
-    agendas.clear();await refresh();showNotice('Saved across your devices.');
-  } catch(error) { await render();showNotice(error.message,true); }
+    agendas.clear();await refresh({focusFallback:choiceSelector});showNotice('Saved across your devices.');
+  } catch(error) { await render(false,{focusFallback:choiceSelector});showNotice(error.message,true); }
 });
 $('#content').addEventListener('change',(e)=>{if(view==='sharing'&&sharing.change(e.target))return;if(e.target.id==='plan-day'&&/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)){planDay=e.target.value;render();}});
 $('#content').addEventListener('input',e=>{if(view==='sharing')sharing.change(e.target);});
-$('#content').addEventListener('keydown',e=>{if(view==='sharing')sharing.keydown(e);});
+$('#content').addEventListener('keydown',e=>{if(e.key==='Escape'&&isDialogOpen(document))return;if(view==='sharing')sharing.keydown(e);});
 $('#detail-content').addEventListener('click',async(e)=>{
   const target=e.target.closest('[data-open]');if(target){showDetail(detailRecords[Number(target.dataset.open)]);return;}
   const button=e.target.closest('[data-load-recording]');if(!button||!currentWorkout?.summary)return;
@@ -754,19 +770,48 @@ $('#search').addEventListener('input',event=>{
 $('#search').addEventListener('compositionend',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{query=$('#search').value;updateFilter(parseFilters(query,filterScope(),filterSources));},200);});
 $('#live-filters').addEventListener('click',event=>{
   const remove=event.target.closest('[data-remove-filter]'),edit=event.target.closest('[data-edit-filter]');
-  if(remove){liveFilter.terms.splice(Number(remove.dataset.removeFilter),1);query='';$('#search').value='';clearTimeout(searchTimer);updateFilter(liveFilter);}
+  if(remove){
+    const index=Number(remove.dataset.removeFilter);
+    liveFilter.terms.splice(index,1);query='';$('#search').value='';clearTimeout(searchTimer);updateFilter(liveFilter);
+    const nextIndex=Math.min(index,liveFilter.terms.length-1);
+    const nextTarget=nextIndex>=0?$(`#live-filters [data-edit-filter="${nextIndex}"]`):$('#search');
+    nextTarget?.focus();
+    return;
+  }
   if(edit){
     const i=Number(edit.dataset.editFilter),term=liveFilter.terms[i];
+    const initialValue=term.value,initialLabel=term.label;
     const options=term.field==='date'?Object.entries(dateLabels):term.field==='calendar'?filterSources.map(s=>[s.id,s.name]):['archived','unread','starred','allDay'].includes(term.field)?[['true','Yes'],['false','No']]:term.field==='kind'&&view==='workouts'?['strength','running','walking','cycling','swimming','yoga'].map(v=>[v,v]):null;
     const input=document.createElement(options?'select':'input');input.className='filter-inline-editor';input.setAttribute('aria-label','Edit '+filterTitle(term));if(term.field==='duration'){input.type='number';input.min='0';}
     if(options){for(const [value,label]of options){const o=document.createElement('option');o.value=value;o.textContent=label;input.append(o);}input.value=term.value;}
     else input.value=term.value;
     edit.replaceWith(input);input.focus();
-    let editTimer;
+    let editTimer,finished=false;
     const commit=()=>{if(!input.value.trim()||!input.checkValidity()||term.value===input.value)return;term.value=input.value;delete term.label;if(term.field==='calendar')term.label=filterSources.find(s=>s.id===term.value)?.name;query='';$('#search').value='';clearTimeout(searchTimer);updateFilter(liveFilter);};
-    if(options)input.addEventListener('change',()=>{commit();input.blur();filterControls();});
+    const finishEditor=({cancel=false,restoreFocus:shouldRestore=false}={})=>{
+      if(finished)return;
+      finished=true;
+      clearTimeout(editTimer);
+      if(cancel){
+        const changed=term.value!==initialValue||term.label!==initialLabel;
+        term.value=initialValue;
+        if(initialLabel===undefined)delete term.label;else term.label=initialLabel;
+        if(changed)updateFilter(liveFilter);
+      }else{
+        commit();
+      }
+      filterControls(true);
+      if(shouldRestore){
+        ($(`#live-filters [data-edit-filter="${i}"]`)??$('#live-filters [data-edit-filter]')??$('#search'))?.focus();
+      }
+    };
+    input.addEventListener('keydown',e=>{
+      if(e.key==='Enter'){e.preventDefault();finishEditor({cancel:false,restoreFocus:true});}
+      else if(e.key==='Escape'){e.preventDefault();finishEditor({cancel:true,restoreFocus:true});}
+    });
+    if(options)input.addEventListener('change',()=>{finishEditor({cancel:false,restoreFocus:true});});
     else input.addEventListener('input',()=>{clearTimeout(editTimer);editTimer=setTimeout(commit,150);});
-    input.addEventListener('blur',()=>{clearTimeout(editTimer);commit();filterControls();});
+    input.addEventListener('blur',()=>{finishEditor({cancel:false,restoreFocus:false});});
   }
 });
 window.addEventListener('hashchange',navigate);
