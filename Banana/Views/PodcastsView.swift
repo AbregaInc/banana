@@ -268,9 +268,9 @@ struct PodcastRow: View {
     private var detailLine: Text {
         let base = Text(subtitle)
         guard downloaded > 0 else { return base }
-        return base + Text(" \u{00B7} ")
-            + Text(Image(systemName: "arrow.down.circle.fill")).foregroundStyle(DS.Palette.success)
-            + Text(" \(downloaded)").foregroundStyle(.primary)
+        let icon = Text("\(Image(systemName: "arrow.down.circle.fill"))").foregroundStyle(DS.Palette.success)
+        let count = Text(" \(downloaded)").foregroundStyle(.primary)
+        return Text("\(base) \u{00B7} \(icon)\(count)")
     }
 
     var body: some View {
