@@ -1976,3 +1976,187 @@ test("concurrent verifyBatch and syncStep fetch preserve Retry, Paced, and Unaut
     assert.equal(await t.status(), null);
   }
 });
+
+test("interactive content read does not stall behind a blocked message modify or pacing delay", async () => {
+  const t = await mailbox(), sender = "offers@shop.example";
+  await policyRequest(t, t.phone, sender, { blocked: true, revision: 0, operation: policyOperation(1) });
+  t.gmail.add("blocked", ["INBOX"]);
+  Object.assign(t.gmail.messages.get("blocked"), { from: sender, internalDate: t.s.now() + 1000 });
+  t.gmail.add("good", ["INBOX"]);
+  Object.assign(t.gmail.messages.get("good"), { from: "friend@example.com", internalDate: t.s.now() + 1000 });
+  let began, release;
+  const started = new Promise((resolve) => { began = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.s.google.mailMutation = async (...args) => {
+    began();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await gate;
+    return t.gmail.mailMutation(...args);
+  };
+  const blockedRead = t.read(t.phone, "blocked");
+  await started;
+  let goodDone = false;
+  const t0 = performance.now();
+  const goodRead = await t.read(t.phone, "good");
+  const elapsedMS = performance.now() - t0;
+  goodDone = true;
+  assert.equal(goodDone, true);
+  assert.equal(goodRead.status, 200);
+  assert.equal(goodRead.json.id, "good");
+  assert.ok(elapsedMS < 150, `expected unrelated content read without policyLock stall, took ${Math.round(elapsedMS)} ms`);
+  release();
+  const blockedRes = await blockedRead;
+  assert.equal(blockedRes.status, 200);
+  assert.ok(t.gmail.messages.get("blocked").labels.has("SPAM"));
+  assert.equal(t.gmail.messages.get("blocked").labels.has("INBOX"), false);
+});
+
+test("concurrent verifyBatch workers process unrelated messages in parallel during blocked-sender modify", async () => {
+  const t = await mailbox({ config: { mailVerifyConcurrency: 4 } }), sender = "offers@shop.example";
+  await policyRequest(t, t.phone, sender, { blocked: true, revision: 0, operation: policyOperation(1) });
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  t.gmail.add("v1", ["INBOX"]);
+  Object.assign(t.gmail.messages.get("v1"), { from: sender, internalDate: t.s.now() + 1000 });
+  for (const id of ["v2", "v3", "v4"]) {
+    t.gmail.add(id, ["INBOX"]);
+    Object.assign(t.gmail.messages.get(id), { from: "friend@example.com", internalDate: t.s.now() + 1000 });
+  }
+  await t.s.mailboxes.get("sub-noor").noteAction(["v1", "v2", "v3", "v4"]);
+  let began, release;
+  const started = new Promise((resolve) => { began = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.s.google.mailMutation = async (...args) => {
+    began();
+    await gate;
+    return t.gmail.mailMutation(...args);
+  };
+  const runTask = t.s.mailboxes.due();
+  await started;
+  const dbPath = `${t.s.dir}/mailboxes/${await sha256Hex("sub-noor")}.sqlite`;
+  const waitUntil = async (predicate) => {
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      if (predicate()) return true;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return false;
+  };
+  const parallelApplied = await waitUntil(() => {
+    const raw = new DatabaseSync(dbPath);
+    try {
+      const remaining = raw.prepare("SELECT id FROM verify").all().map((r) => r.id);
+      return remaining.length === 1 && remaining[0] === "v1";
+    } finally {
+      raw.close();
+    }
+  });
+  assert.equal(parallelApplied, true, "unrelated verifyBatch workers should complete while v1 modify is blocked");
+  release();
+  await runTask;
+  assert.ok(t.gmail.messages.get("v1").labels.has("SPAM"));
+  assert.equal(t.gmail.messages.get("v1").labels.has("INBOX"), false);
+  for (const id of ["v2", "v3", "v4"]) assert.ok(t.gmail.messages.get(id).labels.has("INBOX"));
+});
+
+test("concurrent enforceSenderPolicy calls for the same message deduplicate modify and retry on transient failure with larger maxWait", async () => {
+  {
+    const t = await mailbox(), sender = "offers@shop.example";
+    await policyRequest(t, t.phone, sender, { blocked: true, revision: 0, operation: policyOperation(1) });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    t.gmail.add("dup", ["INBOX"]);
+    Object.assign(t.gmail.messages.get("dup"), { from: sender, internalDate: t.s.now() + 1000 });
+    await t.s.mailboxes.get("sub-noor").noteAction(["dup"]);
+    let began, release;
+    const started = new Promise((resolve) => { began = resolve; });
+    const gate = new Promise((resolve) => { release = resolve; });
+    t.s.google.mailMutation = async (...args) => {
+      began();
+      await gate;
+      return t.gmail.mailMutation(...args);
+    };
+    const verifyTask = t.s.mailboxes.due();
+    await started;
+    const readTask = t.read(t.phone, "dup");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    release();
+    const [readRes] = await Promise.all([readTask, verifyTask]);
+    assert.equal(readRes.status, 200);
+    assert.equal(t.gmail.writes.filter((w) => w.id === "dup" && w.add?.includes("SPAM")).length, 1);
+    const entry = t.latest((await t.all(t.phone)).entries).get("dup");
+    assert.ok(entry.labels.includes("SPAM"));
+    assert.equal(entry.labels.includes("INBOX"), false);
+  }
+
+  {
+    const t = await mailbox(), sender = "offers@shop.example";
+    await policyRequest(t, t.phone, sender, { blocked: true, revision: 0, operation: policyOperation(1) });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    t.gmail.add("retry-msg", ["INBOX"]);
+    Object.assign(t.gmail.messages.get("retry-msg"), { from: sender, internalDate: t.s.now() + 1000 });
+    await t.s.mailboxes.get("sub-noor").noteAction(["retry-msg"]);
+    let began, release, attempts = 0;
+    const started = new Promise((resolve) => { began = resolve; });
+    const gate = new Promise((resolve) => { release = resolve; });
+    t.s.google.mailMutation = async (...args) => {
+      attempts++;
+      if (attempts === 1) {
+        began();
+        await gate;
+        throw new Error("transient network error");
+      }
+      return t.gmail.mailMutation(...args);
+    };
+    const verifyTask = t.s.mailboxes.due();
+    await started;
+    const readTask = t.read(t.phone, "retry-msg");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    release();
+    const [readRes] = await Promise.all([readTask, verifyTask]);
+    assert.equal(readRes.status, 200);
+    assert.equal(attempts, 2);
+    assert.ok(t.gmail.messages.get("retry-msg").labels.has("SPAM"));
+    assert.equal(t.gmail.messages.get("retry-msg").labels.has("INBOX"), false);
+  }
+});
+
+test("senderPolicy writes for other senders and wipe do not stall behind in-flight modify and post-wipe completion skips SQLite writes", async () => {
+  const t = await mailbox(), sender = "offers@shop.example", other = "other@shop.example";
+  await policyRequest(t, t.phone, sender, { blocked: true, revision: 0, operation: policyOperation(1) });
+  t.gmail.add("blocked", ["INBOX"]);
+  Object.assign(t.gmail.messages.get("blocked"), { from: sender, internalDate: t.s.now() + 1000 });
+  let began, release;
+  const started = new Promise((resolve) => { began = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.s.google.mailMutation = async (...args) => {
+    began();
+    await gate;
+    return t.gmail.mailMutation(...args);
+  };
+  const reading = t.read(t.phone, "blocked");
+  await started;
+  const blockOther = await policyRequest(t, t.mac, other, { blocked: true, revision: 0, operation: policyOperation(2) });
+  assert.equal(blockOther.status, 200);
+  assert.equal(blockOther.json.blocked, true);
+  const unblockOther = await policyRequest(t, t.mac, other, { blocked: false, revision: 1, operation: policyOperation(3) });
+  assert.equal(unblockOther.status, 200);
+  assert.equal(unblockOther.json.blocked, false);
+  await t.s.mailboxes.get("sub-noor").wipe();
+  release();
+  const readRes = await reading;
+  assert.equal(readRes.status, 403);
+  const dbPath = `${t.s.dir}/mailboxes/${await sha256Hex("sub-noor")}.sqlite`;
+  const beforeStatus = new DatabaseSync(dbPath);
+  const tables = beforeStatus.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('msg', 'sender_policy_applied')").all();
+  beforeStatus.close();
+  assert.deepEqual(tables, []);
+  assert.equal(await t.status(), null);
+  const afterStatus = new DatabaseSync(dbPath);
+  const applied = afterStatus.prepare("SELECT COUNT(*) AS n FROM sender_policy_applied").get();
+  afterStatus.close();
+  assert.equal(Number(applied.n), 0);
+  const prefix = `mail/${await sha256Hex("sub-noor")}/`;
+  assert.deepEqual(await t.s.deps.blobs.list(prefix, 100), []);
+});
