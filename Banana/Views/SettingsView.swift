@@ -80,6 +80,7 @@ struct SettingsView: View {
     @ObservedObject private var modules = ModuleStore.shared
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var booking = BookingCenter.shared
+    @ObservedObject private var problemReporter = ProblemReporter.shared
     @State private var confirmingAccountDelete = false
     @State private var confirmingSignOut = false
     #if BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
@@ -1298,7 +1299,16 @@ struct SettingsView: View {
     @ViewBuilder private var diagnosticsSection: some View {
             Section {
                 NavigationLink("Diagnostics") { PlaybackLogView() }
+                if !problemReporter.pendingUserReports.isEmpty {
+                    NavigationLink {
+                        PendingProblemReportsView()
+                    } label: {
+                        LabeledContent("Unsent Reports", value: "\(problemReporter.pendingUserReports.count)")
+                    }
+                    .accessibilityIdentifier("settings.unsentReports")
+                }
             }
+            .task { await problemReporter.refreshPendingUserReports() }
     }
     @ViewBuilder private var privacySection: some View {
         Section {
@@ -1916,5 +1926,67 @@ extension View {
         #else
         self.readableColumn().formControls()
         #endif
+    }
+}
+
+private struct PendingProblemReportsView: View {
+    @ObservedObject private var reporter = ProblemReporter.shared
+    @State private var retrying: Set<String> = []
+
+    var body: some View {
+        List {
+            if reporter.pendingUserReports.isEmpty {
+                ContentUnavailableView("No Unsent Reports", systemImage: "checkmark.circle")
+            } else {
+                ForEach(reporter.pendingUserReports) { report in
+                    VStack(alignment: .leading, spacing: DS.Space.s) {
+                        Text(report.note.isEmpty ? report.page.capitalized : report.note)
+                            .lineLimit(3)
+                        HStack(spacing: DS.Space.s) {
+                            Text(report.status == .refused ? "Refused by server" : "Waiting to send")
+                                .foregroundStyle(report.status == .refused ? .red : .secondary)
+                            Text(report.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.footnote)
+                        HStack(spacing: DS.Space.m) {
+                            Button("Retry") {
+                                Task { await retry(report.id) }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(retrying.contains(report.id))
+                            .accessibilityIdentifier("settings.unsentReports.retry")
+                            Button("Edit") {
+                                Task {
+                                    if let full = await reporter.userReport(id: report.id) {
+                                        ProblemReportCenter.shared.reopen(full)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("settings.unsentReports.reopen")
+                            Button("Delete", role: .destructive) {
+                                Task { await reporter.discard(id: report.id) }
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("settings.unsentReports.delete")
+                        }
+                    }
+                    .padding(.vertical, DS.Space.xs)
+                }
+            }
+        }
+        .navigationTitle("Unsent Reports")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task { await reporter.refreshPendingUserReports() }
+    }
+
+    @MainActor
+    private func retry(_ id: String) async {
+        retrying.insert(id)
+        defer { retrying.remove(id) }
+        await ProblemReportCenter.shared.retryReport(id: id)
     }
 }

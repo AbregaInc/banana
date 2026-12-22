@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Network
 #if os(iOS)
@@ -7,8 +8,10 @@ import AppKit
 #endif
 
 @MainActor
-final class ProblemReporter {
+final class ProblemReporter: ObservableObject {
     static let shared = ProblemReporter()
+
+    @Published private(set) var pendingUserReports: [ProblemReportOutbox.PendingReport] = []
 
     let outbox = ProblemReportOutbox(folder: AppSupport.directory.appending(path: "problem-reports", directoryHint: .isDirectory),
                                      journal: { PlaybackDiagnostics.shared.log($0, $1) })
@@ -28,6 +31,7 @@ final class ProblemReporter {
         }
         HangDetector.shared.install { ProblemReporter.shared.automatic }
         DiagnosticReports.onDiagnostics = { reports in ProblemReporter.shared.metricKit(reports) }
+        Task { await reporter.refreshPendingUserReports() }
         reporter.flush()
         guard !ProblemReportOutbox.isAutomatedTestProcess() else { return }
         reporter.path.pathUpdateHandler = { path in
@@ -95,7 +99,7 @@ final class ProblemReporter {
         -> Task<ProblemReportOutbox.Delivery, Never>? {
         guard !ProblemReportOutbox.isAutomatedTestProcess() else {
             parts.cancel()
-            return Task { .sent }
+            return Task { .sent(id: report.id, omitted: []) }
         }
         var parts = parts
         if report.attachments.contains(where: { $0.name == .log }) {
@@ -109,12 +113,43 @@ final class ProblemReporter {
         #endif
         return Task { @MainActor in
             let result = await delivery.value
-            if result == .queued { retry.keepTrying() }
+            if result.isQueued { retry.keepTrying() }
+            await refreshPendingUserReports()
             #if os(iOS)
             background.end()
             #endif
             return result
         }
+    }
+
+    @discardableResult
+    func refreshPendingUserReports() async -> [ProblemReportOutbox.PendingReport] {
+        let reports = await outbox.pendingUserReports()
+        if pendingUserReports != reports { pendingUserReports = reports }
+        return reports
+    }
+
+    func pendingReports() async -> [ProblemReportOutbox.PendingReport] {
+        await refreshPendingUserReports()
+    }
+
+    func userReport(id: String) async -> ProblemReport? {
+        await outbox.userReport(id: id)
+    }
+
+    func retry(id: String) async -> ProblemReportOutbox.Delivery? {
+        guard !ProblemReportOutbox.isAutomatedTestProcess() else { return .sent(id: id, omitted: []) }
+        let result = await outbox.retry(id: id, host: BananaService.host, transport: Self.transport)
+        if result?.isQueued == true { retry.keepTrying() }
+        await refreshPendingUserReports()
+        return result
+    }
+
+    @discardableResult
+    func discard(id: String) async -> Bool {
+        let removed = await outbox.discard(id: id)
+        await refreshPendingUserReports()
+        return removed
     }
 
     func rate(_ rating: ProblemReport.Rating) {
@@ -139,6 +174,7 @@ final class ProblemReporter {
         Task.detached(priority: .utility) {
             _ = await outbox.send(host: host, transport: Self.transport, automatic: automatic, promptly: promptly)?.value
             if await !outbox.isEmpty() { await ProblemReporter.shared.retry.keepTrying() }
+            await ProblemReporter.shared.refreshPendingUserReports()
         }
     }
 

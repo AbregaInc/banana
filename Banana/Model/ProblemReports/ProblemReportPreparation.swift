@@ -75,14 +75,38 @@ struct ProblemReportPreparation: Sendable {
         return chosen
     }
 
+    struct Prepared: Equatable, Sendable {
+        var attachments: [ProblemReport.Attachment] = []
+        var timedOut: [String] = []
+    }
+
     var readyLog: ProblemReport.Attachment? { log?.ready ?? nil }
 
-    func attachments(before deadline: ContinuousClock.Instant) async -> [ProblemReport.Attachment] {
+    func attachments(before deadline: ContinuousClock.Instant) async -> Prepared {
         var attachments: [ProblemReport.Attachment] = []
-        if let shot = await screenshot?.value(before: deadline) ?? nil { attachments.append(shot) }
-        attachments += await page?.value(before: deadline) ?? []
-        if let log = await log?.value(before: deadline) ?? nil { attachments.append(log) }
-        return attachments
+        var timedOut: [String] = []
+        if let screenshot {
+            if let result = await screenshot.value(before: deadline) {
+                if let shot = result { attachments.append(shot) }
+            } else {
+                timedOut.append(ProblemReport.Attachment.Name.screenshot.rawValue)
+            }
+        }
+        if let page {
+            if let pageAttachments = await page.value(before: deadline) {
+                attachments += pageAttachments
+            } else {
+                timedOut.append("page")
+            }
+        }
+        if let log {
+            if let result = await log.value(before: deadline) {
+                if let file = result { attachments.append(file) }
+            } else {
+                timedOut.append(ProblemReport.Attachment.Name.log.rawValue)
+            }
+        }
+        return Prepared(attachments: attachments, timedOut: timedOut)
     }
 
     func cancel() {

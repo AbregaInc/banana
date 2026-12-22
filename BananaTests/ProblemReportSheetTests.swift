@@ -71,9 +71,10 @@ final class ProblemReportSheetTests: XCTestCase {
         let answered = try XCTUnwrap(send.range(of: "await delivery.value"))
         XCTAssertLessThan(saved.lowerBound, closed.lowerBound, "the sheet closes once the report is on disk")
         XCTAssertLessThan(sending.lowerBound, answered.lowerBound)
-        XCTAssertTrue(send.contains("case .sent: ToastCenter.shared.notify(\"Report sent\")"))
-        XCTAssertTrue(send.contains("case .queued: ToastCenter.shared.notify(\"Report saved, it will send when you're online\")"))
-        XCTAssertEqual(send.components(separatedBy: "\"Report sent\"").count - 1, 1, "sent is said only when the service has it")
+        XCTAssertTrue(send.contains("await self.present(delivery: result)"))
+        XCTAssertTrue(send.contains("ToastCenter.shared.notify(result.toastMessage)"))
+        XCTAssertTrue(send.contains("ToastCenter.shared.offerRetry(result.toastMessage)"))
+        XCTAssertTrue(send.contains("ProblemReporter.shared.retry(id: id)"))
 
         let open = try XCTUnwrap(center.range(of: "private func openNow"))
         let opening = String(center[open.lowerBound..<start.lowerBound])
@@ -82,6 +83,20 @@ final class ProblemReportSheetTests: XCTestCase {
         let sheet = try text("Banana/Views/ProblemReports/ProblemReportSheet.swift")
         XCTAssertEqual(sheet.components(separatedBy: "unsaved = !send(draft)").count - 1, 2, "both layouts")
         XCTAssertTrue(sheet.contains(".alert(\"Report Not Saved\", isPresented: $unsaved)"))
+        XCTAssertTrue(sheet.contains("Button(\"Retry\")"))
+        XCTAssertTrue(sheet.contains("} message: {"))
+    }
+
+    func testSettingsDiagnosticsShowsUnsentReportsOnlyWhenPresent() throws {
+        let settings = try text("Banana/Views/SettingsView.swift")
+        let start = try XCTUnwrap(settings.range(of: "private var diagnosticsSection"))
+        let end = try XCTUnwrap(settings.range(of: "private var privacySection", range: start.upperBound..<settings.endIndex))
+        let diagnostics = String(settings[start.lowerBound..<end.lowerBound])
+        XCTAssertTrue(diagnostics.contains("!problemReporter.pendingUserReports.isEmpty"))
+        XCTAssertTrue(diagnostics.contains("PendingProblemReportsView()"))
+        XCTAssertTrue(diagnostics.contains("settings.unsentReports"))
+        XCTAssertTrue(settings.contains("settings.unsentReports.retry"))
+        XCTAssertTrue(settings.contains("settings.unsentReports.delete"))
     }
 
     func testTheReportStillOpensWhenNoWindowIsInFront() throws {
