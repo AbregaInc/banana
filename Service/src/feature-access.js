@@ -31,6 +31,13 @@ export async function featurePolicy(deps, account) {
     ...(persistent.length > 0 ? { persistent } : {}) };
 }
 
+export async function accountPolicy(deps, account, calendarTransport) {
+  const policy = await featurePolicy(deps, account);
+  if (!deps.config?.productionFeatures || calendarTransport === 'cloud') return policy;
+  const enabled = policy.enabled.filter(name => name !== 'calendarCloud');
+  return { ...policy, enabled, persistent: enabled };
+}
+
 export function googleCapabilities(link) {
   const scopes = new Set(String(link.scopes ?? '').split(/\s+/));
   const has = suffix => scopes.has(`https://www.googleapis.com/auth/${suffix}`);
