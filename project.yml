@@ -610,6 +610,7 @@ targets:
       - path: Banana/Model/NoteRepository.swift
       - path: Banana/Model/NoteQueryCache.swift
       - path: Banana/Model/NotesViewState.swift
+      - path: Banana/Model/VoiceCaptureState.swift
       - path: Banana/Model/PlanSearchIndex.swift
       - path: Banana/Model/TimeRangeIndex.swift
       - path: Banana/Model/ListenEvent.swift

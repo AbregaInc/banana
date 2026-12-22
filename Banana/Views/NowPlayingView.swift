@@ -67,7 +67,12 @@ struct NowPlayingView: View {
         .presentationDragIndicator(.visible)
         .task(id: artworkURL) { tint = await ArtworkTint.color(for: artworkURL) }
         #if os(iOS)
-        .sheet(isPresented: Binding(get: { notes.isRecording }, set: { _ in })) {
+        .sheet(isPresented: Binding(
+            get: { notes.isCapturePresented },
+            set: { presented in
+                if !presented { notes.dismissCaptureFailure() }
+            }
+        )) {
             VoiceCaptureView()
         }
         #endif
