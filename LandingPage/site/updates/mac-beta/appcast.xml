@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.11 (255)</title>
-      <description>Find settings in one place and see matching options grouped by page.</description>
+      <title>Banana Beta 1.0.12 (256)</title>
+      <description>Workouts, Sleep, Trends and Food now appear only on accounts in the private Body trial.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.11-255/Banana.dmg" length="422624168" type="application/octet-stream" sparkle:version="255" sparkle:shortVersionString="1.0.11" sparkle:edSignature="SHPzmaexb73FZR5CUuKquFnWc+VT9w/wg5bSHmSxSYzaF4cRa45ymnL6loiy6OOkNsd86rOWWH8wRGY94LSdCw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.12-256/Banana.dmg" length="422647362" type="application/octet-stream" sparkle:version="256" sparkle:shortVersionString="1.0.12" sparkle:edSignature="XC++zzyA3egTnJ+RUEM7Vf0UrWSPeDXHzXjLcHyuEX3ClJIv0+q/i/6lDERSh3gz0nReMGyr2woS7mRDvTtBBg==" />
     </item>
   </channel>
 </rss>
