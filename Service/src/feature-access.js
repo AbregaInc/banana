@@ -1,17 +1,19 @@
-export const FEATURES = Object.freeze(['email', 'calendarCloud', 'whatsapp']);
+export const FEATURES = Object.freeze(['email', 'calendarCloud', 'whatsapp', 'fitness']);
 export const POLICY_TTL = 15 * 60 * 1000;
+export const FITNESS_ACCESS = 'SELECT enabled, expires_at FROM fitness_access WHERE account_id = ?';
+export const ACCOUNT_FEATURES = `SELECT feature, enabled, expires_at FROM feature_access WHERE account_id = ?
+  UNION ALL SELECT 'fitness' AS feature, enabled, expires_at FROM fitness_access WHERE account_id = ?`;
 
 export async function featureAllowed(deps, account, feature) {
   if (!account || !FEATURES.includes(feature) || !await providerDevicesReady(deps, account)) return false;
-  const row = await deps.db.first(
+  const row = feature === 'fitness' ? await deps.db.first(FITNESS_ACCESS, account) : await deps.db.first(
     'SELECT enabled, expires_at FROM feature_access WHERE account_id = ? AND feature = ?', account, feature);
   return Number(row?.enabled) === 1 && (row.expires_at == null || Number(row.expires_at) > deps.now());
 }
 
 export async function featurePolicy(deps, account) {
   const now = deps.now();
-  const rows = await deps.db.all(
-    'SELECT feature, enabled, expires_at FROM feature_access WHERE account_id = ?', account);
+  const rows = await deps.db.all(ACCOUNT_FEATURES, account, account);
   const ready = await providerDevicesReady(deps, account);
   const active = rows.filter(r => ready && FEATURES.includes(r.feature) && Number(r.enabled) === 1
     && (r.expires_at == null || Number(r.expires_at) > now));

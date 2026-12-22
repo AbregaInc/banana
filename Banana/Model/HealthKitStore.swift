@@ -1,6 +1,7 @@
 #if BANANA_MODULE_WORKOUTS
 import Foundation
 import HealthKit
+import Combine
 import CoreLocation
 
 @MainActor
@@ -16,7 +17,7 @@ final class HealthKitStore: ObservableObject {
     @Published private(set) var trends = HealthTrends()
 
     private func showTrends() {
-        trends = showsNoHealth ? HealthTrends() : storedTrends
+        trends = healthHidden ? HealthTrends() : storedTrends
     }
     @Published private(set) var showsNoHealth = false
 
@@ -30,7 +31,10 @@ final class HealthKitStore: ObservableObject {
     @Published private(set) var didAttemptImport = false
     @Published var errorMessage: String?
 
-    let isAvailable = HKHealthStore.isHealthDataAvailable() && DeviceRole.current.isHub
+    private let deviceAvailable = HKHealthStore.isHealthDataAvailable() && DeviceRole.current.isHub
+    private var accessObservation: AnyCancellable?
+    private var healthHidden: Bool { showsNoHealth || !FeatureAccessStore.fitnessAllowed }
+    var isAvailable: Bool { deviceAvailable && FeatureAccessStore.fitnessAllowed }
     private lazy var store = HKHealthStore()
     private let fileURL: URL
     private var workoutAnchorData: Data?
@@ -69,7 +73,7 @@ final class HealthKitStore: ObservableObject {
     }()
     #endif
 
-    var hasData: Bool { !showsNoHealth && (!allWorkouts.isEmpty || !storedTrends.isEmpty) }
+    var hasData: Bool { !healthHidden && (!allWorkouts.isEmpty || !storedTrends.isEmpty) }
 
     @Published private(set) var canSaveWorkouts = false
 
@@ -90,13 +94,16 @@ final class HealthKitStore: ObservableObject {
 
     private func noteWriteStanding() async {
         let can = isAvailable ? await authorizationStatus(for: .workoutType()) == .sharingAuthorized : false
-        if canSaveWorkouts != can { canSaveWorkouts = can }
+        if isAvailable && canSaveWorkouts != can { canSaveWorkouts = can }
     }
 
     init() {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appending(path: "health.json")
+        accessObservation = FeatureAccessStore.shared.$fitnessDeadline
+            .map { _ in FeatureAccessStore.fitnessAllowed }.removeDuplicates().dropFirst()
+            .sink { [weak self] allowed in self?.accessChanged(allowed) }
         #if DEBUG
         if dummyMode { loadSampleData(); return }
         if let preview = EnergyBalance.Preview.requested() {
@@ -113,7 +120,7 @@ final class HealthKitStore: ObservableObject {
                   let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return }
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                if !self.hasData {
+                if self.allWorkouts.isEmpty && self.storedTrends.isEmpty {
                     self.allWorkouts = payload.workouts
                     self.hiddenWorkoutIDs = payload.hiddenWorkoutIDs ?? []
                     self.pendingRemovals = payload.pendingRemovals ?? []
@@ -125,6 +132,23 @@ final class HealthKitStore: ObservableObject {
             }
         }
         LaunchClock.mark("health.init")
+    }
+
+    private func accessChanged(_ allowed: Bool) {
+        refreshVisibleWorkouts()
+        showTrends()
+        if allowed {
+            if accessRequested { Task { await refreshIfStale() } }
+        } else {
+            refreshTask?.cancel()
+            rhythmTasks.values.forEach { $0.cancel() }
+            metricTasks.values.forEach { $0.cancel() }
+            rhythmCache.removeAll()
+            metricCache.removeAll()
+            lastRefreshAt = nil
+            errorMessage = nil
+            canSaveWorkouts = false
+        }
     }
 
     private var readTypes: Set<HKObjectType> {
@@ -195,7 +219,7 @@ final class HealthKitStore: ObservableObject {
         if dummyMode { return false }
         #endif
         guard isAvailable, accessRequested,
-              (try? await store.statusForAuthorizationRequest(toShare: shareTypes, read: readTypes)) == .shouldRequest
+              (try? await store.statusForAuthorizationRequest(toShare: shareTypes, read: readTypes)) == .shouldRequest, isAvailable
         else { return false }
         try? await store.requestAuthorization(toShare: shareTypes, read: readTypes)
         return true
@@ -206,6 +230,7 @@ final class HealthKitStore: ObservableObject {
         case .sharingAuthorized:
             return true
         case .notDetermined:
+            guard isAvailable, AppVariant.current.mayWriteHealth else { return false }
             try? await store.requestAuthorization(toShare: shareTypes, read: readTypes)
             return await authorizationStatus(for: .workoutType()) == .sharingAuthorized
         default:
@@ -222,13 +247,14 @@ final class HealthKitStore: ObservableObject {
         while writesInFlight.contains(session.id) {
             try? await Task.sleep(for: .milliseconds(200))
         }
+        guard isAvailable, AppVariant.current.mayWriteHealth else { return false }
         writesInFlight.insert(session.id)
         defer { writesInFlight.remove(session.id) }
         if syncVersion <= 1, await hasOwnWorkout(for: session) {
             Log.sync.notice("health: \(session.id.uuidString, privacy: .public) already in Apple Health — not saving it again")
             return true
         }
-        guard await ensureWriteAccess() else {
+        guard isAvailable, await ensureWriteAccess(), isAvailable else {
             errorMessage = "Banana can't save to Apple Health yet. Turn on Workouts for Banana in Settings › Health › Data Access, then trim again."
             return false
         }
@@ -308,9 +334,13 @@ final class HealthKitStore: ObservableObject {
                 HKMetadataKeySyncVersion: NSNumber(value: syncVersion),
             ])
             try await builder.endCollection(at: end)
+            guard isAvailable, AppVariant.current.mayWriteHealth else {
+                builder.discardWorkout()
+                return false
+            }
             guard let workout = try await builder.finishWorkout() else { return false }
 
-            if await canShare(HKSeriesType.workoutRoute()) {
+            if isAvailable, await canShare(HKSeriesType.workoutRoute()), isAvailable {
                 let routeBuilder = HKWorkoutRouteBuilder(healthStore: store, device: nil)
                 var locations: [CLLocation] = []
                 var locationCount = 0
@@ -327,7 +357,7 @@ final class HealthKitStore: ObservableObject {
                     }
                 }
                 if !locations.isEmpty { try await routeBuilder.insertRouteData(locations) }
-                if locationCount > 1 {
+                if locationCount > 1, isAvailable {
                     try await routeBuilder.finishRoute(with: workout, metadata: nil)
                 }
             }
@@ -364,7 +394,7 @@ final class HealthKitStore: ObservableObject {
                 && $0.metadata?[HKMetadataKeySyncIdentifier] == nil }
             .min { abs($0.startDate.timeIntervalSince(previousStart)) < abs($1.startDate.timeIntervalSince(previousStart)) }
         guard await replaceOwnWorkout(with: session, originalStart: previousStart, originalEnd: previousEnd) else { return false }
-        if let unstamped, (try? await store.delete(unstamped)) != nil { await refresh() }
+        if isAvailable, let unstamped, (try? await store.delete(unstamped)) != nil { await refresh() }
         return true
     }
 
@@ -384,6 +414,7 @@ final class HealthKitStore: ObservableObject {
             let sameSession = (workout.metadata?[HKMetadataKeySyncIdentifier] as? String) == session.id.uuidString
             let workoutVersion = (workout.metadata?[HKMetadataKeySyncVersion] as? NSNumber)?.intValue ?? 0
             if sameSession && workoutVersion >= version { continue }
+            guard isAvailable else { return false }
             try? await store.delete(workout)
         }
         await refresh()
@@ -391,10 +422,11 @@ final class HealthKitStore: ObservableObject {
     }
 
     func canDeleteFromHealth(_ workout: HealthWorkout) -> Bool {
-        workout.sourceBundleID == Bundle.main.bundleIdentifier
+        FeatureAccessStore.fitnessAllowed && workout.sourceBundleID == Bundle.main.bundleIdentifier
     }
 
     func hide(_ id: UUID) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         hideHere(id)
         HealthRemovalInbox.shared.ask(.healthWorkout(id))
     }
@@ -407,6 +439,7 @@ final class HealthKitStore: ObservableObject {
 
     @discardableResult
     func remove(workoutID: UUID) async -> HealthWorkoutRemoval {
+        guard FeatureAccessStore.fitnessAllowed else { return .failed("Workout access is unavailable.") }
         guard let workout = allWorkouts.first(where: { $0.id == workoutID }) else { return .notFound }
         guard DeviceRole.current.isHub else {
             hide(workoutID)
@@ -436,12 +469,14 @@ final class HealthKitStore: ObservableObject {
             predicates: [.workout(HKQuery.predicateForObjects(with: [workoutID]))], sortDescriptors: [], limit: 1)
         if let hkWorkout = try await descriptor.result(for: store).first,
            hkWorkout.sourceRevision.source.bundleIdentifier == Bundle.main.bundleIdentifier {
+            guard isAvailable else { throw CancellationError() }
             try await store.delete(hkWorkout)
         }
     }
 
     @discardableResult
     func removeHealthHalf(ofWorkoutStarting start: Date) async -> String? {
+        guard FeatureAccessStore.fitnessAllowed else { return "Workout access is unavailable." }
         let paired = workouts.first { abs($0.start.timeIntervalSince(start)) < WorkoutEntry.matchTolerance }
         guard DeviceRole.current.isHub else {
             if let paired { hideHere(paired.id) } else { expectRemoval(near: start) }
@@ -456,6 +491,7 @@ final class HealthKitStore: ObservableObject {
     }
 
     func expectRemoval(near start: Date) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         let now = Date()
         pendingRemovals.removeAll { $0.expiresAt <= now }
         pendingRemovals.append(PendingRemoval(start: start, now: now))
@@ -466,7 +502,7 @@ final class HealthKitStore: ObservableObject {
     }
 
     private func refreshVisibleWorkouts() {
-        let visible = showsNoHealth ? [] : allWorkouts.filter { !hiddenWorkoutIDs.contains($0.id) }.sorted { $0.start > $1.start }
+        let visible = healthHidden ? [] : allWorkouts.filter { !hiddenWorkoutIDs.contains($0.id) }.sorted { $0.start > $1.start }
         if workouts != visible { workouts = visible }
     }
 
@@ -492,8 +528,11 @@ final class HealthKitStore: ObservableObject {
         isImporting = true
         defer { isImporting = false }
         await noteWriteStanding()
+        guard isAvailable, !Task.isCancelled else { return }
         await importWorkouts()
+        guard isAvailable, !Task.isCancelled else { return }
         await importTrends()
+        guard isAvailable, !Task.isCancelled else { return }
         didAttemptImport = true
         lastRefreshAt = Date()
         let connected = accessRequested
@@ -562,6 +601,7 @@ final class HealthKitStore: ObservableObject {
         let now = Date()
         pendingRemovals.removeAll { $0.expiresAt <= now }
         for hkWorkout in result.addedSamples {
+            guard isAvailable, !Task.isCancelled else { return }
             let hw = summary(hkWorkout)
             if let i = pendingRemovals.firstIndex(where: { $0.matches(hw.start, hw.end, now: now) }) {
                 pendingRemovals.remove(at: i)
@@ -761,6 +801,7 @@ final class HealthKitStore: ObservableObject {
             guard let self else { return RhythmHealth() }
             defer { self.rhythmTasks[key] = nil }
             let value = await self.fetchRhythmHealth(from: start, to: end, bucket: bucket)
+            guard self.isAvailable, !Task.isCancelled else { return RhythmHealth() }
             self.rhythmCache[key] = Cached(value: value, fetchedAt: Date())
             self.pruneRangeCaches()
             return value
@@ -802,6 +843,7 @@ final class HealthKitStore: ObservableObject {
             defer { self.metricTasks[key] = nil }
             let value = await self.fetchMetricSeries(
                 kind, from: start, to: end, bucket: bucket)
+            guard self.isAvailable, !Task.isCancelled else { return [] }
             self.metricCache[key] = Cached(value: value, fetchedAt: Date())
             self.pruneRangeCaches()
             return value
@@ -1004,7 +1046,10 @@ final class HealthKitStore: ObservableObject {
 
     func spaceSnapshotMaker() -> @Sendable () -> Data? {
         let payload = Payload(workouts: allWorkouts, trends: storedTrends, workoutAnchor: nil, hiddenWorkoutIDs: hiddenWorkoutIDs)
-        return { (try? JSONEncoder().encode(payload)).flatMap(HealthSnapshotCoding.pack) }
+        return {
+            guard FeatureAccessStore.fitnessAllowed else { return nil }
+            return (try? JSONEncoder().encode(payload)).flatMap(HealthSnapshotCoding.pack)
+        }
     }
 
     var onSnapshotChange: ((_ urgent: Bool) -> Void)?
@@ -1022,7 +1067,7 @@ final class HealthKitStore: ObservableObject {
             return payload
         }.value
         try Task.checkCancellation()
-        guard generation == cloudSnapshotGeneration else { throw CancellationError() }
+        guard FeatureAccessStore.fitnessAllowed, generation == cloudSnapshotGeneration else { throw CancellationError() }
         allWorkouts = payload.workouts
         hiddenWorkoutIDs.formUnion(payload.hiddenWorkoutIDs ?? [])
         let now = Date()
@@ -1033,7 +1078,7 @@ final class HealthKitStore: ObservableObject {
         rhythmCache.removeAll(keepingCapacity: true)
         metricCache.removeAll(keepingCapacity: true)
         let visible: [HealthWorkout]
-        if showsNoHealth { visible = [] }
+        if healthHidden { visible = [] }
         else if hiddenWorkoutIDs.isEmpty { visible = allWorkouts }
         else { visible = allWorkouts.filter { !hiddenWorkoutIDs.contains($0.id) } }
         if workouts != visible { workouts = visible }
@@ -1245,6 +1290,7 @@ extension HKWorkoutActivityType {
     }
 
     func merge(_ report: NightMotionReport) {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         let incoming = Set(report.windows.map(\.start))
         let cutoff = Date().addingTimeInterval(-16 * 86_400)
         windows = (windows.filter { !incoming.contains($0.start) } + report.windows)

@@ -32,7 +32,7 @@ struct WideWorkoutDetailView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle(workout.activity)
+            .navigationTitle(workout.start.formatted(date: .abbreviated, time: .omitted))
             .focusable()
             .focusEffectDisabled()
             .focused($isFocused)
@@ -40,7 +40,7 @@ struct WideWorkoutDetailView: View {
             .onKeyPress(keys: [.leftArrow, .rightArrow, .delete], phases: .down, action: handleKeyPress)
             .toolbar { toolbarContent }
             .sheet(isPresented: $showReview) {
-                PostWorkoutReviewView(subject: WorkoutReviewSubject(summary: workout, health: nil))
+                PostWorkoutReviewView(subject: WorkoutReviewSubject(summary: workout, health: nil), fromDetail: true)
             }
             .sheet(isPresented: $showTrim) {
                 TrimWorkoutView(summary: fitness.summaries.first { $0.id == workout.id } ?? workout)

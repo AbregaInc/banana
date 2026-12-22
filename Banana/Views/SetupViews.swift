@@ -208,7 +208,7 @@ extension SetupItem {
         ]
         case .notifications: [
             ("figure.walk.departure", "When to leave for a meeting"),
-            AppModule.food.isAvailable
+            AppModule.food.isAvailable && FeatureAccessStore.fitnessAllowed
                 ? ("pills.fill", "A supplement or reminder that\u{2019}s due")
                 : ("checklist", "A reminder that\u{2019}s due"),
             ("moon.fill", "Time to wind down"),

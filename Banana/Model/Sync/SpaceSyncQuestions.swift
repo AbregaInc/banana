@@ -68,7 +68,7 @@ final class SpaceSyncQuestions: ObservableObject {
         consent.resend()
     }
 
-    nonisolated static func appliesToBuild() -> Bool { AppModule.healthConsentApplies() }
+    nonisolated static func appliesToBuild() -> Bool { AppModule.healthConsentApplies() && FeatureAccessStore.fitnessAllowed }
 
     private func askedKey(_ account: String) -> String { "spaceSync.healthConsentAsked.\(account)" }
 

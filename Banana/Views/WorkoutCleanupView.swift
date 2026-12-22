@@ -10,7 +10,7 @@ struct WorkoutCleanupView: View {
     @State private var confirmingDuplicates = false
     @State private var confirmingSwims = false
     @State private var working: String?
-    @State private var result: String?
+    @State private var result: WorkoutCleanupResult?
 
     private var ownBundleID: String { Bundle.main.bundleIdentifier ?? "com.boris.banana" }
 
@@ -41,12 +41,20 @@ struct WorkoutCleanupView: View {
             if let working {
                 Section { HStack { ProgressView(); Text(working) } }
             } else if let result {
-                Section { Label(result, systemImage: "checkmark.circle.fill").foregroundStyle(DS.Palette.success) }
+                Section {
+                    Label {
+                        Text(result.message)
+                    } icon: {
+                        Image(systemName: result.complete ? "checkmark.circle.fill" : "exclamationmark.triangle")
+                            .foregroundStyle(result.complete ? DS.Palette.success : Color.orange)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
             }
 
             Section {
                 if extraCopies == 0 {
-                    Label("No duplicate saves", systemImage: "checkmark.circle")
+                    Label("No extra copies", systemImage: "checkmark.circle")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(duplicateGroups.prefix(8), id: \.keep.id) { group in
@@ -57,7 +65,8 @@ struct WorkoutCleanupView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text("×\(group.remove.count + 1)").foregroundStyle(DS.Palette.accent).monospacedDigit()
+                            Text("\(group.remove.count + 1) copies")
+                                .foregroundStyle(.secondary).monospacedDigit()
                         }
                     }
                     if duplicateGroups.count > 8 {
@@ -69,14 +78,14 @@ struct WorkoutCleanupView: View {
                     .disabled(working != nil)
                 }
             } header: {
-                Text("Saved twice by Banana")
+                Text("Duplicate workouts")
             } footer: {
-                Text("These workouts are in Apple Health more than once, so the Fitness app, WHOOP and anything else reading Health counts them twice. The most complete copy of each is kept.")
+                if extraCopies > 0 { Text("Banana keeps the most complete copy of each workout.") }
             }
 
             Section {
                 if swimCandidates.isEmpty {
-                    Label("No swims recorded with a 50 m pool", systemImage: "checkmark.circle")
+                    Label("No matching swims", systemImage: "checkmark.circle")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(swimCandidates) { swim in
@@ -96,39 +105,42 @@ struct WorkoutCleanupView: View {
                     .disabled(selectedSwims.isEmpty || working != nil)
                 }
             } header: {
-                Text("Swims recorded with a 50 m pool")
+                Text("Check pool length")
             } footer: {
-                Text(swimFooter)
+                if !swimCandidates.isEmpty { Text(swimFooter) }
             }
 
-            Section {
-                ForEach(otherAppCopies, id: \.name) { row in
-                    HStack {
-                        Text(row.name)
-                        Spacer()
-                        Text("\(row.count)").foregroundStyle(.secondary).monospacedDigit()
+            let copies = otherAppCopies
+            if !copies.isEmpty {
+                Section {
+                    ForEach(copies, id: \.name) { row in
+                        LabeledContent(row.name, value: row.count.formatted())
                     }
+                } header: {
+                    Text("Copies from other apps")
+                } footer: {
+                    Text("Banana counts each workout once. Only the app that saved a copy can remove it from Apple Health.")
                 }
-            } header: {
-                Text("Copies written by other apps")
-            } footer: {
-                Text("Apple Health only lets an app delete what it wrote, so Banana can't remove these. It already counts each of these workouts once. To stop new copies, turn off writing workouts to Apple Health in the app doing the copying (usually WHOOP and Strava).")
             }
         }
         .formControls()
         .navigationTitle("Workout cleanup")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Remove \(extraCopies) extra copies from Apple Health?",
+        .confirmationDialog("Remove \(extraCopies) extra \(extraCopies == 1 ? "copy" : "copies") from Apple Health?",
                             isPresented: $confirmingDuplicates, titleVisibility: .visible) {
             Button("Remove \(extraCopies)", role: .destructive) { Task { await removeDuplicates() } }
         } message: {
             Text("Only copies Banana saved are removed, and one copy of every workout stays.")
         }
-        .confirmationDialog("Correct \(selectedSwims.count) swims to a 25 yd pool?",
+        .confirmationDialog("Correct \(selectedSwims.count) \(selectedSwims.count == 1 ? "swim" : "swims") to a 25 yd pool?",
                             isPresented: $confirmingSwims, titleVisibility: .visible) {
             Button("Correct \(selectedSwims.count)") { Task { await correctSwims() } }
         } message: {
-            Text("Distances and paces are recalculated; laps and lap times stay as recorded. Each swim's original is backed up, and its Apple Health copy is replaced.")
+            if AppVariant.current.mayWriteHealth {
+                Text("Banana backs up each original, recalculates distance and pace, and tries to update Apple Health. Laps and lap times stay as recorded.")
+            } else {
+                Text("Banana backs up each original and recalculates distance and pace. Laps, lap times and Apple Health stay unchanged.")
+            }
         }
     }
 
@@ -141,9 +153,9 @@ struct WorkoutCleanupView: View {
     }
 
     private var swimFooter: String {
-        var text = "Until it was changed, the pool-length setting defaulted to 50 m, and the Watch measured every length against it."
+        var text = "These swims match a 50 m pool setting. Select only swims you did in a 25 yd pool."
         if let lap = typicalTwentyFiveYardLap {
-            text += " Your 25 yd laps typically take \(Int(lap.rounded()))s — compare each swim's typical lap, and switch off any that really were in a 50 m pool."
+            text += " Your typical 25 yd lap takes \(Int(lap.rounded())) seconds."
         }
         return text
     }
@@ -165,23 +177,26 @@ struct WorkoutCleanupView: View {
             outcomes.append(await health.remove(workoutID: workout.id))
         }
         working = nil
-        result = HealthWorkoutRemoval.cleanupResult(outcomes)
+        result = .duplicates(outcomes, requested: targets.count)
     }
 
     private func correctSwims() async {
         let targets = selectedSwims
         var corrected = 0
+        var updatedInHealth = 0
         for (index, swim) in targets.enumerated() {
             working = "Correcting swim \(index + 1) of \(targets.count)…"
             guard let session = await fitness.session(for: swim.id), !session.samples.isEmpty else { continue }
             let fixed = PoolLengthCorrection.corrected(session, from: swim.recordedLength ?? 50)
             guard await fitness.replaceSession(fixed) else { continue }
-            await health.replaceOwnWorkout(with: fixed, originalStart: session.start,
-                                           originalEnd: session.end ?? session.start)
+            if await health.replaceOwnWorkout(with: fixed, originalStart: session.start,
+                                              originalEnd: session.end ?? session.start) {
+                updatedInHealth += 1
+            }
             corrected += 1
         }
         working = nil
-        result = "Corrected \(corrected) \(corrected == 1 ? "swim" : "swims") to a 25 yd pool."
+        result = .swims(requested: targets.count, corrected: corrected, updatedInHealth: updatedInHealth)
     }
 }
 #endif

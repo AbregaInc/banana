@@ -37,8 +37,9 @@ final class AppVariantTests: XCTestCase {
         XCTAssertTrue(AppVariant.production.mayChangeReminder(inListTitled: nil))
     }
 
-    func testBetaSavesNothingToHealth() {
-        XCTAssertFalse(AppVariant.beta.mayWriteHealth)
+    func testBetaHealthWritingRequiresFitnessAccess() {
+        XCTAssertFalse(AppVariant.beta.permitsHealthWrite(granted: false))
+        XCTAssertTrue(AppVariant.beta.permitsHealthWrite(granted: true))
         XCTAssertTrue(AppVariant.production.mayWriteHealth)
     }
 

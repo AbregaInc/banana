@@ -46,6 +46,7 @@ final class HealthRemovalInbox {
     }
 
     func settle() async {
+        guard FeatureAccessStore.fitnessAllowed else { return }
         guard DeviceRole.current.isHub, let fitness, let health else { return }
         guard !settling else { askedAgain = true; return }
         settling = true
@@ -55,6 +56,7 @@ final class HealthRemovalInbox {
             let requests = all
             var handled = handledIDs.intersection(requests.map(\.id))
             for request in requests where !handled.contains(request.id) {
+                guard FeatureAccessStore.fitnessAllowed else { break }
                 switch HealthRemovalRequests.step(for: request, health: health.workouts,
                                                   summaryStarts: fitness.summaries.map(\.start), now: Date()) {
                 case .wait:

@@ -29,15 +29,36 @@ struct AgendaProvider: TimelineProvider {
 enum WidgetTime {
     static func clock(_ date: Date) -> String { TimeRangeText.time(date) }
 
-    static func status(_ event: WidgetAgenda.Event, at now: Date) -> String {
-        if event.start <= now { return "Now · until \(clock(event.end))" }
-        if let leave = event.leaveBy, leave > now { return "\(clock(event.start)) · leave \(clock(leave))" }
-        return clock(event.start)
+    static func timing(_ event: WidgetAgenda.Event, at now: Date) -> AgendaEventTiming {
+        AgendaEventTiming(start: event.start, end: event.end, now: now)
+    }
+
+    static func start(_ timing: AgendaEventTiming, relativeTo day: Date) -> String {
+        let time = clock(timing.start)
+        guard let label = timing.dayLabel(relativeTo: day) else { return time }
+        return "\(label) · \(time)"
+    }
+
+    static func departure(_ leave: Date, relativeTo day: Date? = nil, now: Date) -> String {
+        let calendar = Calendar.current
+        if let day, calendar.isDate(leave, inSameDayAs: day) { return "Leave \(clock(leave))" }
+        let label = calendar.isDate(leave, inSameDayAs: now) ? "today" : leave.formatted(.dateTime.weekday(.abbreviated))
+        return "Leave \(label) \(clock(leave))"
+    }
+
+    static func status(_ event: WidgetAgenda.Event, at now: Date, relativeTo day: Date) -> String {
+        let timing = timing(event, at: now)
+        if timing.ongoing { return "Now · until \(clock(event.end))" }
+        let time = start(timing, relativeTo: day)
+        guard let leave = timing.upcomingDeparture(event.leaveBy) else { return time }
+        return "\(time) · \(departure(leave, relativeTo: event.start, now: now))"
     }
 
     static func detail(_ event: WidgetAgenda.Event) -> String? {
         if event.isVirtual { return event.joinURL != nil ? "Video call" : nil }
-        return event.location?.components(separatedBy: ",").first
+        guard let address = event.location?.components(separatedBy: ",").first?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !address.isEmpty, address.caseInsensitiveCompare(event.title) != .orderedSame else { return nil }
+        return address
     }
 }
 
@@ -91,10 +112,12 @@ struct NextMeetingView: View {
 
     @ViewBuilder private func inline(_ event: WidgetAgenda.Event?) -> some View {
         if let event {
-            if let leave = event.leaveBy, leave > entry.date, event.start > entry.date {
-                Label("Leave \(WidgetTime.clock(leave)) · \(event.title)", systemImage: event.travelSymbol ?? "car.fill")
+            let timing = WidgetTime.timing(event, at: entry.date)
+            if let leave = timing.upcomingDeparture(event.leaveBy) {
+                Label("\(WidgetTime.departure(leave, relativeTo: entry.date, now: entry.date)) · \(event.title)", systemImage: event.travelSymbol ?? "car.fill")
             } else {
-                Label("\(WidgetTime.clock(event.start)) \(event.title)", systemImage: "calendar")
+                let time = timing.ongoing ? "Now" : WidgetTime.start(timing, relativeTo: entry.date)
+                Label("\(time) · \(event.title)", systemImage: "calendar")
             }
         } else {
             Label("No more meetings", systemImage: "calendar")
@@ -104,19 +127,27 @@ struct NextMeetingView: View {
     @ViewBuilder private func rectangular(_ event: WidgetAgenda.Event?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let event {
-                Text(WidgetTime.status(event, at: entry.date))
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .widgetAccentable()
+                let timing = WidgetTime.timing(event, at: entry.date)
+                let status = WidgetTime.status(event, at: entry.date, relativeTo: entry.date)
+                ViewThatFits(in: .horizontal) {
+                    Text(status)
+                    if let leave = timing.upcomingDeparture(event.leaveBy) {
+                        Text(WidgetTime.departure(leave, now: entry.date))
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(status)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .widgetAccentable()
                 Text(event.title)
                     .font(.headline)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                     .allowsTightening(true)
             } else {
-                Text("Banana").font(.caption.weight(.semibold)).widgetAccentable()
-                Text("No more meetings").font(.headline)
+                Label("No more meetings", systemImage: "calendar").font(.headline)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -124,33 +155,33 @@ struct NextMeetingView: View {
 
     @ViewBuilder private func circular(_ event: WidgetAgenda.Event?) -> some View {
         if let event {
-            let leave = event.leaveBy.flatMap { $0 > entry.date && event.start > entry.date ? $0 : nil }
+            let timing = WidgetTime.timing(event, at: entry.date)
+            let leave = timing.upcomingDeparture(event.leaveBy)
             VStack(spacing: 0) {
                 Image(systemName: leave != nil ? (event.travelSymbol ?? "car.fill") : "calendar").font(.caption)
-                Text(TimeRangeText.clockOnly(leave ?? event.start))
+                Text(timing.ongoing ? "Now" : TimeRangeText.clockOnly(leave ?? event.start))
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .minimumScaleFactor(0.7)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(event.title), \(WidgetTime.status(event, at: entry.date, relativeTo: entry.date))")
         } else {
-            Image(systemName: "calendar")
+            Image(systemName: "calendar").accessibilityLabel("No more meetings")
         }
     }
 
     @ViewBuilder private func small(_ event: WidgetAgenda.Event?) -> some View {
         if let event {
-            let isNow = event.start <= entry.date
+            let timing = WidgetTime.timing(event, at: entry.date)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
                     Circle().fill(CalendarColor.color(hex: event.colorHex) ?? .secondary).frame(width: 7, height: 7)
-                    Text(isNow ? "NOW" : "NEXT")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(DS.Palette.accent)
-                    Spacer(minLength: 4)
-                    Text(isNow ? "until \(WidgetTime.clock(event.end))" : WidgetTime.clock(event.start))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .accessibilityHidden(true)
+                    let time = timing.ongoing ? "until \(WidgetTime.clock(event.end))" : WidgetTime.clock(event.start)
+                    Text("\(timing.heading()) · \(time)")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(event.title)
                     .font(.system(size: 17, weight: .semibold))
@@ -159,27 +190,40 @@ struct NextMeetingView: View {
                     .allowsTightening(true)
                     .layoutPriority(1)
                 Spacer(minLength: 0)
-                if let leave = event.leaveBy, leave > entry.date, !isNow {
-                    Label("Leave \(WidgetTime.clock(leave))", systemImage: event.travelSymbol ?? "car.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(DS.Palette.travel)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                } else if let detail = WidgetTime.detail(event) {
-                    Label(detail, systemImage: event.isVirtual ? "video.fill" : "mappin")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                AgendaEventFooter(event: event, date: entry.date)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                Text("TODAY").font(.caption2.weight(.bold)).foregroundStyle(DS.Palette.accent)
+                Text(entry.date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Text("No more meetings").font(.system(size: 17, weight: .semibold))
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+}
+
+private struct AgendaEventFooter: View {
+    let event: WidgetAgenda.Event
+    let date: Date
+
+    var body: some View {
+        if let leave = WidgetTime.timing(event, at: date).upcomingDeparture(event.leaveBy) {
+            Label {
+                Text(WidgetTime.departure(leave, relativeTo: event.start, now: date))
+            } icon: {
+                Image(systemName: event.travelSymbol ?? "car.fill").foregroundStyle(DS.Palette.travel)
+            }
+            .font(.caption.weight(.semibold))
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+        } else if let detail = WidgetTime.detail(event) {
+            Label(detail, systemImage: event.isVirtual ? "video.fill" : "mappin")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 }
@@ -208,7 +252,7 @@ struct AgendaListView: View {
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.date.formatted(.dateTime.weekday(.wide).day()).uppercased())
-                    .font(.caption2.weight(.bold)).foregroundStyle(DS.Palette.accent)
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Text("No more meetings").font(.headline)
                 Spacer(minLength: 0)
             }
@@ -217,26 +261,29 @@ struct AgendaListView: View {
     }
 
     private func medium(_ first: WidgetAgenda.Event, rest: [WidgetAgenda.Event]) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        let timing = WidgetTime.timing(first, at: entry.date)
+        return HStack(alignment: .top, spacing: 12) {
             HStack(alignment: .top, spacing: 8) {
                 CalendarBar(hex: first.colorHex)
                 VStack(alignment: .leading, spacing: 3) {
-                    label(first)
+                    Text(timing.heading())
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                     Text(first.title)
                         .font(.system(size: 15, weight: .semibold))
                         .lineLimit(3)
                         .minimumScaleFactor(0.75)
                         .allowsTightening(true)
                     Text(first.start <= entry.date ? "until \(WidgetTime.clock(first.end))" : WidgetTime.clock(first.start))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.caption.weight(.medium)).monospacedDigit().lineLimit(1)
                     Spacer(minLength: 0)
-                    footer(first)
+                    AgendaEventFooter(event: first, date: entry.date)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if !rest.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(rest.prefix(3)) { row($0, titleLines: rest.count < 3 ? 2 : 1) }
+                    rows(rest, startingOn: timing.displayDay, titleLines: rest.count < 3 ? 2 : 1)
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -244,41 +291,16 @@ struct AgendaListView: View {
         }
     }
 
-    private func label(_ event: WidgetAgenda.Event) -> some View {
-        Text(event.start <= entry.date ? "NOW" : "NEXT")
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(DS.Palette.accent)
-    }
-
-    @ViewBuilder private func footer(_ event: WidgetAgenda.Event) -> some View {
-        if let leave = event.leaveBy, leave > entry.date, event.start > entry.date {
-            Label("Leave \(WidgetTime.clock(leave))", systemImage: event.travelSymbol ?? "car.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(DS.Palette.travel)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        } else if let detail = WidgetTime.detail(event) {
-            Label(detail, systemImage: event.isVirtual ? "video.fill" : "mappin")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-    }
-
     private func large(_ first: WidgetAgenda.Event, rest: [WidgetAgenda.Event]) -> some View {
-        let calendar = Calendar.current
-        let today = rest.filter { calendar.isDate($0.start, inSameDayAs: entry.date) }.prefix(5)
-        let later = rest.filter { !calendar.isDate($0.start, inSameDayAs: entry.date) }.prefix(max(0, 4 - today.count))
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(entry.date.formatted(.dateTime.weekday(.wide).month().day()).uppercased())
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.secondary)
+        let day = WidgetTime.timing(first, at: entry.date).displayDay
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(day.formatted(.dateTime.weekday(.wide).month().day()))
+                .font(.caption.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
             hero(first, titleLines: 2)
-            Divider()
-            ForEach(Array(today)) { row($0, titleLines: 1) }
-            if !later.isEmpty {
-                Text("TOMORROW").font(.caption2.weight(.bold)).foregroundStyle(.secondary).padding(.top, 2)
-                ForEach(Array(later)) { row($0, titleLines: 1) }
+            if !rest.isEmpty {
+                Divider()
+                rows(Array(rest.prefix(5)), startingOn: day, titleLines: 1)
             }
             Spacer(minLength: 0)
         }
@@ -288,42 +310,56 @@ struct AgendaListView: View {
         HStack(alignment: .top, spacing: 8) {
             CalendarBar(hex: event.colorHex)
             VStack(alignment: .leading, spacing: 3) {
-                Text(event.start <= entry.date ? "NOW" : "NEXT")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(DS.Palette.accent)
                 Text(event.title)
                     .font(.system(size: 16, weight: .semibold))
                     .lineLimit(titleLines)
                     .minimumScaleFactor(0.75)
                     .allowsTightening(true)
-                Text(WidgetTime.status(event, at: entry.date))
-                    .font(.caption)
-                    .foregroundStyle(event.leaveBy.map { $0 > entry.date } == true ? DS.Palette.travel : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                Text(WidgetTime.status(event, at: entry.date, relativeTo: WidgetTime.timing(event, at: entry.date).displayDay))
+                    .font(.caption.weight(.medium))
+                    .lineLimit(2)
                 if let detail = WidgetTime.detail(event) {
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 
-    private func row(_ event: WidgetAgenda.Event, titleLines: Int) -> some View {
-        HStack(alignment: .top, spacing: 7) {
+    private func rows(_ events: [WidgetAgenda.Event], startingOn firstDay: Date, titleLines: Int) -> some View {
+        ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
+            let day = index == 0 ? firstDay : WidgetTime.timing(events[index - 1], at: entry.date).displayDay
+            row(event, relativeTo: day, titleLines: titleLines)
+        }
+    }
+
+    private func row(_ event: WidgetAgenda.Event, relativeTo day: Date, titleLines: Int) -> some View {
+        let timing = WidgetTime.timing(event, at: entry.date)
+        let time = timing.ongoing ? "Now · until \(WidgetTime.clock(event.end))" : WidgetTime.start(timing, relativeTo: day)
+        return HStack(alignment: .top, spacing: 7) {
             CalendarBar(hex: event.colorHex).frame(height: 28)
             VStack(alignment: .leading, spacing: 1) {
-                Text(WidgetTime.clock(event.start))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                HStack(spacing: 4) {
+                    Text(time)
+                        .accessibilityLabel(timing.ongoing ? time : event.start.formatted(date: .abbreviated, time: .shortened))
+                        .monospacedDigit()
+                        .layoutPriority(1)
+                    if event.isTentative {
+                        Image(systemName: "questionmark.circle")
+                            .accessibilityLabel("Tentative")
+                    }
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
                 Text(event.title)
                     .font(.caption.weight(.semibold))
                     .lineLimit(titleLines)
                     .foregroundStyle(event.showsAsFree ? .secondary : .primary)
             }
         }
-        .opacity(event.isTentative ? 0.75 : 1)
+        .accessibilityElement(children: .combine)
     }
 }
 

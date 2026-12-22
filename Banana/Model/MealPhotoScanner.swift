@@ -79,7 +79,7 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         guard !VisualAuditRoute.matches() else { return }
         #endif
         let center = NotificationCenter.default
-        moduleWatch = ModuleStore.shared.$choice.dropFirst().removeDuplicates().sink { _ in
+        moduleWatch = ModuleStore.shared.$choice.combineLatest(ModuleStore.shared.$fitnessEligible).dropFirst().sink { _ in
             Task { @MainActor in MealPhotoScanner.shared.settingsChanged() }
         }
         observers = [

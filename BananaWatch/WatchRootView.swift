@@ -6,6 +6,7 @@ struct WatchRootView: View {
     @EnvironmentObject var recorder: WorkoutRecorder
     @EnvironmentObject var audio: WatchAudioPlayer
     @EnvironmentObject var workoutPlans: WatchWorkoutPlanStore
+    @ObservedObject private var fitnessAccess = WatchFitnessAccess.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var showingAgenda = false
     @State private var agendaPreviewItems: [WatchCalendarItem]?
@@ -48,13 +49,14 @@ struct WatchRootView: View {
                     previewItems: agendaPreviewItems)
             } else {
                 TabView {
-                    WatchWorkoutView()
+                    if fitnessAccess.available { WatchWorkoutView() }
                     WatchPodcastsView()
                 }
                 .tabViewStyle(.verticalPage)
             }
         }
         .onAppear {
+            fitnessAccess.refresh()
             WatchAudioPlayer.shared.setInterfaceActive(scenePhase == .active)
             WatchDownloadManager.shared.escalateStalled()
             NightMotionHarvester.shared.harvestIfDue()
@@ -99,6 +101,7 @@ struct WatchRootView: View {
             showingAgenda = true
         }
         .onChange(of: scenePhase) { _, phase in
+            fitnessAccess.refresh()
             WatchAudioPlayer.shared.setInterfaceActive(phase == .active)
             if phase == .active {
                 WatchDownloadManager.shared.escalateStalled()
@@ -181,7 +184,7 @@ struct WatchWorkoutView: View {
                             }
                             .tint(.orange)
                         } footer: {
-                            Text("Records heart rate, motion, and GPS during a workout for later analysis on your iPhone.")
+                            Text("Banana records heart rate and motion during workouts. Outdoor workouts also use GPS.")
                         }
                     }
 

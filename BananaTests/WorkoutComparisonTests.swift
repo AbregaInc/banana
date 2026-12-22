@@ -12,6 +12,16 @@ final class WorkoutComparisonTests: XCTestCase {
         return WorkoutReviewSubject(summary: FitnessSessionSummary(session: session), health: nil)
     }
 
+    func testReviewLinksToAvailableDetailsOnlyWhenOpenedIndependently() {
+        let recorded = subject(durationSeconds: 900)
+        let imported = WorkoutReviewSubject(summary: nil, health: HealthWorkout())
+        XCTAssertEqual(recorded.detailLinkTitle(fromDetail: false), "Full analysis")
+        XCTAssertEqual(imported.detailLinkTitle(fromDetail: false), "Workout details")
+        XCTAssertNil(recorded.detailLinkTitle(fromDetail: true))
+        XCTAssertNil(imported.detailLinkTitle(fromDetail: true))
+        XCTAssertNil(WorkoutReviewSubject(summary: nil, health: nil).detailLinkTitle(fromDetail: false))
+    }
+
     func testNoPeersProducesNoComparisons() {
         let now = subject(durationSeconds: 1_500, distanceMeters: 5_000, avgHeartRate: 140)
         let result = WorkoutComparisons.compute(subject: now, peers: [], distanceUnit: .kilometers, usesPace: true)

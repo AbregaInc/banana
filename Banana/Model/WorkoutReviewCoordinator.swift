@@ -6,6 +6,12 @@ struct WorkoutReviewSubject: Identifiable, Equatable {
     var summary: FitnessSessionSummary?
     var health: HealthWorkout?
 
+    func detailLinkTitle(fromDetail: Bool) -> String? {
+        guard !fromDetail else { return nil }
+        if summary != nil { return "Full analysis" }
+        return health == nil ? nil : "Workout details"
+    }
+
     var id: String { summary.map { "s-\($0.id)" } ?? health.map { "h-\($0.id)" } ?? "none" }
     var activity: String { summary?.activity ?? health?.activity ?? "Workout" }
     var start: Date { summary?.start ?? health?.start ?? .distantPast }

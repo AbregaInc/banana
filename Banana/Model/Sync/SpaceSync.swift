@@ -14,6 +14,7 @@ actor SpaceSync {
         var now: @Sendable () -> Date = { Date() }
         var log: @Sendable (String) -> Void = { _ in }
         var holdWhilePassing: (@Sendable (_ reason: String) async -> @Sendable () async -> Void)?
+        var bodyAccess: @Sendable () -> Bool = { true }
         var uploadsAtOnce = 4
         var downloadsAtOnce = 4
 
@@ -384,7 +385,7 @@ actor SpaceSync {
             let health = config.catalog.healthTypes
             return (changes.filter { !health.contains($0.type) }, included.filter { !health.contains($0.type) })
         }
-        return (changes, included)
+        return (changes.filter { hasAccess($0.type) }, included.filter { hasAccess($0.type) })
     }
 
     private var blobConsentRefused = false
@@ -445,7 +446,7 @@ actor SpaceSync {
 
     private func upload(_ ref: BlobReference, key: RecordKey, field: String) async -> UploadOutcome {
         if read({ try $0.isUploaded(ref.sha256) }) == true { return .ready }
-        if nowMs < blobRetryAfter { return .failed }
+        guard hasAccess(key.type), nowMs >= blobRetryAfter else { return .failed }
         if blobConsentRefused, config.catalog[key.type]?.isHealth == true { return .failed }
         if read({ try $0.isBlobRefused(key, field: field, sha: ref.sha256) }) == true { return .notYet }
         if let wait = blobBackoff[ref.sha256], wait.notBefore > nowMs { return .failed }
@@ -453,6 +454,7 @@ actor SpaceSync {
         let file = await MainActor.run { adapter.adapter.blobFile(key.type, id: key.id, field: field, sha: ref.sha256) }
         guard let file else { return .notYet }
         do {
+            guard hasAccess(key.type) else { return .failed }
             try await transport.putBlob(sha256: ref.sha256, file: file, type: key.type)
             blobBackoff[ref.sha256] = nil
             blobsSentThisPass += 1
@@ -682,7 +684,7 @@ actor SpaceSync {
     @discardableResult
     private func deliverRecords(type: String, ids: [String]) async -> Int {
         guard !ids.isEmpty, !stopped else { return 0 }
-        guard let adapter = adapters[type], seeded.contains(type),
+        guard hasAccess(type), let adapter = adapters[type], seeded.contains(type),
               let stored = read({ try $0.records(type: type, ids: ids) }) else {
             saveMeta { tx in
                 for id in ids {
@@ -798,6 +800,10 @@ actor SpaceSync {
             saveMeta { try $0.blobFetched(wanted) }
             return
         }
+        guard hasAccess(key.type) else {
+            saveMeta { try $0.blobFailed(wanted, notBefore: self.nowMs + 60_000) }
+            return
+        }
         guard let adapter = adapters[key.type] else {
             saveMeta { try $0.blobFailed(wanted, notBefore: self.nowMs + backoff(wanted.attempts + 1)) }
             return
@@ -819,6 +825,7 @@ actor SpaceSync {
     }
 
     func ensureBlob(type: String, id: String, field: String) async -> Bool {
+        guard hasAccess(type) else { return false }
         let key = RecordKey(type: type, id: id)
         guard let record = read({ try $0.record(key) }) ?? nil, let ref = record.state.fields[field]?.blobReference else { return false }
         if read({ try $0.localBlob(key, field: field) }) == ref.sha256 { return true }
@@ -837,7 +844,12 @@ actor SpaceSync {
         }
     }
 
+    private func hasAccess(_ type: String) -> Bool {
+        !(type.hasPrefix("food.") || type.hasPrefix("health.")) || config.bodyAccess()
+    }
+
     private func mayWrite(_ type: String) -> Bool {
+        guard hasAccess(type) else { return false }
         guard let entry = config.catalog[type] else { return false }
         if entry.isHealth && !healthConsent { return false }
         if entry.writers == .hub && !config.isHub { return false }
@@ -891,6 +903,7 @@ actor SpaceSync {
     }
 
     private func collectLocalEdits() async {
+        let paused = Set(adapters.keys.filter { !hasAccess($0) })
         let writable = Set(adapters.keys.filter { seeded.contains($0) && mayWrite($0) })
         let unseeded = Set(adapters.keys.filter { !seeded.contains($0) })
         let neverSent = Set(adapters.keys.filter { seeded.contains($0) && !mayWrite($0) })
@@ -905,6 +918,10 @@ actor SpaceSync {
             var settled: [String: [String: LocalIntents.Entry]] = [:]
             let all = LocalIntents.merged(intents.takeAll(), kept)
             let work = all.sorted { $0.key < $1.key }.compactMap { type, byID -> LocalWork? in
+                if paused.contains(type) {
+                    intents.restore(type, byID)
+                    return nil
+                }
                 guard writable.contains(type), let adapter = adapters[type] else {
                     if unseeded.contains(type) { intents.restore(type, byID) }
                     if awaiting.contains(type) { touched[type, default: []].formUnion(byID.keys) }
@@ -1001,7 +1018,7 @@ actor SpaceSync {
         for type in wantSeed.sorted() {
             guard let entry = config.catalog[type] else { wantSeed.remove(type); continue }
             guard let adapter = adapters[type] else { continue }
-            if entry.isHealth && !healthConsent { continue }
+            if !hasAccess(type) || (entry.isHealth && !healthConsent) { continue }
             if entry.writers == .hub && !config.isHub {
                 finishSeeding(type)
                 continue
@@ -1046,6 +1063,10 @@ actor SpaceSync {
         let waiting = arrivals
         arrivals = [:]
         for (type, ids) in waiting.sorted(by: { $0.key < $1.key }) {
+            guard hasAccess(type) else {
+                arrivals[type, default: []].formUnion(ids)
+                continue
+            }
             guard let entry = config.catalog[type], let adapter = adapters[type], mayWrite(type) else { continue }
             let snapshot = await takeSeedSnapshot(type: type, adapter: adapter, ids: ids)
             seedItems(type: type, snapshot: snapshot, mode: entry.seed == .phoneSet ? .edited : entry.seed,

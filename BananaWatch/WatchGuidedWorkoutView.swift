@@ -22,8 +22,9 @@ struct WatchWorkoutPlanPreview: View {
                 if let exercise = ExerciseCatalog.exercise(item.exerciseID) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(exercise.name).font(.footnote.weight(.semibold))
-                        Text(watchSetDescription(item)).font(.caption2).foregroundStyle(.secondary)
+                        Text(watchSetDescription(item)).font(.caption).foregroundStyle(.secondary)
                     }
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -86,36 +87,54 @@ struct WatchGuidedWorkoutView: View {
     }
 
     private var primaryPage: some View {
-        VStack(spacing: 6) {
-            HStack {
-                Text(resting ? "REST" : "\(index + 1)/\(plan.exercises.count)").font(.caption2.weight(.bold)).foregroundStyle(.orange)
-                Spacer()
-                Button { paused.toggle() } label: { Image(systemName: paused ? "play.fill" : "pause.fill") }.buttonStyle(.plain)
-            }
-            if resting {
-                Image(systemName: "timer").font(.title2).foregroundStyle(.orange)
-                Text("\(remaining)").font(.system(size: 42, weight: .bold, design: .rounded)).monospacedDigit()
-                Text("Next: \(ExerciseCatalog.exercise(plan.exercises[pendingIndex].exerciseID)?.name ?? "Move")").font(.caption2).lineLimit(1)
-                Button("Skip") { endRest() }.buttonStyle(.bordered)
-            } else {
-                Text(exercise.name).font(.headline).lineLimit(2).minimumScaleFactor(0.8)
-                WatchExerciseDiagram(kind: exercise.visual)
-                    .frame(height: 62)
-                Text(item.reps.map { "\($0) reps" } ?? "\(remaining) sec")
-                    .font(.title3.bold()).monospacedDigit()
-                Text("Set \(setNumber) of \(item.sets)").font(.caption2).foregroundStyle(.secondary)
-                if item.reps != nil {
-                    Button("Set done") { completeSet() }.buttonStyle(.borderedProminent).tint(.orange)
+        ScrollView {
+            VStack(spacing: 4) {
+                HStack {
+                    Text(resting ? "Rest" : "Exercise \(index + 1) of \(plan.exercises.count)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 2)
+                    Button { paused.toggle() } label: {
+                        Image(systemName: paused ? "play.fill" : "pause.fill")
+                            .frame(width: 38, height: 38)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(paused ? "Resume guide" : "Pause guide")
+                }
+                if resting {
+                    Text("\(remaining) sec").font(.largeTitle.bold()).monospacedDigit()
+                    Text("Next: \(ExerciseCatalog.exercise(plan.exercises[pendingIndex].exerciseID)?.name ?? "Move")")
+                        .font(.caption).multilineTextAlignment(.center)
+                    Button("Skip rest") { endRest() }.buttonStyle(.bordered)
+                } else {
+                    Text(exercise.name).font(.headline).multilineTextAlignment(.center)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { setProgress }
+                        VStack(spacing: 2) { setProgress }
+                    }
+                    if item.reps != nil {
+                        Button("Set done") { completeSet() }.buttonStyle(.borderedProminent).tint(.orange)
+                    }
+                    WatchExerciseDiagram(kind: exercise.visual)
+                        .frame(height: 54)
                 }
             }
+            .padding(.horizontal, 4)
         }
-        .padding(.horizontal, 4)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    @ViewBuilder private var setProgress: some View {
+        Text(item.reps.map { "\($0) reps" } ?? "\(remaining) sec")
+            .font(.body.bold()).monospacedDigit()
+        Text("Set \(setNumber) of \(item.sets)").font(.caption).foregroundStyle(.secondary)
     }
 
     private var cuesPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Text("FORM").font(.caption2.weight(.bold)).foregroundStyle(.orange)
+                Text("Form cues").font(.headline).accessibilityAddTraits(.isHeader)
                 ForEach(exercise.formCues.prefix(3), id: \.self) { cue in
                     Label(cue, systemImage: "checkmark.circle").font(.caption2)
                 }
@@ -162,7 +181,7 @@ private struct WatchExerciseDiagram: View {
             }
             let h = q(0); context.fill(Path(ellipseIn: .init(x: h.x-3.5, y: h.y-3.5, width: 7, height: 7)), with: .color(.primary))
         }
-        .padding(3).background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .padding(3).background(.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func points(phase: Int) -> [CGPoint] {

@@ -50,7 +50,8 @@ struct TrimWorkoutView: View {
                 if loading {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    content
+                    ScrollView { content }
+                        .scrollBounceBehavior(.basedOnSize)
                 }
             }
             .navigationTitle("Trim workout")
@@ -87,8 +88,10 @@ struct TrimWorkoutView: View {
                     .buttonStyle(.secondary)
                     .accessibilityIdentifier("trim.revert")
             }
-            if !DeviceRole.current.isHub {
-                Text("Your iPhone updates Apple Health the next time Banana is open on it.")
+            if !DeviceRole.current.isHub || !AppVariant.current.mayWriteHealth {
+                Text(AppVariant.current.mayWriteHealth
+                     ? "Your iPhone will try to update Apple Health the next time you open Banana."
+                     : "Trimming changes this workout in Banana only.")
                     .font(.footnote).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("trim.healthNote")
@@ -128,36 +131,37 @@ struct TrimWorkoutView: View {
         } label: {
             HStack(spacing: DS.Space.m) {
                 Image(systemName: "wand.and.stars").foregroundStyle(DS.Palette.accent)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Trim \(idleDescription(s)) of no movement").font(.subheadline.weight(.semibold))
-                    Text("Tap to set the handles automatically").font(.caption).foregroundStyle(.secondary)
-                }
+                Text("Preview trimming \(idleDescription(s)) of inactivity").font(.subheadline.weight(.semibold))
                 Spacer(minLength: 0)
             }
             .padding(DS.Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.Palette.accent.opacity(DS.Tint.soft), in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+            .background(Color.secondary.opacity(DS.Tint.soft), in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 
     private var readouts: some View {
-        HStack(alignment: .top) {
-            stat("Start", clock(startOffset))
-            Spacer()
-            stat("Kept", clockDuration(endOffset - startOffset))
-            Spacer()
-            if keptDistance > 0 { stat("Distance", settings.distanceUnit.format(meters: keptDistance)) }
-            Spacer()
-            stat("End", clock(endOffset))
+        let distance = keptDistance
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.l) { values(distance) }
+            WorkoutMetricGrid { values(distance) }
         }
     }
 
+    @ViewBuilder private func values(_ distance: Double) -> some View {
+        stat("Start", clock(startOffset))
+        stat("End", clock(endOffset))
+        stat("Kept", clockDuration(endOffset - startOffset))
+        if distance > 0 { stat("Distance", settings.distanceUnit.format(meters: distance)) }
+    }
+
     private func stat(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption2).foregroundStyle(.secondary)
             Text(value).font(.callout.weight(.semibold)).monospacedDigit()
         }
+        .accessibilityElement(children: .combine)
     }
 
     private var scrubber: some View {
@@ -168,29 +172,48 @@ struct TrimWorkoutView: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color(.systemGray5)).frame(height: 6)
                 Capsule().fill(DS.Palette.accent).frame(width: max(0, x1 - x0), height: 6).offset(x: x0)
-                handle(x: x0, width: w, isStart: true)
-                handle(x: x1, width: w, isStart: false)
+                handle(.start, x: x0, width: w)
+                handle(.end, x: x1, width: w)
             }
             .frame(height: 44)
             .contentShape(Rectangle())
         }
     }
 
-    private func handle(x: CGFloat, width: CGFloat, isStart: Bool) -> some View {
-        Circle()
+    private func handle(_ handle: WorkoutTrimHandle, x: CGFloat, width: CGFloat) -> some View {
+        let current = handle == .start ? startOffset : endOffset
+        return Circle()
             .fill(.white)
             .frame(width: 28, height: 28)
             .overlay { Circle().stroke(DS.Palette.accent, lineWidth: 3) }
             .shadow(radius: 2, y: 1)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
             .position(x: min(max(14, x), width - 14), y: 22)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { g in
-                        let t = min(max(0, g.location.x / width), 1) * duration
-                        if isStart { startOffset = min(t, endOffset - 30) }
-                        else { endOffset = max(t, startOffset + 30) }
+                        guard width > 0 else { return }
+                        move(handle, to: g.location.x / width * duration)
                     }
             )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(handle == .start ? "Trim start" : "Trim end")
+            .accessibilityValue(summary.start.addingTimeInterval(current).formatted(.dateTime.hour().minute().second()))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: move(handle, to: current + 1)
+                case .decrement: move(handle, to: current - 1)
+                @unknown default: break
+                }
+            }
+    }
+
+    private func move(_ handle: WorkoutTrimHandle, to proposed: TimeInterval) {
+        switch handle {
+        case .start: startOffset = handle.offset(proposed, opposite: endOffset, duration: duration)
+        case .end: endOffset = handle.offset(proposed, opposite: startOffset, duration: duration)
+        }
     }
 
     private func load() async {

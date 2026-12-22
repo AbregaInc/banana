@@ -10,15 +10,13 @@ struct BananaAlarmActivity: Widget {
                 Image(systemName: "alarm.fill")
                     .font(.title2)
                     .foregroundStyle(context.attributes.tintColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Banana")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(context.attributes.presentation.alert.title)
-                        .font(.title3.weight(.semibold))
-                }
-                Spacer()
+                    .accessibilityLabel("Alarm")
+                Text(context.attributes.presentation.alert.title)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 0)
             }
+            .accessibilityElement(children: .combine)
             .padding()
             .activityBackgroundTint(.black.opacity(0.6))
         } dynamicIsland: { context in
@@ -26,6 +24,7 @@ struct BananaAlarmActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     Image(systemName: "alarm.fill")
                         .foregroundStyle(context.attributes.tintColor)
+                        .accessibilityLabel("Alarm")
                 }
                 DynamicIslandExpandedRegion(.center) {
                     Text(context.attributes.presentation.alert.title)
@@ -34,12 +33,14 @@ struct BananaAlarmActivity: Widget {
             } compactLeading: {
                 Image(systemName: "alarm.fill")
                     .foregroundStyle(context.attributes.tintColor)
+                    .accessibilityLabel("Alarm")
             } compactTrailing: {
                 Text(context.attributes.presentation.alert.title)
                     .font(.caption2)
             } minimal: {
                 Image(systemName: "alarm.fill")
                     .foregroundStyle(context.attributes.tintColor)
+                    .accessibilityLabel(Text(context.attributes.presentation.alert.title))
             }
         }
     }

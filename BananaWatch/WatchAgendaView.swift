@@ -83,35 +83,31 @@ private struct WatchAgendaRow: View {
     let now: Date
 
     var body: some View {
-        HStack(alignment: .top, spacing: 7) {
-            VStack(alignment: .leading, spacing: 1) {
-                if item.start <= now && item.end > now {
-                    Text("NOW")
-                        .foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: 2) {
+            let active = item.start <= now && now < item.end
+            let end = item.end.formatted(date: .omitted, time: .shortened)
+            Group {
+                if active {
+                    Text("Now · until \(end)")
                 } else {
-                    Text(item.start.formatted(date: .omitted, time: .shortened))
+                    Text("\(item.start.formatted(date: .omitted, time: .shortened))–\(end)")
                 }
-                Text(item.end.formatted(date: .omitted, time: .shortened))
-                    .foregroundStyle(.secondary)
             }
-            .font(.caption2.monospacedDigit())
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .frame(width: 56, alignment: .leading)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.body.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                if let location = item.location, !location.isEmpty {
-                    Label(location, systemImage: "location.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
+            .font(.caption2.monospacedDigit().weight(.semibold))
+            .foregroundStyle(active ? .primary : .secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            Text(item.title)
+                .font(.body.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            if let location = item.location, !location.isEmpty, location.caseInsensitiveCompare(item.title) != .orderedSame {
+                Label(location, systemImage: "location.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
         }
         .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -147,7 +143,7 @@ private struct WatchCalendarDetailView: View {
 
                 if item.start <= context.date && item.end > context.date {
                     Text("Happening now")
-                        .foregroundStyle(.orange)
+                        .fontWeight(.semibold)
                 } else if item.start > context.date {
                     Text(relativeStart(from: context.date))
                         .foregroundStyle(.secondary)

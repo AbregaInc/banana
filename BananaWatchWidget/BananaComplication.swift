@@ -86,6 +86,34 @@ struct BananaComplicationView: View {
     @Environment(\.widgetFamily) private var family
     let entry: BananaEntry
 
+    private func time(_ item: WatchCalendarItem, relativeTo reference: Date? = nil) -> String {
+        let timing = AgendaEventTiming(start: item.start, end: item.end, now: entry.date)
+        if timing.ongoing { return "Now" }
+        if !Calendar.current.isDate(item.start, inSameDayAs: reference ?? entry.date) {
+            return item.start.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+        }
+        return item.start.formatted(date: .omitted, time: .shortened)
+    }
+
+    private var summary: String {
+        guard let first = entry.items.first else { return "No upcoming events" }
+        return "\(time(first)), \(first.title)"
+    }
+
+    private func eventRow(_ item: WatchCalendarItem, lines: Int, relativeTo day: Date? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(time(item, relativeTo: day))
+                .accessibilityLabel(time(item))
+                .monospacedDigit()
+                .lineLimit(1)
+                .layoutPriority(1)
+                .widgetAccentable()
+            Text(item.title).lineLimit(lines)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     var body: some View {
         Group {
             switch family {
@@ -94,17 +122,19 @@ struct BananaComplicationView: View {
                     AccessoryWidgetBackground()
                     BananaLogo().padding(4)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Agenda")
+                .accessibilityValue(summary)
             #if os(watchOS)
             case .accessoryCorner:
                 BananaLogo().padding(3)
-                    .widgetLabel("Banana")
+                    .widgetLabel { Text(entry.items.first.map { time($0) } ?? "Agenda") }
+                    .accessibilityLabel("Agenda")
+                    .accessibilityValue(summary)
             #endif
             case .accessoryInline:
-                if let item = entry.items.first {
-                    HStack(spacing: 4) {
-                        Text(item.start, style: .time)
-                        Text(item.title).lineLimit(1)
-                    }
+                if !entry.items.isEmpty {
+                    Text(summary).lineLimit(1)
                 } else {
                     Label {
                         Text("No upcoming events")
@@ -122,32 +152,16 @@ struct BananaComplicationView: View {
                         Spacer(minLength: 0)
                     }
                 } else {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 2) {
                         if let item = entry.items.first {
-                            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                if item.start <= entry.date && item.end > entry.date {
-                                    Text("NOW")
-                                        .foregroundStyle(.orange)
-                                } else {
-                                    Text(item.start, style: .time)
-                                        .foregroundStyle(.orange)
-                                }
-                                Text(item.title)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            eventRow(item, lines: entry.items.count == 1 ? 2 : 1)
+                                .font(.caption.weight(.semibold))
+                                .layoutPriority(1)
                         }
                         if entry.items.count > 1 {
-                            let item = entry.items[1]
-                            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                Text(item.start, style: .time)
-                                Text(item.title).lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                            .foregroundStyle(.secondary)
+                            eventRow(entry.items[1], lines: 1, relativeTo: max(entry.items[0].start, entry.date))
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }

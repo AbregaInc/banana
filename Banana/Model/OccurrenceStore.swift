@@ -201,7 +201,7 @@ final class OccurrenceStore: ObservableObject {
                 .sink { [weak self] _ in
                     self?.planningWindowRevision &+= 1
                 }
-            moduleWatch = ModuleStore.shared.$choice.dropFirst().removeDuplicates()
+            moduleWatch = ModuleStore.shared.$choice.removeDuplicates().combineLatest(ModuleStore.shared.$fitnessEligible).dropFirst()
                 .receive(on: RunLoop.main)
                 .sink { [weak self] _ in self?.modulesDidChange() }
             startPendingWrites()

@@ -140,6 +140,7 @@ enum SpaceSyncLaunch {
                 let built = try await Task.detached(priority: .utility) { () throws -> SpaceSync in
                     let catalog = try DataCatalog.bundled()
                     var config = SpaceSync.Configuration(device: device, isHub: DeviceRole.current.isHub, catalog: catalog)
+                    config.bodyAccess = { FeatureAccessStore.fitnessAllowed }
                     config.log = { PlaybackDiagnostics.shared.log("☁️ space", $0) }
                     #if os(iOS)
                     config.holdWhilePassing = { reason in

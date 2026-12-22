@@ -2,6 +2,30 @@ import XCTest
 import CryptoKit
 
 final class FeatureAccessPolicyTests: XCTestCase {
+    func testFitnessHasNoGraceOrPermanentOfflineGrant() {
+        let policy = FeatureAccessPolicy(version: 1, issuedAt: 0, expiresAt: 900_000, enabled: ["fitness"], persistent: ["fitness"])
+        let granted = FeatureAccessCache(context: "current", account: "owner", policy: policy, receivedAt: now)
+        let end = now.addingTimeInterval(900)
+        XCTAssertEqual(granted.fitnessDeadline(context: "current", now: now), end)
+        XCTAssertNil(granted.fitnessDeadline(context: "previous", now: now))
+        XCTAssertNil(granted.fitnessDeadline(context: nil, now: now))
+        XCTAssertNil(granted.fitnessDeadline(context: "current", now: end))
+        XCTAssertFalse(granted.offers("fitness", context: "current", now: end))
+        let revoked = FeatureAccessCache(context: "current", account: "owner", policy: cache().policy, receivedAt: now, previous: granted)
+        XCTAssertFalse(revoked.offers("fitness", context: "current", now: now))
+        XCTAssertNil(revoked.fitnessDeadline(context: "current", now: now))
+    }
+
+    func testFitnessRestrictionDoesNotAlterStoredModuleChoices() {
+        let selected = ModuleChoice.only(["workouts", "notes", "food"])
+        XCTAssertEqual(selected.allowingFitness(false), .only(["notes"]))
+        XCTAssertEqual(selected.allowingFitness(true), selected)
+        XCTAssertFalse(ModuleChoice.everything.allowingFitness(false).includes(.workouts))
+        XCTAssertFalse(ModuleChoice.everything.allowingFitness(false).includes(.food))
+        XCTAssertEqual(ModuleChoice.everything.allowingFitness(false).includes(.podcasts), AppModule.podcasts.isAvailable)
+        XCTAssertEqual(ModuleChoice.planOnly.allowingFitness(true), .planOnly)
+    }
+
     private let now = Date(timeIntervalSince1970: 1000)
     private func cache(version: Int = 1, duration: Double = 900_000) -> FeatureAccessCache {
         .init(context: "beta-session", account: "account-1", policy: .init(version: version, issuedAt: 0,

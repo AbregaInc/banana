@@ -39,7 +39,7 @@ struct FeatureAccessCache: Codable, Equatable {
 
     var lastOffers: [String: Date]? = nil
     static let visibilityGrace: TimeInterval = 24 * 60 * 60
-    static let knownFeatures = ["email", "calendarCloud", "whatsapp"]
+    static let knownFeatures = ["email", "calendarCloud", "whatsapp", "fitness"]
 
     init(context: String, account: String, policy: FeatureAccessPolicy, receivedAt: Date,
          previous: FeatureAccessCache? = nil) {
@@ -69,7 +69,7 @@ struct FeatureAccessCache: Codable, Equatable {
     }
 
     func visibilityDeadline(_ feature: String, context expected: String?) -> Date? {
-        guard matches(feature, context: expected), !policy.isPersistent(feature),
+        guard feature != "fitness", matches(feature, context: expected), !policy.isPersistent(feature),
               let end = lastOfferEnd(feature) else { return nil }
         return end.addingTimeInterval(Self.visibilityGrace)
     }
@@ -85,6 +85,11 @@ struct FeatureAccessCache: Codable, Equatable {
         let age = now.timeIntervalSince(receivedAt)
         guard age >= 0 else { return false }
         return policy.isPersistent(feature) || age < policy.lifetime
+    }
+
+    func fitnessDeadline(context: String?, now: Date) -> Date? {
+        guard allows("fitness", context: context, now: now) else { return nil }
+        return receivedAt.addingTimeInterval(policy.lifetime)
     }
 
 }

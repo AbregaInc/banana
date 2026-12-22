@@ -373,6 +373,26 @@ def watch_problems(app: Path, info: dict) -> list[str]:
     return problems
 
 
+def agenda_widget_problems(app: Path, info: dict, prefix: str) -> list[str]:
+    primary = info["CFBundleIdentifier"]
+    group = primary + ".beta.widget.agenda"
+    widgets = list((app / "PlugIns").glob("*.appex"))
+    if len(widgets) != 1:
+        return ["TestFlight requires one embedded iOS widget extension"]
+    bundle = widgets[0]
+    widget = info_plist(bundle)
+    expected = {key: info.get(key) for key in ("CFBundleVersion", "CFBundleShortVersionString")}
+    expected.update(CFBundleIdentifier=primary + ".widget", BananaWidgetAgendaGroup=group)
+    if info.get("BananaWidgetAgendaGroup") != group or any(not value or widget.get(key) != value for key, value in expected.items()):
+        return ["TestFlight widget identity, agenda group or version does not match the app"]
+    if not widget.get("CFBundleExecutable") or widget.get("NSExtension", {}).get("NSExtensionPointIdentifier") != "com.apple.widgetkit-extension":
+        return ["TestFlight requires a WidgetKit extension"]
+    signed = entitlements(executable(bundle, widget))
+    if signed.get("application-identifier") != prefix + primary + ".widget" or signed.get("keychain-access-groups") != [prefix + group]:
+        return ["TestFlight widget must use only the Beta agenda group"]
+    return []
+
+
 def check(target: Path) -> int:
     app = primary_app(target)
     info = info_plist(app)
@@ -450,8 +470,11 @@ def check(target: Path) -> int:
         else:
             problems.extend(watch_problems(app, info))
         prefix = signed.get("application-identifier", "").removesuffix(info.get("CFBundleIdentifier", ""))
-        if not prefix.endswith(".") or signed.get("keychain-access-groups") != [prefix + info.get("CFBundleIdentifier", "") + ".beta"]:
-            problems.append("TestFlight requires the Beta keychain group alone")
+        beta_group = prefix + info.get("CFBundleIdentifier", "") + ".beta"
+        if not prefix.endswith(".") or signed.get("keychain-access-groups") != [beta_group, beta_group + ".widget.agenda"]:
+            problems.append("TestFlight requires only the Beta app and agenda keychain groups")
+        elif resources == app:
+            problems.extend(agenda_widget_problems(app, info, prefix))
         if signed.get("com.apple.developer.icloud-container-identifiers") != [info.get("BananaCloudContainer")]:
             problems.append("TestFlight requires the Beta cloud entitlement alone")
     for key in signed:

@@ -41,6 +41,10 @@ final class AnchoredTimingHub: ObservableObject {
         WellnessStore.shared.$supplements.dropFirst().sink { [weak self] _ in self?.refreshSoon() }.store(in: &watches)
         #endif
         OccurrenceStore.shared.$occurrences.dropFirst().sink { [weak self] _ in self?.refreshSoon() }.store(in: &watches)
+        ModuleStore.shared.$fitnessEligible.dropFirst().sink { [weak self] allowed in
+            if !allowed { self?.announcedWorkouts.removeAll() }
+            self?.refreshSoon()
+        }.store(in: &watches)
         ModuleStore.shared.$choice.dropFirst().removeDuplicates().sink { [weak self] _ in self?.refreshSoon() }.store(in: &watches)
         refreshSoon()
     }
@@ -123,16 +127,18 @@ final class AnchoredTimingHub: ObservableObject {
         #endif
 
         #if BANANA_MODULE_FOOD
-        let wellness = WellnessStore.shared
-        signals.meals = wellness.meals.filter { isToday($0.date) && $0.date <= now }
-            .map { ($0.date, AnchoredTiming.mealPart(at: $0.date, calendar: calendar)) }
-        signals.usualMeals = Self.usualMealMinutes(wellness.meals, now: now, calendar: calendar)
-        for log in wellness.supplementLogs where log.status == .taken && isToday(log.date) {
-            signals.taken[log.supplementID] = min(signals.taken[log.supplementID] ?? log.date, log.date)
-        }
-        for supplement in wellness.supplements {
-            signals.doseTimes[supplement.id] = calendar.date(bySettingHour: supplement.safeHour,
-                                                             minute: supplement.safeMinute, second: 0, of: today)
+        if FeatureAccessStore.fitnessAllowed {
+            let wellness = WellnessStore.shared
+            signals.meals = wellness.meals.filter { isToday($0.date) && $0.date <= now }
+                .map { ($0.date, AnchoredTiming.mealPart(at: $0.date, calendar: calendar)) }
+            signals.usualMeals = Self.usualMealMinutes(wellness.meals, now: now, calendar: calendar)
+            for log in wellness.supplementLogs where log.status == .taken && isToday(log.date) {
+                signals.taken[log.supplementID] = min(signals.taken[log.supplementID] ?? log.date, log.date)
+            }
+            for supplement in wellness.supplements {
+                signals.doseTimes[supplement.id] = calendar.date(bySettingHour: supplement.safeHour,
+                                                                 minute: supplement.safeMinute, second: 0, of: today)
+            }
         }
         #else
         _ = today
