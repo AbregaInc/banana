@@ -99,4 +99,77 @@ final class AvailabilityFinderTests: XCTestCase {
         let text = AvailabilityFinder.text(for: [], request: AvailabilityRequest(), timeZone: calendar.timeZone)
         XCTAssertTrue(text.contains("don't have any open time"))
     }
+
+    func testPreferencesOptionsAndDefaultsHoldInvariants() {
+        XCTAssertEqual(AvailabilityPreferences.durationOptions, [15, 30, 45, 60, 90])
+        XCTAssertTrue(AvailabilityPreferences.durationOptions.contains(AvailabilityPreferences.defaultDurationMinutes))
+        XCTAssertEqual(AvailabilityPreferences.dayCountOptions, [3, 5, 10])
+        XCTAssertTrue(AvailabilityPreferences.dayCountOptions.contains(AvailabilityPreferences.defaultDayCount))
+        XCTAssertTrue(AvailabilityPreferences.dayStartMinutesOptions.contains(AvailabilityPreferences.defaultDayStartMinutes))
+        XCTAssertTrue(AvailabilityPreferences.dayEndMinutesOptions.contains(AvailabilityPreferences.defaultDayEndMinutes))
+        XCTAssertTrue(AvailabilityPreferences.bufferOptions.contains(AvailabilityPreferences.defaultBufferMinutes))
+        XCTAssertEqual(AvailabilityPreferences.dayStartMinutesOptions.first, 6 * 60)
+        XCTAssertEqual(AvailabilityPreferences.dayStartMinutesOptions.last, 12 * 60)
+        XCTAssertEqual(AvailabilityPreferences.dayEndMinutesOptions.first, 13 * 60)
+        XCTAssertEqual(AvailabilityPreferences.dayEndMinutesOptions.last, 22 * 60)
+
+        let keys = [
+            AvailabilityPreferences.Key.durationMinutes,
+            AvailabilityPreferences.Key.dayCount,
+            AvailabilityPreferences.Key.dayStartMinutes,
+            AvailabilityPreferences.Key.dayEndMinutes,
+            AvailabilityPreferences.Key.includeWeekends,
+            AvailabilityPreferences.Key.bufferMinutes,
+        ]
+        XCTAssertEqual(Set(keys).count, keys.count)
+        XCTAssertTrue(keys.allSatisfy { !$0.contains(".") })
+    }
+
+    func testPreferencesRequestClampsEndAfterStart() {
+        let request = AvailabilityPreferences.request(
+            durationMinutes: 90,
+            dayCount: 10,
+            dayStartMinutes: 12 * 60,
+            dayEndMinutes: 11 * 60,
+            includeWeekends: true,
+            bufferMinutes: 15
+        )
+        XCTAssertEqual(request.duration, 90 * 60)
+        XCTAssertEqual(request.dayCount, 10)
+        XCTAssertEqual(request.dayStartMinutes, 12 * 60)
+        XCTAssertEqual(request.dayEndMinutes, 12 * 60 + AvailabilityPreferences.minimumWindowMinutes)
+        XCTAssertTrue(request.includeWeekends)
+        XCTAssertEqual(request.buffer, 15 * 60)
+    }
+
+    func testNextRelaxationProgressesThroughAllBranches() {
+        var request = AvailabilityPreferences.request(
+            durationMinutes: 30,
+            dayCount: 5,
+            dayStartMinutes: 9 * 60,
+            dayEndMinutes: 18 * 60,
+            includeWeekends: false,
+            bufferMinutes: 15
+        )
+
+        let first = AvailabilityFinder.nextRelaxation(for: request)
+        XCTAssertEqual(first, .extendDays(10))
+        XCTAssertEqual(first?.title, "Check next 10 days")
+        request = first!.applying(to: request)
+        XCTAssertEqual(request.dayCount, 10)
+
+        let second = AvailabilityFinder.nextRelaxation(for: request)
+        XCTAssertEqual(second, .includeWeekends)
+        XCTAssertEqual(second?.title, "Include weekends")
+        request = second!.applying(to: request)
+        XCTAssertTrue(request.includeWeekends)
+
+        let third = AvailabilityFinder.nextRelaxation(for: request)
+        XCTAssertEqual(third, .clearBuffer)
+        XCTAssertEqual(third?.title, "Remove meeting gap")
+        request = third!.applying(to: request)
+        XCTAssertEqual(request.buffer, 0)
+
+        XCTAssertNil(AvailabilityFinder.nextRelaxation(for: request))
+    }
 }
