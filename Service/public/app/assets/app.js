@@ -9,6 +9,7 @@ import { visibleDays, eventOnDay, layoutEvents, stepDay, authoredEvents } from '
 import {metrics, period, inPeriod, readings, summary as metricSummary, nights, awakeMinutes, sleepVariation, refreshKind, doseInPeriod, displayMetric, latestReading, defaultHiddenMetrics, STATUS_INTERVAL_MS, shouldCheckStatus} from './health-model.js';
 import { sharingControls } from './sharing.js';
 import { canViewPage } from './sharing-navigation.js';
+import { podcastsView } from './podcasts-view.js';
 
 const appHome = document.querySelector('meta[name="app-home"]').content;
 const $ = (s) => document.querySelector(s);
@@ -57,7 +58,7 @@ const pages = {
 };
 let renderId = 0, lastStatusCheck=0;
 let account, view = 'overview', generation = 0, refreshing = false, detailRecords = [], detailGeneration = 0;
-let query = '', podcastTab = 'history', planDay = dayKey(Date.now());
+let query = '', planDay = dayKey(Date.now());
 const agendas = new CalendarWindowCache();
 const filterStates=new Map();
 let liveFilter=parseFilters('', 'plan'), filterSources=[];
@@ -123,6 +124,32 @@ function periodControls(){if(view==='health')return trendControls();const w=heal
 
 const sharing=sharingControls({request,escape,notice:showNotice,rerender:render});
 const receivedFeeds=shareFeedControls({request,escape,notice:showNotice});
+const podcastsController=podcastsView({
+  getAccount:()=>account,
+  getGeneration:()=>generation,
+  getView:()=>view,
+  nextPass:()=>++renderId,
+  isCurrentPass:(pass)=>pass===renderId,
+  getFilterState:()=>({query,liveFilter}),
+  matches,
+  displayRecords,
+  records,
+  hasCached:(type)=>cache.has(type),
+  fields,
+  row,
+  listenRow,
+  listHTML,
+  sortDate,
+  empty,
+  viewCount,
+  num,
+  human,
+  date,
+  duration,
+  resetDetailRecords:()=>{detailRecords=[];},
+  getContentRoot:()=>$('#content'),
+  fallbackRender:()=>render(),
+});
 const canView=id=>canViewPage(account,id);
 
 async function request(path, options = {}) {
@@ -226,6 +253,7 @@ function filterControls(){
 function rememberFilters(){filterStates.set(view,{query,filter:structuredClone(liveFilter)});saveViewPreferences();}
 function updateFilter(next){
   if(view==='notes'){ notesPage=0; notesCursors=['']; }
+  if(view==='podcasts'){ podcastsController.resetPagination(); }
   liveFilter=next;rememberFilters();render(true);
 }
 
@@ -416,18 +444,7 @@ async function health() {
   return html;
 }
 async function podcasts() {
-  const [listens,shows,transcripts,progress]=await Promise.all(['podcast.listen','podcast.show','podcast.transcript','podcast.progress'].map(records));
-  const tabs=`<div class="tabs" aria-label="Listening views">${[['history','History',listens],['shows','Shows',shows],['transcripts','Transcripts',transcripts],['progress','Progress',progress]].map(([id,label,a])=>`<button data-podcast-tab="${id}" aria-pressed="${podcastTab===id}">${label} · ${num(a.length)}</button>`).join('')}</div>`;
-  const episodeNames=new Map(listens.map(r=>[fields(r).episodeID,fields(r).episodeTitle]));
-  const data={history:listens,shows,transcripts,progress}[podcastTab];
-  const shown=data.filter(r=>matches(r)||Boolean(query&&episodeNames.get(r.id)?.toLowerCase().includes(query.toLowerCase())));
-  viewCount(shown.length);
-  let body;
-  if(podcastTab==='history')body=listHTML(sortDate(shown),listenRow);
-  if(podcastTab==='shows')body=listHTML(shown.sort((a,b)=>String(fields(a).title).localeCompare(String(fields(b).title))),r=>{const f=fields(r);return row(r,f.title||'Podcast',f.author||'','','↗');});
-  if(podcastTab==='transcripts')body=listHTML(shown,r=>row(r,episodeNames.get(r.id)||'Episode transcript',human(fields(r).source),'','Read ↗'));
-  if(podcastTab==='progress')body=listHTML(sortDate(shown,'updatedAt'),r=>{const f=fields(r);return row(r,episodeNames.get(r.id)||'Episode progress',f.completed?'Finished':'In progress',date(f.updatedAt),duration(f.position));});
-  return tabs+(shown.length?body:empty('No listening history',query?'No listening matches your search.':account.shared?'Shared listening appears after the owner’s devices sync.':'Your listening will appear after your devices sync.'));
+  return podcastsController.render(renderId, generation);
 }
 const notesPageSize = 30;
 let notesPage = 0, notesCursors = [''], notesGeneration;
@@ -527,7 +544,7 @@ function forgetSavedViews() {
   planMode='day';
 }
 function signedOut() {
-  sharing.clear(); receivedFeeds.clear();
+  sharing.clear(); receivedFeeds.clear(); podcastsController.clear();
   hiddenMetrics=new Set();$('#refresh').textContent='Refresh';$('#refresh').removeAttribute('aria-label');
   generation++;detailGeneration++;account=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;filterStates.clear();clearTimeout(searchTimer);query='';liveFilter=parseFilters('','text');livePredicate=prepareFilters(liveFilter);cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;detailRecords=[];agendas.clear();workoutEntries=[];workoutEntriesMemo=null;currentWorkout=null;recordingWorker?.terminate();recordingWorker=null;
   $('#detail').close();$('#detail-content').replaceChildren();$('#content').replaceChildren();
@@ -567,7 +584,7 @@ async function refresh({quiet=false}={}) {
     if(quiet)next=applyPreferences(await(await request(dataURL('account'))).json());
     if(!account)return;
     account=next;loadMetricPreferences();if(!canView(view)){view="overview";location.hash="overview";}updateAccount();
-    generation++;detailGeneration++;$('#detail').close();$('#detail-content').replaceChildren();cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;agendas.clear();workoutEntries=[];workoutEntriesMemo=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;await render();
+    generation++;detailGeneration++;podcastsController.clear();$('#detail').close();$('#detail-content').replaceChildren();cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;agendas.clear();workoutEntries=[];workoutEntriesMemo=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;await render();
     $('#refresh').textContent='Refresh';$('#refresh').removeAttribute('aria-label');
     if(!quiet)showNotice(account.shared?'The shared view is up to date.':'Up to date. Changes made in Banana appear here after your devices sync.');
   }catch(e){if(!quiet&&account)showNotice(e.message,true);}
@@ -631,8 +648,9 @@ async function showDetail(r) {
     html=heading('Episode transcript',human(f.source))+'<div id="transcript-body" class="body-copy"><p class="loading" role="status">Opening transcript…</p></div>';
   }else if(r.type==='podcast.listen'){
     html=heading(f.episodeTitle||'Listening session',f.podcastTitle||'')+`<dl class="detail-data">${stat('Listened',`${date(f.date)} · ${time(f.date)}`)}${stat('Duration',f.endedAt?duration((f.endedAt-f.date)/1000):'In progress')}${f.place?stat('Place',f.place):''}</dl>`;
-    if(f.episodeID && (cache.get('podcast.transcript')??[]).some(t=>t.id===f.episodeID)){
-      const t=cache.get('podcast.transcript').find(t=>t.id===f.episodeID);html+=`<button class="button" ${openAttr(t)}>Read transcript ↗</button>`;
+    if(f.episodeID && cache.has('podcast.transcript')){
+      const t=cache.get('podcast.transcript').find(t=>t.id===f.episodeID);
+      if(t)html+=`<button class="button" data-transcript-action ${openAttr(t)}>Read transcript ↗</button>`;
     }
   }else if(r.type==='podcast.progress'){
     html=heading('Episode progress')+`<dl class="detail-data">${stat('Position',duration(f.position))}${stat('Status',f.completed?'Finished':'In progress')}${stat('Updated',date(f.updatedAt))}</dl>`;
@@ -671,6 +689,17 @@ async function showDetail(r) {
       const text=data.text || (data.segments??[]).map(s=>s.text||'').join('\n\n') || (data.words??[]).map(w=>w.text||w.word||'').join(' ');
       const body=$('#transcript-body');if(body)body.textContent=text||'The transcript has no readable text yet.';
     }catch(e){if(current===detailGeneration && $('#transcript-body'))$('#transcript-body').textContent=e.message;}
+  }else if(r.type==='podcast.listen' && f.episodeID && !cache.has('podcast.transcript') && (account.counts?.['podcast.transcript']??0)>0){
+    const epoch=generation;
+    try{
+      const transcripts=await records('podcast.transcript');
+      if(current!==detailGeneration || epoch!==generation || !account)return;
+      const t=transcripts.find(item=>item.id===f.episodeID);
+      const content=$('#detail-content');
+      if(t && content && !content.querySelector('[data-transcript-action]')){
+        content.insertAdjacentHTML('beforeend',`<button class="button" data-transcript-action ${openAttr(t)}>Read transcript ↗</button>`);
+      }
+    }catch{}
   }
 }
 
@@ -706,7 +735,8 @@ $('#content').addEventListener('click',(e)=>{
   const mode=e.target.closest('[data-plan-mode]');if(mode){saveCalendarScroll();planMode=mode.dataset.planMode;try{localStorage.setItem('banana.plan.mode',planMode);}catch{}render();return;}
   const selected=e.target.closest('[data-select-day]');if(selected){saveCalendarScroll();planDay=selected.dataset.selectDay;planMode='day';render();return;}
   const day=e.target.closest('[data-plan-day]');if(day){saveCalendarScroll();planDay=day.dataset.planDay;render();return;}
-  const tab=e.target.closest('[data-podcast-tab]');if(tab){podcastTab=tab.dataset.podcastTab;render();return;}
+  const podcastStep=e.target.closest('[data-podcast-page]');if(view==='podcasts'&&podcastStep){podcastsController.stepPage(Number(podcastStep.dataset.podcastPage));return;}
+  const tab=e.target.closest('[data-podcast-tab]');if(tab){podcastsController.switchTab(tab.dataset.podcastTab);return;}
   if(e.target.closest('[data-retry]'))render();
 });
 $('#content').addEventListener('change',async e=>{
