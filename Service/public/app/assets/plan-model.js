@@ -13,6 +13,26 @@ export function eventMinutes(e,key){
   const start=new Date(e.start.dateTime),end=new Date(e.end.dateTime),from=new Date(key+'T00:00:00'),to=new Date(stepDay(key,1)+'T00:00:00');
   return {start:start<from?0:start.getHours()*60+start.getMinutes(),end:end>=to?1440:end.getHours()*60+end.getMinutes()};
 }
+export const calendarEventHeight=(start,end)=>Math.max(24,(end-start)/60*58);
+export function calendarEventStates(e){
+  const states=[];
+  if(e.completed)states.push('Completed');
+  if(e.skipped)states.push('Skipped');
+  if(e.showsAsFree)states.push('Free');
+  return states;
+}
+export function calendarEventLabel(e,formatTime){
+  const location=typeof e.location==='string'?e.location.trim():'';
+  return [
+    e.title,
+    `${formatTime(e.start.dateTime)} to ${formatTime(e.end.dateTime)}`,
+    e.calendar,
+    e.alsoOn?.length?`also on ${e.alsoOn.map(c=>c.calendar).join(', ')}`:'',
+    ...calendarEventStates(e),
+    location,
+  ].filter(Boolean).join(', ');
+}
+export const allDayEventText=(e)=>`${e.title}${e.showsAsFree?' · Free':''}`;
 export function layoutEvents(events,key){
   const ordered=events.map(event=>({event,...eventMinutes(event,key)})).sort((a,b)=>a.start-b.start||a.end-b.end||String(a.event.id).localeCompare(String(b.event.id)));
   const groups=[];let group=[],until=-1;

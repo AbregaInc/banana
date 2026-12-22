@@ -179,3 +179,19 @@ test('mergeWorkouts bounds the neighbor scan even for extreme finite timestamps'
     assert.deepEqual(entries.map(entry=>entry.id),['one']);
   }
 });
+
+test('pool lap table renders a visible Fastest pill badge on the fastest lap and on every tied fastest lap',()=>{
+  const single=mergeWorkouts([summary('swim-1',{activity:'Pool swim',laps:[{number:1,duration:32},{number:2,duration:29},{number:3,duration:31}],strokeSeries:[{t:32,value:20},{t:61,value:39},{t:92,value:60}]})],null)[0];
+  const singleHTML=workoutHTML(single);
+  assert.equal((singleHTML.match(/<span class="pill">Fastest<\/span>/g)??[]).length,1);
+  assert.match(singleHTML,/<tr class="fastest-lap"><td>2 <span class="pill">Fastest<\/span><\/td>/);
+  assert.match(singleHTML,/<tr ><td>1<\/td>/);
+  assert.match(singleHTML,/<tr ><td>3<\/td>/);
+
+  const tied=mergeWorkouts([summary('swim-2',{activity:'Pool swim',laps:[{number:1,duration:30},{number:2,duration:33},{number:3,duration:30}],strokeSeries:[{t:30,value:18},{t:63,value:38},{t:93,value:56}]})],null)[0];
+  const tiedHTML=workoutHTML(tied);
+  assert.equal((tiedHTML.match(/<span class="pill">Fastest<\/span>/g)??[]).length,2);
+  assert.match(tiedHTML,/<tr class="fastest-lap"><td>1 <span class="pill">Fastest<\/span><\/td>/);
+  assert.match(tiedHTML,/<tr ><td>2<\/td>/);
+  assert.match(tiedHTML,/<tr class="fastest-lap"><td>3 <span class="pill">Fastest<\/span><\/td>/);
+});
