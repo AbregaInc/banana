@@ -1,7 +1,10 @@
 export const FEATURES = Object.freeze(['email', 'calendarCloud', 'whatsapp']);
 export const POLICY_TTL = 15 * 60 * 1000;
 
+const productionFeatures = Object.freeze(['calendarCloud', 'email']);
+
 export async function featureAllowed(deps, account, feature) {
+  if (deps.config?.productionFeatures) return Boolean(account) && productionFeatures.includes(feature);
   if (!account || !FEATURES.includes(feature) || !await providerDevicesReady(deps, account)) return false;
   const row = await deps.db.first(
     'SELECT enabled, expires_at FROM feature_access WHERE account_id = ? AND feature = ?', account, feature);
@@ -10,6 +13,10 @@ export async function featureAllowed(deps, account, feature) {
 
 export async function featurePolicy(deps, account) {
   const now = deps.now();
+  if (deps.config?.productionFeatures) {
+    const enabled = account ? productionFeatures : [];
+    return { version: 1, issuedAt: now, expiresAt: now + POLICY_TTL, enabled, persistent: enabled };
+  }
   const rows = await deps.db.all(
     'SELECT feature, enabled, expires_at FROM feature_access WHERE account_id = ?', account);
   const ready = await providerDevicesReady(deps, account);

@@ -51,7 +51,7 @@ def verify_result(payload):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--environment', required=True, choices=['stable', 'beta'])
+    parser.add_argument('--environment', required=True, choices=['beta'])
     parser.add_argument('--account', required=True, help='Existing Banana account ID in this environment, not a Google email')
     parser.add_argument('--feature', required=True, choices=['email', 'calendarCloud', 'whatsapp'])
     parser.add_argument('--access', required=True, choices=['grant', 'revoke'])
@@ -68,10 +68,9 @@ def main():
     if not args.apply:
         print(f'Validated {args.access} for {args.feature} in {args.environment}; no changes made.')
         return
-    database = 'banana-service' if args.environment == 'stable' else 'banana-service-beta'
+    database = 'banana-service-beta'
     command = [*WRANGLER, 'd1', 'execute', database, '--remote', '--command', sql, '--json']
-    if args.environment == 'beta':
-        command += ['--env', 'beta']
+    command += ['--env', 'beta']
     result = subprocess.run(command, cwd=SERVICE, capture_output=True, text=True)
     if result.returncode:
         parser.exit(1, 'The service request failed; the update is not confirmed.\n')
