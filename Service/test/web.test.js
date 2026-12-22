@@ -8,6 +8,7 @@ import { calendarInfoID } from '../src/calendar-preferences.js';
 import { createVault } from '../src/crypto.js';
 import { createSigner } from '../src/booking/sign.js';
 import { lzfseDecompress } from '../public/app/assets/vendor/lzfse.js';
+import { page } from '../src/web/page.js';
 
 async function fixture() {
   const s=setup();
@@ -447,4 +448,15 @@ test('web: /app/api/records validates window parameters, honors Health consent, 
   assert.deepEqual((await(await get(`/app/api/records?type=food.meal&from=${dayStart}&to=${dayEnd}`)).json()).records,[]);
   assert.deepEqual((await(await get(`/app/api/records?type=food.dose&fromDay=2026-10-19&toDay=2026-10-19&from=${dayStart}&to=${dayEnd}`)).json()).records,[]);
 });
+
+test('web: skip-link targets are programmatically focusable and sidebar status reflows on narrow screens', () => {
+  const html = page();
+  assert.match(html, /<main class="welcome" id="welcome" tabindex="-1">/);
+  assert.match(html, /<div id="shared-home" tabindex="-1" hidden><\/div>/);
+  assert.match(html, /<main id="main" tabindex="-1">/);
+  const css = readFileSync(new URL('../public/app/assets/app.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /\.sidebar-bottom[^{]*\{[^}]*display\s*:\s*none/);
+  assert.match(css, /@media\(max-width:760px\)\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\.sidebar-bottom\{[^}]*display:flex;flex-wrap:wrap;[^}]*gap:4px 12px/);
+});
+
 
