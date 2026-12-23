@@ -23,7 +23,10 @@ const OTHER_CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts.other.rea
 export const SENDER_SCOPES = [CONTACTS_SCOPE, OTHER_CONTACTS_SCOPE];
 
 const hasContactsScope = "(" + SENDER_SCOPES.map(scope => `instr(' '||g.scopes||' ', ' ${scope} ')>0`).join(" OR ") + ")";
-const currentGrant = `EXISTS (SELECT 1 FROM google_links g JOIN feature_access f ON f.account_id=g.account_id AND f.feature='email'
+export const PRODUCTION_CONTACT_ACCESS = `EXISTS (SELECT 1 FROM google_links g
+  WHERE g.account_id=? AND g.sub=? AND g.contact_epoch=? AND g.refresh_token IS NOT NULL AND g.status='ok'
+    AND ${hasContactsScope})`;
+const trialContactAccess = `EXISTS (SELECT 1 FROM google_links g JOIN feature_access f ON f.account_id=g.account_id AND f.feature='email'
   WHERE g.account_id=? AND g.sub=? AND g.contact_epoch=? AND g.refresh_token IS NOT NULL AND g.status='ok'
     AND ${hasContactsScope} AND f.enabled=1 AND (f.expires_at IS NULL OR f.expires_at>?) AND NOT EXISTS
     (SELECT 1 FROM devices d WHERE d.account_id=g.account_id AND d.provider_protocol<1))`;
@@ -45,6 +48,9 @@ const flights = new Map();
 
 export function senderImages(deps, vault) {
   const { db, blobs, now } = deps;
+  const currentGrant = deps.config?.productionFeatures ? PRODUCTION_CONTACT_ACCESS : trialContactAccess;
+  const grantParameters = (account, sub, epoch) => deps.config?.productionFeatures
+    ? [account, sub, epoch] : [account, sub, epoch, now()];
   const sources = { fetch: deps.outbound ?? ((...a) => fetch(...a)), rasterSvg: deps.rasterSvg ?? null };
   const answerWithin = deps.senderAnswerWithin ?? ANSWER_WITHIN;
 
@@ -134,7 +140,7 @@ export function senderImages(deps, vault) {
         }
         console.log(`senders: contacts unavailable (${error.name} ${error.status ?? ""})`);
         await db.run(`INSERT INTO sender_contact_syncs (account_id, google_sub, synced_at) SELECT ?, ?, ? WHERE ${currentGrant}
-          ON CONFLICT (account_id, google_sub) DO UPDATE SET synced_at = excluded.synced_at`, account, link.sub, now(), account, link.sub, link.contact_epoch, now());
+          ON CONFLICT (account_id, google_sub) DO UPDATE SET synced_at = excluded.synced_at`, account, link.sub, now(), ...grantParameters(account, link.sub, link.contact_epoch));
       }
     }
   }
@@ -169,7 +175,7 @@ export function senderImages(deps, vault) {
     }
     const kept = new Map((await db.all("SELECT address_hash, photo_url, image, image_checked_at, grant_epoch FROM sender_contacts WHERE account_id = ? AND google_sub = ? AND source = 'contact' AND image IS NOT NULL", account, link.sub))
       .map((r) => [r.address_hash, r]));
-    const grant = [account, link.sub, link.contact_epoch, now()];
+    const grant = grantParameters(account, link.sub, link.contact_epoch);
     const statements = [{ sql: `DELETE FROM sender_contacts WHERE account_id=? AND google_sub=? AND ${currentGrant}`, params: [account,link.sub,...grant] }];
     const entries = [...found];
     for (let i = 0; i < entries.length; i += 100) {
@@ -209,7 +215,7 @@ export function senderImages(deps, vault) {
       const generation = await db.first(`INSERT INTO sender_private_objects(account_id,image,object_key,touched_at)
         SELECT ?,?,?,? WHERE ${currentGrant} ON CONFLICT(account_id,image) DO UPDATE SET
         touched_at=max(touched_at,excluded.touched_at) RETURNING object_key`, account,image,
-        `senders/u/${account}/${crypto.randomUUID()}/${image}`,now(),account,row.google_sub,row.grant_epoch,now());
+        `senders/u/${account}/${crypto.randomUUID()}/${image}`,now(),...grantParameters(account,row.google_sub,row.grant_epoch));
       if (!generation) return null;
       objectKey = generation.object_key;
       if (!await blobs.head(objectKey) && !await blobs.put(objectKey,answer.image.bytes,{sha256:image})) throw new Error("image checksum");
@@ -217,7 +223,7 @@ export function senderImages(deps, vault) {
     const saved = await db.run(`UPDATE sender_contacts SET image=?,image_checked_at=? WHERE account_id=? AND google_sub=?
       AND address_hash=? AND source='contact' AND grant_epoch=? AND photo_url=? AND ${currentGrant}
       AND (? IS NULL OR EXISTS(SELECT 1 FROM sender_private_objects WHERE object_key=?))`,
-      image,now(),account,row.google_sub,row.address_hash,row.grant_epoch,row.photo_url,account,row.google_sub,row.grant_epoch,now(),objectKey,objectKey);
+      image,now(),account,row.google_sub,row.address_hash,row.grant_epoch,row.photo_url,...grantParameters(account,row.google_sub,row.grant_epoch),objectKey,objectKey);
     if (!saved.changes) {
       if (image) {
         await removeUnused(deps, account, [image]);

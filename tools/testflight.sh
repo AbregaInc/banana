@@ -40,7 +40,7 @@ team=$(banana_setting DEVELOPMENT_TEAM)
 bundle=$(banana_setting BANANA_BUNDLE_ID)
 host=$(banana_setting BANANA_SERVICE_HOST)
 if [[ "$flavour" == appstore ]]; then
-  channel=appstore configuration=AppStore environment=production email=NO suffix=AppStore
+  channel=appstore configuration=AppStore environment=production email=YES suffix=AppStore
 else
   channel=testflight configuration=TestFlight environment=beta email=YES suffix=Beta
   beta_host=$(banana_setting BANANA_SERVICE_HOST_BETA)
