@@ -134,7 +134,7 @@ final class AppModulesTests: XCTestCase {
         for word in appStore.split(whereSeparator: \.isWhitespace) {
             XCTAssertTrue(AppModule.allCases.map(\.compileCondition).contains(String(word)), "unknown module \(word)")
         }
-        XCTAssertFalse(AppModule.named(inSetting: appStore).contains(.email), "the App Store app has no Email")
+        XCTAssertEqual(AppModule.named(inSetting: appStore), [.email])
     }
 
     func testPlanAndItsOwnPlacesAreAlwaysThere() {
