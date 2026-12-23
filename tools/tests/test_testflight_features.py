@@ -59,9 +59,9 @@ class TestFlightFeatureTests(unittest.TestCase):
         self.assertNotIn("NSPhotoLibraryUsageDescription", derived)
         self.assertNotIn("_banana-audio._tcp", derived["NSBonjourServices"])
 
-    def test_stable_and_app_store_refuse_optional_modules(self):
+    def test_stable_and_app_store_refuse_unapproved_modules(self):
         for channel in ("stable", "appstore"):
-            for name in modules.MODULES:
+            for name in set(modules.MODULES) - {"email"}:
                 with self.subTest(channel=channel, module=name):
                     info = {"BananaReleaseChannel": channel, "BananaModules": modules.MODULES[name]["condition"]}
                     with mock.patch.object(modules, "info_plist", return_value=info), contextlib.redirect_stdout(io.StringIO()):
