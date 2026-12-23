@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated 6 December 2026.
+Last updated 22 December 2026.
 
 Banana is made by Abrega, Inc. (“we”). This policy says what the app and this website do with information, in plain words. We are responsible for the information described here; write to [support@abrega.com](mailto:support@abrega.com) about any of it.
 
@@ -93,8 +93,9 @@ When Banana stalls, uses too much battery or memory, or crashes, and Share usage
 
 When you connect Google, its permission screen can ask for access to your calendar, to read, change and send your Gmail, and to use your contacts’ addresses and photos. You can leave individual permissions unchecked. Email requires Gmail permission.
 
-- **What our server keeps.** Google’s permission, the same one your calendar uses, stored encrypted with the key kept apart from the data. A copy of your mailbox, so each message is downloaded from Google once and all your devices get it from our server: for each message its id, conversation, labels and date, and its content (headers, body, and the attachments a device opened), each message encrypted on its own. Content no device has opened for 90 days is dropped and fetched again when needed. A message deleted in Gmail goes from our copy too.
-- **Staying current.** Gmail tells our server when your mailbox changes; the server reads what changed and passes it on to your devices.
+- **What our server keeps.** We encrypt your Google authorization and keep the key separately. To sync your mailbox across devices, our server keeps message and conversation identifiers, labels, dates, headers, message bodies and downloaded attachments. Message content is encrypted separately for each message. Content no device has opened for 90 days is dropped and fetched again when needed. A message deleted in Gmail goes from our copy too.
+- **Attachment search.** Our server can download supported attachments before you open them. It extracts text for search and can use Cloudflare’s document conversion service for files such as PDFs and spreadsheets. The extracted text is encrypted and synced to your devices.
+- **Staying current.** Our server checks Gmail for changes and syncs them to your devices. It can also use change notices from Gmail when available.
 - **What you do goes to Gmail.** Marking read, starring, labels, Done (archive), spam, Trash and restoring from it, and snooze, which is a label Banana adds and takes off again when the conversation comes back to your inbox. Banana never permanently deletes mail. Replies and new messages are saved as drafts in your Gmail and sent through Gmail when you send them; discarding one deletes that draft.
 - **On your devices.** Each device keeps a copy of the mail it shows, for reading and searching offline, until you delete Banana there.
 - **Not shared.** Your mail is not part of guest sharing.
@@ -157,7 +158,7 @@ Banana has no advertising and does not sell your information. Information is dis
 - Turn off usage counts and crash and performance reports in Settings › About.
 - Withdraw your yes for health data: turn off Sync Health in Settings › Accounts & calendars.
 - Delete your Banana account in Settings › Accounts & calendars.
-- Disconnect Google in Settings › Accounts & calendars, and remove Banana's access at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+- Disconnect Google in Settings › Accounts & calendars, and remove Banana's access at [Google account permissions](https://myaccount.google.com/permissions).
 - Deleting the app removes what's on that device.
 - You can ask us for a copy of what we hold about you, to correct it, to delete it or to stop using it, at [support@abrega.com](mailto:support@abrega.com). You can also complain to your data protection authority.
 
