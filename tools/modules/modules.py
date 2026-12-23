@@ -425,7 +425,7 @@ def check(target: Path) -> int:
                   'which Config/Modules.json "appStore.allowedModules" does not allow')
             return 1
         primary = info.get("BananaPrimaryBundleIdentifier")
-        if channel == "stable" or target.suffix == ".xcarchive" or primary:
+        if channel == "stable" or target.suffix == ".xcarchive" or primary or "email" in have:
             if not primary or info.get("CFBundleIdentifier") != primary:
                 problems.append(f"{channel} requires the primary app identity")
             if info.get("BananaServiceHost") == BETA_SERVICE_HOST:
@@ -458,6 +458,20 @@ def check(target: Path) -> int:
 
     binary = executable(app, info)
     signed = entitlements(binary)
+    if channel in ("stable", "appstore") and (target.suffix == ".xcarchive" or "email" in have):
+        resources = app / "Contents/Resources" if (app / "Contents").is_dir() else app
+        if setting != "BANANA_MODULE_EMAIL" or info.get("BananaServiceHost") != "api.bananatheapp.com":
+            problems.append("Production requires only Email and the production service")
+        marker = resources / "banana-local-features.txt"
+        if not marker.is_file() or set(marker.read_text().split()) != {"AI", "EMAIL"}:
+            problems.append("Production requires the AI and Email markers only")
+        manifest = resources / "PrivacyInfo.xcprivacy"
+        entries = plistlib.loads(manifest.read_bytes()).get("NSPrivacyCollectedDataTypes", []) if manifest.is_file() else []
+        email = [row for row in entries if row.get("NSPrivacyCollectedDataType") == "NSPrivacyCollectedDataTypeEmailsOrTextMessages"]
+        if (len(email) != 1 or email[0].get("NSPrivacyCollectedDataTypeLinked") is not True
+                or email[0].get("NSPrivacyCollectedDataTypeTracking") is not False
+                or email[0].get("NSPrivacyCollectedDataTypePurposes") != ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]):
+            problems.append("Production requires the linked, non-tracking Email privacy declaration")
     if testflight and target.suffix == ".xcarchive":
         resources = app / "Contents/Resources" if (app / "Contents").is_dir() else app
         marker = resources / "banana-local-features.txt"

@@ -22,7 +22,9 @@ final class ModuleStore: ObservableObject {
     var effectiveChoice: ModuleChoice { choice.resolved(emailVisible: emailVisible).allowingFitness(fitnessEligible) }
     var selectable: [AppModule] { AppModule.selectable.filter { fitnessEligible || !AppModule.healthConsentModules.contains($0) } }
 
-    private var emailVisible: Bool { emailEligible || Self.fixtureEmail }
+    private var emailVisible: Bool {
+        FeatureAccessPolicy.productionFeatures?.contains("email") ?? (emailEligible || Self.fixtureEmail)
+    }
     private static let fixtureEmail: Bool = {
         #if DEBUG || MAIL_FIXTURES
         let arguments = Set(ProcessInfo.processInfo.arguments)
