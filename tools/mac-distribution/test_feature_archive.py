@@ -51,7 +51,22 @@ class FeatureArchiveTests(unittest.TestCase):
         result = subprocess.run(['bash', str(ROOT / 'tools/check-release.sh'), str(target)], capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 
-    def test_stable_channels_never_carry_email(self):
+    def test_production_email_requires_the_complete_public_configuration(self):
+        for channel in ('stable', 'appstore'):
+            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as directory:
+                app = self.app(pathlib.Path(directory), channel, marker='AI\nEMAIL\n')
+                info = app / 'Info.plist'
+                values = plistlib.loads(info.read_bytes())
+                values['BananaServiceHost'] = 'api.bananatheapp.com'
+                info.write_bytes(plistlib.dumps(values))
+                self.check(app, False)
+                (app / 'PrivacyInfo.xcprivacy').write_bytes((ROOT / 'Config/Generated/AppStore-PrivacyInfo.xcprivacy').read_bytes())
+                self.check(app, True)
+                values['BananaServiceHost'] = 'beta-api.bananatheapp.com'
+                info.write_bytes(plistlib.dumps(values))
+                self.check(app, False)
+
+    def test_email_marker_alone_cannot_authorize_a_release(self):
         for channel, bundle, allowed in [('testflight', 'org.example.banana', False),
                                          ('stable', 'org.example.banana', False),
                                          ('beta', 'org.example.banana.beta', False),
