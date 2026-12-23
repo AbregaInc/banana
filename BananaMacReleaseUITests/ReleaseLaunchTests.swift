@@ -4,6 +4,8 @@ import Darwin
 
 final class ReleaseLaunchTests: XCTestCase {
     private var app: XCUIApplication!
+    private var sidebarPages = Set(["plan"])
+    private var localNetworkPurpose: String?
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -23,6 +25,12 @@ final class ReleaseLaunchTests: XCTestCase {
             throw NSError(domain: "ReleaseLaunch", code: 2, userInfo: [NSLocalizedDescriptionKey:
                 "Candidate identity is already running; refusing to terminate or attach to it"])
         }
+        let modules = try XCTUnwrap(bundle.object(forInfoDictionaryKey: "BananaModules") as? String)
+        let destinations = ["BANANA_MODULE_EMAIL": "mail", "BANANA_MODULE_WORKOUTS": "body",
+                            "BANANA_MODULE_FOOD": "body", "BANANA_MODULE_NOTES": "notes",
+                            "BANANA_MODULE_PODCASTS": "library"]
+        sidebarPages.formUnion(modules.split(whereSeparator: \.isWhitespace).compactMap { destinations[String($0)] })
+        localNetworkPurpose = bundle.object(forInfoDictionaryKey: "NSLocalNetworkUsageDescription") as? String
         app = XCUIApplication(url: URL(filePath: path))
     }
 
@@ -47,14 +55,38 @@ final class ReleaseLaunchTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [usable], timeout: 30), .completed, description)
     }
 
+    private func declineLocalNetworkIfRequested() {
+        guard let purpose = localNetworkPurpose, !purpose.isEmpty else { return }
+        for identifier in ["com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent"] {
+            let system = XCUIApplication(bundleIdentifier: identifier)
+            guard system.state != .notRunning else { continue }
+            let buttons = system.buttons.matching(NSPredicate(format: "title == %@ OR title == %@", "Don’t Allow", "Don't Allow"))
+            guard buttons.count == 1 else { continue }
+            let message = system.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@ OR title == %@",
+                                                                  purpose, purpose, purpose)).firstMatch
+            guard message.exists else {
+                let tree = XCTAttachment(string: system.debugDescription)
+                tree.name = "unexpected-startup-prompt"
+                add(tree)
+                continue
+            }
+            let deny = buttons.firstMatch
+            ready(deny, "Decline local network access for the signed-out launch")
+            deny.click()
+            XCTAssertTrue(message.waitForNonExistence(timeout: 10))
+            return
+        }
+    }
+
     private func checkSidebar(shown: Bool) {
         let toggle = app.buttons["shell.railToggle"]
-        let plan = app.buttons["shell.page.plan"]
+        let pages = sidebarPages.sorted().map { app.buttons["shell.page.\($0)"] }
         let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             toggle.isHittable && toggle.label == (shown ? "Hide sidebar" : "Show sidebar")
-                && (plan.exists && plan.isHittable) == shown
+                && pages.allSatisfy { ($0.exists && $0.isHittable) == shown }
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 10), .completed,
+                       "Expected sidebar visibility \(shown) for \(sidebarPages.sorted())")
     }
 
     private var period: XCUIElement {
@@ -92,6 +124,7 @@ final class ReleaseLaunchTests: XCTestCase {
         app.launch()
         ready(app.staticTexts["onboarding.terms"], "Fresh account must show the normal welcome")
         survivesStartup()
+        declineLocalNetworkIfRequested()
         app.buttons["onboarding.continue"].click()
         ready(app.descendants(matching: .any)["onboarding.wake.time"].firstMatch, "Wake setup")
         app.buttons["onboarding.continue"].click()
@@ -101,7 +134,8 @@ final class ReleaseLaunchTests: XCTestCase {
         app.buttons["onboarding.notNow"].click()
         choose("Day")
         choose("Week")
-        checkSidebar(shown: false)
+        let initiallyShown = sidebarPages.count > 1
+        checkSidebar(shown: initiallyShown)
         let initialWeek = Date()
         let before = period.value as? String
         XCTAssertNotNil(before, "Period must expose the displayed dates")
@@ -129,13 +163,13 @@ final class ReleaseLaunchTests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 10), .completed)
         app.buttons["shell.railToggle"].click()
-        checkSidebar(shown: true)
+        checkSidebar(shown: !initiallyShown)
         app.terminate()
         app.launch()
         ready(period, "Relaunch must restore Plan")
-        checkSidebar(shown: true)
+        checkSidebar(shown: !initiallyShown)
         app.buttons["shell.railToggle"].click()
-        checkSidebar(shown: false)
+        checkSidebar(shown: initiallyShown)
         XCTAssertFalse(app.staticTexts["onboarding.terms"].exists, "Onboarding completion must persist")
         choose("Day")
         choose("Week")
