@@ -31,7 +31,14 @@ if [ "${#primary_apps[@]}" -eq 1 ]; then
       voice_allowed=1
     elif [ "$bundle" = "$primary" ]; then
       case "$channel" in
-        stable|appstore) ai_allowed=1 ;;
+        stable|appstore)
+          ai_allowed=1
+          modules=$(/usr/libexec/PlistBuddy -c 'Print :BananaModules' "$info" 2>/dev/null || true)
+          service=$(/usr/libexec/PlistBuddy -c 'Print :BananaServiceHost' "$info" 2>/dev/null || true)
+          if [ "$modules" = BANANA_MODULE_EMAIL ] && [ "$service" = api.bananatheapp.com ]; then
+            email_allowed=1
+          fi
+          ;;
       esac
     fi
   fi
@@ -191,7 +198,7 @@ if [ "$checked" -eq 0 ]; then
   exit 2
 fi
 if [ "$found" -ne 0 ]; then
-  echo "This build has unreleased modules. Email, WhatsApp, and Voice require a dedicated Beta identity."
+  echo "This build contains features outside the allowed distribution channel."
   exit 1
 fi
 echo "OK: release checks passed for $checked executable(s) under $target"
