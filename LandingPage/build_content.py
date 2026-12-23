@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 from datetime import date, datetime, time, timezone
 from email.utils import format_datetime
+from functools import partial
 from html import escape
 import hashlib
 import json
@@ -239,8 +240,10 @@ CALENDAR_PROOF = """<section class="versus-proof"><div><h2>A day in Banana</h2>
 <a href="/assets/img/ipad-plan.webp"><img src="/assets/img/ipad-plan.webp" width="1500" height="1125" loading="lazy" alt="Banana’s iPad week view with appointments, travel time, reminders, and routines."></a></section>"""
 LOCAL_AI_PROOF = """<section class="prose"><h2>Local AI in Banana</h2><p>Banana runs models on a supported device or paired Mac. Ask about your schedule or prepare a reminder. On Mac, the local model can also prepare email replies for review.</p><p><a href="/local-ai/">How local AI works in Banana</a></p></section>"""
 
-def render(title: str, description: str, path: str, body: str, schema: dict, *, article: bool = False, extra_head: str = "", image: tuple[str, str] = DEFAULT_IMAGE, email_download: bool = False, interactive_bundle: dict | None = None) -> str:
-    header_action = '<a class="button" href="/download/mac">Download for Mac</a>'
+def render_page(title: str, description: str, path: str, body: str, schema: dict, *, store: str | None, article: bool = False, extra_head: str = "", image: tuple[str, str] = DEFAULT_IMAGE, email_download: bool = False, interactive_bundle: dict | None = None) -> str:
+    destination = store or store_links.MAC
+    label = "App Store" if store else "Download for Mac"
+    header_action = f'<a class="button" href="{destination}">{label}</a>'
     if path.startswith("/compare/") and not email_download:
         header_action = '<a class="button" href="https://app.bananatheapp.com/">Open web app</a>'
     template_name = "templates/interactive.html" if interactive_bundle else "templates/editorial.html"
@@ -262,6 +265,7 @@ def render(title: str, description: str, path: str, body: str, schema: dict, *, 
 
 def build(out: Path, content: Path, today: date, preview: bool = False, store: str | None = None) -> None:
     store_links.apply(out, store)
+    render = partial(render_page, store=store)
     posts = [post for path in sorted(content.glob("*.md")) if (post := read_post(path, today, preview))]
     posts.sort(key=lambda p: (p["published"], p["slug"]), reverse=True)
     guides = [guide for path in sorted((content.parent / "guides").glob("*.md"))

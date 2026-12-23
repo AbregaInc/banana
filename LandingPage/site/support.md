@@ -28,7 +28,7 @@ To delete it, open Settings › Accounts & calendars › Delete account. Banana 
 
 ## Getting Banana
 
-Get Banana on the [App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022) for iPhone, iPad and Mac. You can also [download Banana for Mac](https://bananatheapp.com/download/mac) and update it in Settings → About → Updates.
+Get Banana on the [App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022) for iPhone, iPad and Mac. If you downloaded Banana directly for Mac, check for updates in Settings → About → Updates.
 
 To try upcoming features on iPhone and iPad, [join the TestFlight beta](https://testflight.apple.com/join/47yxmU8U).
 

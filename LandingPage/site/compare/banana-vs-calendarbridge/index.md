@@ -12,7 +12,7 @@ Banana brings Google calendars and Apple Reminders into one daily plan. Calendar
 | Browser access | [Banana web app](https://app.bananatheapp.com/): sign in with a linked Google account to view day/week plans and change calendar inclusion and alerts. Use a native app to create or edit events | CalendarBridge offers its unified calendar on the web, iPhone and Android |
 | Share availability | Send available times or share a booking link | Create up to ten scheduling pages |
 | Calendar price | Free | Two calendars for $4/month billed yearly, or $5/month billed monthly |
-| Get the app | [App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022) or [direct Mac download (.dmg)](https://bananatheapp.com/download/mac) | [CalendarBridge](https://calendarbridge.com/pricing-individual/) |
+| Get the app | [App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022) | [CalendarBridge](https://calendarbridge.com/pricing-individual/) |
 | Email | Read, organize, and reply in Banana. Local AI can prepare overnight drafts on your Mac. | CalendarBridge’s product focuses on calendar sync and scheduling pages. For ordinary email, use your existing inbox. |
 
 Prices and features checked November 24, 2026. [CalendarBridge individual plans](https://calendarbridge.com/pricing-individual/) · [Banana on the US App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022) · [Explore Banana Calendar](https://bananatheapp.com/calendar/index.md).

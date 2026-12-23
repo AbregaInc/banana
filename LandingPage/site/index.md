@@ -2,7 +2,7 @@
 
 Banana drafts replies on your Mac and helps you find time across your calendars.
 
-[![Download on the App Store](https://bananatheapp.com/assets/img/download-on-the-app-store.svg)](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)[Download for Mac](https://bananatheapp.com/download/mac)
+[![Download on the App Store](https://bananatheapp.com/assets/img/download-on-the-app-store.svg)](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)
 
 [Join TestFlight beta](https://testflight.apple.com/join/47yxmU8U)
 
@@ -146,7 +146,7 @@ Google Calendar, with as many Google accounts as you use. Calendars that live on
 
 For local weather and travel times. Forecasts come from Apple Weather and travel times from Apple Maps.
 
-[App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)[Download for Mac](https://bananatheapp.com/download/mac)
+[App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)
 
 [Join TestFlight beta](https://testflight.apple.com/join/47yxmU8U)
 

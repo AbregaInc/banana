@@ -2,7 +2,7 @@
 
 Read, organize, and reply in Banana. Turn on overnight drafts and wake up to replies you can review on your Mac.
 
-[![Download on the App Store](https://bananatheapp.com/assets/img/download-on-the-app-store.svg)](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)[Download for Mac](https://bananatheapp.com/download/mac)
+[![Download on the App Store](https://bananatheapp.com/assets/img/download-on-the-app-store.svg)](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)
 
 [Join TestFlight beta](https://testflight.apple.com/join/47yxmU8U)
 
