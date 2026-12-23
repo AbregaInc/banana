@@ -9,6 +9,17 @@ final class BananaServiceTests: XCTestCase {
         try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
     }
 
+    func testOnlyRequestsReceivingAnAccountSummaryAdvertiseCloudCalendar() {
+        let calls: [BananaService.Call] = [.signIn(code: "code", device: device), .identity(idToken: "token", device: device), .account]
+        for call in calls {
+            let request = BananaService.request(call, host: "service.example", session: nil)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Banana-Calendar-Transport"), "cloud")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        }
+        let unrelated = BananaService.request(.linkKey, host: "service.example", session: "session")
+        XCTAssertNil(unrelated.value(forHTTPHeaderField: "X-Banana-Calendar-Transport"))
+    }
+
     func testSigningInSendsTheCodeAndThisDeviceWithoutASessionUntilThereIsOne() throws {
         let request = BananaService.request(.signIn(code: "4/0Abc", device: device), host: "service.example", session: nil)
         XCTAssertEqual(request.httpMethod, "POST")

@@ -7,6 +7,30 @@ struct FeatureAccessPolicy: Codable, Equatable, Sendable {
     var enabled: [String]
     var persistent: [String]? = nil
 
+    static func releasedFeatures(channel: String?, includesEmail: Bool) -> [String]? {
+        guard channel == "stable" || channel == "appstore" else { return nil }
+        return includesEmail ? ["calendarCloud", "email"] : ["calendarCloud"]
+    }
+
+    static let productionFeatures: [String]? = {
+        #if DEBUG || BANANA_BETA || BANANA_DEVELOPMENT || PI_DEVELOPMENT
+        return nil
+        #else
+        let channel = Bundle.main.object(forInfoDictionaryKey: "BananaReleaseChannel") as? String
+        #if BANANA_MODULE_EMAIL
+        return releasedFeatures(channel: channel, includesEmail: true)
+        #else
+        return releasedFeatures(channel: channel, includesEmail: false)
+        #endif
+        #endif
+    }()
+
+    func scoped(to released: [String]?) -> Self {
+        guard let released else { return self }
+        let features = lifetime > 0 ? released : []
+        return Self(version: version, issuedAt: issuedAt, expiresAt: expiresAt, enabled: features, persistent: features)
+    }
+
     var hasPersistentMail: Bool {
         isPersistent("email")
     }
