@@ -11,7 +11,8 @@ final class SpaceSyncQuestions: ObservableObject {
     @Published private(set) var consentGiven = false { didSet { if consentGiven != oldValue { consentChanged(consentGiven) } } }
     var consentChanged: (Bool) -> Void = { _ in }
     @Published private(set) var engineRunning = false
-    @Published var historyBlocked = false
+    @Published var blockedTypes: Set<String> = []
+    var historyBlocked: Bool { !blockedTypes.isEmpty }
     @Published private(set) var declinedChange: (from: String, to: String)?
     @Published private(set) var sending = false
     @Published private(set) var pendingConsent: Bool?
@@ -61,7 +62,7 @@ final class SpaceSyncQuestions: ObservableObject {
     func engineStopped() {
         account = nil
         engineRunning = false
-        historyBlocked = false
+        blockedTypes.removeAll()
         askingConsent = false
         consent.use(account: nil)
     }

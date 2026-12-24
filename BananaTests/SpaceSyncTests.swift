@@ -191,7 +191,7 @@ final class SpaceSyncTests: XCTestCase {
         config.now = { Date(timeIntervalSince1970: Double(server.now()) / 1_000) }
         config.debounce = .seconds(3_600)
         let changes = LogBox()
-        config.historyStatusChanged = { _, full in changes.add(full ? "waiting" : "ready") }
+        config.historyStatusChanged = { _, types in changes.add(types.isEmpty ? "ready" : "waiting") }
         let phone = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: "phone"), config: config)
         await phone.registerAdapter(store)
         store.engine = phone
@@ -218,6 +218,8 @@ final class SpaceSyncTests: XCTestCase {
         server.pageSize = 1
         var config = SpaceSync.Configuration(device: "phone", isHub: true, catalog: catalog)
         config.batchSize = 1
+        let holds = LogBox()
+        config.historyStatusChanged = { _, types in holds.add(types.sorted().joined(separator: ",")) }
         config.now = { Date(timeIntervalSince1970: Double(server.now()) / 1_000) }
         config.debounce = .seconds(3_600)
         let phone = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: "phone"), config: config)
@@ -242,12 +244,14 @@ final class SpaceSyncTests: XCTestCase {
         let held = await phone.status()
         XCTAssertEqual(held.pendingRecords, 1)
         XCTAssertTrue(held.historyBlocked)
+        XCTAssertEqual(holds.all, [thread])
         server.now = { now + 901_000 }
         await phone.syncNow(reason: "recovered")
         XCTAssertEqual(server.visible(type: thread)["a"]?["v"], .string("held"))
         let drained = await phone.status()
         XCTAssertEqual(drained.pendingRecords, 0)
         XCTAssertFalse(drained.historyBlocked)
+        XCTAssertEqual(holds.all, [thread, ""])
         await phone.stop()
     }
 

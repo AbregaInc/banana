@@ -16,7 +16,7 @@ actor SpaceSync {
         var log: @Sendable (String) -> Void = { _ in }
         var holdWhilePassing: (@Sendable (_ reason: String) async -> @Sendable () async -> Void)?
         var bodyAccess: @Sendable () -> Bool = { true }
-        var historyStatusChanged: @MainActor @Sendable (SpaceSync, Bool) -> Void = { _, _ in }
+        var historyStatusChanged: @MainActor @Sendable (SpaceSync, Set<String>) -> Void = { _, _ in }
         var uploadsAtOnce = 4
         var downloadsAtOnce = 4
 
@@ -69,7 +69,8 @@ actor SpaceSync {
     private var cursor: Int64 = 0
     private var storageRetries: [RecordKey: Int64] = [:]
     private var storageWake: Task<Void, Never>?
-    private var historyBlocked = false
+    private var blockedTypes: Set<String> = []
+    private var historyBlocked: Bool { !blockedTypes.isEmpty }
     private var blobRetryAfter: Int64 = 0
     private var epoch: String?
     private var seedAcknowledgedReported = false
@@ -301,10 +302,11 @@ actor SpaceSync {
         if lockWaiters.isEmpty { locked = false } else { lockWaiters.removeFirst().resume() }
     }
 
-    private func setHistoryBlocked(_ blocked: Bool) async {
-        guard !stopped, historyBlocked != blocked else { return }
-        historyBlocked = blocked
-        await config.historyStatusChanged(self, blocked)
+    private func reportStorageHolds() async {
+        let types = Set(storageRetries.keys.map(\.type))
+        guard !stopped, blockedTypes != types else { return }
+        blockedTypes = types
+        await config.historyStatusChanged(self, types)
     }
 
     private func scheduleStorageRetry() {
@@ -388,7 +390,7 @@ actor SpaceSync {
         if pullComplete {
             if historyBlocked, let pending = read({ try Set($0.pendingKeys()) }) {
                 storageRetries = storageRetries.filter { pending.contains($0.key) }
-                if storageRetries.isEmpty { await setHistoryBlocked(false) }
+                await reportStorageHolds()
             }
             await adoptPhoneSets()
             await tellPullCompleted()
@@ -548,6 +550,7 @@ actor SpaceSync {
         if let answered = answer.epoch, answered != epoch {
             if epoch != nil {
                 startOver(epoch: answered)
+                await reportStorageHolds()
                 return Outcome(restart: true)
             }
             epoch = answered
@@ -627,7 +630,7 @@ actor SpaceSync {
         if !tooFast.isEmpty { outcome.restamped = restampTooFast(serverNow: answer.now, refused: tooFast.count) }
         if answer.rejected.contains(where: { $0.reason == "storage_limit" }) {
             log("Cloud storage limit reached. Affected records will retry in \(config.storageRetryMilliseconds / 1_000) seconds.")
-            await setHistoryBlocked(true)
+            await reportStorageHolds()
         }
         tellRefused(refusals)
         for type in deliver.keys.sorted() {

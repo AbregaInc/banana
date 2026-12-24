@@ -1473,7 +1473,7 @@ private struct WhatsAppSyncRecovery: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
                 : AnyLayout(HStackLayout(spacing: DS.Space.s))
             layout {
-                let waiting = sync.historyBlocked && AppSettings.currentWhatsAppCloudSyncEnabled
+                let waiting = AppSettings.currentWhatsAppCloudSyncEnabled && !sync.blockedTypes.isDisjoint(with: MessagingSyncAdapter.allTypes)
                 Text(waiting ? message + " Some changes are waiting for cloud space. Banana will retry." : message)
                     .font(.callout)
                     .frame(maxWidth: .infinity, alignment: .leading)

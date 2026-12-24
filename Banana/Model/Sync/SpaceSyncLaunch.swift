@@ -143,7 +143,7 @@ enum SpaceSyncLaunch {
                     config.bodyAccess = { FeatureAccessStore.fitnessAllowed }
                     config.historyStatusChanged = { source, blocked in
                         guard SpaceSyncLaunch.engine === source else { return }
-                        SpaceSyncQuestions.shared.historyBlocked = blocked
+                        SpaceSyncQuestions.shared.blockedTypes = blocked
                     }
                     config.log = { PlaybackDiagnostics.shared.log("☁️ space", $0) }
                     #if os(iOS)
