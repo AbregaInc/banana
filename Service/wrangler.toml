@@ -243,6 +243,7 @@ name = "EMAIL"
 allowed_sender_addresses = ["book@ce.bananatheapp.com"]
 
 [env.beta.vars]
+SPACE_HISTORY_BYTES = "2147483648"
 PUBLIC_URL = "https://beta-api.bananatheapp.com"
 WEB_URL = "https://beta-app.bananatheapp.com"
 BOOK_URL = "https://beta-book.bananatheapp.com"
