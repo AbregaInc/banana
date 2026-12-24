@@ -1,3 +1,4 @@
+import CoreLocation
 import XCTest
 
 final class TravelPlacesTests: XCTestCase {
@@ -7,6 +8,30 @@ final class TravelPlacesTests: XCTestCase {
         s.transitMode = .transit
         change(&s)
         return s
+    }
+
+    func testPhoneLocationsNeverCreateDirectionsOrTravelLegs() {
+        for text in ["202-555-0142", " +1 (202) 555-0142 ", "tel:+442079460123", "Dial-in: 020 7946 0123",
+                     "Phone: 555-0142 ext. 12", "2025550142", "+1 202 555 0142,,123#"] {
+            var meeting = MeetingInfo(start: Date(), address: text, isVirtual: false)
+            XCTAssertTrue(meeting.hasDialInLocation, text)
+            XCTAssertFalse(meeting.hasPhysicalLocation, text)
+            XCTAssertEqual(meeting.address, text)
+            meeting.coordinate = CLLocationCoordinate2D(latitude: 1, longitude: 2)
+            XCTAssertTrue(meeting.hasPhysicalLocation, text)
+            XCTAssertFalse(meeting.hasDialInLocation, text)
+        }
+    }
+
+    func testAddressesVenueNamesAndPostalCodesRemainRoutable() {
+        for text in ["12 Main St", "Studio 54", "12345-6789", "10011", "12345 6789", "40.7128 -74.0060",
+                     "40.7128 74.0060", "Library, 202-555-0142", "Office\n12 Main Street"] {
+            let meeting = MeetingInfo(start: Date(), address: text, isVirtual: false)
+            XCTAssertTrue(meeting.hasPhysicalLocation, text)
+            XCTAssertFalse(meeting.hasDialInLocation, text)
+        }
+        XCTAssertFalse(MeetingInfo(start: Date(), address: "  ", isVirtual: false).hasPhysicalLocation)
+        XCTAssertFalse(MeetingInfo(start: Date(), address: "Studio 54", isVirtual: true).hasPhysicalLocation)
     }
 
     func testANameIsAGuessAndAnAddressIsNot() {
