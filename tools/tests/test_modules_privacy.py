@@ -39,6 +39,12 @@ class PrivacyManifestTests(unittest.TestCase):
         self.assertIn(T + "Health", derived)
         self.assertNotIn(T + "Fitness", derived)
 
+    def test_message_content_is_declared_only_when_email_ships(self):
+        kind = T + "EmailsOrTextMessages"
+        self.assertNotIn(kind, types(modules.derive_privacy(full_manifest(), set())))
+        derived = types(modules.derive_privacy(full_manifest(), {"email"}))
+        self.assertEqual(derived[kind], [T + "PurposeAppFunctionality"])
+
     def test_full_app_keeps_everything(self):
         self.assertEqual(modules.derive_privacy(full_manifest(), set(modules.MODULES)), full_manifest())
 

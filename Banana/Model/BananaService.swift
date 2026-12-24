@@ -441,6 +441,12 @@ enum BananaService {
         }()
         var request = URLRequest(url: URL(string: "\(base(host))\(path)")!)
         request.httpMethod = method
+        switch call {
+        case .signIn, .identity, .account:
+            request.setValue("cloud", forHTTPHeaderField: "X-Banana-Calendar-Transport")
+        default:
+            break
+        }
         request.timeoutInterval = 20
         if let body {
             request.httpBody = body

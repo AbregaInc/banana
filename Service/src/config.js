@@ -10,6 +10,7 @@ export function configFrom(env, workload = "node") {
   }
   return {
     secretAccess,
+    productionFeatures: env.DISTRIBUTION_CHANNEL === "production",
     sourceRevision: env.SOURCE_REVISION ?? "",
     sourceArchiveUrl: env.SOURCE_ARCHIVE_URL ?? "",
     publicUrl: String(env.PUBLIC_URL ?? "").replace(/\/+$/, ""),

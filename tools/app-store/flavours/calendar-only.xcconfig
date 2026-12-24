@@ -1,8 +1,8 @@
-BANANA_MODULES[sdk=iphonesimulator*] = $(BANANA_APP_STORE_MODULES)
+BANANA_MODULES[sdk=iphonesimulator*] =
 BANANA_UNRELEASED[sdk=iphonesimulator*] = NO
 BANANA_LOCAL_EMAIL[sdk=iphonesimulator*] = NO
 BANANA_LOCAL_AI[sdk=iphonesimulator*] = YES
-BANANA_MODULES[sdk=macosx*] = $(BANANA_APP_STORE_MODULES)
+BANANA_MODULES[sdk=macosx*] =
 BANANA_UNRELEASED[sdk=macosx*] = NO
 BANANA_LOCAL_EMAIL[sdk=macosx*] = NO
 BANANA_LOCAL_AI[sdk=macosx*] = YES
