@@ -559,21 +559,21 @@ final class BananaAccount: ObservableObject {
         return CloudProviderOperationJournal.context(account: account.id, host: host)
     }
 
-    private var operationBackoff = OperationBackoff()
+    private var operationBackoff = ProviderOperationBackoff()
     private var operationHolds = CloudOperationHolds()
 
-    private func operationPause() -> TimeInterval? { operationBackoff.remaining(at: Date()) }
+    private func operationPause(_ queue: ProviderOperationBackoff.Queue) -> TimeInterval? {
+        operationBackoff.remaining(for: queue, at: Date())
+    }
 
-    private func noteOperationAnswer(_ status: Int) {
-        if status == 429 {
-            let before = operationBackoff.streak
-            operationBackoff.refused(at: Date(), jitter: RetryPause.jitter())
-            if before == 0 {
-                PlaybackDiagnostics.shared.log("☁️ account", "service is full: provider changes wait \(Int(operationBackoff.remaining(at: Date()) ?? 0)) s, then go again")
-            }
-        } else if (200..<300).contains(status), operationBackoff.streak > 0 {
-            operationBackoff.accepted()
-            PlaybackDiagnostics.shared.log("☁️ account", "service accepts provider changes again")
+    private func noteOperationAnswer(_ answer: (Data, Int), for queue: ProviderOperationBackoff.Queue) {
+        let now = Date()
+        let hadRefusal = operationBackoff.hasRefusal(for: queue)
+        operationBackoff.record(answer.1, response: answer.0, for: queue, at: now, jitter: RetryPause.jitter())
+        if answer.1 == 429, !hadRefusal, let wait = operationBackoff.remaining(for: queue, at: now) {
+            PlaybackDiagnostics.shared.log("☁️ account", "\(queue.rawValue) changes will retry in \(Int(wait)) s")
+        } else if hadRefusal, (200..<300).contains(answer.1) {
+            PlaybackDiagnostics.shared.log("☁️ account", "service accepts \(queue.rawValue) changes again")
         }
     }
 
@@ -678,10 +678,10 @@ final class BananaAccount: ObservableObject {
         try Task.checkCancellation()
         guard session == requestSession, FeatureAccessStore.shared.mailContext == route.context else { throw GmailError.networkDisabled }
         let call: BananaService.Call = ticket.map { .mailOperation($0.body) } ?? .mailRead(envelope)
-        if ticket != nil, let wait = operationPause() { throw GmailError.limited(.user, retryAfter: wait) }
+        if ticket != nil, let wait = operationPause(.mail) { throw GmailError.limited(.user, retryAfter: wait) }
         guard let answer = await send(call) else { throw GmailError.unknownOutcome }
         guard session == requestSession, FeatureAccessStore.shared.mailContext == route.context else { throw GmailError.networkDisabled }
-        if ticket != nil { noteOperationAnswer(answer.1) }
+        if ticket != nil { noteOperationAnswer(answer, for: .mail) }
         if (200..<300).contains(answer.1) {
             if let ticket { try? await Self.mailJournal.acknowledged(ticket) }
             return answer.0
@@ -716,7 +716,7 @@ final class BananaAccount: ObservableObject {
         guard session == requestSession, FeatureAccessStore.shared.calendarReadContext == context else {
             throw CloudCalendarSnapshot.Failure.contextChanged
         }
-        if let pause = operationPause() { throw CloudOperationHeld(seconds: pause, reason: "429") }
+        if let pause = operationPause(.calendar) { throw CloudOperationHeld(seconds: pause, reason: "429") }
         if let wait = operationHolds.remaining(ticket.key, at: Date()) {
             throw CloudOperationHeld(seconds: wait, reason: "held")
         }
@@ -734,7 +734,7 @@ final class BananaAccount: ObservableObject {
         guard session == requestSession, FeatureAccessStore.shared.calendarReadContext == context else {
             throw CloudCalendarSnapshot.Failure.contextChanged
         }
-        noteOperationAnswer(answer.1)
+        noteOperationAnswer(answer, for: .calendar)
         let settled = CloudProviderOperationJournal.isTerminal(status: answer.1, response: answer.0, ticket: ticket)
         if settled { try? await Self.calendarJournal.acknowledged(ticket) }
         if let wait = operationHolds.answered(ticket.key, status: answer.1, settled: settled, now: Date()) {
