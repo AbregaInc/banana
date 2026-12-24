@@ -585,7 +585,7 @@ esac'''
                     invocation = (self.root / 'archive-args').read_text().splitlines()[-1]
                     self.assertIn('-scheme ' + scheme + ('AppStore' if store else 'Beta') +
                                   ' -configuration ' + ('AppStore' if store else 'TestFlight'), invocation)
-                    self.assertIn('BANANA_LOCAL_EMAIL=' + ('NO' if store else 'YES'), invocation)
+                    self.assertIn('BANANA_LOCAL_EMAIL=YES', invocation)
                     self.assertIn('MARKETING_VERSION=1.2.3', invocation)
 
     def test_a_check_archive_of_another_commit_is_rebuilt_instead_of_failing_the_check(self):

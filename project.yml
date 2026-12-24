@@ -360,7 +360,7 @@ targets:
         AppStore:
           BANANA_RELEASE_CHANNEL: appstore
           BANANA_UNRELEASED: NO
-          BANANA_LOCAL_EMAIL: NO
+          BANANA_LOCAL_EMAIL: YES
           BANANA_LOCAL_AI: YES
           INFOPLIST_FILE: Config/Generated/Banana-AppStore-Info.plist
         OwnerDevice:
@@ -371,7 +371,7 @@ targets:
           BANANA_LOCAL_AI: YES
         Release:
           BANANA_UNRELEASED: NO
-          BANANA_LOCAL_EMAIL: NO
+          BANANA_LOCAL_EMAIL: YES
           BANANA_MODULES: $(BANANA_APP_STORE_MODULES)
           BANANA_WATCH_EMBED_PATH: $(BANANA_STABLE_WATCH_EMBED_PATH)
           EXCLUDED_SOURCE_FILE_NAMES: "$(inherited) $(BANANA_STABLE_EXCLUSIONS)"
@@ -1608,7 +1608,7 @@ targetTemplates:
       configs:
         Release:
           BANANA_UNRELEASED: NO
-          BANANA_LOCAL_EMAIL: NO
+          BANANA_LOCAL_EMAIL: YES
           BANANA_LOCAL_AI: YES
           BANANA_MODULES: $(BANANA_APP_STORE_MODULES)
           EXCLUDED_SOURCE_FILE_NAMES: "$(inherited) $(BANANA_STABLE_EXCLUSIONS)"
@@ -1617,7 +1617,7 @@ targetTemplates:
         AppStore:
           BANANA_RELEASE_CHANNEL: appstore
           BANANA_UNRELEASED: NO
-          BANANA_LOCAL_EMAIL: NO
+          BANANA_LOCAL_EMAIL: YES
           BANANA_LOCAL_AI: YES
           INFOPLIST_FILE: Config/Generated/BananaMac-AppStore-Info.plist
           CODE_SIGN_ENTITLEMENTS: Config/Generated/BananaMac-AppStore.entitlements
