@@ -8,6 +8,9 @@ struct OneOffAlarmSheet: View {
     @State private var fire: Date = Date().addingTimeInterval(3600)
     @State private var label: String = ""
     @State private var busy = false
+    #if os(iOS)
+    @State private var removingSlot: Int?
+    #endif
 
     private let onHub = DeviceRole.current.isHub
 
@@ -38,6 +41,36 @@ struct OneOffAlarmSheet: View {
                          ? "Rings once, then clears itself. For something that repeats, add a routine in Routines."
                          : "Rings once on your iPhone, then clears itself. For something that repeats, add a routine in Routines.")
                 }
+
+                #if os(iOS)
+                if !alarms.enabled.isEmpty {
+                    Section("Daily on this device") {
+                        ForEach(alarms.enabled.sorted(), id: \.self) { slot in
+                            let time = TimeSlot.formatted(slot)
+                            HStack {
+                                Text(time).monospacedDigit()
+                                if alarms.manualSuspended {
+                                    Text("Paused").foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Remove", systemImage: "trash", role: .destructive) { removingSlot = slot }
+                                    .labelStyle(.iconOnly)
+                                    .iconButton()
+                                    .accessibilityLabel("Remove daily alarm at \(time)")
+                                    .disabled(alarms.restoringDailyAlarms)
+                                    .confirmationDialog("Remove the daily alarm at \(time)?", isPresented: Binding(
+                                        get: { removingSlot == slot },
+                                        set: { if !$0 { removingSlot = nil } }
+                                    ), titleVisibility: .visible) {
+                                        Button("Remove daily alarm", role: .destructive) {
+                                            Task { await alarms.setEnabled(false, slot: slot) }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+                #endif
 
                 if !alarms.oneOffAlarms.isEmpty {
                     Section("Scheduled") {

@@ -30,6 +30,7 @@ const RULES = [
 
 const CONNECT_NAMES = {
   Name: "Name", PhoneNumber: "Phone Number", PhysicalAddress: "Physical Address",
+  EmailsOrTextMessages: "Emails or Text Messages",
   EmailAddress: "Email Address", UserID: "User ID", DeviceID: "Device ID",
   ProductInteraction: "Product Interaction", OtherDiagnosticData: "Other Diagnostic Data",
   OtherDataTypes: "Other Data Types", OtherUserContent: "Other User Content",

@@ -127,12 +127,17 @@ final class AlarmStore: ObservableObject {
     }
 
     private func disable(_ slot: Int) {
-        if let id = idMap[slot] {
-            try? manager.cancel(id: id)
+        guard enabled.contains(slot), !restoringDailyAlarms else { return }
+        do {
+            try DailyAlarmRemoval.cancel(id: idMap[slot], cancel: { try manager.cancel(id: $0) }, scheduled: { id in
+                try manager.alarms.contains { $0.id == id }
+            })
             idMap[slot] = nil
+            enabled.remove(slot)
+            persist()
+        } catch {
+            errorMessage = "Couldn’t remove the daily alarm at \(TimeSlot.formatted(slot)). Try again."
         }
-        enabled.remove(slot)
-        persist()
     }
 
     private func makeConfiguration(id: UUID, for slot: Int) -> AlarmManager.AlarmConfiguration<BananaMetadata> {
@@ -164,7 +169,8 @@ final class AlarmStore: ObservableObject {
     }
 
     private var smartAlarmIDs: [UUID] = []
-    private(set) var manualSuspended = false
+    @Published private(set) var manualSuspended = false
+    @Published private(set) var restoringDailyAlarms = false
 
     func suspendManual() {
         guard !manualSuspended else { return }
@@ -175,6 +181,8 @@ final class AlarmStore: ObservableObject {
 
     func resumeManual() async {
         guard manualSuspended else { return }
+        restoringDailyAlarms = true
+        defer { restoringDailyAlarms = false }
         manualSuspended = false
         defaults.set(false, forKey: Keys.manualSuspended)
         guard await ensureAuthorized() else { return }
