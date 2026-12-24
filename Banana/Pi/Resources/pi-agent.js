@@ -25723,7 +25723,7 @@ ${match[1].trim()}
   function containsRawToolCallMarkup(value2) {
     return /<\|?tool_call>|<tool_call\|>|<\/tool_call>|<\|call:/.test(value2);
   }
-  var MAIL_SOURCE_PATTERN = /\b(?:e-?mails?|mail|mailbox|inbox|sent|starred|drafts|(?:email|mail|gmail|my) draft|attachments?|pdf|csv|gmail|threads?|messages?|conversation with)\b/i;
+  var MAIL_SOURCE_PATTERN = /\b(?:e-?mail(?:s|ed|ing)?|mail|mailbox|inbox|sent|starred|drafts|(?:email|mail|gmail|my) draft|attachments?|pdf|csv|gmail|threads?|messages?|conversation with)\b/i;
   var NON_MAIL_DOMAIN_PATTERN = /\b(?:calendar|schedule|meet|meets|met|meetings?|events?|agenda|reminders?|tasks?|to-?dos?|weather|forecast|workouts?|exercise|sleep|hrv|recovery|calories|protein|carbs|macros|meals?|podcasts?|episodes?|routines?|notes?)\b/i;
   function mailConversationUserText(messages) {
     const userTexts = messages.filter(isUser).map((m) => m.text).filter((t) => t.trim().length > 0);
