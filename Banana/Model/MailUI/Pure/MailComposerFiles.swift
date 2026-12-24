@@ -132,9 +132,25 @@ final class MailComposerFiles: ObservableObject {
     }
 }
 
+extension MailAttachmentDisplay {
+    enum Transfer: Equatable {
+        case save
+        case download
+        case share(URL)
+    }
+
+    func transfer(canChooseDestination: Bool) -> Transfer? {
+        guard !isProgram else { return nil }
+        if canChooseDestination { return .save }
+        if let localFile { return .share(localFile) }
+        return .download
+    }
+}
+
 @MainActor
 final class MailAttachmentOpener: ObservableObject {
     @Published var preview: URL?
+    @Published var export: MailAttachmentDisplay?
     @Published private(set) var notice: String?
     @Published private(set) var waiting: MailAttachmentID?
     @Published private(set) var failed: Set<MailAttachmentID> = []
@@ -151,7 +167,32 @@ final class MailAttachmentOpener: ObservableObject {
 
     func progress(for id: MailAttachmentID) -> MailProgress { source.attachmentProgress(id) }
 
+    private enum Action { case preview, save, download }
+    private var action: Action = .preview
+
     func open(_ file: MailAttachmentDisplay) {
+        select(file, action: .preview)
+    }
+
+    func save(_ file: MailAttachmentDisplay) {
+        select(file, action: .save)
+    }
+
+    func download(_ file: MailAttachmentDisplay) {
+        select(file, action: .download)
+    }
+
+    func exportFailed() {
+        notice = "Couldn’t save the attachment. Try again."
+    }
+
+    private func select(_ file: MailAttachmentDisplay, action: Action) {
+        deadline?.cancel()
+        watching = nil
+        waiting = nil
+        self.action = action
+        if preview != nil { preview = nil }
+        if export != nil { export = nil }
         notice = nil
         guard !file.isProgram else {
             notice = "\u{201C}\(file.name)\u{201D} \u{2014} " + MailAttachmentText.program
@@ -159,7 +200,11 @@ final class MailAttachmentOpener: ObservableObject {
         }
         failed.remove(file.id)
         if let url = file.localFile {
-            preview = url
+            switch action {
+            case .preview: preview = url
+            case .save: export = file
+            case .download: break
+            }
         } else {
             request(file.id)
         }
@@ -190,13 +235,15 @@ final class MailAttachmentOpener: ObservableObject {
     }
 
     func update(_ messages: [MailMessageDisplay]) {
-        guard let waiting,
-              let file = messages.flatMap(\.files).first(where: { $0.id == waiting }),
-              let url = file.localFile else { return }
-        self.waiting = nil
-        deadline?.cancel(); watching = nil
-        failed.remove(waiting)
-        preview = url
+        guard let waiting else { return }
+        guard let file = messages.lazy.flatMap(\.files).first(where: { $0.id == waiting }) else {
+            self.waiting = nil
+            deadline?.cancel()
+            watching = nil
+            return
+        }
+        guard file.localFile != nil || file.isProgram else { return }
+        select(file, action: action)
     }
 }
 

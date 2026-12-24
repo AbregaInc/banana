@@ -1155,7 +1155,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if direct, request.operation == "whatsapp.identity.v1" || request.operation == "whatsapp.history.v1" {
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
-            guard let account = MacWhatsAppAccount.shared.accountID else { throw DesktopPeerLink.Failure.unavailable }
+            let account = try MacWhatsAppRelayHost.linkedAccount()
             let archive = WhatsAppPeerArchive(directory: URL.applicationSupportDirectory.appending(path: "WhatsApp").appending(path: account))
             return try await Task.detached(priority: .utility) {
                 let identity = try archive.identity()
@@ -1173,7 +1173,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         switch request.operation {
         case WhatsAppPeerArchive.Request.operation:
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
-            guard let account = MacWhatsAppAccount.shared.accountID else { throw DesktopPeerLink.Failure.unavailable }
+            let account = try MacWhatsAppRelayHost.linkedAccount()
             let archive = WhatsAppPeerArchive(directory: URL.applicationSupportDirectory.appending(path: "WhatsApp").appending(path: account))
             return try await Task.detached(priority: .utility) {
                 let wanted = try JSONDecoder().decode(WhatsAppPeerArchive.Request.self, from: Data((request.payload ?? "").utf8))
@@ -1182,7 +1182,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             }.value
         case WhatsAppPeerArchive.RecentRequest.operation:
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
-            guard let account = MacWhatsAppAccount.shared.accountID else { throw DesktopPeerLink.Failure.unavailable }
+            let account = try MacWhatsAppRelayHost.linkedAccount()
             let archive = WhatsAppPeerArchive(directory: URL.applicationSupportDirectory.appending(path: "WhatsApp").appending(path: account))
             return try await Task.detached(priority: .userInitiated) {
                 let wanted = try JSONDecoder().decode(WhatsAppPeerArchive.RecentRequest.self, from: Data((request.payload ?? "").utf8))
@@ -1194,8 +1194,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             return try MacWhatsAppRelayHost.shared.exportSyncKeyBase64()
         case "whatsapp.hub.state.v1":
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
-            let state = await MacWhatsAppRelayHost.shared.liveState()
-            guard let state else { throw DesktopPeerLink.Failure.unavailable }
+            let state = try await MacWhatsAppRelayHost.shared.liveState()
             return String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
         case "whatsapp.hub.history.v1":
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
@@ -1735,6 +1734,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         }
         return (pass, pace)
     }
+
+    var whatsAppHostName: String? { host(for: .whatsApp)?.name }
 
     func fetchWhatsAppSyncKey() async throws -> String {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
