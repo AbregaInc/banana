@@ -27,10 +27,13 @@ const eligible = `state IN ('pending','running','uncertain') AND sweep_after<=? 
 export const ACCOUNTS_SQL=`SELECT DISTINCT account_id FROM provider_operations INDEXED BY provider_operations_sweep_order
   WHERE account_id>? AND ${eligible} ORDER BY account_id LIMIT ?`;
 export const CANDIDATES_SQL=`SELECT account_id,operation_id,resource_key,created_at,state,updated_at,lease,lease_until,(dispatch_cipher IS NOT NULL) AS dispatched
-  FROM provider_operations INDEXED BY provider_operations_sweep_order WHERE account_id=? AND ${eligible}
-  ORDER BY created_at,operation_id LIMIT ?`;
+  FROM provider_operations INDEXED BY provider_operations_retry_order WHERE account_id=? AND ${eligible}
+  ORDER BY max(created_at,sweep_after),created_at,operation_id LIMIT ?`;
 export const EARLIER_SQL="SELECT 1 AS x FROM provider_operations WHERE account_id=? AND resource_key=? AND state<>'done' AND (created_at<? OR (created_at=? AND operation_id<?)) LIMIT 1";
 export const SUPERSEDED_SQL="SELECT 1 AS x FROM provider_operations WHERE account_id=? AND resource_key=? AND created_at>? AND state='done' AND response_status BETWEEN 200 AND 299 LIMIT 1";
+
+export const DEFER_SQL=`UPDATE provider_operations SET sweep_after=?
+  WHERE account_id=? AND operation_id=? AND state=? AND updated_at=? AND lease IS ? AND lease_until IS ? AND sweep_after<=?`;
 
 export async function sweepStaleOperations(deps,vault,handlers=HANDLERS) {
  const t=deps.now(),quiet=t-SWEEP_AFTER,out={replayed:0,settled:0,skipped:0,failed:0};
@@ -38,8 +41,8 @@ export async function sweepStaleOperations(deps,vault,handlers=HANDLERS) {
  await advanceJobCursor(deps.db, 'operations', accounts.at(-1));
  const candidates=[];
  for(const account of accounts) candidates.push(...await deps.db.all(CANDIDATES_SQL,account,t,quiet,quiet,quiet,Math.floor(SWEEP_SCAN/accounts.length)));
- const deferRow=(row,delay)=>deps.db.run("UPDATE provider_operations SET sweep_after=? WHERE account_id=? AND operation_id=? AND state=? AND updated_at=?",
-   t+delay,row.account_id,row.operation_id,row.state,row.updated_at);
+ const deferRow=(row,delay)=>deps.db.run(DEFER_SQL,
+   t+delay,row.account_id,row.operation_id,row.state,row.updated_at,row.lease,row.lease_until,t);
  const taken=new Set(),perAccount=new Map();
  let picked=0;
  for(const row of interleave(candidates)) {
@@ -54,6 +57,7 @@ export async function sweepStaleOperations(deps,vault,handlers=HANDLERS) {
    row.account_id,row.resource_key,row.created_at);
   if(superseded){await deferRow(row,SWEEP_AFTER);continue;}
   taken.add(item);picked++;perAccount.set(row.account_id,(perAccount.get(row.account_id)??0)+1);
+  let reserved=false;
   try {
    const stored=await deps.db.first("SELECT request_cipher FROM provider_operations WHERE account_id=? AND operation_id=?",row.account_id,row.operation_id);
    const request=JSON.parse(await vault.open('provider-operation:'+row.account_id,stored.request_cipher));
@@ -63,9 +67,14 @@ export async function sweepStaleOperations(deps,vault,handlers=HANDLERS) {
     if(await settleOperation(deps,vault,row.account_id,row.operation_id,412,'This changed since you made your edit. Open it again, then make yours.',row))out.settled++;
     continue;
    }
+   reserved=Boolean((await deferRow(row,SWEEP_AFTER)).changes);
+   if(!reserved){out.skipped++;continue;}
    const answer=await handler.run(deps,vault,row.account_id,request);
    if(answer?.status>=200&&answer.status<300)out.replayed++;else out.failed++;
-  } catch { out.failed++; }
+  } catch {
+   out.failed++;
+   if(!reserved)await deferRow(row,SWEEP_AFTER);
+  }
  }
  return out;
 }

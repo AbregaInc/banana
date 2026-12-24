@@ -1,5 +1,6 @@
 
 import { prepareBudget, advanceBudget, blobFits, spaceLimits } from "./space-budget.js";
+import { prepareSnapshotBudget, snapshotBudget, snapshotUsage } from "./space-snapshots.js";
 const DEFAULT_LIMITS = spaceLimits();
 export const UPLOAD_LEASE = 15 * 60 * 1000;
 
@@ -46,6 +47,7 @@ function ready(port) {
     for (const sql of SCHEMA) port.exec(sql);
     port.exec("CREATE INDEX IF NOT EXISTS blobs_age ON blobs(at,sha)");
     prepareBudget(port);
+    prepareSnapshotBudget(port);
   });
   prepared.add(port);
 }
@@ -170,6 +172,14 @@ function epochOf(port) {
 const tooFar = (clock, most) => clock !== null && Number(clock.slice(0, 13)) > most;
 
 
+function capacityBands(history, snapshots, limits) {
+  const band = n => n >= 1 ? 100 : n >= 0.9 ? 90 : n >= 0.75 ? 75 : 0;
+  return {
+    history: band(Math.max(history.edits / limits.historyCount, history.edit_bytes / limits.historyBytes)),
+    snapshots: band(snapshots?.fraction() ?? 0),
+  };
+}
+
 export function sync(port, { device, platform, since = 0, changes = [], now, space, pageRecords = PAGE_RECORDS, pageBytes = PAGE_BYTES, limits = DEFAULT_LIMITS }) {
   ready(port);
   return port.transaction(() => {
@@ -186,6 +196,8 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     const budgetReady = !changes.length || advanceBudget(port);
     const budget = changes.length ? port.exec("SELECT edits,edit_bytes FROM space_usage WHERE singleton=1")[0] : null;
 
+    const snapshots = snapshotBudget(port, limits.snapshots, changes, startHead);
+    const initialBands = budget && capacityBands(budget, snapshots, limits);
     for (const raw of changes) {
       const checked = check(raw, platform, consents);
       const key = { type: typeof raw?.type === "string" ? raw.type : null, id: typeof raw?.id === "string" ? raw.id : null };
@@ -195,26 +207,41 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
       const named = [...refsIn(change.set, new Set())];
       if (named.some((sha) => !port.exec("SELECT 1 AS x FROM blobs WHERE sha = ?", sha).length)) { rejected.push({ ...key, reason: "blob_missing" }); continue; }
 
-      const before = parseRecord(port.exec("SELECT fields, clocks, deleted FROM records WHERE type = ? AND id = ?", key.type, key.id)[0]) ?? null;
+      const row = port.exec("SELECT type,id,fields,clocks,deleted,seq FROM records WHERE type = ? AND id = ?", key.type, key.id)[0];
+      const recordKey = key.type + "\0" + key.id;
+      if (row) snapshots?.observe(recordKey, row);
+      const before = parseRecord(row) ?? null;
       const after = merge(before, change, entry.merge);
       const fieldsText = canonical(after.fields);
       if (bytes(fieldsText) > MOST_FIELD_BYTES) { rejected.push({ ...key, reason: "too_large" }); continue; }
       const d = delta(before, after);
       if (d) {
-        const previous = d.before === null ? null : canonical(d.before);
-        const current = canonical(d.after);
-        const cost = 32 + bytes(key.type) + bytes(key.id) + bytes(String(device)) + bytes(previous ?? "") + bytes(current);
-        const removing = before && visible(before) && !visible(after) && !Object.keys(change.set).length;
-        if (!removing && !budgetReady) {
-          rejected.push({ ...key, reason: "budget_initializing" });
-          continue;
+        const beforeVisible = Boolean(before && visible(before));
+        const afterVisible = visible(after);
+        const removing = beforeVisible && !afterVisible && !Object.keys(change.set).length;
+        const clocksText = canonical(after.clocks);
+        let journal;
+        if (snapshots?.includes(key.type)) {
+          if (!snapshots.accept(recordKey, key.type, key.id, fieldsText, clocksText, removing)) {
+            rejected.push({ ...key, reason: "storage_limit", budget: "snapshot" });
+            continue;
+          }
+        } else {
+          if (!removing && !budgetReady) {
+            rejected.push({ ...key, reason: "budget_initializing" });
+            continue;
+          }
+          const previous = d.before === null ? null : canonical(d.before);
+          const current = canonical(d.after);
+          const cost = 32 + bytes(key.type) + bytes(key.id) + bytes(String(device)) + bytes(previous ?? "") + bytes(current);
+          if (!removing && (budget.edits >= limits.historyCount || budget.edit_bytes + cost > limits.historyBytes)) {
+            rejected.push({ ...key, reason: "storage_limit" });
+            continue;
+          }
+          budget.edits++;
+          budget.edit_bytes += cost;
+          journal = [head + 1, key.type, key.id, String(device), now, previous, current];
         }
-        if (!removing && (budget.edits >= limits.historyCount || budget.edit_bytes + cost > limits.historyBytes)) {
-          rejected.push({ ...key, reason: "storage_limit" });
-          continue;
-        }
-        budget.edits++;
-        budget.edit_bytes += cost;
         head++;
         if(WEB_STATUS_TYPES.has(key.type)){
           const beforeContent=before&&visible(before)?canonical(before.fields):null;
@@ -227,9 +254,8 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
         port.exec(
           `INSERT INTO records (type, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT (type, id) DO UPDATE SET fields = excluded.fields, clocks = excluded.clocks, deleted = excluded.deleted, seq = excluded.seq`,
-          key.type, key.id, fieldsText, canonical(after.clocks), after.deleted, head);
-        port.exec("INSERT INTO history (seq, type, id, device, at, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          head, key.type, key.id, String(device), now, previous, current);
+          key.type, key.id, fieldsText, clocksText, after.deleted, head);
+        if (journal) port.exec("INSERT INTO history (seq, type, id, device, at, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)", ...journal);
         for (const sha of refsIn(d.after.fields, new Set())) port.exec("INSERT INTO blob_refs (sha, type, id, seq) VALUES (?, ?, ?, ?)", sha, key.type, key.id, head);
         if (entry.keep === "latest" && before) {
           const still = refsIn(after.fields, new Set());
@@ -268,7 +294,15 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     }
     const page = count === 0 ? [] : port.exec(
       "SELECT type, id, fields, clocks, deleted, seq FROM records WHERE seq > ? AND seq <= ? ORDER BY seq", from, last);
+    const pressure = [];
+    if (initialBands && head !== startHead) {
+      const bands = capacityBands(budget, snapshots, limits);
+      for (const [pool, percent] of Object.entries(bands)) {
+        if (percent > initialBands[pool]) pressure.push({ pool, percent });
+      }
+    }
     return {
+      ...(pressure.length ? { pressure } : {}),
       answer: {
         now, epoch, head, next: last, more: count < sizes.length, applied,
         changes: page.map((r) => ({ type: r.type, id: r.id, ...parseRecord(r), seq: Number(r.seq) })),
@@ -486,7 +520,7 @@ export function usage(port) {
   for (const r of port.exec("SELECT type, COUNT(*) AS count, SUM(LENGTH(fields) + LENGTH(clocks)) AS chars FROM records GROUP BY type")) records[r.type] = { count: n(r.count), chars: n(r.chars) };
   const history = {};
   for (const r of port.exec("SELECT type, COUNT(*) AS count, SUM(LENGTH(after) + COALESCE(LENGTH(before), 0)) AS chars FROM history GROUP BY type")) history[r.type] = { count: n(r.count), chars: n(r.chars) };
-  return { blobs, unnamed, records, history,
+  return { blobs, unnamed, records, history, snapshots: snapshotUsage(port),
     trash: { waiting: n(port.exec("SELECT COUNT(*) AS c FROM trash")[0]?.c), moved: n(port.exec("SELECT COUNT(*) AS c FROM trashed")[0]?.c) } };
 }
 
@@ -546,7 +580,7 @@ export function webBlob(port, type, id, field) {
 export function wipe(port, { space, now }) {
   ready(port);
   port.transaction(() => {
-    for (const table of ["records", "history", "blob_uploads", "blobs", "blob_refs", "consent", "trash", "trashed", "recycled_files", "meta"]) port.exec(`DELETE FROM ${table}`);
+    for (const table of ["records", "snapshot_usage", "history", "blob_uploads", "blobs", "blob_refs", "consent", "trash", "trashed", "recycled_files", "meta"]) port.exec(`DELETE FROM ${table}`);
     setMeta(port, "space", space);
     setMeta(port, "wiping", String(now));
     setMeta(port, "epoch", newEpoch());

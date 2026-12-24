@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { setup, device, DAY, TOKEN_KEY as TOKEN } from "./helpers.js";
 import { createVault } from "../src/crypto.js";
 import { providerOperation, operationFailure } from "../src/provider-operation.js";
-import { sweepStaleOperations, settleOperation, SWEEP_AFTER, SWEEP_BATCH, SWEEP_PER_ACCOUNT, NEVER_REPLAY_UNSENT, interleave, ACCOUNTS_SQL, CANDIDATES_SQL, EARLIER_SQL, SUPERSEDED_SQL } from "../src/operation-sweep.js";
+import { sweepStaleOperations, settleOperation, SWEEP_AFTER, SWEEP_BATCH, SWEEP_PER_ACCOUNT, NEVER_REPLAY_UNSENT, interleave, DEFER_SQL, ACCOUNTS_SQL, CANDIDATES_SQL, EARLIER_SQL, SUPERSEDED_SQL } from "../src/operation-sweep.js";
 
 async function world() {
   const s = setup();
@@ -128,6 +128,86 @@ test("one account takes at most SWEEP_PER_ACCOUNT operations a run, so the rest 
   assert.equal((await sweepStaleOperations(s.deps, vault, handlers)).replayed, 3);
 });
 
+test("a full turn of persistent failures cannot starve another mail change or a calendar receipt", async () => {
+  const { s, vault, handlers, stuck, sent, rows } = await world();
+  const requests = [];
+  for (let i = 1; i <= SWEEP_PER_ACCOUNT; i++) {
+    const request = op(i, "failed-" + i);
+    requests.push(request);
+    await stuck(request);
+    s.advance(1);
+  }
+  const queued = op(101, "failed-1");
+  const healthy = op(102, "other-label");
+  const calendar = op(103, "event", "event");
+  for (const request of [queued, healthy, calendar]) { await stuck(request); s.advance(1); }
+  const normal = handlers[0].run;
+  handlers[0].run = (...args) => {
+    const index = requests.findIndex(req => req.operationID === args[3].operationID);
+    if (index < 0) return normal(...args);
+    if (index % 2) throw new Error("unavailable");
+    return operationFailure(502, "unavailable");
+  };
+  const sweep = () => sweepStaleOperations(s.deps, vault, handlers);
+  s.advance(SWEEP_AFTER + 1);
+  assert.equal((await sweep()).failed, SWEEP_PER_ACCOUNT);
+  assert.deepEqual(sent, []);
+  s.advance(60_000);
+  const next = await sweep();
+  assert.equal(next.replayed, 1);
+  assert.equal(next.settled, 1);
+  assert.deepEqual(sent, [healthy.operationID]);
+  const current = await rows();
+  assert.equal(current.find(r => r.operation_id === calendar.operationID).response_status, 412);
+  assert.equal(current.find(r => r.operation_id === queued.operationID).state, "pending");
+  handlers[0].run = normal;
+  s.advance(SWEEP_AFTER + 1);
+  assert.equal((await sweep()).replayed, SWEEP_PER_ACCOUNT);
+  s.advance(SWEEP_AFTER + 1);
+  assert.equal((await sweep()).replayed, 1);
+  assert.equal(sent.at(-1), queued.operationID);
+  assert.equal(new Set(sent).size, SWEEP_PER_ACCOUNT + 2);
+});
+
+test("fresh work gets a turn even when the worker resumes after every retry is due", async () => {
+  const { s, vault, handlers, stuck, sent } = await world();
+  const healthy = op(1001, "unrelated");
+  for (let i = 1; i <= SWEEP_PER_ACCOUNT * 2; i++) {
+    await stuck(op(i, "unavailable-" + i));
+    s.advance(1);
+  }
+  const normal = handlers[0].run;
+  handlers[0].run = (...args) => args[3].operationID === healthy.operationID
+    ? normal(...args) : operationFailure(403, "cannot prepare");
+  s.advance(SWEEP_AFTER + 1000);
+  assert.equal((await sweepStaleOperations(s.deps, vault, handlers)).failed, SWEEP_PER_ACCOUNT);
+  s.advance(5000);
+  await stuck(healthy);
+  s.advance(SWEEP_AFTER);
+  assert.equal((await sweepStaleOperations(s.deps, vault, handlers)).failed, SWEEP_PER_ACCOUNT);
+  s.advance(DAY);
+  assert.equal((await sweepStaleOperations(s.deps, vault, handlers)).replayed, 1);
+  assert.deepEqual(sent, [healthy.operationID]);
+});
+
+test("overlapping background workers reserve an attempt once while the original device can still retry", async () => {
+  const { s, vault, handlers, stuck, run } = await world();
+  const request = op(5, "same");
+  await stuck(request);
+  s.advance(SWEEP_AFTER + 1);
+  let attempts = 0;
+  handlers[0].run = async () => {
+    attempts++;
+    return operationFailure(502, "try later");
+  };
+  await Promise.all([sweepStaleOperations(s.deps, vault, handlers), sweepStaleOperations(s.deps, vault, handlers)]);
+  assert.equal(attempts, 1);
+  assert.equal((await run(true, request)).status, 200);
+  s.advance(SWEEP_AFTER + 1);
+  await sweepStaleOperations(s.deps, vault, handlers);
+  assert.equal(attempts, 1);
+});
+
 test("a big backlog on one account never starves another: accounts take turns", async () => {
   const { s, vault, account, other, handlers, stuck, rows } = await world();
   for (let i = 0; i < 30; i++) { await stuck(op(i + 1, `a${i}`), account); s.advance(10); }
@@ -172,7 +252,11 @@ test("every sweep query reads an index range, never the table (the first version
   assert.match(await plan(ACCOUNTS_SQL, "", 1, 1, 1, 1, 25), /SEARCH.*provider_operations_sweep_order/);
   const earlier = await plan(EARLIER_SQL, "a", "k", 1, 1, "o");
   const superseded = await plan(SUPERSEDED_SQL, "a", "k", 1);
-  assert.match(candidates, /provider_operations_sweep_order/);
+  assert.match(candidates, /SEARCH.*provider_operations_retry_order/);
+  assert.doesNotMatch(candidates, /TEMP B-TREE/);
+  const deferral = await plan(DEFER_SQL, 2, "a", "op", "pending", 1, null, null, 1);
+  assert.match(deferral, /SEARCH.*\(account_id=\? AND operation_id=\?\)/);
+  assert.doesNotMatch(deferral, /SCAN/);
   assert.match(earlier, /provider_operations_item \(account_id=\? AND resource_key=\?/);
   assert.match(superseded, /provider_operations_item \(account_id=\? AND resource_key=\?/);
   for (const text of [candidates, earlier, superseded]) assert.doesNotMatch(text, /SCAN/);
