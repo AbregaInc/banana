@@ -11,7 +11,7 @@ enum MobileWhatsAppRelayError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: "Link WhatsApp on your paired Mac to use WhatsApp here."
+        case .unavailable: "WhatsApp is unavailable. Check the sync Mac in Settings."
         case .macOffline(let message): message
         case .actionFailed(let message): message
         case .unconfirmed: "Delivery unconfirmed. Check the conversation before sending again."
@@ -35,6 +35,9 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     @Published private(set) var names = WhatsAppNames()
     @Published private(set) var macReachable = false
     @Published private(set) var needsSyncKey = false
+    @Published private(set) var syncIssue: WhatsAppRelayIssue?
+    @Published private(set) var historyPaused = false
+    @Published private(set) var connectionFailed = false
     private(set) var lastError: String?
     private var latestStateMS: Int64 = 0
 
@@ -44,8 +47,32 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     private(set) var liveStateAt: ContinuousClock.Instant?
     private var latestLiveStateAt: ContinuousClock.Instant?
 
+    private func relayIssue(for error: Error?) -> WhatsAppRelayIssue? {
+        guard let error else { return nil }
+        if let issue = WhatsAppRelayIssue.reported(error.localizedDescription) { return issue }
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        if let failure = error as? DesktopPeerLink.Failure {
+            switch failure {
+            case .unavailable, .timeout: return nil
+            case .incompatible: return .incompatible
+            case .busy: return .busy
+            case .invalidMessage, .rejected: return .failed
+            }
+        }
+        #endif
+        return .failed
+    }
+
+    func setHistoryPaused(_ paused: Bool) {
+        if historyPaused != paused { historyPaused = paused }
+    }
+
     private func setReachability(_ reachable: Bool, error: Error? = nil) {
         if ReachabilityJournal.saysNothing(error) { return }
+        let issue = reachable ? nil : relayIssue(for: error)
+        if syncIssue != issue { syncIssue = issue }
+        let failed = !reachable && error != nil
+        if connectionFailed != failed { connectionFailed = failed }
         if macReachable != reachable { macReachable = reachable }
         if let line = reachabilityJournal.note(reachable: reachable, reason: error?.localizedDescription, peer: "Mac") {
             PlaybackDiagnostics.shared.log("💬 relay", line)
@@ -109,6 +136,9 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         macReachable = false
         needsSyncKey = false
         syncedKeyFromMacThisSession = false
+        syncIssue = nil
+        setHistoryPaused(false)
+        connectionFailed = false
         lastError = nil
     }
 
@@ -152,19 +182,27 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         return result
     }
 
+    var hostName: String? {
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        return DesktopAssistantLink.shared.whatsAppHostName
+        #else
+        return nil
+        #endif
+    }
+
+    var recovery: String? {
+        guard isAccessAllowed else { return nil }
+        if isPairedToMac && !macReachable && !connectionFailed { return nil }
+        return WhatsAppRelayIssue.recovery(host: hostName, paired: isPairedToMac, reachable: macReachable,
+                                            online: macOnline, issue: syncIssue, historyPaused: historyPaused)
+    }
+
     var statusLabel: String {
+        if let recovery { return recovery }
         if macOnline {
             return "Connected via Mac"
         }
-        if hasLinkedMac {
-            return AppSettings.currentWhatsAppCloudSyncEnabled
-                ? "Synced from Mac (Mac offline)"
-                : "Mac offline (direct only)"
-        }
-        if isPairedToMac {
-            return "Link WhatsApp on Mac"
-        }
-        return "Pair Mac in Desktop Link"
+        return "Checking Mac…"
     }
 
     func start() {
@@ -247,6 +285,20 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             _ = await syncKeyFromMac()
         }
         await refreshFromMac()
+    }
+
+    func retrySync(chat: String, owner: String) async -> Bool {
+        guard ownerJID == owner, isPairedToMac else { return false }
+        await ensureSyncKeyAndRefresh()
+        guard !Task.isCancelled, ownerJID == owner, isPairedToMac, macReachable else { return false }
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        if historyPaused, MobileWhatsApp.shared.isUsingMacHub {
+            _ = await MobileWhatsApp.shared.backfill()
+            guard !Task.isCancelled, ownerJID == owner, isPairedToMac, macReachable else { return false }
+        }
+        #endif
+        toppedUp[chat] = nil
+        return true
     }
 
     func refreshFromMac() async {
@@ -730,6 +782,9 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         macReachable = false
         needsSyncKey = false
         syncedKeyFromMacThisSession = false
+        syncIssue = nil
+        setHistoryPaused(false)
+        connectionFailed = false
         lastError = nil
         try? FileManager.default.removeItem(at: Self.hubDirectory)
         MobileWhatsAppPortraits.shared.clear()
@@ -762,6 +817,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             PlaybackDiagnostics.shared.log("💬 relay", WhatsAppSyncJournal.state(census))
         }
         if let state, state.hasSameContent(as: incoming) { return }
+        if state?.ownerJID != incoming.ownerJID || state?.accountID != incoming.accountID { setHistoryPaused(false) }
         state = incoming
         rebuildNames()
         saveStateToDisk(incoming)
