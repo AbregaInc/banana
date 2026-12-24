@@ -397,7 +397,6 @@ final class MessagesCompositeSource: MailSource {
 
     private var nextSeq: UInt64 = 1
     private var highestSettledSeq: UInt64 = 0
-    private var highestObservedEmailAppliedThrough: UInt64 = 0
     private var draftCompositeSeqs: Set<UInt64> = []
     private var emailToComposite: [UInt64: UInt64] = [:]
     private var compositeToEmail: [UInt64: MailReceipt] = [:]
@@ -409,7 +408,7 @@ final class MessagesCompositeSource: MailSource {
 
     private var batches: [UInt64: Batch] = [:]
     private var bufferedEvents: [MailEvent]?
-    private var pendingEmailSeqs: [UInt64: UInt64] = [:]
+    private var emailListReceipts: [UInt64: UInt64] = [:]
     private var localUndo: [UInt64: [UndoRecord]] = [:]
 
     private struct PendingChatOverride<Value: Equatable> {
@@ -505,14 +504,18 @@ final class MessagesCompositeSource: MailSource {
     }
 
     func cachedFirstPage(_ scope: MailScope) -> MailListSnapshot? {
-        if scope.localSearchOnly == true { return email.cachedFirstPage(scope) }
+        if scope.localSearchOnly == true { return email.cachedFirstPage(scope).map(translatedList) }
         guard let base = email.cachedFirstPage(emailScope(for: scope)) else { return nil }
         return mergedSnapshot(base, requestedScope: scope, limit: MailTuning.firstPageRows)
     }
 
     func observeList(_ scope: MailScope, limit: Int,
                      _ onChange: @escaping @MainActor (MailListSnapshot) -> Void) -> MailObservation {
-        if scope.localSearchOnly == true { return email.observeList(scope, limit: limit, onChange) }
+        if scope.localSearchOnly == true {
+            return email.observeList(scope, limit: limit) { [weak self] snapshot in
+                if let self { onChange(self.translatedList(snapshot)) }
+            }
+        }
         let token = UUID()
         let entry = ListSubscription(scope: scope, upstreamScope: emailScope(for: scope), limit: limit, deliver: onChange)
         listSubscriptions[token] = entry
@@ -718,7 +721,7 @@ final class MessagesCompositeSource: MailSource {
             draftCompositeSeqs.remove(expired)
             if let raw = compositeToEmail.removeValue(forKey: expired) {
                 emailToComposite[raw.sequence] = nil
-                pendingEmailSeqs[raw.sequence] = nil
+                emailListReceipts[raw.sequence] = nil
             }
         }
         return current
@@ -730,11 +733,7 @@ final class MessagesCompositeSource: MailSource {
         emailToComposite[raw.sequence] = composite
         compositeToEmail[composite] = raw
         if tracksListSnapshot {
-            if raw.sequence > highestObservedEmailAppliedThrough {
-                pendingEmailSeqs[raw.sequence] = composite
-            } else {
-                highestSettledSeq = max(highestSettledSeq, composite)
-            }
+            emailListReceipts[raw.sequence] = composite
         } else {
             draftCompositeSeqs.insert(composite)
         }
@@ -1092,7 +1091,6 @@ final class MessagesCompositeSource: MailSource {
             entry.resetPages()
             entry.hasExtraPages = false
             entry.lastEmail = snapshot
-            self.highestObservedEmailAppliedThrough = max(self.highestObservedEmailAppliedThrough, snapshot.appliedThrough)
             let force = entry.needsStructureMerge
             entry.needsStructureMerge = false
             self.publish(entry, force: force)
@@ -1234,20 +1232,25 @@ final class MessagesCompositeSource: MailSource {
         return next
     }
 
+    private func translatedList(_ base: MailListSnapshot) -> MailListSnapshot {
+        var firstMissing = UInt64.max
+        for (raw, composite) in emailListReceipts {
+            if raw <= base.appliedThrough {
+                highestSettledSeq = max(highestSettledSeq, composite)
+            } else {
+                firstMissing = min(firstMissing, composite)
+            }
+        }
+        var snapshot = base
+        snapshot.appliedThrough = min(highestSettledSeq, firstMissing - 1)
+        return snapshot
+    }
+
     private func mergedSnapshot(_ base: MailListSnapshot, requestedScope: MailScope, limit: Int,
                                 forcesStructureMerge: Bool = false, hits: [MessagesChatSummary] = [],
                                 loadMore: Bool = false) -> MailListSnapshot {
-        for (emailSeq, compositeSeq) in Array(pendingEmailSeqs) where emailSeq <= base.appliedThrough {
-            pendingEmailSeqs.removeValue(forKey: emailSeq)
-            highestSettledSeq = max(highestSettledSeq, compositeSeq)
-        }
-        var snapshot = base
+        var snapshot = translatedList(base)
         snapshot.scope = requestedScope
-        if let earliestUnreflected = pendingEmailSeqs.values.min() {
-            snapshot.appliedThrough = earliestUnreflected - 1
-        } else {
-            snapshot.appliedThrough = max(base.appliedThrough, highestSettledSeq)
-        }
         snapshot.viewKey = viewKey(for: requestedScope)
         snapshot.forcesStructureMerge = forcesStructureMerge ? true : nil
 
