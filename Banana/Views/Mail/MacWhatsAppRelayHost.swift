@@ -167,7 +167,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
 
     func liveState() async throws -> MessagingRelayState {
         let account = MacWhatsAppAccount.shared
-        account.resume()
+        account.resume(recoverIfStopped: true)
         let requestedAccount = try Self.linkedAccount()
         if let accountID = account.accountID, !accountID.isEmpty, account.listing.readFor != accountID {
             await account.refresh(account: accountID, force: false, unreadOnly: false)

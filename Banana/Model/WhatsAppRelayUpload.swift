@@ -226,6 +226,40 @@ enum WhatsAppRelayIssue: String, LocalizedError, CaseIterable, Sendable {
     }
 }
 
+struct WhatsAppHelperRecovery {
+    private static let delays: [Duration] = [.zero, .seconds(15), .seconds(60)]
+    private var attempts = 0
+    private var account: String?
+    private var retryAt: ContinuousClock.Instant?
+    private var connectedAt: ContinuousClock.Instant?
+
+    mutating func connected(at now: ContinuousClock.Instant = .now) {
+        connectedAt = now
+        retryAt = nil
+    }
+
+    mutating func stopped(account: String, pairing: Bool, replaced: Bool, at now: ContinuousClock.Instant = .now) {
+        guard !pairing, !replaced else {
+            self = Self()
+            return
+        }
+        if self.account != account || connectedAt.map({ now - $0 >= .seconds(60) }) == true {
+            attempts = 0
+        }
+        self.account = account
+        connectedAt = nil
+        retryAt = nil
+        guard attempts < Self.delays.count else { return }
+        retryAt = now + Self.delays[attempts]
+        attempts += 1
+    }
+
+    func canRetry(account: String, revoked: Bool, at now: ContinuousClock.Instant = .now) -> Bool {
+        guard !revoked, self.account == account, let retryAt else { return false }
+        return now >= retryAt
+    }
+}
+
 enum WhatsAppCloudUpdate: Equatable, Sendable {
     case publish(String)
     case pause

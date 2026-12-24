@@ -17,6 +17,7 @@ The original audit compared the local Mac edition with wacli, mautrix-whatsapp a
 
 | Report | Regression coverage or remaining uncertainty |
 | --- | --- |
+| A phone could still show a saved connection after sync on its Mac stopped | A live state request can restart a stopped sync helper for the same linked account. Retries back off and stop after three attempts. Pairing failure, stream replacement and sign-out cannot trigger a restart. The Mac and phone expose recovery actions. Loss of one host leaves cloud threads and queued work intact. Helper policy tests cover these paths. A live multi-Mac disconnect and recovery still needs a paired session. |
 | Selecting a conversation collapsed the reader or centered the inbox in an empty window | Offscreen split-view tests resize the divider, change selection and measure both panes at two widths. |
 | Incoming group text appeared on the outgoing side under “You” | Group attribution checks the linked identity and verified phone/LID mappings. The layout test checks incoming and outgoing bubble positions. |
 | Participant numbers, raw mentions and broken links appeared in messages and quotes | Directory, alternate identity, rich text and quote fixtures cover unresolved participants, duplicate names, clickable links and contact-card destinations. |

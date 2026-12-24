@@ -26,6 +26,37 @@ final class WhatsAppRelayUploadTests: XCTestCase {
         XCTAssertTrue(message(.unavailable)?.contains("Check WhatsApp") == true)
     }
 
+    func testStoppedSyncCanRecoverOnDemandWithoutStartingAnotherSession() {
+        let now = ContinuousClock.now
+        var helper = WhatsAppHelperRecovery()
+        XCTAssertFalse(helper.canRetry(account: "a", revoked: false, at: now))
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now)
+        XCTAssertTrue(helper.canRetry(account: "a", revoked: false, at: now))
+        XCTAssertFalse(helper.canRetry(account: "b", revoked: false, at: now))
+        XCTAssertFalse(helper.canRetry(account: "a", revoked: true, at: now))
+        for (pairing, replaced) in [(true, false), (false, true)] {
+            helper.stopped(account: "a", pairing: pairing, replaced: replaced, at: now)
+            XCTAssertFalse(helper.canRetry(account: "a", revoked: false, at: now + .seconds(600)))
+        }
+    }
+
+    func testRepeatedHelperCrashesBackOffAndStopUntilAnExplicitRestart() {
+        let now = ContinuousClock.now
+        var helper = WhatsAppHelperRecovery()
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now)
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now)
+        XCTAssertFalse(helper.canRetry(account: "a", revoked: false, at: now + .seconds(14)))
+        XCTAssertTrue(helper.canRetry(account: "a", revoked: false, at: now + .seconds(15)))
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now + .seconds(15))
+        XCTAssertFalse(helper.canRetry(account: "a", revoked: false, at: now + .seconds(74)))
+        XCTAssertTrue(helper.canRetry(account: "a", revoked: false, at: now + .seconds(75)))
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now + .seconds(75))
+        XCTAssertFalse(helper.canRetry(account: "a", revoked: false, at: now + .seconds(3600)))
+        helper.connected(at: now + .seconds(3601))
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now + .seconds(3662))
+        XCTAssertTrue(helper.canRetry(account: "a", revoked: false, at: now + .seconds(3662)))
+    }
+
     func testLosingOneMacNeverRequestsDeletionOfSharedThreadsOrActions() {
         XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: nil), .pause)
         XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: ""), .pause)
