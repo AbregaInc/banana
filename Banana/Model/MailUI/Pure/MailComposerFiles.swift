@@ -132,6 +132,21 @@ final class MailComposerFiles: ObservableObject {
     }
 }
 
+extension MailAttachmentDisplay {
+    enum Transfer: Equatable {
+        case save
+        case download
+        case share(URL)
+    }
+
+    func transfer(canChooseDestination: Bool) -> Transfer? {
+        guard !isProgram else { return nil }
+        if canChooseDestination { return .save }
+        if let localFile { return .share(localFile) }
+        return .download
+    }
+}
+
 @MainActor
 final class MailAttachmentOpener: ObservableObject {
     @Published var preview: URL?
@@ -152,25 +167,30 @@ final class MailAttachmentOpener: ObservableObject {
 
     func progress(for id: MailAttachmentID) -> MailProgress { source.attachmentProgress(id) }
 
-    private var wantsExport = false
+    private enum Action { case preview, save, download }
+    private var action: Action = .preview
 
     func open(_ file: MailAttachmentDisplay) {
-        select(file, exporting: false)
+        select(file, action: .preview)
     }
 
     func save(_ file: MailAttachmentDisplay) {
-        select(file, exporting: true)
+        select(file, action: .save)
+    }
+
+    func download(_ file: MailAttachmentDisplay) {
+        select(file, action: .download)
     }
 
     func exportFailed() {
         notice = "Couldn’t save the attachment. Try again."
     }
 
-    private func select(_ file: MailAttachmentDisplay, exporting: Bool) {
+    private func select(_ file: MailAttachmentDisplay, action: Action) {
         deadline?.cancel()
         watching = nil
         waiting = nil
-        wantsExport = exporting
+        self.action = action
         if preview != nil { preview = nil }
         if export != nil { export = nil }
         notice = nil
@@ -180,7 +200,11 @@ final class MailAttachmentOpener: ObservableObject {
         }
         failed.remove(file.id)
         if let url = file.localFile {
-            if exporting { export = file } else { preview = url }
+            switch action {
+            case .preview: preview = url
+            case .save: export = file
+            case .download: break
+            }
         } else {
             request(file.id)
         }
@@ -219,7 +243,7 @@ final class MailAttachmentOpener: ObservableObject {
             return
         }
         guard file.localFile != nil || file.isProgram else { return }
-        select(file, exporting: wantsExport)
+        select(file, action: action)
     }
 }
 

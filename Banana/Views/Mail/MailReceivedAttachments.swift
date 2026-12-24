@@ -3,7 +3,6 @@ import SwiftUI
 import QuickLook
 import UniformTypeIdentifiers
 #if os(macOS)
-import AppKit
 import Security
 #endif
 
@@ -42,7 +41,8 @@ struct MailReceivedAttachments: View {
                 ForEach(shown) { file in
                     MailReceivedAttachmentChip(file: file, isWaiting: opener.waiting == file.id, didFail: opener.failed.contains(file.id),
                                                progress: opener.progress(for: file.id),
-                                               open: { opener.open(file) }, save: { opener.save(file) })
+                                               open: { opener.open(file) }, save: { opener.save(file) },
+                                               download: { opener.download(file) })
                 }
                 if hidden > 0 {
                     Button("+\(hidden) more") { showsAll = true }
@@ -73,10 +73,40 @@ private struct MailReceivedAttachmentChip: View {
     @ObservedObject var progress: MailProgress
     let open: () -> Void
     let save: () -> Void
+    let download: () -> Void
     @ScaledMetric(relativeTo: .body) private var glyphSlot = DS.Mail.glyphSlot
 
-    private var saveTitle: String {
-        MailAttachmentCopy.canChooseDestination ? "Save Attachment…" : "Show in Finder"
+    private var transfer: MailAttachmentDisplay.Transfer? {
+        file.transfer(canChooseDestination: MailAttachmentCopy.canChooseDestination)
+    }
+
+    private func transferIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.body)
+            .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+            .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var transferButton: some View {
+        switch transfer {
+        case .save:
+            Button(action: save) { transferIcon("arrow.down.circle") }
+                .help("Save Attachment…")
+                .accessibilityLabel("Save Attachment… \(file.name)")
+                .accessibilityIdentifier("mail.attachment.save." + file.name)
+        case .download:
+            Button(action: download) { transferIcon("arrow.down.circle") }
+                .help("Download Attachment")
+                .accessibilityLabel("Download \(file.name)")
+                .accessibilityIdentifier("mail.attachment.download." + file.name)
+        case .share(let url):
+            ShareLink(item: url) { transferIcon("square.and.arrow.up") }
+                .help("Share Attachment…")
+                .accessibilityLabel("Share \(file.name)")
+                .accessibilityIdentifier("mail.attachment.share." + file.name)
+        case nil:
+            EmptyView()
+        }
     }
 
     var body: some View {
@@ -90,24 +120,16 @@ private struct MailReceivedAttachmentChip: View {
             #else
             previewButton
             #endif
-            if !file.isProgram {
-                Button(action: save) {
-                    Image(systemName: MailAttachmentCopy.canChooseDestination ? "arrow.down.circle" : "folder")
-                        .font(.body)
-                        .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(saveTitle)
-                .accessibilityLabel("\(saveTitle) \(file.name)")
-                .accessibilityIdentifier("mail.attachment.save." + file.name)
-                .disabled(isWaiting)
-            }
+            transferButton.buttonStyle(.plain).disabled(isWaiting)
         }
         .background(Color.primary.opacity(DS.Tint.soft), in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
         .contextMenu {
             if !file.isProgram {
-                Button(saveTitle, action: save).disabled(isWaiting)
+                if transfer == .save {
+                    Button("Save Attachment…", action: save).disabled(isWaiting)
+                } else if transfer == .download {
+                    Button("Download Attachment", action: download).disabled(isWaiting)
+                }
                 if let url = file.localFile { ShareLink(item: url) }
             }
         }
@@ -167,13 +189,6 @@ struct MailAttachmentPreviewHost: ViewModifier {
             defaultFilename: opener.export?.name) { result in
                 if case .failure = result { opener.exportFailed() }
             }
-            #if os(macOS)
-            .onChange(of: opener.export) { _, file in
-                guard !MailAttachmentCopy.canChooseDestination, let url = file?.localFile else { return }
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-                opener.export = nil
-            }
-            #endif
     }
 }
 

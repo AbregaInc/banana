@@ -20,6 +20,18 @@ import XCTest
                                              typeMismatch: false, bytes: 82_000, localFile: file, isBodyImage: false, isExecutable: false))
     }
 
+    func testTransferFollowsSaveAccessAndLocalAvailabilityWithoutOfferingPrograms() {
+        let url = URL(fileURLWithPath: "/tmp/Report.docx")
+        XCTAssertEqual(display().transfer(canChooseDestination: false), .download)
+        XCTAssertEqual(display(file: url).transfer(canChooseDestination: false), .share(url))
+        XCTAssertEqual(display().transfer(canChooseDestination: true), .save)
+        XCTAssertEqual(display(file: url).transfer(canChooseDestination: true), .save)
+        var program = display(file: url)
+        program.isProgram = true
+        XCTAssertNil(program.transfer(canChooseDestination: true))
+        XCTAssertNil(program.transfer(canChooseDestination: false))
+    }
+
     func testSavingACachedAttachmentDoesNotPreviewOrFetchIt() {
         let source = Source()
         let opener = MailAttachmentOpener(source: source)
@@ -58,7 +70,14 @@ import XCTest
         XCTAssertEqual(opener.export?.id, file.id)
         XCTAssertNil(opener.waiting)
         XCTAssertNil(opener.preview)
-        opener.export = nil
+        opener.download(file)
+        XCTAssertEqual(opener.waiting, file.id)
+        XCTAssertNil(opener.export)
+        opener.update([MailMessageDisplay(message)])
+        XCTAssertNil(opener.waiting)
+        XCTAssertNil(opener.export)
+        XCTAssertNil(opener.preview)
+        XCTAssertEqual(source.asked, [file.id, file.id])
         opener.save(file)
         message.attachments[0].isExecutable = true
         opener.update([MailMessageDisplay(message)])
