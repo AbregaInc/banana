@@ -141,6 +141,10 @@ enum SpaceSyncLaunch {
                     let catalog = try DataCatalog.bundled()
                     var config = SpaceSync.Configuration(device: device, isHub: DeviceRole.current.isHub, catalog: catalog)
                     config.bodyAccess = { FeatureAccessStore.fitnessAllowed }
+                    config.historyStatusChanged = { source, blocked in
+                        guard SpaceSyncLaunch.engine === source else { return }
+                        SpaceSyncQuestions.shared.historyBlocked = blocked
+                    }
                     config.log = { PlaybackDiagnostics.shared.log("☁️ space", $0) }
                     #if os(iOS)
                     config.holdWhilePassing = { reason in

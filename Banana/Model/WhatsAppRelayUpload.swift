@@ -189,6 +189,55 @@ struct WhatsAppStagedMedia: Sendable {
     }
 }
 
+enum WhatsAppRelayIssue: String, LocalizedError, CaseIterable, Sendable {
+    case unavailable = "WhatsApp is unavailable on this Mac."
+    case missing = "No WhatsApp account is set up on this Mac."
+    case signedOut = "WhatsApp signed out on this Mac."
+    case stopped = "WhatsApp sync stopped on this Mac."
+    case starting = "WhatsApp is starting on this Mac."
+    case busy = "This Mac is busy."
+    case incompatible = "Update Banana on both devices."
+    case failed = "Couldn’t sync WhatsApp with this Mac."
+
+    var errorDescription: String? { rawValue }
+
+    static func reported(_ reason: String?) -> Self? {
+        guard let reason else { return nil }
+        if reason == "WhatsApp is not linked on this Mac." { return .unavailable }
+        return Self(rawValue: reason)
+    }
+
+    static func recovery(host: String?, paired: Bool, reachable: Bool, online: Bool, issue: Self?) -> String? {
+        let mac = host.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac"
+        guard paired else { return "Choose a Mac in Desktop Link to sync WhatsApp." }
+        switch issue {
+        case .missing: return "Link WhatsApp in Banana Settings on \(mac)."
+        case .signedOut: return "WhatsApp signed out. Reconnect in Banana Settings on \(mac)."
+        case .stopped: return "WhatsApp sync stopped. Retry in Banana Settings on \(mac)."
+        case .starting: return "WhatsApp is starting on \(mac)."
+        case .unavailable: return "Check WhatsApp in Banana Settings on \(mac)."
+        case .busy: return "\(mac) is busy. Try again shortly."
+        case .incompatible: return "Update Banana here and on \(mac)."
+        case .failed: return "Couldn’t sync WhatsApp with \(mac)."
+        case nil:
+            if !reachable { return "Can’t reach \(mac). Check that Banana is open." }
+            return online ? nil : "WhatsApp is offline on \(mac)."
+        }
+    }
+}
+
+enum WhatsAppCloudUpdate: Equatable, Sendable {
+    case publish(String)
+    case pause
+    case remove
+
+    static func plan(enabled: Bool, linkedAccount: String?, disconnecting: Bool = false) -> Self {
+        guard enabled, !disconnecting else { return .remove }
+        guard let linkedAccount, !linkedAccount.isEmpty else { return .pause }
+        return .publish(linkedAccount)
+    }
+}
+
 struct WhatsAppMobileComposerPolicy: Equatable, Sendable {
     let isUsingMacHub: Bool
     let isOnline: Bool

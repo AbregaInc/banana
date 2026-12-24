@@ -15,6 +15,7 @@ actor SpaceSync {
         var log: @Sendable (String) -> Void = { _ in }
         var holdWhilePassing: (@Sendable (_ reason: String) async -> @Sendable () async -> Void)?
         var bodyAccess: @Sendable () -> Bool = { true }
+        var historyStatusChanged: @MainActor @Sendable (SpaceSync, Bool) -> Void = { _, _ in }
         var uploadsAtOnce = 4
         var downloadsAtOnce = 4
 
@@ -44,6 +45,7 @@ actor SpaceSync {
         var isSeeded: Bool
         var refused: Int
         var blobsWanted: Int
+        var historyBlocked: Bool
     }
 
     let mirror: RecordMirror
@@ -65,6 +67,7 @@ actor SpaceSync {
     private var arrivals: [String: Set<String>] = [:]
     private var cursor: Int64 = 0
     private var historyRetryAfter: Int64 = 0
+    private var historyBlocked = false
     private var blobRetryAfter: Int64 = 0
     private var epoch: String?
     private var seedAcknowledgedReported = false
@@ -254,7 +257,7 @@ actor SpaceSync {
         let counts = read { tx in (try tx.pendingCount(), try tx.refusedCount(), try tx.wantedCount()) } ?? (0, 0, 0)
         return Status(cursor: cursor, epoch: epoch, pendingRecords: counts.0, seeded: seeded, waitingToSeed: wantSeed,
                       awaitingPhoneSet: awaitingPhoneSet, healthConsent: healthConsent, offset: clock.state.offset,
-                      isSeeded: computeIsSeeded(), refused: counts.1, blobsWanted: counts.2)
+                      isSeeded: computeIsSeeded(), refused: counts.1, blobsWanted: counts.2, historyBlocked: historyBlocked)
     }
 
     private func scheduleDebounced() {
@@ -293,6 +296,12 @@ actor SpaceSync {
 
     private func release() {
         if lockWaiters.isEmpty { locked = false } else { lockWaiters.removeFirst().resume() }
+    }
+
+    private func setHistoryBlocked(_ blocked: Bool) async {
+        guard !stopped, historyBlocked != blocked else { return }
+        historyBlocked = blocked
+        await config.historyStatusChanged(self, blocked)
     }
 
     private func pass(reason: String) async {
@@ -354,6 +363,9 @@ actor SpaceSync {
             }
         }
         if pullComplete {
+            if historyBlocked, nowMs >= historyRetryAfter, read({ try $0.pendingCount() }) == 0 {
+                await setHistoryBlocked(false)
+            }
             await adoptPhoneSets()
             await tellPullCompleted()
         }
@@ -588,7 +600,10 @@ actor SpaceSync {
         if restored { resendEverything() }
         var outcome = Outcome()
         if !tooFast.isEmpty { outcome.restamped = restampTooFast(serverNow: answer.now, refused: tooFast.count) }
-        if answer.rejected.contains(where: { $0.reason == "storage_limit" }) { log("Cloud edit history is full. Edits will retry in 15 minutes.") }
+        if answer.rejected.contains(where: { $0.reason == "storage_limit" }) {
+            log("Cloud edit history is full. Edits will retry in 15 minutes.")
+            await setHistoryBlocked(true)
+        }
         tellRefused(refusals)
         for type in deliver.keys.sorted() {
             let taken = await deliverRecords(type: type, ids: deliver[type]!)

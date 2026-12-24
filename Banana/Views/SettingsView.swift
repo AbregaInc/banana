@@ -5,6 +5,19 @@ import UIKit
 import AppKit
 #endif
 
+struct CloudHistoryNotice: View {
+    @ObservedObject private var sync = SpaceSyncQuestions.shared
+
+    var body: some View {
+        if sync.historyBlocked {
+            Label("Banana’s cloud edit history is full. Changes are waiting on this device.", systemImage: "icloud.slash")
+                .foregroundStyle(DS.Palette.warning)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("settings.cloudHistory.full")
+        }
+    }
+}
+
 private struct MigrationProgressLine: View {
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var progress = MoveOver.progress
@@ -370,9 +383,9 @@ struct SettingsView: View {
             AnyView(Group {
                 googleCalendarSection
                 #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-                WhatsAppSettingsSection()
+                WhatsAppSettingsSection(showsHistoryNotice: false)
                 #elseif os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-                MobileWhatsAppSettings()
+                MobileWhatsAppSettings(showsHistoryNotice: false)
                 #endif
                 bananaAccountSection
                 calendarCoverageSection
@@ -1759,7 +1772,10 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Calendar changes", value: bananaAccount.updatesAreInstant ? "Instant" : "Every 2 minutes")
                     .accessibilityIdentifier("settings.bananaAccount.updates")
-                if SpaceSyncFlag.isOn { MigrationProgressLine() }
+                if SpaceSyncFlag.isOn {
+                    CloudHistoryNotice()
+                    MigrationProgressLine()
+                }
                 if SpaceSyncFlag.isOn, spaceQuestions.engineRunning, SpaceSyncQuestions.appliesToBuild() {
                     Toggle("Sync Health", isOn: Binding(get: { spaceQuestions.consentShown },
                                                         set: { spaceQuestions.setConsent($0) }))

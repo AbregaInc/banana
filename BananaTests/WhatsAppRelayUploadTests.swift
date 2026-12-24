@@ -4,6 +4,37 @@ final class WhatsAppRelayUploadTests: XCTestCase {
     private let owner = "15550001111@s.whatsapp.net"
     private var folder: URL!
 
+    func testRelayRecoveryDistinguishesAStoppedHelperFromSignOutAndLegacyErrors() {
+        for issue in WhatsAppRelayIssue.allCases {
+            XCTAssertEqual(WhatsAppRelayIssue.reported(issue.localizedDescription), issue)
+        }
+        XCTAssertNil(WhatsAppRelayIssue.reported("unrelated database error"))
+        XCTAssertEqual(WhatsAppRelayIssue.reported("WhatsApp is not linked on this Mac."), .unavailable)
+        func message(_ issue: WhatsAppRelayIssue?, paired: Bool = true, reachable: Bool = false, online: Bool = false) -> String? {
+            WhatsAppRelayIssue.recovery(host: "Office", paired: paired, reachable: reachable, online: online, issue: issue)
+        }
+        XCTAssertNil(message(nil, reachable: true, online: true))
+        XCTAssertTrue(message(nil, paired: false)?.contains("Desktop Link") == true)
+        XCTAssertTrue(message(nil)?.contains("Can’t reach Office") == true)
+        XCTAssertEqual(message(nil, reachable: true), "WhatsApp is offline on Office.")
+        XCTAssertEqual(message(.failed), "Couldn’t sync WhatsApp with Office.")
+        XCTAssertTrue(message(.busy)?.contains("busy") == true)
+        XCTAssertTrue(message(.incompatible)?.contains("Update") == true)
+        XCTAssertTrue(message(.stopped)?.contains("Retry") == true)
+        XCTAssertTrue(message(.signedOut)?.contains("Reconnect") == true)
+        XCTAssertTrue(message(.missing)?.contains("Link WhatsApp") == true)
+        XCTAssertTrue(message(.unavailable)?.contains("Check WhatsApp") == true)
+    }
+
+    func testLosingOneMacNeverRequestsDeletionOfSharedThreadsOrActions() {
+        XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: nil), .pause)
+        XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: ""), .pause)
+        XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: "a"), .publish("a"))
+        XCTAssertNotEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: "b"), .publish("a"))
+        XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: false, linkedAccount: "a"), .remove)
+        XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: nil, disconnecting: true), .remove)
+    }
+
     override func setUpWithError() throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "whatsapp-upload-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

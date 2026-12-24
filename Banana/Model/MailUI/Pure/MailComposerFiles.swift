@@ -135,6 +135,7 @@ final class MailComposerFiles: ObservableObject {
 @MainActor
 final class MailAttachmentOpener: ObservableObject {
     @Published var preview: URL?
+    @Published var export: MailAttachmentDisplay?
     @Published private(set) var notice: String?
     @Published private(set) var waiting: MailAttachmentID?
     @Published private(set) var failed: Set<MailAttachmentID> = []
@@ -151,7 +152,27 @@ final class MailAttachmentOpener: ObservableObject {
 
     func progress(for id: MailAttachmentID) -> MailProgress { source.attachmentProgress(id) }
 
+    private var wantsExport = false
+
     func open(_ file: MailAttachmentDisplay) {
+        select(file, exporting: false)
+    }
+
+    func save(_ file: MailAttachmentDisplay) {
+        select(file, exporting: true)
+    }
+
+    func exportFailed() {
+        notice = "Couldn’t save the attachment. Try again."
+    }
+
+    private func select(_ file: MailAttachmentDisplay, exporting: Bool) {
+        deadline?.cancel()
+        watching = nil
+        waiting = nil
+        wantsExport = exporting
+        if preview != nil { preview = nil }
+        if export != nil { export = nil }
         notice = nil
         guard !file.isProgram else {
             notice = "\u{201C}\(file.name)\u{201D} \u{2014} " + MailAttachmentText.program
@@ -159,7 +180,7 @@ final class MailAttachmentOpener: ObservableObject {
         }
         failed.remove(file.id)
         if let url = file.localFile {
-            preview = url
+            if exporting { export = file } else { preview = url }
         } else {
             request(file.id)
         }
@@ -190,13 +211,15 @@ final class MailAttachmentOpener: ObservableObject {
     }
 
     func update(_ messages: [MailMessageDisplay]) {
-        guard let waiting,
-              let file = messages.flatMap(\.files).first(where: { $0.id == waiting }),
-              let url = file.localFile else { return }
-        self.waiting = nil
-        deadline?.cancel(); watching = nil
-        failed.remove(waiting)
-        preview = url
+        guard let waiting else { return }
+        guard let file = messages.lazy.flatMap(\.files).first(where: { $0.id == waiting }) else {
+            self.waiting = nil
+            deadline?.cancel()
+            watching = nil
+            return
+        }
+        guard file.localFile != nil || file.isProgram else { return }
+        select(file, exporting: wantsExport)
     }
 }
 

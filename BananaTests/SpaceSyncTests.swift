@@ -164,17 +164,49 @@ final class SpaceSyncTests: XCTestCase {
         await phone.syncNow(reason: "test")
         let blocked = await phone.status()
         XCTAssertEqual(blocked.pendingRecords, 1)
+        XCTAssertTrue(blocked.historyBlocked)
         XCTAssertEqual(blocked.refused, 0)
         server.refuse = [:]
         store.delete(extra, "remove")
         await phone.syncNow(reason: "test")
         XCTAssertNil(server.visible(type: extra)["remove"])
         XCTAssertNil(server.visible(type: extra)["keep"])
+        let deletionOnly = await phone.status()
+        XCTAssertTrue(deletionOnly.historyBlocked)
         await phone.stop()
         let reopened = try await engine("phone", hub: true, store: store, mirror: RecordMirror(url: url))
         await reopened.syncNow(reason: "test")
         XCTAssertEqual(server.visible(type: extra)["keep"], ["title": .string("Draft")])
+        let recovered = await reopened.status()
+        XCTAssertFalse(recovered.historyBlocked)
         await reopened.stop()
+    }
+
+    func testCloudHistoryNoticeAppearsOnceAndClearsOnlyWhenQueuedEditsDrain() async throws {
+        let store = TestStore(types: [extra])
+        let server = try XCTUnwrap(server)
+        let now = HLCClock.ms(t0)
+        server.now = { now }
+        var config = SpaceSync.Configuration(device: "phone", isHub: true, catalog: catalog)
+        config.now = { Date(timeIntervalSince1970: Double(server.now()) / 1_000) }
+        config.debounce = .seconds(3_600)
+        let changes = LogBox()
+        config.historyStatusChanged = { _, full in changes.add(full ? "waiting" : "ready") }
+        let phone = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: "phone"), config: config)
+        await phone.registerAdapter(store)
+        store.engine = phone
+        await phone.seed(types: [extra])
+        server.refuse = [extra: "storage_limit"]
+        store.set(extra, "entry", ["title": .string("Draft")])
+        await phone.syncNow(reason: "blocked")
+        server.refuse = [:]
+        await phone.syncNow(reason: "pull only")
+        XCTAssertEqual(changes.all, ["waiting"])
+        server.now = { now + 901_000 }
+        await phone.syncNow(reason: "retry")
+        XCTAssertEqual(server.visible(type: extra)["entry"], ["title": .string("Draft")])
+        XCTAssertEqual(changes.all, ["waiting", "ready"])
+        await phone.stop()
     }
 
     func testEditsMadeOfflineWaitAndGoOnceTheServiceIsBack() async throws {
