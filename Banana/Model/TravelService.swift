@@ -66,6 +66,7 @@ final class TravelService {
             return ResolvedPlace(coordinate: place.coordinate, name: place.name,
                                  confidence: .saved, savedMode: place.mode)
         }
+        guard !MeetingInfo.isDialIn(text) else { return nil }
         let key = TravelGeocodeKey(query: text, origin: TravelCoordinate(origin))
         guard let resolved = await geocodeCache.value(for: key, compute: {
             await self.geocode(text, near: origin).map { TravelCoordinate($0) }

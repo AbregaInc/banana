@@ -199,6 +199,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     @Published private(set) var readRevision = 0
     @Published private(set) var readFailed = false
     private var process: Process?
+    private var helperRecovery = WhatsAppHelperRecovery()
     @Published private(set) var sendingThreads: Set<String> = []
     private var termination: NSObjectProtocol?
     @Published private(set) var names = WhatsAppNames() {
@@ -332,12 +333,19 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         return activeConnector.account != accountID
     }
 
-    func resume() {
-        guard isAccessAllowed else { return }
-        if process == nil, let accountID, connection == .idle {
-            if UserDefaults.standard.string(forKey: "whatsAppRevoked") == accountID { connection = .revoked }
-            else { launch(id: accountID, pairing: false) }
+    func resume(recoverIfStopped: Bool = false) {
+        guard isAccessAllowed, process == nil, let accountID, !accountID.isEmpty else { return }
+        let revoked = UserDefaults.standard.string(forKey: "whatsAppRevoked") == accountID
+        if revoked {
+            connection = .revoked
+            return
         }
+        switch connection {
+        case .idle: helperRecovery = WhatsAppHelperRecovery()
+        case .failed where recoverIfStopped && helperRecovery.canRetry(account: accountID, revoked: revoked): break
+        default: return
+        }
+        launch(id: accountID, pairing: false)
     }
 
     func connect() {
@@ -349,6 +357,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     func startConnection() {
         guard isAccessAllowed else { return }
         if process != nil && connection != .revoked { return }
+        helperRecovery = WhatsAppHelperRecovery()
         if let accountID, connection != .revoked { launch(id: accountID, pairing: false) }
         else { launch(id: UUID().uuidString, pairing: true) }
     }
@@ -362,6 +371,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     func disconnect() {
         let previousAccount = accountID
+        helperRecovery = WhatsAppHelperRecovery()
         stop()
         outboxQueue.cancelAll()
         directoryTask?.task.cancel()
@@ -432,16 +442,19 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             process = worker
             connection = .linking
             Task {
+                var replaced = false
                 do {
                     for try await line in pipe.fileHandleForReading.bytes.lines {
                         guard process === worker else { break }
                         guard let event = try? JSONDecoder().decode(WhatsAppSyncEvent.self, from: Data(line.utf8)) else { continue }
+                        guard connection != .revoked else { continue }
                         switch event.event {
                         case "desktop_history_permission": desktopAccessNeeded = true
                         case "desktop_history_ready": desktopAccessNeeded = false
                         case "qr_code":
                             if let code = event.data?.code { connection = .qr(code) }
                         case "connected":
+                            if !pairing { helperRecovery.connected() }
                             if accountID != id {
                                 cancelPreviewHydration()
                                 selected = nil
@@ -476,7 +489,10 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                                 next.observe(event, now: .now)
                                 if next != recovery { recovery = next }
                             }
-                        case "disconnected", "stream_replaced": activity.clear(); connection = .offline
+                        case "disconnected", "stream_replaced":
+                            if event.event == "stream_replaced" { replaced = true }
+                            activity.clear()
+                            connection = .offline
                         case "logged_out":
                             activity.clear()
                             connection = .revoked
@@ -491,10 +507,16 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                     process = nil
                     if pairing && accountID == id && worker.terminationStatus == 0 && connection != .revoked {
                         launch(id: id, pairing: false)
-                    } else if connection != .revoked { connection = .failed }
+                    } else if connection != .revoked {
+                        helperRecovery.stopped(account: id, pairing: pairing, replaced: replaced)
+                        connection = .failed
+                    }
                 }
             }
-        } catch { connection = .failed }
+        } catch {
+            helperRecovery.stopped(account: id, pairing: pairing, replaced: false)
+            connection = .failed
+        }
     }
 
     struct WhatsAppRejectedError: LocalizedError {

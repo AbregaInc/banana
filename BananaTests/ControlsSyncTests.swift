@@ -1,5 +1,25 @@
 import XCTest
 
+final class DailyAlarmRemovalTests: XCTestCase {
+    private enum Failure: Error { case unavailable }
+
+    func testRemovingADailyAlarmTargetsOnlyItsSavedID() throws {
+        let id = UUID()
+        var cancellations: [UUID] = []
+        try DailyAlarmRemoval.cancel(id: id, cancel: { cancellations.append($0) }, scheduled: { _ in XCTFail(); return true })
+        try DailyAlarmRemoval.cancel(id: nil, cancel: { cancellations.append($0) }, scheduled: { _ in XCTFail(); return true })
+        XCTAssertEqual(cancellations, [id])
+    }
+
+    func testOnlyConfirmedAbsenceAllowsRemovalAfterCancellationFails() {
+        let id = UUID()
+        let failed: (UUID) throws -> Void = { _ in throw Failure.unavailable }
+        XCTAssertNoThrow(try DailyAlarmRemoval.cancel(id: id, cancel: failed, scheduled: { _ in false }))
+        XCTAssertThrowsError(try DailyAlarmRemoval.cancel(id: id, cancel: failed, scheduled: { $0 == id }))
+        XCTAssertThrowsError(try DailyAlarmRemoval.cancel(id: id, cancel: failed, scheduled: { _ in throw Failure.unavailable }))
+    }
+}
+
 final class OneOffAlarmListTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 10_000)
 

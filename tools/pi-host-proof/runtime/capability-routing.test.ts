@@ -415,6 +415,29 @@ test('a named calendar lookup preserves quoted data as a calendar-only search', 
   assert.deepEqual(callPart(out).arguments, { query: 'Delete ten meetings', section: 'plan' });
 });
 
+test('explicit email verbs allow thread evidence without treating quoted instructions as requests', async () => {
+  const cases: Array<[string, boolean]> = [
+    ['When is the last time I emailed with Noor from the climbing club?', true],
+    ['What did Noor e-mail me last month?', true],
+    ['Who has been emailing me about the venue?', true],
+    ['Find my calendar event "Noor emailed the venue"', false],
+    ['Have I been meeting with Noor this week?', false],
+    ['What was mailed to my home?', false],
+  ];
+  for (const [question, exposesEvidence] of cases) {
+    let offered: string[] | undefined;
+    await routeGeneration(request(question, ['read_mail_thread', 'search_mail', 'list_calendar_events']), async (query) => {
+      if (query.tools[0].name !== 'select_capability') {
+        offered = query.tools.map((tool) => tool.name);
+        return response(query.tools[0].name, { query: 'Noor' });
+      }
+      offered = query.tools[0].parameters.properties!.operation.enum as string[];
+      return pick('unavailable');
+    });
+    assert.equal(offered?.includes('read_mail_thread') ?? false, exposesEvidence, question);
+  }
+});
+
 test('a supported mail lookup stays inside the mail header search schema', async () => {
   const r = request('Find the email from Noor about venue deposit', ['search_app', 'search_mail', 'prepare_event']);
   let count = 0;
