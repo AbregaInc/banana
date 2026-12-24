@@ -1,5 +1,13 @@
 # Banana Email launch inventory
 
+## Coordinated production release
+
+Follow the [current release sequence](RELEASE-PROCESS.md#coordinated-email-launch).
+Email ships to everyone with the production app. Gmail permission is required to connect a
+mailbox. Use the [Email listing](../../tools/app-store/metadata/email-launch/en-US/), confirm
+reviewer access without any trial grants, and hold public changes for one launch window.
+The inventory below records the earlier planning baseline and does not establish current readiness.
+
 ## Website candidate
 
 The website candidate is in [LandingPage/site](../../LandingPage/site/). It presents Email as part of the regular release alongside Calendar, Assistant, and Booking. The homepage, Email overview, comparisons, About, Support, Privacy Policy, metadata, and reader exports use release copy. The download buttons point to the App Store and the standard Mac download. TestFlight is a text link below them.
@@ -53,7 +61,7 @@ Review the new homepage at phone and desktop widths. A visitor should be able to
 | Release gates and in-app consent | The current [build configuration](../../Config/Base.xcconfig) and [archive check](../../tools/check-release.sh) restrict Email. A broader release also needs a deliberate change to channel eligibility and the service’s [Email feature gate](../../Service/src/feature-access.js). Verify first connection, existing-user reauthorization, partial or denied grants, reconnect and disconnect on each shipping channel. Follow the [release process](RELEASE-PROCESS.md) for separate Apple and production approvals. |
 | GitHub and external links | Update the [README’s availability table and data-flow claims](../../README.md), release notes, and any public profiles or launch posts that still describe Banana as calendar-only. Keep the native app’s availability separate from the web workspace’s actual capabilities. |
 
-## Publish order
+## Historical publish order, superseded by the coordinated release
 
 1. Reconcile the live homepage and policy with the Google review package while describing current availability accurately.
 2. Prepare public launch copy, screenshots, social image and video, and channel-specific distribution materials in parallel.

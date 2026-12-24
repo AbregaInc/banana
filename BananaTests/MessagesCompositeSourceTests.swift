@@ -1257,6 +1257,30 @@ final class MessagesCompositeSourceTests: XCTestCase {
         )
     }
 
+    func testUndoRestoresTheRowBeforeRefreshWhenTheMailStoreHasPriorActions() throws {
+        let email = DelayedEmailArchiveSource(appliedThrough: 210)
+        let feed = MockWhatsAppFeed(chats: [])
+        let controller = MessagesInboxController(defaults: nil)
+        let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, sortKeyScale: 1)
+        let session = MailSession(source: source, now: MailFixtureConversations.now, deviceName: "Phone", present: { _, _ in })
+        session.enter()
+        defer { session.leave() }
+        let row = try XCTUnwrap(session.model.rows.first)
+        session.act(.done)
+        let sequence = try XCTUnwrap(email.appliedSequences.last)
+        email.emitApplied(sequence: sequence)
+        email.deliverSnapshot(appliedThrough: sequence, archived: [row.id])
+        XCTAssertFalse(session.feed.shown.rows.contains { $0.id == row.id })
+        session.undoTop()
+        XCTAssertEqual(session.feed.shown.rows.first?.id, row.id)
+        feed.publishChange()
+        XCTAssertEqual(session.feed.shown.rows.first?.id, row.id)
+        email.deliverSnapshot(appliedThrough: sequence, archived: [row.id])
+        XCTAssertEqual(session.feed.shown.rows.first?.id, row.id)
+        email.deliverSnapshot(appliedThrough: sequence + 1, archived: [])
+        XCTAssertEqual(session.feed.shown.rows.filter { $0.id == row.id }.count, 1)
+    }
+
     func testRapidEmailArchivesNeverResurrectArchivedRowsFromStaleSnapshots() throws {
         let email = DelayedEmailArchiveSource()
         let oldChat = MessagesChatSummary(
@@ -1718,9 +1742,10 @@ private final class DelayedEmailArchiveSource: MailSource {
     private var nextSequence: UInt64 = 0
     private(set) var appliedSequences: [UInt64] = []
 
-    init() {
+    init(appliedThrough: UInt64 = 0) {
+        nextSequence = appliedThrough
         var initial = backing.cachedFirstPage(MailSession.inbox)!
-        initial.appliedThrough = 0
+        initial.appliedThrough = appliedThrough
         self.baseSnapshot = initial
     }
 
@@ -1772,6 +1797,11 @@ private final class DelayedEmailArchiveSource: MailSource {
         nextSequence += 1
         appliedSequences.append(nextSequence)
         return MailReceipt(sequence: nextSequence, count: 1)
+    }
+    func undo(_ receipt: MailReceipt) -> MailReceipt {
+        guard appliedSequences.contains(receipt.sequence) else { return MailReceipt(sequence: 0, count: 0) }
+        nextSequence += 1
+        return MailReceipt(sequence: nextSequence, count: receipt.count)
     }
     func emitApplied(sequence: UInt64) {
         let event = MailEvent.applied(MailReceipt(sequence: sequence, count: 1), count: 1)

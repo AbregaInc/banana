@@ -148,6 +148,7 @@ final class OnboardingStore: NSObject, ObservableObject {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--onboarding-sample") { return arguments.contains("--onboarding-email-eligible") }
         #endif
+        if let released = FeatureAccessPolicy.productionFeatures { return released.contains("email") }
         let access = FeatureAccessStore.shared
         return access.policyLoaded ? access.emailAvailable : nil
     }
