@@ -104,6 +104,8 @@ private actor MobileWhatsAppTransport {
         guard link.isPaired, isUsingMacHub else { return false }
         if let hubArchiveTask { return await hubArchiveTask.value }
         let generation = hubArchiveGeneration
+        let requestedOwner = hubArchiveOwner
+        let requestedAccount = relayClient.state?.accountID
         let task = Task { @MainActor [weak self] () -> Bool in
             guard let self else { return false }
             let time = AppBackgroundTask(named: "WhatsApp history") { [weak self] in self?.hubArchiveTask?.cancel() }
@@ -120,7 +122,10 @@ private actor MobileWhatsAppTransport {
                     let walk = try await link.walkWhatsAppArchive(owner: store.owner, directory: store.folder, recent: self.hubRecentPlan) {
                         generation == self.hubArchiveGeneration && self.hubArchiveOwner == store.owner
                     }
+                    guard generation == self.hubArchiveGeneration, self.hubArchiveOwner == store.owner,
+                          requestedAccount == self.relayClient.state?.accountID else { return false }
                     self.hubArchiveFailures = 0
+                    self.relayClient.setHistoryPaused(false)
                     self.noteHubArchive(walk.pass, pace: walk.pace, duration: began.duration(to: .now))
                     guard walk.pass.more, UIApplication.shared.applicationState != .active else { return walk.pass.more }
                     try await Task.sleep(for: .seconds(walk.pace.pause(more: true)))
@@ -128,8 +133,10 @@ private actor MobileWhatsAppTransport {
                 }
             } catch {
                 let reason = error is CancellationError || Task.isCancelled ? "" : error.localizedDescription
-                if !reason.isEmpty {
+                if !reason.isEmpty, generation == self.hubArchiveGeneration, requestedOwner != nil,
+                   requestedOwner == self.hubArchiveOwner, requestedAccount == self.relayClient.state?.accountID {
                     self.hubArchiveFailures += 1
+                    self.relayClient.setHistoryPaused(true)
                     self.showBackfill(self.hubArchive ?? WhatsAppArchiveProgress.load(Self.hubArchiveFile), paused: true)
                     if self.hubArchiveJournal.pause != reason {
                         self.hubArchiveJournal.pause = reason
@@ -370,6 +377,8 @@ private actor MobileWhatsAppTransport {
         let held = await Task.detached(priority: .utility) { (try? store.holdsMessages()) ?? false }.value
         guard held || FileManager.default.fileExists(atPath: Self.hubArchiveFile.path(percentEncoded: false)) else { return }
         hubArchiveGeneration += 1
+        hubArchiveFailures = 0
+        relayClient.setHistoryPaused(false)
         let running = hubArchiveTask
         hubArchiveTask = nil
         running?.cancel()
@@ -384,6 +393,8 @@ private actor MobileWhatsAppTransport {
     private func holdHubArchiveForLinking() async {
         guard savedLinkedJID == nil else { return }
         hubArchiveGeneration += 1
+        hubArchiveFailures = 0
+        relayClient.setHistoryPaused(false)
         let running = hubArchiveTask
         hubArchiveTask = nil
         running?.cancel()
@@ -402,6 +413,8 @@ private actor MobileWhatsAppTransport {
         guard let owner = owner.map(WhatsAppNames.userIdentity), !owner.isEmpty,
               FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
         hubArchiveGeneration += 1
+        hubArchiveFailures = 0
+        relayClient.setHistoryPaused(false)
         hubArchive = nil
         MessagesBackfill.shared.line = nil
         let store = WhatsAppPeerArchive(directory: Self.whatsAppFolder)
@@ -574,7 +587,6 @@ private actor MobileWhatsAppTransport {
     var isUsingMacHub: Bool { !hasSavedSession }
     var directSessionLinked: Bool { isAccessAllowed && hasSavedSession && directStatus.Linked }
     var canSendNow: Bool { isAccessAllowed && (status.Online || (isUsingMacHub && isLinked && AppSettings.currentWhatsAppCloudSyncEnabled)) }
-    var hubStatusLabel: String { relayClient.statusLabel }
 
     func relayThreadRevision(for chatJID: String) -> Int {
         guard isAccessAllowed else { return 0 }
@@ -1296,7 +1308,9 @@ private actor MobileWhatsAppTransport {
 }
 
 struct MobileWhatsAppSettings: View {
+    var showsHistoryNotice = true
     @ObservedObject private var account = MobileWhatsApp.shared
+    @ObservedObject private var relay = MobileWhatsAppRelayClient.shared
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @EnvironmentObject private var settings: AppSettings
     @State private var confirmUnlink = false
@@ -1319,8 +1333,12 @@ struct MobileWhatsAppSettings: View {
                     if account.status.Linked && !account.historyStatus.isEmpty { LabeledContent("History backfill", value: account.historyStatus) }
                     #endif
                 } else {
-                    LabeledContent("WhatsApp", value: account.hubStatusLabel)
+                    LabeledContent("Status", value: relay.statusLabel)
+                    if relay.recovery == nil, let host = relay.hostName {
+                        LabeledContent("Sync Mac", value: host)
+                    }
                     Toggle("Encrypted cloud sync", isOn: $settings.whatsAppCloudSyncEnabled)
+                    if showsHistoryNotice && settings.whatsAppCloudSyncEnabled { CloudHistoryNotice() }
                     if let owner = account.ownerAccount {
                         LabeledContent("Account", value: owner)
                     }
@@ -1417,6 +1435,91 @@ struct MobileWhatsAppSetup: View {
               let image = qrContext.createCGImage(output, from: output.extent) else { return nil }
         cachedQR = (code, image)
         return image
+    }
+}
+
+private struct WhatsAppEmptyRelayThread: View {
+    @ObservedObject var relay: MobileWhatsAppRelayClient
+    var owner: String
+    var chat: String
+    var reload: () -> Void
+
+    var body: some View {
+        Group {
+            if relay.recovery != nil {
+                WhatsAppSyncRecovery(relay: relay, owner: owner, chat: chat, reload: reload)
+            } else if !relay.macReachable {
+                ProgressView("Checking Mac…")
+            } else {
+                Text("No messages yet")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("whatsapp.reader.empty")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct WhatsAppSyncRecovery: View {
+    @ObservedObject private var sync = SpaceSyncQuestions.shared
+    @ObservedObject var relay: MobileWhatsAppRelayClient
+    var owner: String
+    var chat: String
+    var reload: () -> Void
+    @State private var checking = false
+    @State private var showSettings = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if let message = relay.recovery {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+                : AnyLayout(HStackLayout(spacing: DS.Space.s))
+            layout {
+                let waiting = AppSettings.currentWhatsAppCloudSyncEnabled && !sync.blockedTypes.isDisjoint(with: MessagingSyncAdapter.allTypes)
+                Text(waiting ? message + " Some changes are waiting for cloud space. Banana will retry." : message)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: DS.Space.s) {
+                    if relay.isPairedToMac {
+                        Button(checking ? "Checking…" : "Retry") {
+                            checking = true
+                            Task {
+                                defer { checking = false }
+                                if await relay.retrySync(chat: chat, owner: owner) { reload() }
+                            }
+                        }
+                        .disabled(checking)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("whatsapp.sync.retry")
+                    }
+                    Button { showSettings = true } label: {
+                        Label("WhatsApp settings", systemImage: "gearshape")
+                    }
+                    .labelStyle(.iconOnly)
+                    .iconButton()
+                    .accessibilityIdentifier("whatsapp.sync.settings")
+                }
+            }
+            .padding(.horizontal, DS.Space.l)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("whatsapp.sync.recovery")
+            .sheet(isPresented: $showSettings) {
+                NavigationStack {
+                    Form {
+                        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                        NavigationLink("Desktop Link") { DesktopLinkSettings() }
+                        #endif
+                        MobileWhatsAppSettings()
+                    }
+                        .navigationTitle("WhatsApp")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { SheetClose { showSettings = false } }
+                }
+            }
+        }
     }
 }
 
@@ -1695,6 +1798,8 @@ struct MobileWhatsAppReader: View {
                         .padding(.horizontal, DS.Space.l)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityIdentifier("whatsapp.reader.historyError")
+                    } else if threadLoad.isEmpty && account.isUsingMacHub {
+                        WhatsAppEmptyRelayThread(relay: account.relayClient, owner: owner, chat: chat.id, reload: retryHistory)
                     } else if threadLoad.isEmpty {
                         Text("No messages yet")
                             .font(.callout)
@@ -1727,6 +1832,9 @@ struct MobileWhatsAppReader: View {
                 follow(proxy)
             }
             .onChange(of: anchor) { _, target in hold.show(anchor: target) }
+            }
+            if account.isUsingMacHub && hasDisplayedContent && errors.history == nil {
+                WhatsAppSyncRecovery(relay: account.relayClient, owner: owner, chat: chat.id, reload: retryHistory)
             }
             if let historyError = errors.history, threadLoad.initialFailureMessage == nil {
                 HStack(spacing: DS.Space.s) {

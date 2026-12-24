@@ -4,6 +4,101 @@ final class WhatsAppRelayUploadTests: XCTestCase {
     private let owner = "15550001111@s.whatsapp.net"
     private var folder: URL!
 
+    func testRelayRecoveryDistinguishesAStoppedHelperFromSignOutAndLegacyErrors() {
+        for issue in WhatsAppRelayIssue.allCases {
+            XCTAssertEqual(WhatsAppRelayIssue.reported(issue.localizedDescription), issue)
+        }
+        XCTAssertNil(WhatsAppRelayIssue.reported("unrelated database error"))
+        XCTAssertEqual(WhatsAppRelayIssue.reported("WhatsApp is not linked on this Mac."), .unavailable)
+        func message(_ issue: WhatsAppRelayIssue?, paired: Bool = true, reachable: Bool = false, online: Bool = false) -> String? {
+            WhatsAppRelayIssue.recovery(host: "Office", paired: paired, reachable: reachable, online: online, issue: issue)
+        }
+        XCTAssertNil(message(nil, reachable: true, online: true))
+        XCTAssertTrue(message(nil, paired: false)?.contains("Desktop Link") == true)
+        XCTAssertTrue(message(nil)?.contains("Can’t reach Office") == true)
+        XCTAssertEqual(message(nil, reachable: true), "WhatsApp is offline on Office.")
+        XCTAssertEqual(message(.failed), "Couldn’t sync WhatsApp with Office.")
+        XCTAssertTrue(message(.busy)?.contains("busy") == true)
+        XCTAssertTrue(message(.incompatible)?.contains("Update") == true)
+        XCTAssertTrue(message(.stopped)?.contains("Retry") == true)
+        XCTAssertTrue(message(.signedOut)?.contains("Reconnect") == true)
+        XCTAssertTrue(message(.missing)?.contains("Link WhatsApp") == true)
+        XCTAssertTrue(message(.unavailable)?.contains("Check WhatsApp") == true)
+    }
+
+    func testStoppedSyncCanRecoverOnDemandWithoutStartingAnotherSession() {
+        let now = ContinuousClock.now
+        var helper = WhatsAppHelperRecovery()
+        XCTAssertFalse(helper.canRetry(account: "a", revoked: false, at: now))
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now)
+        XCTAssertTrue(helper.canRetry(account: "a", revoked: false, at: now))
+        XCTAssertFalse(helper.canRetry(account: "b", revoked: false, at: now))
+        XCTAssertFalse(helper.canRetry(account: "a", revoked: true, at: now))
+        for (pairing, replaced) in [(true, false), (false, true)] {
+            helper.stopped(account: "a", pairing: pairing, replaced: replaced, at: now)
+            XCTAssertFalse(helper.canRetry(account: "a", revoked: false, at: now + .seconds(600)))
+        }
+    }
+
+    func testRepeatedHelperCrashesBackOffAndStopUntilAnExplicitRestart() {
+        let now = ContinuousClock.now
+        var helper = WhatsAppHelperRecovery()
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now)
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now)
+        XCTAssertFalse(helper.canRetry(account: "a", revoked: false, at: now + .seconds(14)))
+        XCTAssertTrue(helper.canRetry(account: "a", revoked: false, at: now + .seconds(15)))
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now + .seconds(15))
+        XCTAssertFalse(helper.canRetry(account: "a", revoked: false, at: now + .seconds(74)))
+        XCTAssertTrue(helper.canRetry(account: "a", revoked: false, at: now + .seconds(75)))
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now + .seconds(75))
+        XCTAssertFalse(helper.canRetry(account: "a", revoked: false, at: now + .seconds(3600)))
+        helper.connected(at: now + .seconds(3601))
+        helper.stopped(account: "a", pairing: false, replaced: false, at: now + .seconds(3662))
+        XCTAssertTrue(helper.canRetry(account: "a", revoked: false, at: now + .seconds(3662)))
+    }
+
+    func testAWorkingLiveLinkDoesNotHidePausedHistory() {
+        func message(online: Bool = true, issue: WhatsAppRelayIssue? = nil, paused: Bool = true) -> String? {
+            WhatsAppRelayIssue.recovery(host: "Office", paired: true, reachable: true, online: online,
+                                        issue: issue, historyPaused: paused)
+        }
+        XCTAssertEqual(message(), "Connected via Office. History sync is paused.")
+        XCTAssertNil(message(paused: false))
+        XCTAssertEqual(message(online: false), "WhatsApp is offline on Office.")
+        XCTAssertTrue(message(issue: .signedOut)?.contains("Reconnect") == true)
+    }
+
+    func testPeerRemovalInvalidatesAnIdenticalCachedPublicationEvenAfterRelaunch() throws {
+        let old = Data(#"{"stateIDs":["state"],"threadIDs":["a","b"],"actionIDs":["receipt"]}"#.utf8)
+        var registry = try JSONDecoder().decode(WhatsAppPublicationRegistry.self, from: old)
+        XCTAssertTrue(registry.matchesState("state", digest: "v1", cached: "v1"))
+        XCTAssertTrue(registry.matchesThread("a", value: "marker", cached: "marker"))
+        registry.stateIDs.remove("state")
+        registry.threadIDs.remove("a")
+        let disk = try JSONEncoder().encode(registry)
+        var restored = try JSONDecoder().decode(WhatsAppPublicationRegistry.self, from: disk)
+        XCTAssertFalse(restored.matchesState("state", digest: "v1", cached: "v1"))
+        XCTAssertFalse(restored.matchesThread("a", value: "marker", cached: "marker"))
+        XCTAssertFalse(restored.matchesThread("a", value: "digest", cached: "digest"))
+        XCTAssertTrue(restored.matchesThread("b", value: "digest", cached: "digest"))
+        XCTAssertEqual(restored.actionIDs, ["receipt"])
+        restored.stateIDs.insert("state")
+        restored.threadIDs.insert("a")
+        XCTAssertTrue(restored.matchesState("state", digest: "v1", cached: "v1"))
+        XCTAssertTrue(restored.matchesThread("a", value: "digest", cached: "digest"))
+        XCTAssertFalse(restored.matchesThread("a", value: "v2", cached: "digest"))
+        XCTAssertFalse(restored.matchesState("state", digest: "v1", cached: nil))
+    }
+
+    func testLosingOneMacNeverRequestsDeletionOfSharedThreadsOrActions() {
+        XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: nil), .pause)
+        XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: ""), .pause)
+        XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: "a"), .publish("a"))
+        XCTAssertNotEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: "b"), .publish("a"))
+        XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: false, linkedAccount: "a"), .remove)
+        XCTAssertEqual(WhatsAppCloudUpdate.plan(enabled: true, linkedAccount: nil, disconnecting: true), .remove)
+    }
+
     override func setUpWithError() throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "whatsapp-upload-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

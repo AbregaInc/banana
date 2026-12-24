@@ -13,10 +13,11 @@ python3 tools/release/status.py        # what is live where, what is approved, w
 
 1. **One trunk: `main`.** Everything that ships comes from a commit on `main`. No `release/*` branch holds
    shipped work, and no channel has a branch of its own. A change reaches users by reaching `main`.
-2. **Channels differ by flags, not by branches or cherry-picks.** What an app carries is set in
-   `Config/Base.xcconfig` per build configuration (section 3); what the service lets an account do is set on
-   the server (feature access). The service carries every capability, always; an app asks for what its
-   flags allow.
+2. **Production features are universal or compiled out.** Set the module list in
+   `Config/Base.xcconfig` and `Config/Modules.json`. Every supported production account gets the
+   same features. Account trials belong on Beta. Authentication, provider permissions, device
+   capabilities and user choices still apply. Test an ordinary account with no trial history
+   and one with old grants or denials. Check the built artifacts for excluded features.
 3. **The owner's word, recorded, before anything goes outward** (section 4): to Apple (an upload, a
    submission, listing text, screenshots, the public TestFlight group) and to production (the service). The
    word is for one action, one build and one commit, it expires, and the action spends it.
@@ -34,9 +35,9 @@ python3 tools/release/status.py        # what is live where, what is approved, w
 | Channel | Source | Flags | Command | Gate |
 |---|---|---|---|---|
 | **Beta service** (`beta-api`) | any commit that contains the live revision | all capabilities | `tools/release/deploy-service.sh beta` | contains-live, lock, log: **enforced** |
-| **Production service** (`api`) | a commit **on `main`** | all capabilities; features gated per account on the server | `tools/release/deploy-service.sh prod --yes-prod` | on-main, contains-live, owner's approval, lock, log: **enforced** |
+| **Production service** (`api`) | a commit **on `main`** | one released feature set for all accounts | `tools/release/deploy-service.sh prod --yes-prod` | on-main, contains-live, owner's approval, lock, log: **enforced** |
 | **Website** (`bananatheapp.com`) | **clean `main`** | static assets (`LandingPage/store.json`) | `LandingPage/publish.sh` | HEAD = `origin/main`, on `main` or detached (never a feature branch), clean tree, `check_site.py`, log: **enforced** |
-| **Production** | `origin/main` | Plan, calendar and Assistant | `tools/release/ship-stable.sh` for iOS and Mac App Store uploads. Submit separately with `tools/asc-submit.py`. | Per-platform upload approval and separate App Review approval |
+| **Production** | `origin/main` | Plan, Calendar, booking, Email and Assistant | `tools/release/ship-stable.sh` for iOS and Mac App Store uploads. Submit separately with `tools/asc-submit.py`. | Per-platform upload approval and separate App Review approval |
 | **Beta** | `origin/main` | Full feature set with Watch, Mail and WhatsApp on the Beta service | `tools/release/ship-beta.sh` publishes Mac Beta directly. Include `--testflight` for iPhone, iPad and Watch or `--public-beta` with review notes for external testing. | Separate approvals for Mac notarization and publication, iOS upload, and public Beta review and distribution |
 | **Dev** | Working checkout | Development app and service | Manually run `tools/ios-install.sh dev <device-udid>` or `tools/mac-install.sh dev` on the intended machine | Only on request. No distribution or automatic device installs |
 | **Owner device** | any commit | Primary identity on production with Workouts, Food, Notes, Podcasts, trip learning, Mail (`BANANA_OWNER_MAIL=NO` leaves it out) and the Watch app; no WhatsApp | `tools/ios-install.sh owner [device-id]`, or `--build-only` | typed yes, owner-variant check, never archived or uploaded: **enforced** |
@@ -53,11 +54,33 @@ people and agents keep, and nothing stops a script that is run anyway.
 |---|---|---|
 | App identity | Primary | Primary on iOS and iPadOS, `.beta` on Mac |
 | Service and cloud configuration | Production | Beta |
-| Module selection | `BANANA_APP_STORE_MODULES` (empty) | All user modules plus trip learning and WhatsApp |
-| `BANANA_LOCAL_EMAIL` | NO | YES |
+| Module selection | `BANANA_APP_STORE_MODULES` (Email) | All user modules plus trip learning and WhatsApp |
+| `BANANA_LOCAL_EMAIL` | YES | YES |
 | `BANANA_LOCAL_AI` | YES | YES |
 | Apple configuration | `AppStore` | `TestFlight` for iOS, `Release` for direct Mac |
 | Mac direct update feed | Existing `mac` feed only with explicit `--direct-mac` | `mac-beta` |
+
+### Coordinated Email launch
+
+Prepare the service candidate from the live `/v1/source` revision and include only reviewed
+dependencies and Email changes. Preserve its ancestry with a merge commit. Check that it is
+reachable from `origin/main` and still contains the live revision before deploying.
+
+1. Verify both App Store archives, shared privacy answers, screenshots and the current listing.
+   Resolve any older pending version with separate approval. Confirm that existing public apps
+   exclude Mail and use direct Calendar. Verify no prior production cloud migrations or affected
+   legacy credentials. Test the old and new clients together before staging any service change.
+2. Apple review needs the real service. With explicit deployment approval, stage the compatible
+   service before review only if it preserves current public behavior. Test ordinary Google
+   consent and reviewer access. Keep both platforms on manual release until both are approved.
+   Hold the site and direct Mac update. Exclude the direct Mac option from the upload step
+   because it publishes during the run.
+3. In the approved window, verify the service revision, policy and provider access again,
+   then release iOS and macOS together. Confirm both storefronts. Publish the matching direct
+   Mac update if approved, or route new downloads to the Mac App Store. Publish the site last.
+   Check store propagation and all download targets. Pause on any mismatch.
+4. Keep deployment records, approvals and fallback artifacts. A service rollback must preserve
+   support for clients already released. Never grant accounts individually as a rollout step.
 
 ### Shared App Store Connect record
 
