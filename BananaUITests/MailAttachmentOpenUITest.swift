@@ -65,6 +65,11 @@ final class MailAttachmentOpenUITest: MailUITestCase {
                        withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         XCTAssertTrue(whollyInView(), app.debugDescription)
+        let save = app.buttons["mail.attachment.save." + file].firstMatch
+        XCTAssertTrue(save.isHittable, app.debugDescription)
+        XCTAssertTrue(save.label.contains(file))
+        XCTAssertFalse(chip.frame.intersects(save.frame))
+        XCTAssertTrue(window.frame.contains(save.frame))
         let name = chip.staticTexts[file].firstMatch
         XCTAssertTrue(name.exists, app.debugDescription)
         _ = snap("attachment-chip-large")

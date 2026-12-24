@@ -1,1 +1,5 @@
-The Email tab connects Gmail or a Google Workspace account with Gmail enabled. Connect the account through Google sign-in and grant the displayed permissions. Then open Email to view the inbox or select a conversation to reply. In Calendar, choose which calendars should exchange Busy blocks. On Mac, enable Prepare reply drafts overnight for the connected account to use on-device drafting while Banana is running. Drafts can be reviewed and edited before sending.
+Email is available to every user. In Settings › Accounts & calendars, connect a Gmail or Google Workspace account with Gmail enabled. Allow Gmail access on the Google permission screen. Contacts access is optional. If the account is already connected for Calendar, select Reconnect to review permissions.
+
+Open Email to read a conversation, compose a message or save a draft. Google Calendar can still be used if Gmail permission is declined. In Calendar, choose which calendars should exchange Busy blocks.
+
+On Mac, open Settings › Mail and turn on Prepare reply drafts overnight. Leave Banana running overnight. Drafts are available for review and editing before sending. This option runs on the Mac.
