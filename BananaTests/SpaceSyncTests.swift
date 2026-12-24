@@ -209,6 +209,70 @@ final class SpaceSyncTests: XCTestCase {
         await phone.stop()
     }
 
+    func testCapacityHoldSkipsOnlyRefusedRecordsAndKeepsPullingLaterPages() async throws {
+        let thread = "messaging.thread"
+        let store = TestStore(types: [thread, extra])
+        let server = try XCTUnwrap(server)
+        let now = HLCClock.ms(t0)
+        server.now = { now }
+        server.pageSize = 1
+        var config = SpaceSync.Configuration(device: "phone", isHub: true, catalog: catalog)
+        config.batchSize = 1
+        config.now = { Date(timeIntervalSince1970: Double(server.now()) / 1_000) }
+        config.debounce = .seconds(3_600)
+        let phone = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: "phone"), config: config)
+        await phone.registerAdapter(store)
+        store.engine = phone
+        await phone.seed(types: [thread, extra])
+        server.refuse = [thread: "storage_limit"]
+        store.set(thread, "a", ["v": .string("held")])
+        store.set(extra, "a", ["title": .string("same ID")])
+        await phone.syncNow(reason: "one held")
+        XCTAssertEqual(server.visible(type: extra)["a"]?["title"], .string("same ID"))
+        server.refuse = [:]
+        let before = server.requests.count
+        for id in ["one", "two", "three"] {
+            server.inject(extra, id, set: ["title": .string(id)], clock: "\(now).0001.peer")
+        }
+        store.set(thread, "b", ["v": .string("other thread")])
+        await phone.syncNow(reason: "other work")
+        XCTAssertFalse(server.requests.dropFirst(before).flatMap(\.changes).contains { $0.type == thread && $0.id == "a" })
+        XCTAssertEqual(server.visible(type: thread)["b"]?["v"], .string("other thread"))
+        XCTAssertEqual(store.items[extra]?["three"]?["title"], .string("three"))
+        let held = await phone.status()
+        XCTAssertEqual(held.pendingRecords, 1)
+        XCTAssertTrue(held.historyBlocked)
+        server.now = { now + 901_000 }
+        await phone.syncNow(reason: "recovered")
+        XCTAssertEqual(server.visible(type: thread)["a"]?["v"], .string("held"))
+        let drained = await phone.status()
+        XCTAssertEqual(drained.pendingRecords, 0)
+        XCTAssertFalse(drained.historyBlocked)
+        await phone.stop()
+    }
+
+    func testStorageRetryWakesWithoutAnotherUserEdit() async throws {
+        let store = TestStore(types: [extra])
+        let server = try XCTUnwrap(server)
+        var config = SpaceSync.Configuration(device: "phone", isHub: true, catalog: catalog)
+        config.storageRetryMilliseconds = 100
+        config.debounce = .seconds(3_600)
+        let phone = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: "phone"), config: config)
+        await phone.registerAdapter(store)
+        store.engine = phone
+        await phone.seed(types: [extra])
+        server.with { $0.refuse = [extra: "storage_limit"] }
+        store.set(extra, "draft", ["title": .string("waiting")])
+        await phone.syncNow(reason: "held")
+        server.with { $0.refuse = [:] }
+        for _ in 0..<100 {
+            if await phone.status().pendingRecords == 0 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(server.visible(type: extra)["draft"]?["title"], .string("waiting"))
+        await phone.stop()
+    }
+
     func testEditsMadeOfflineWaitAndGoOnceTheServiceIsBack() async throws {
         let store = TestStore(types: [extra])
         let phone = try await engine("phone", hub: true, store: store)

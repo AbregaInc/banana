@@ -11,6 +11,7 @@ actor SpaceSync {
         var batchSize = 500
         var batchBytes = 1_500_000
         var blobRetryBase: Double = 5
+        var storageRetryMilliseconds: Int64 = 900_000
         var now: @Sendable () -> Date = { Date() }
         var log: @Sendable (String) -> Void = { _ in }
         var holdWhilePassing: (@Sendable (_ reason: String) async -> @Sendable () async -> Void)?
@@ -66,7 +67,8 @@ actor SpaceSync {
     private var awaitingPhoneSet: Set<String> = []
     private var arrivals: [String: Set<String>] = [:]
     private var cursor: Int64 = 0
-    private var historyRetryAfter: Int64 = 0
+    private var storageRetries: [RecordKey: Int64] = [:]
+    private var storageWake: Task<Void, Never>?
     private var historyBlocked = false
     private var blobRetryAfter: Int64 = 0
     private var epoch: String?
@@ -155,6 +157,7 @@ actor SpaceSync {
     func stop() {
         stopped = true
         debounceTask?.cancel()
+        storageWake?.cancel()
         blobDrain?.cancel()
         blobWake?.cancel()
     }
@@ -304,11 +307,31 @@ actor SpaceSync {
         await config.historyStatusChanged(self, blocked)
     }
 
+    private func scheduleStorageRetry() {
+        storageWake?.cancel()
+        storageWake = nil
+        guard !stopped, !storageRetries.isEmpty else { return }
+        let now = nowMs
+        let next = storageRetries.values.lazy.filter { $0 > now }.min()
+        let wait = next.map { $0 - now } ?? config.storageRetryMilliseconds
+        storageWake = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(wait))
+            await self?.retryWaitingRecords()
+        }
+    }
+
+    private func retryWaitingRecords() async {
+        guard !Task.isCancelled, !stopped else { return }
+        storageWake = nil
+        await syncNow(reason: "cloud storage retry")
+    }
+
     private func pass(reason: String) async {
         batchLimit = config.batchSize
         blobsSentThisPass = 0
         var recordsSent = 0
         defer {
+            scheduleStorageRetry()
             if recordsSent > 0 || blobsSentThisPass > 0 {
                 let waiting = read { try $0.pendingCount() } ?? 0
                 log("\(reason): sent \(recordsSent) record(s) and \(blobsSentThisPass) blob(s); \(waiting) record(s) waiting")
@@ -363,8 +386,9 @@ actor SpaceSync {
             }
         }
         if pullComplete {
-            if historyBlocked, nowMs >= historyRetryAfter, read({ try $0.pendingCount() }) == 0 {
-                await setHistoryBlocked(false)
+            if historyBlocked, let pending = read({ try Set($0.pendingKeys()) }) {
+                storageRetries = storageRetries.filter { pending.contains($0.key) }
+                if storageRetries.isEmpty { await setHistoryBlocked(false) }
             }
             await adoptPhoneSets()
             await tellPullCompleted()
@@ -374,8 +398,9 @@ actor SpaceSync {
     }
 
     private func nextBatch(excluding sent: inout Set<RecordKey>) async -> ([SyncRequest.Change], [RecordKey]) {
-        let deletionsOnly = nowMs < historyRetryAfter
-        guard let keys = read({ try $0.pendingKeys(deletionsOnly: deletionsOnly) }) else { return ([], []) }
+        guard let pendingKeys = read({ try $0.pendingKeys() }) else { return ([], []) }
+        let now = nowMs
+        let keys = storageRetries.isEmpty ? pendingKeys : pendingKeys.filter { (storageRetries[$0] ?? 0) <= now }
         await uploadAhead(Array(keys.filter { !sent.contains($0) && mayWrite($0.type) }.prefix(batchLimit)))
         var changes: [SyncRequest.Change] = [], included: [RecordKey] = []
         var bytes = 0
@@ -553,7 +578,7 @@ actor SpaceSync {
                         if let sha = entry.value.blobReference?.sha256 { try tx.setUploaded(sha, false) }
                     }
                 case "storage_limit":
-                    self.historyRetryAfter = self.nowMs + 900_000
+                    self.storageRetries[key] = self.nowMs + self.config.storageRetryMilliseconds
                 case "consent":
                     break
                 case "clock":
@@ -601,7 +626,7 @@ actor SpaceSync {
         var outcome = Outcome()
         if !tooFast.isEmpty { outcome.restamped = restampTooFast(serverNow: answer.now, refused: tooFast.count) }
         if answer.rejected.contains(where: { $0.reason == "storage_limit" }) {
-            log("Cloud edit history is full. Edits will retry in 15 minutes.")
+            log("Cloud storage limit reached. Affected records will retry in \(config.storageRetryMilliseconds / 1_000) seconds.")
             await setHistoryBlocked(true)
         }
         tellRefused(refusals)
@@ -665,6 +690,7 @@ actor SpaceSync {
         saveMeta { try $0.clearForNewEpoch() }
         epoch = new
         cursor = 0
+        storageRetries.removeAll()
         wantSeed.formUnion(seeded.union(awaitingPhoneSet))
         seeded = []
         awaitingPhoneSet = []
@@ -1238,6 +1264,7 @@ actor SpaceSync {
         if let confirmedAt { withdrawalConfirmedAt = max(withdrawalConfirmedAt ?? 0, confirmedAt) }
         wantSeed.formUnion(seeded.intersection(health).filter { adapters[$0] != nil })
         seeded.subtract(health)
+        storageRetries = storageRetries.filter { !health.contains($0.key.type) }
         saveMeta { tx in
             try tx.drop(types: health)
             try tx.setMeta(Meta.healthConsent, false)

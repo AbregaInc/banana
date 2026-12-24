@@ -1474,7 +1474,7 @@ private struct WhatsAppSyncRecovery: View {
                 : AnyLayout(HStackLayout(spacing: DS.Space.s))
             layout {
                 let waiting = sync.historyBlocked && AppSettings.currentWhatsAppCloudSyncEnabled
-                Text(waiting ? message + " Cloud history is full. Queued changes will retry." : message)
+                Text(waiting ? message + " Some changes are waiting for cloud space. Banana will retry." : message)
                     .font(.callout)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)

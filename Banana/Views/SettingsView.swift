@@ -10,7 +10,7 @@ struct CloudHistoryNotice: View {
 
     var body: some View {
         if sync.historyBlocked {
-            Label("Banana’s cloud edit history is full. Changes are waiting on this device.", systemImage: "icloud.slash")
+            Label("Some changes are waiting for cloud space. Banana will retry.", systemImage: "icloud.slash")
                 .foregroundStyle(DS.Palette.warning)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("settings.cloudHistory.full")
