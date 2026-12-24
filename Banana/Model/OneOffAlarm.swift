@@ -10,6 +10,17 @@ struct OneOffAlarm: Identifiable, Codable, Hashable {
     }
 }
 
+enum DailyAlarmRemoval {
+    static func cancel(id: UUID?, cancel: (UUID) throws -> Void, scheduled: (UUID) throws -> Bool) throws {
+        guard let id else { return }
+        do {
+            try cancel(id)
+        } catch {
+            if try scheduled(id) { throw error }
+        }
+    }
+}
+
 enum OneOffAlarmList {
     static func adding(_ alarm: OneOffAlarm, to list: [OneOffAlarm]) -> [OneOffAlarm] {
         (list.filter { $0.id != alarm.id } + [alarm]).sorted { $0.fire < $1.fire }
