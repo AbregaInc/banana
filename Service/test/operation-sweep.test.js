@@ -284,3 +284,29 @@ test("account selection reaches a second account beyond the former candidate win
   await sweepStaleOperations(s.deps,vault,handlers);
   assert.ok(sent.includes(later.operationID));
 });
+
+test("a stale observation cannot settle a claimed, dispatched, unknown or unproven operation", async () => {
+  const { rejectStale } = await import("../src/provider-operation.js");
+  const { s, vault, account, stuck, run } = await world();
+  const first = op(1, "item");
+  await stuck(first);
+  const row = () => s.db.first("SELECT * FROM provider_operations WHERE account_id=? AND operation_id=?", account, first.operationID);
+  const pending = await row();
+  const close = (provider = "mail") => rejectStale(s.deps, vault, provider, pending);
+  assert.equal(await close(), null);
+  s.advance(1);
+  await run(true, op(2, "item"));
+  assert.equal(await close("mail-draft"), null);
+  assert.equal(await close("unknown"), null);
+  const set = (state, lease, dispatch) => s.db.run("UPDATE provider_operations SET state=?,lease=?,dispatch_cipher=? WHERE account_id=? AND operation_id=?", state, lease, dispatch, account, first.operationID);
+  for (const values of [["running", "live", null], ["uncertain", "held", "sealed"], ["pending", null, "sealed"]]) {
+    await set(...values);
+    assert.equal(await close(), null);
+    assert.equal((await row()).state, values[0]);
+  }
+  await set("pending", null, null);
+  const results = await Promise.all([close(), close()]);
+  assert.equal(results.filter(r => r?.status === 412).length, 1);
+  assert.equal((await row()).request_cipher, pending.request_cipher);
+  assert.equal(await close(), null);
+});

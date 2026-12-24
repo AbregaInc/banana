@@ -110,3 +110,43 @@ test("admission reads the pending account range and keeps capacity for old and n
   assert.equal(await s.count("provider_operations"), MOST_HELD);
   assert.equal((await enqueue("calendar", "next")).status, 429);
 });
+
+test("only a strictly newer success on the same account and resource can retire an unsent edit", async () => {
+  for (const change of ["account", "resource", "same time", "failure", "newer success", "draft"]) {
+    const s = setup(), vault = createVault(TOKEN_KEY, s.deps.random);
+    const sign = async key => {
+      s.google.person(key, "sub-" + key, key + "@plan.example");
+      return (await s.signIn(key, device("device-" + key))).json.account.id;
+    };
+    const account = await sign("first"), other = await sign("second");
+    let writes = 0;
+    const act = (id, ready) => providerOperation(s.deps, vault, {
+      account: id === "b" && change === "account" ? other : account,
+      operationID: id, googleSub: "sub-first", provider: change === "draft" ? "mail-draft" : "mail",
+      resource: change === "resource" ? id : "same", request: { id },
+      enabled: async () => true, prepare: async () => ready ? null : operationFailure(502, "offline"),
+      dispatch: async () => {
+        writes++;
+        return id === "b" && change === "failure" ? operationFailure(404, "missing") : { status: 200, body: {} };
+      },
+    });
+    assert.equal((await act("a", false)).status, 502);
+    if (change !== "same time") s.advance(1);
+    assert.equal((await act("b", true)).status, change === "failure" ? 404 : 200);
+    for (let i = 0; i < 2; i++) assert.equal((await act("a", true)).status, change === "newer success" ? 412 : 200, change);
+    assert.equal(writes, change === "newer success" ? 1 : 2, change);
+  }
+});
+
+test("both conflict and dispatch fence the exact item using indexed lookups", async () => {
+  const { CLAIM_SQL, STALE_SQL } = await import("../src/provider-operation.js");
+  const s = setup();
+  for (const sql of [CLAIM_SQL, STALE_SQL]) {
+    const args = Array(sql.split("?").length - 1).fill(1);
+    const plan = (await s.db.all("EXPLAIN QUERY PLAN " + sql, ...args)).map(r => r.detail).join("\n");
+    assert.match(plan, /SEARCH provider_operations USING INDEX .*\(account_id=\? AND operation_id=\?\)/);
+    assert.match(plan, /SEARCH newer USING INDEX provider_operations_item .*created_at>\?/);
+    if (sql === CLAIM_SQL) assert.match(plan, /SEARCH other USING INDEX provider_operations_writer/);
+    assert.doesNotMatch(plan, /SCAN|TEMP B-TREE/);
+  }
+});

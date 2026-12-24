@@ -1,16 +1,18 @@
+import {rejectStale,SUPERSEDED_SQL} from './provider-operation.js';
 import {parseMailOperation,mailOperation} from './mail-operation.js';
 import {parseCalendarOperation,calendarOperation} from './calendar-operation.js';
 import {createVault} from './crypto.js';
 import {jobAccounts,advanceJobCursor} from './job-accounts.js';
 
+export {SUPERSEDED_SQL};
 export const SWEEP_AFTER=5*60*1000;
 export const SWEEP_BATCH=25, SWEEP_PER_ACCOUNT=10;
 export const SWEEP_SCAN=400;
 export const NEVER_REPLAY_UNSENT=0;
 
 export const HANDLERS=[
- {parse:parseMailOperation,run:mailOperation,maxUnsentAge:null},
- {parse:parseCalendarOperation,run:calendarOperation,maxUnsentAge:NEVER_REPLAY_UNSENT},
+ {provider:"mail",parse:parseMailOperation,run:mailOperation,maxUnsentAge:null},
+ {provider:"calendar",parse:parseCalendarOperation,run:calendarOperation,maxUnsentAge:NEVER_REPLAY_UNSENT},
 ];
 
 export async function settleOperation(deps,vault,account,operationID,status,message,expected) {
@@ -30,7 +32,6 @@ export const CANDIDATES_SQL=`SELECT account_id,operation_id,resource_key,created
   FROM provider_operations INDEXED BY provider_operations_retry_order WHERE account_id=? AND ${eligible}
   ORDER BY max(created_at,sweep_after),created_at,operation_id LIMIT ?`;
 export const EARLIER_SQL="SELECT 1 AS x FROM provider_operations WHERE account_id=? AND resource_key=? AND state<>'done' AND (created_at<? OR (created_at=? AND operation_id<?)) LIMIT 1";
-export const SUPERSEDED_SQL="SELECT 1 AS x FROM provider_operations WHERE account_id=? AND resource_key=? AND created_at>? AND state='done' AND response_status BETWEEN 200 AND 299 LIMIT 1";
 
 export const DEFER_SQL=`UPDATE provider_operations SET sweep_after=?
   WHERE account_id=? AND operation_id=? AND state=? AND updated_at=? AND lease IS ? AND lease_until IS ? AND sweep_after<=?`;
@@ -55,7 +56,9 @@ export async function sweepStaleOperations(deps,vault,handlers=HANDLERS) {
   if(earlier){await deferRow(row,SWEEP_AFTER);continue;}
   const superseded=await deps.db.first(SUPERSEDED_SQL,
    row.account_id,row.resource_key,row.created_at);
-  if(superseded){await deferRow(row,SWEEP_AFTER);continue;}
+  if(superseded&&(row.state!=='pending'||row.dispatched)){
+   await deferRow(row,SWEEP_AFTER);continue;
+  }
   taken.add(item);picked++;perAccount.set(row.account_id,(perAccount.get(row.account_id)??0)+1);
   let reserved=false;
   try {
@@ -63,6 +66,11 @@ export async function sweepStaleOperations(deps,vault,handlers=HANDLERS) {
    const request=JSON.parse(await vault.open('provider-operation:'+row.account_id,stored.request_cipher));
    const handler=handlers.find(h=>h.parse(request));
    if(!handler){await deferRow(row,24*60*60*1000);out.skipped++;continue;}
+   if(superseded){
+    if(request.operationID===row.operation_id&&await rejectStale(deps,vault,handler.provider,row))out.settled++;
+    else await deferRow(row,SWEEP_AFTER);
+    continue;
+   }
    if(handler.maxUnsentAge!=null&&!row.dispatched&&t-row.created_at>handler.maxUnsentAge) {
     if(await settleOperation(deps,vault,row.account_id,row.operation_id,412,'This changed since you made your edit. Open it again, then make yours.',row))out.settled++;
     continue;
