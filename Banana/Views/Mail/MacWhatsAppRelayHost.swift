@@ -27,16 +27,6 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     private static let maxMediaBytes = 2_500_000
     private static let actionRetentionMS: Int64 = 24 * 60 * 60 * 1_000
 
-    private struct PublishedRegistry: Codable, Equatable {
-        var stateIDs: Set<String> = []
-        var threadIDs: Set<String> = []
-        var actionIDs: Set<String> = []
-
-        var isEmpty: Bool {
-            stateIDs.isEmpty && threadIDs.isEmpty && actionIDs.isEmpty
-        }
-    }
-
     private struct PublishedCache: Codable {
         var states: [String: MessagingRelayState]
         var threads: [String: MessagingRelayThread]
@@ -60,7 +50,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     private var publishedThreads: [String: MessagingRelayThread] = [:]
     private var publishedActions: [String: MessagingRelayAction] = [:]
     private let deliveries = MessagingRelayDeliveries(file: MacWhatsAppRelayHost.executedURL)
-    private var publishedRegistry = PublishedRegistry()
+    private var publishedRegistry = WhatsAppPublicationRegistry()
 
     private var publishedStateDigest: String?
     private var publishedThreadDigests: [String: String] = [:]
@@ -557,10 +547,15 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         case MessagingSyncAdapter.stateType:
             for id in ids {
                 publishedRegistry.stateIDs.remove(id)
+                publishedStates.removeValue(forKey: id)
+                if id == MessagingSyncAdapter.whatsAppStateID { publishedStateDigest = nil }
             }
         case MessagingSyncAdapter.threadType:
             for id in ids {
                 publishedRegistry.threadIDs.remove(id)
+                publishedThreads.removeValue(forKey: id)
+                publishedThreadMarkers.removeValue(forKey: id)
+                publishedThreadDigests.removeValue(forKey: id)
             }
         default:
             break
@@ -577,7 +572,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         publishedThreads.removeAll()
         publishedActions.removeAll()
         deliveries.reset()
-        publishedRegistry = PublishedRegistry()
+        publishedRegistry = WhatsAppPublicationRegistry()
         publishedStateDigest = nil
         publishedThreadDigests.removeAll()
         publishedThreadMarkers.removeAll()
@@ -663,7 +658,8 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             let recordID = MessagingSyncAdapter.threadRecordID(ownerJID: state.ownerJID, chatJID: chat.jid)
             activeThreadIDs.insert(recordID)
             let marker = "\(chat.lastMessageMS):\(chat.preview):\(chat.unread):\(chat.archived)"
-            if !force, publishedThreadMarkers[recordID] == marker, publishedThreads[recordID] != nil {
+            if !force, publishedThreads[recordID] != nil,
+               publishedRegistry.matchesThread(recordID, value: marker, cached: publishedThreadMarkers[recordID]) {
                 continue
             }
             guard !Task.isCancelled, cloudUpdate() == .publish(accountID) else { return }
@@ -695,7 +691,8 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         var syncNeeded = false
 
         let stateDigest = Self.digest(for: state)
-        if force || stateDigest != publishedStateDigest {
+        if force || publishedStates[MessagingSyncAdapter.whatsAppStateID] == nil ||
+            !publishedRegistry.matchesState(MessagingSyncAdapter.whatsAppStateID, digest: stateDigest, cached: publishedStateDigest) {
             publishedStates[MessagingSyncAdapter.whatsAppStateID] = state
             publishedStateDigest = stateDigest
             publishedRegistry.stateIDs.insert(MessagingSyncAdapter.whatsAppStateID)
@@ -705,7 +702,8 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
 
         for update in updates {
             publishedThreadMarkers[update.id] = update.marker
-            if force || update.digest != publishedThreadDigests[update.id] {
+            if force || publishedThreads[update.id] == nil ||
+                !publishedRegistry.matchesThread(update.id, value: update.digest, cached: publishedThreadDigests[update.id]) {
                 publishedThreads[update.id] = update.thread
                 publishedThreadDigests[update.id] = update.digest
                 publishedRegistry.threadIDs.insert(update.id)
@@ -796,7 +794,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         publishedStates.removeAll()
         publishedThreads.removeAll()
         publishedActions.removeAll()
-        publishedRegistry = PublishedRegistry()
+        publishedRegistry = WhatsAppPublicationRegistry()
         publishedStateDigest = nil
         publishedThreadDigests.removeAll()
         publishedThreadMarkers.removeAll()
@@ -884,7 +882,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     private func loadPersistedState() {
         Self.ensureHubDirectory()
         if let data = try? Data(contentsOf: Self.registryURL),
-           let loaded = try? JSONDecoder().decode(PublishedRegistry.self, from: data) {
+           let loaded = try? JSONDecoder().decode(WhatsAppPublicationRegistry.self, from: data) {
             publishedRegistry = loaded
         }
         if let data = try? Data(contentsOf: Self.cacheURL),

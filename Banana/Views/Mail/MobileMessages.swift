@@ -104,6 +104,8 @@ private actor MobileWhatsAppTransport {
         guard link.isPaired, isUsingMacHub else { return false }
         if let hubArchiveTask { return await hubArchiveTask.value }
         let generation = hubArchiveGeneration
+        let requestedOwner = hubArchiveOwner
+        let requestedAccount = relayClient.state?.accountID
         let task = Task { @MainActor [weak self] () -> Bool in
             guard let self else { return false }
             let time = AppBackgroundTask(named: "WhatsApp history") { [weak self] in self?.hubArchiveTask?.cancel() }
@@ -120,7 +122,10 @@ private actor MobileWhatsAppTransport {
                     let walk = try await link.walkWhatsAppArchive(owner: store.owner, directory: store.folder, recent: self.hubRecentPlan) {
                         generation == self.hubArchiveGeneration && self.hubArchiveOwner == store.owner
                     }
+                    guard generation == self.hubArchiveGeneration, self.hubArchiveOwner == store.owner,
+                          requestedAccount == self.relayClient.state?.accountID else { return false }
                     self.hubArchiveFailures = 0
+                    self.relayClient.setHistoryPaused(false)
                     self.noteHubArchive(walk.pass, pace: walk.pace, duration: began.duration(to: .now))
                     guard walk.pass.more, UIApplication.shared.applicationState != .active else { return walk.pass.more }
                     try await Task.sleep(for: .seconds(walk.pace.pause(more: true)))
@@ -128,8 +133,10 @@ private actor MobileWhatsAppTransport {
                 }
             } catch {
                 let reason = error is CancellationError || Task.isCancelled ? "" : error.localizedDescription
-                if !reason.isEmpty {
+                if !reason.isEmpty, generation == self.hubArchiveGeneration, requestedOwner != nil,
+                   requestedOwner == self.hubArchiveOwner, requestedAccount == self.relayClient.state?.accountID {
                     self.hubArchiveFailures += 1
+                    self.relayClient.setHistoryPaused(true)
                     self.showBackfill(self.hubArchive ?? WhatsAppArchiveProgress.load(Self.hubArchiveFile), paused: true)
                     if self.hubArchiveJournal.pause != reason {
                         self.hubArchiveJournal.pause = reason
@@ -370,6 +377,8 @@ private actor MobileWhatsAppTransport {
         let held = await Task.detached(priority: .utility) { (try? store.holdsMessages()) ?? false }.value
         guard held || FileManager.default.fileExists(atPath: Self.hubArchiveFile.path(percentEncoded: false)) else { return }
         hubArchiveGeneration += 1
+        hubArchiveFailures = 0
+        relayClient.setHistoryPaused(false)
         let running = hubArchiveTask
         hubArchiveTask = nil
         running?.cancel()
@@ -384,6 +393,8 @@ private actor MobileWhatsAppTransport {
     private func holdHubArchiveForLinking() async {
         guard savedLinkedJID == nil else { return }
         hubArchiveGeneration += 1
+        hubArchiveFailures = 0
+        relayClient.setHistoryPaused(false)
         let running = hubArchiveTask
         hubArchiveTask = nil
         running?.cancel()
@@ -402,6 +413,8 @@ private actor MobileWhatsAppTransport {
         guard let owner = owner.map(WhatsAppNames.userIdentity), !owner.isEmpty,
               FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
         hubArchiveGeneration += 1
+        hubArchiveFailures = 0
+        relayClient.setHistoryPaused(false)
         hubArchive = nil
         MessagesBackfill.shared.line = nil
         let store = WhatsAppPeerArchive(directory: Self.whatsAppFolder)

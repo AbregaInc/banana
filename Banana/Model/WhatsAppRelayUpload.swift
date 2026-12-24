@@ -207,7 +207,8 @@ enum WhatsAppRelayIssue: String, LocalizedError, CaseIterable, Sendable {
         return Self(rawValue: reason)
     }
 
-    static func recovery(host: String?, paired: Bool, reachable: Bool, online: Bool, issue: Self?) -> String? {
+    static func recovery(host: String?, paired: Bool, reachable: Bool, online: Bool, issue: Self?,
+                         historyPaused: Bool = false) -> String? {
         let mac = host.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac"
         guard paired else { return "Choose a Mac in Desktop Link to sync WhatsApp." }
         switch issue {
@@ -221,7 +222,8 @@ enum WhatsAppRelayIssue: String, LocalizedError, CaseIterable, Sendable {
         case .failed: return "Couldn’t sync WhatsApp with \(mac)."
         case nil:
             if !reachable { return "Can’t reach \(mac). Check that Banana is open." }
-            return online ? nil : "WhatsApp is offline on \(mac)."
+            if !online { return "WhatsApp is offline on \(mac)." }
+            return historyPaused ? "Connected via \(mac). History sync is paused." : nil
         }
     }
 }
@@ -257,6 +259,24 @@ struct WhatsAppHelperRecovery {
     func canRetry(account: String, revoked: Bool, at now: ContinuousClock.Instant = .now) -> Bool {
         guard !revoked, self.account == account, let retryAt else { return false }
         return now >= retryAt
+    }
+}
+
+struct WhatsAppPublicationRegistry: Codable, Equatable {
+    var stateIDs: Set<String> = []
+    var threadIDs: Set<String> = []
+    var actionIDs: Set<String> = []
+
+    func matchesState(_ id: String, digest: String, cached: String?) -> Bool {
+        stateIDs.contains(id) && digest == cached
+    }
+
+    func matchesThread(_ id: String, value: String, cached: String?) -> Bool {
+        threadIDs.contains(id) && value == cached
+    }
+
+    var isEmpty: Bool {
+        stateIDs.isEmpty && threadIDs.isEmpty && actionIDs.isEmpty
     }
 }
 
