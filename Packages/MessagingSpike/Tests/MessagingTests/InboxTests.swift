@@ -1,5 +1,6 @@
 @testable import BananaWhatsApp
 import Foundation
+import SQLite3
 import Testing
 
 @Test func inboxIncludesDirectAndGroupChats() throws {
@@ -79,7 +80,7 @@ import Testing
 
 @Test func unchangedReaderPollsSkipRepeatedWorkAndRefreshChangedReceipts() throws {
     let now = ContinuousClock.now
-    let repair = WhatsAppHistoryRepair(store: URL.temporaryDirectory.appending(path: UUID().uuidString))
+    let repair = isolatedRepair(store: URL.temporaryDirectory.appending(path: UUID().uuidString))
     let owner = "100@s.whatsapp.net", chat = "2@g.us"
     var reader = WhatsAppInbox.HistoryReader(owner: owner, chat: chat, limit: 75, anchor: nil)
     var resolutions = 0
@@ -112,10 +113,272 @@ import Testing
     #expect(try poll(first, seconds: 65) != nil)
     reader = WhatsAppInbox.HistoryReader(owner: owner, chat: chat, limit: 75, anchor: nil)
     #expect(try poll(first, seconds: 66) != nil)
-    for changedExternally in try [data("Poll: Check"), data("Poll vote"), data(""), data("Pin", media: "location")] {
-        #expect(try poll(changedExternally, seconds: 67) != nil)
-        #expect(try poll(changedExternally, seconds: 68) != nil)
+    for repairable in try [data("Poll: Check"), data("Poll vote"), data(""), data("Pin", media: "location")] {
+        #expect(try poll(repairable, seconds: 67) != nil)
+        #expect(try poll(repairable, seconds: 68) == nil)
     }
+}
+
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func increment() {
+        lock.lock()
+        count += 1
+        lock.unlock()
+    }
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+}
+
+private func isolatedRepair(store: URL, onDatabaseOpen: (@Sendable () -> Void)? = nil) -> WhatsAppHistoryRepair {
+    #if os(macOS)
+    WhatsAppHistoryRepair(store: store, desktop: store, onDatabaseOpen: onDatabaseOpen)
+    #else
+    WhatsAppHistoryRepair(store: store, onDatabaseOpen: onDatabaseOpen)
+    #endif
+}
+
+private func executeSQLite(_ file: URL, _ sql: String) throws {
+    var db: OpaquePointer?
+    defer { sqlite3_close(db) }
+    try #require(sqlite3_open(file.path(percentEncoded: false), &db) == SQLITE_OK)
+    try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+}
+
+@Test func repairablePagesCacheForSixtySecondsAndRefreshOnRepairDatabaseWrites() throws {
+    let store = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    let wacli = store.appending(path: "wacli.db")
+    let history = store.appending(path: "banana-history.sqlite")
+    try executeSQLite(wacli, """
+    PRAGMA journal_mode=WAL;
+    CREATE TABLE message_payload_purges(chat_jid TEXT,msg_id TEXT,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE message_locations(chat_jid TEXT,msg_id TEXT,latitude REAL,longitude REAL,name TEXT,address TEXT,is_live INTEGER,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE polls(chat_jid TEXT,msg_id TEXT,question TEXT,options_json TEXT,selectable_count INTEGER,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE poll_votes(chat_jid TEXT,poll_msg_id TEXT,voter_jid TEXT,vote_msg_id TEXT,ts INTEGER,selected_options_json TEXT,PRIMARY KEY(chat_jid,poll_msg_id,voter_jid));
+    INSERT INTO polls VALUES('2@g.us','poll-1','When?','["Today","Tomorrow"]',0);
+    INSERT INTO message_locations VALUES('2@g.us','loc-1',51,-1,'Cafe','',0);
+    """)
+    try executeSQLite(history, """
+    CREATE TABLE history_classification(chat TEXT NOT NULL,id TEXT NOT NULL,source TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(chat,id,source)) WITHOUT ROWID;
+    """)
+    let dbOpens = LockedCounter()
+    let repair = isolatedRepair(store: store, onDatabaseOpen: { dbOpens.increment() })
+    let now = ContinuousClock.now
+    let owner = "100@s.whatsapp.net", chat = "2@g.us"
+    var reader = WhatsAppInbox.HistoryReader(owner: owner, chat: chat, limit: 75, anchor: nil)
+    var directory = WhatsAppNames()
+    try directory.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"100@s.whatsapp.net"}}"#.utf8))
+    let rows: [[String: Any]] = [
+        ["ChatJID": chat, "MsgID": "poll-1", "SenderName": "Noor", "SenderJID": owner, "FromMe": true,
+         "Revoked": false, "DeletedForMe": false, "Text": "Poll: When?", "DisplayText": "Poll: When?", "MediaType": ""],
+        ["ChatJID": chat, "MsgID": "loc-1", "SenderName": "Noor", "SenderJID": owner, "FromMe": true,
+         "Revoked": false, "DeletedForMe": false, "Text": "", "DisplayText": "", "MediaType": "location"],
+        ["ChatJID": chat, "MsgID": "stub-1", "SenderName": "Noor", "SenderJID": owner, "FromMe": false,
+         "Revoked": false, "DeletedForMe": false, "Text": "", "DisplayText": "(message)", "MediaType": ""],
+    ]
+    let payload = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]], options: .sortedKeys)
+    var resolutions = 0
+    func poll(seconds: Int) throws -> WhatsAppInbox.Timeline? {
+        try reader.update(payload, names: directory, repair: repair, at: now + .seconds(seconds)) { _, _ in
+            resolutions += 1
+            return true
+        }
+    }
+    let initial = try #require(try poll(seconds: 0))
+    #expect(initial.messages.first { $0.id == "poll-1" }?.BananaPoll?.count(for: "Today") == 0)
+    #expect(initial.messages.first { $0.id == "loc-1" }?.BananaLocation?.name == "Cafe")
+    #expect(!initial.messages.contains { $0.id == "stub-1" })
+    #expect(resolutions == 1)
+    #expect(dbOpens.value == 2)
+    for tick in stride(from: 3, to: 60, by: 3) {
+        #expect(try poll(seconds: tick) == nil)
+    }
+    #expect(resolutions == 1)
+    #expect(dbOpens.value == 2)
+
+    try executeSQLite(wacli, "INSERT INTO poll_votes VALUES('2@g.us','poll-1','3@lid','vote-1',1,'[\"Today\"]')")
+    let afterVote = try #require(try poll(seconds: 58))
+    #expect(afterVote.messages.first { $0.id == "poll-1" }?.BananaPoll?.count(for: "Today") == 1)
+    #expect(try poll(seconds: 59) == nil)
+
+    try executeSQLite(wacli, "UPDATE polls SET question='Soon?' WHERE chat_jid='2@g.us' AND msg_id='poll-1'")
+    let afterPollUpdate = try #require(try poll(seconds: 60))
+    #expect(afterPollUpdate.messages.first { $0.id == "poll-1" }?.BananaPoll?.question == "Soon?")
+
+    try executeSQLite(wacli, "UPDATE message_locations SET name='Park' WHERE chat_jid='2@g.us' AND msg_id='loc-1'")
+    let afterLocationUpdate = try #require(try poll(seconds: 61))
+    #expect(afterLocationUpdate.messages.first { $0.id == "loc-1" }?.BananaLocation?.name == "Park")
+
+    try executeSQLite(wacli, "INSERT INTO message_payload_purges VALUES('2@g.us','loc-1')")
+    let afterPurge = try #require(try poll(seconds: 62))
+    #expect(afterPurge.messages.first { $0.id == "loc-1" }?.BananaLocation == nil)
+
+    try executeSQLite(history, "INSERT INTO history_classification VALUES('2@g.us','stub-1','payload','invoiceMessage')")
+    let afterClassification = try #require(try poll(seconds: 63))
+    #expect(afterClassification.messages.first { $0.id == "stub-1" }?.body == "Shared invoice")
+    #expect(try poll(seconds: 64) == nil)
+}
+
+@Test func historyReaderInvalidatesOnUnresolvedOversizeExpiredChangedAndUnreadableRepairStore() throws {
+    let store = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    let repair = isolatedRepair(store: store)
+    let now = ContinuousClock.now
+    let owner = "100@s.whatsapp.net", chat = "2@g.us"
+    var reader = WhatsAppInbox.HistoryReader(owner: owner, chat: chat, limit: 75, anchor: nil)
+    var directory = WhatsAppNames()
+    try directory.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"100@s.whatsapp.net"}}"#.utf8))
+    func payload(_ text: String) throws -> Data {
+        let row: [String: Any] = ["ChatJID": chat, "MsgID": "m1", "SenderName": "Noor", "SenderJID": owner,
+                                  "FromMe": true, "Revoked": false, "DeletedForMe": false, "Text": text,
+                                  "DisplayText": text, "MediaType": ""]
+        return try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]], options: .sortedKeys)
+    }
+    let pollData = try payload("Poll: Lunch?")
+    #expect(try reader.update(pollData, names: directory, repair: repair, at: now) { _, _ in false } != nil)
+    #expect(try reader.update(pollData, names: directory, repair: repair, at: now + .seconds(3)) { _, _ in true } != nil)
+    #expect(try reader.update(pollData, names: directory, repair: repair, at: now + .seconds(6)) { _, _ in true } == nil)
+    #expect(try reader.update(pollData, names: directory, repair: repair, at: now + .seconds(63)) { _, _ in true } != nil)
+
+    let changedData = try payload("Poll: Dinner?")
+    #expect(try reader.update(changedData, names: directory, repair: repair, at: now + .seconds(66)) { _, _ in true } != nil)
+    try directory.replaceGroups(Data(#"{"success":true,"data":[{"JID":"2@g.us","Name":"Team"}]}"#.utf8))
+    #expect(try reader.update(changedData, names: directory, repair: repair, at: now + .seconds(69)) { _, _ in true } != nil)
+
+    let oversize = try payload("Poll: " + String(repeating: "a", count: 1_048_576))
+    #expect(oversize.count > 1_048_576)
+    #expect(try reader.update(oversize, names: directory, repair: repair, at: now + .seconds(72)) { _, _ in true } != nil)
+    #expect(try reader.update(oversize, names: directory, repair: repair, at: now + .seconds(75)) { _, _ in true } != nil)
+
+    let blockedSidecar = store.appending(path: "wacli.db-wal")
+    try FileManager.default.createDirectory(at: blockedSidecar, withIntermediateDirectories: true)
+    #expect(repair.fingerprint() == nil)
+    #expect(try reader.update(pollData, names: directory, repair: repair, at: now + .seconds(78)) { _, _ in true } != nil)
+    #expect(try reader.update(pollData, names: directory, repair: repair, at: now + .seconds(81)) { _, _ in true } != nil)
+
+    let plain = try payload("Hello")
+    #expect(try reader.update(plain, names: directory, repair: repair, at: now + .seconds(84)) { _, _ in true } != nil)
+    #expect(try reader.update(plain, names: directory, repair: repair, at: now + .seconds(87)) { _, _ in true } == nil)
+}
+
+@Test func macHubArchivePollsReuseReaderAndCachedTimelineWithoutRepeatedWork() throws {
+    let store = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    try executeSQLite(store.appending(path: "wacli.db"), """
+    CREATE TABLE message_payload_purges(chat_jid TEXT,msg_id TEXT,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE polls(chat_jid TEXT,msg_id TEXT,question TEXT,options_json TEXT,selectable_count INTEGER,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE poll_votes(chat_jid TEXT,poll_msg_id TEXT,voter_jid TEXT,vote_msg_id TEXT,ts INTEGER,selected_options_json TEXT,PRIMARY KEY(chat_jid,poll_msg_id,voter_jid));
+    INSERT INTO polls VALUES('2@g.us','poll-1','When?','["Today","Tomorrow"]',0);
+    """)
+    let dbOpens = LockedCounter()
+    let repair = isolatedRepair(store: store, onDatabaseOpen: { dbOpens.increment() })
+    let now = ContinuousClock.now
+    let owner = "100@s.whatsapp.net", chat = "2@g.us"
+    var reader = WhatsAppInbox.HistoryReader(owner: owner, chat: chat, limit: 75, anchor: nil)
+    var directory = WhatsAppNames()
+    try directory.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"100@s.whatsapp.net"}}"#.utf8))
+    let row: [String: Any] = ["ChatJID": chat, "MsgID": "poll-1", "SenderName": "Noor", "SenderJID": owner,
+                              "FromMe": true, "Revoked": false, "DeletedForMe": false, "Text": "Poll: When?",
+                              "DisplayText": "Poll: When?", "MediaType": ""]
+    let payload = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]], options: .sortedKeys)
+    var resolutions = 0
+    for tick in stride(from: 0, to: 60, by: 8) {
+        let updated = try reader.update(payload, names: directory, repair: repair, at: now + .seconds(tick)) { _, _ in
+            resolutions += 1
+            return true
+        }
+        let held = try #require(updated ?? reader.cachedTimeline)
+        #expect(held.messages.first?.BananaPoll?.question == "When?")
+    }
+    #expect(resolutions == 1)
+    #expect(dbOpens.value == 1)
+    let refreshed = try reader.update(payload, names: directory, repair: repair, at: now + .seconds(64)) { _, _ in
+        resolutions += 1
+        return true
+    }
+    #expect(refreshed?.messages.first?.BananaPoll?.question == "When?")
+    #expect(resolutions == 2)
+    #expect(dbOpens.value == 2)
+}
+
+@Test func benchmarkTwentyPollsOnHundredMessagePollPageReducesFullRunsFromTwentyToOne() throws {
+    let store = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    try executeSQLite(store.appending(path: "wacli.db"), """
+    PRAGMA journal_mode=WAL;
+    CREATE TABLE message_payload_purges(chat_jid TEXT,msg_id TEXT,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE polls(chat_jid TEXT,msg_id TEXT,question TEXT,options_json TEXT,selectable_count INTEGER,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE poll_votes(chat_jid TEXT,poll_msg_id TEXT,voter_jid TEXT,vote_msg_id TEXT,ts INTEGER,selected_options_json TEXT,PRIMARY KEY(chat_jid,poll_msg_id,voter_jid));
+    INSERT INTO polls VALUES('2@g.us','poll-0','Lunch?','["Tacos","Soup"]',0);
+    INSERT INTO poll_votes VALUES('2@g.us','poll-0','3@lid','vote-1',1,'["Tacos"]');
+    """)
+    let now = ContinuousClock.now
+    let owner = "100@s.whatsapp.net", chat = "2@g.us"
+    var directory = WhatsAppNames()
+    try directory.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"100@s.whatsapp.net"}}"#.utf8))
+    var rows: [[String: Any]] = [
+        ["ChatJID": chat, "MsgID": "poll-0", "SenderName": "Noor", "SenderJID": owner, "FromMe": true,
+         "Revoked": false, "DeletedForMe": false, "Text": "Poll: Lunch?", "DisplayText": "Poll: Lunch?", "MediaType": ""]
+    ]
+    for index in 1..<100 {
+        rows.append([
+            "ChatJID": chat, "MsgID": "msg-\(index)", "SenderName": "Noor", "SenderJID": owner, "FromMe": index % 2 == 0,
+            "Revoked": false, "DeletedForMe": false, "Text": "Message \(index)", "DisplayText": "Message \(index)", "MediaType": ""
+        ])
+    }
+    let payload = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]], options: .sortedKeys)
+    let ticks = Array(stride(from: 0, to: 60, by: 3))
+    #expect(ticks.count == 20)
+
+    let uncachedOpens = LockedCounter()
+    let uncachedRepair = isolatedRepair(store: store, onDatabaseOpen: { uncachedOpens.increment() })
+    var uncachedResolutions = 0
+    let uncachedStart = ContinuousClock.now
+    for tick in ticks {
+        var freshReader = WhatsAppInbox.HistoryReader(owner: owner, chat: chat, limit: 100, anchor: nil)
+        let timeline = try freshReader.update(payload, names: directory, repair: uncachedRepair, at: now + .seconds(tick)) { _, _ in
+            uncachedResolutions += 1
+            return true
+        }
+        #expect(timeline?.messages.count == 100)
+    }
+    let uncachedElapsed = uncachedStart.duration(to: .now)
+
+    let cachedOpens = LockedCounter()
+    let cachedRepair = isolatedRepair(store: store, onDatabaseOpen: { cachedOpens.increment() })
+    var cachedReader = WhatsAppInbox.HistoryReader(owner: owner, chat: chat, limit: 100, anchor: nil)
+    var cachedResolutions = 0
+    var freshUpdates = 0
+    let cachedStart = ContinuousClock.now
+    for tick in ticks {
+        let timeline = try cachedReader.update(payload, names: directory, repair: cachedRepair, at: now + .seconds(tick)) { _, _ in
+            cachedResolutions += 1
+            return true
+        }
+        if let timeline {
+            #expect(timeline.messages.count == 100)
+            freshUpdates += 1
+        }
+    }
+    let cachedElapsed = cachedStart.duration(to: .now)
+
+    #expect(uncachedResolutions == 20)
+    #expect(uncachedOpens.value == 20)
+    #expect(cachedResolutions == 1)
+    #expect(cachedOpens.value == 1)
+    #expect(freshUpdates == 1)
+    #expect(cachedElapsed < uncachedElapsed)
 }
 
 @Test func readAcknowledgementFollowsAcceptanceAndRetriesOnlyWhileNeeded() {

@@ -630,11 +630,21 @@ public enum WhatsAppInbox {
     }
 
     struct HistoryReader: Sendable {
+        private struct Cache: Sendable {
+            let data: Data
+            let names: WhatsAppNames
+            let time: ContinuousClock.Instant
+            let repair: WhatsAppHistoryRepair.Fingerprint?
+            let timeline: Timeline
+        }
+
         let owner: String
         let chat: String
         let limit: Int
         let anchor: String?
-        private var last: (data: Data, names: WhatsAppNames, time: ContinuousClock.Instant)?
+        private var last: Cache?
+
+        var cachedTimeline: Timeline? { last?.timeline }
 
         init(owner: String, chat: String, limit: Int, anchor: String?) {
             self.owner = owner
@@ -646,19 +656,34 @@ public enum WhatsAppInbox {
         mutating func update(_ data: Data, names: WhatsAppNames, repair: WhatsAppHistoryRepair,
                              at now: ContinuousClock.Instant = .now,
                              resolve: (inout WhatsAppNames, Set<String>) throws -> Bool) throws -> Timeline? {
-            if let last, last.time.duration(to: now) < .seconds(60), last.names == names, last.data == data { return nil }
+            if let last, last.time.duration(to: now) < .seconds(60), last.names == names, last.data == data {
+                if let stored = last.repair {
+                    if repair.fingerprint() == stored { return nil }
+                } else {
+                    return nil
+                }
+            }
             last = nil
             guard let page = try decode(History.self, data) else { throw Failure.invalidResponse }
             let rows = page.messages ?? []
             var directory = names
             let resolved = try resolve(&directory, identities(rows))
             directory.rememberSenders(rows, history: true)
-            if rows.contains(where: WhatsAppHistoryRepair.needsLookup) {
+            let needsRepair = rows.contains(where: WhatsAppHistoryRepair.needsLookup)
+            let result: Timeline
+            let fingerprint: WhatsAppHistoryRepair.Fingerprint?
+            if needsRepair {
+                fingerprint = repair.fingerprint()
                 let classified = repair.applying(to: data, owner: names.linkedJID)
-                return try timeline(repair.withMessageDetails(classified, names: directory), in: chat, names: directory)
+                result = try timeline(repair.withMessageDetails(classified, names: directory), in: chat, names: directory)
+            } else {
+                fingerprint = nil
+                result = timeline(records: rows, cursor: page.page?.next_cursor, in: chat, names: directory)
             }
-            if resolved, data.count <= 1_048_576 { last = (data, names, now) }
-            return timeline(records: rows, cursor: page.page?.next_cursor, in: chat, names: directory)
+            if resolved, data.count <= 1_048_576, !needsRepair || fingerprint != nil {
+                last = Cache(data: data, names: names, time: now, repair: fingerprint, timeline: result)
+            }
+            return result
         }
     }
 
