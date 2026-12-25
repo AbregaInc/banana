@@ -505,7 +505,7 @@ struct DSCard: ViewModifier {
             .background(Color.primary.opacity(DS.Tint.wash), in: shape)
             .overlay { shape.strokeBorder(DS.Palette.separator) }
         #else
-        content.background(Color(.secondarySystemGroupedBackground), in: shape)
+        content.background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
         #endif
     }
 }

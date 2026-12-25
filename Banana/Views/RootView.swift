@@ -220,7 +220,7 @@ struct RootView: View {
                 NewItemSheetHost(task: ProcessInfo.processInfo.arguments.contains("--new-task"))
             } else if ProcessInfo.processInfo.arguments.contains("--plan") {
                 if ProcessInfo.processInfo.arguments.contains("--stress-empty-scene") {
-                    Color(.systemBackground).ignoresSafeArea()
+                    Color(uiColor: .systemBackground).ignoresSafeArea()
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Empty fixture scene")
                         .accessibilityIdentifier("stress.emptyScene")
@@ -1276,7 +1276,7 @@ private struct EventEditorPreviewHost: View {
     @State private var showing = true
 
     var body: some View {
-        Color(.systemBackground)
+        Color(uiColor: .systemBackground)
             .ignoresSafeArea()
             .overlay { Text("Day").accessibilityIdentifier("eventEditorPreview.behind") }
             .toastHost()

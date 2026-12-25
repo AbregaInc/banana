@@ -111,9 +111,9 @@ struct MobileWhatsAppReactionPill: View {
             .font(.subheadline)
             .padding(.horizontal, DS.Space.s)
             .padding(.vertical, 2)
-            .background(Color(.secondarySystemBackground), in: Capsule())
+            .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
             .overlay {
-                Capsule().strokeBorder(summary.mine == nil ? Color(.systemBackground) : Color.accentColor.opacity(0.6),
+                Capsule().strokeBorder(summary.mine == nil ? Color(uiColor: .systemBackground) : Color.accentColor.opacity(0.6),
                                        lineWidth: summary.mine == nil ? 2 : 1)
             }
             .fixedSize()

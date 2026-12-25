@@ -496,7 +496,7 @@ struct AssistantView: View {
 
     private var conversationBackground: Color {
         #if os(iOS)
-        panelClose != nil ? Color(.secondarySystemGroupedBackground) : DS.Palette.page
+        panelClose != nil ? Color(uiColor: .secondarySystemGroupedBackground) : DS.Palette.page
         #else
         DS.Palette.page
         #endif

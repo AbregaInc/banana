@@ -94,7 +94,7 @@ struct GroceryScanView: View {
             } description: {
                 Text(problem ?? "This device can\u{2019}t scan barcodes.")
             }
-            .background(Color(.secondarySystemBackground))
+            .background(Color(uiColor: .secondarySystemBackground))
         }
     }
 

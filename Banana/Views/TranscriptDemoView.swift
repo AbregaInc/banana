@@ -12,7 +12,7 @@ struct TranscriptDemoView: View {
     @State private var showSheet = false
 
     var body: some View {
-        Color(.systemBackground)
+        Color(uiColor: .systemBackground)
             .task { start(); try? await Task.sleep(for: .seconds(1)); showSheet = true }
             .sheet(isPresented: $showSheet) { TranscriptView(episode: demoEpisode) }
     }

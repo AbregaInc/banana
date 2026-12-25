@@ -56,7 +56,7 @@ struct TakenTimingOffers: View {
 
     private var rowWash: some View {
         ZStack {
-            Color(.secondarySystemGroupedBackground)
+            Color(uiColor: .secondarySystemGroupedBackground)
             DS.Palette.accent.opacity(DS.Tint.subtle)
         }
     }

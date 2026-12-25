@@ -5,7 +5,7 @@ import SwiftUI
 typealias UIImage = NSImage
 
 extension Color {
-    init(_ nsColor: NSColor) { self.init(nsColor: nsColor) }
+    init(uiColor: NSColor) { self.init(nsColor: uiColor) }
 }
 
 extension NSColor {

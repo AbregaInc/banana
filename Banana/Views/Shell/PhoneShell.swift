@@ -554,7 +554,7 @@ struct ShellSwitcherOverlay: View {
                 }
                 .padding(ShellMetrics.spacing)
                 .frame(width: 214)
-                .background(Color(.systemBackground), in: .rect(cornerRadius: 24))
+                .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 24))
                 .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
                 .padding(.leading, ShellMetrics.gutter)
                 .padding(.bottom, chrome.barHeight + DS.Space.s)
@@ -624,7 +624,7 @@ struct ShellResultsOverlay: View {
     var body: some View {
         if field.mode.showsResults && page.workspacePanel == nil {
             ShellSearchResults(search: ShellSearch.shared, section: section)
-                .background(Color(.systemBackground))
+                .background(Color(uiColor: .systemBackground))
                 .padding(.top, max(0, headerBottom ?? Self.topRow))
                 .padding(.bottom, chrome.barHeight - DS.Space.s)
                 .transition(.opacity)

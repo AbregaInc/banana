@@ -266,7 +266,7 @@ struct RoutineEditorView: View {
             Image(systemName: name)
                 .font(.system(size: 18))
                 .frame(width: 38, height: 38)
-                .background(draft.icon == name ? draft.color.color.opacity(DS.Tint.fill) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
+                .background(draft.icon == name ? draft.color.color.opacity(DS.Tint.fill) : Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
                 .foregroundStyle(draft.icon == name ? draft.color.color : .secondary)
                 .onTapGesture { draft.icon = name }
         }
