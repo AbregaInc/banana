@@ -3,28 +3,60 @@ import SwiftUI
 struct WriteBackCalendarPicker: View {
     @EnvironmentObject private var smart: SmartScheduleStore
     @ObservedObject private var writeBack = CalendarWriteBack.shared
+    @ObservedObject private var google = GoogleCalendarService.shared
+
+    private var readiness: WriteBackSetupReadiness {
+        writeBack.setupReadiness(
+            isLoading: google.isWorking,
+            excludedIDs: smart.settings.writeBackExcludedCalendarIDs,
+            includedShared: smart.settings.writeBackSharedCalendarIDs
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.l) {
-            let owned = writeBack.writableCalendars.filter(\.isOwner)
-            let shared = writeBack.writableCalendars.filter { !$0.isOwner }
-            ForEach(Self.accounts(of: owned), id: \.self) { account in
-                group(account.isEmpty ? "Your calendars" : account) {
-                    ForEach(owned.filter { $0.sourceTitle == account }) { calendar in
-                        row(calendar, isOn: ownedBinding(for: calendar.id))
+            switch readiness.pickerState {
+            case .loading:
+                HStack(spacing: DS.Space.s) {
+                    ProgressView()
+                    Text("Loading calendars\u{2026}")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            case .empty:
+                VStack(alignment: .leading, spacing: DS.Space.s) {
+                    Text("No writable calendars found.")
+                        .foregroundStyle(.secondary)
+                    Button("Refresh") {
+                        Task {
+                            await google.refresh()
+                            writeBack.refreshCalendars()
+                        }
+                    }
+                    .disabled(google.isWorking)
+                    .accessibilityIdentifier("calendars.refresh")
+                }
+            case .ready:
+                let owned = writeBack.writableCalendars.filter(\.isOwner)
+                let shared = writeBack.writableCalendars.filter { !$0.isOwner }
+                ForEach(Self.accounts(of: owned), id: \.self) { account in
+                    group(account.isEmpty ? "Your calendars" : account) {
+                        ForEach(owned.filter { $0.sourceTitle == account }) { calendar in
+                            row(calendar, isOn: ownedBinding(for: calendar.id))
+                        }
                     }
                 }
-            }
-            if !shared.isEmpty {
-                group("Shared with you") {
-                    ForEach(shared) { calendar in
-                        row(calendar, isOn: sharedBinding(for: calendar.id), tag: "Shared")
+                if !shared.isEmpty {
+                    group("Shared with you") {
+                        ForEach(shared) { calendar in
+                            row(calendar, isOn: sharedBinding(for: calendar.id), tag: "Shared")
+                        }
                     }
+                    Text("A busy block on a shared calendar notifies everyone it\u{2019}s shared with.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("A busy block on a shared calendar notifies everyone it\u{2019}s shared with.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .onAppear { writeBack.refreshCalendars() }
@@ -117,8 +149,19 @@ struct WriteBackCalendarPicker: View {
 
 struct WriteBackCalendarSetupSheet: View {
     let onDone: () -> Void
+    @EnvironmentObject private var smart: SmartScheduleStore
     @ObservedObject private var google = GoogleCalendarService.shared
+    @ObservedObject private var writeBack = CalendarWriteBack.shared
     @State private var arrived = 0
+    @State private var activationError: String?
+
+    private var readiness: WriteBackSetupReadiness {
+        writeBack.setupReadiness(
+            isLoading: google.isWorking,
+            excludedIDs: smart.settings.writeBackExcludedCalendarIDs,
+            includedShared: smart.settings.writeBackSharedCalendarIDs
+        )
+    }
 
     var body: some View {
         OnePage {
@@ -157,15 +200,35 @@ struct WriteBackCalendarSetupSheet: View {
             Text("Calendars receiving copies").font(.headline)
             WriteBackCalendarPicker()
         } actions: {
+            if let activationError {
+                Text(activationError)
+                    .font(.footnote)
+                    .foregroundStyle(DS.Palette.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if readiness.pickerState == .ready && !readiness.canEnable {
+                Text("Select at least one calendar to enable busy copies.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Button("Enable busy copies") {
-                CalendarWriteBack.shared.answerQuestion()
-                onDone()
+                activationError = nil
+                if writeBack.enableFromSetup(
+                    excluding: smart.settings.writeBackExcludedCalendarIDs,
+                    includingShared: smart.settings.writeBackSharedCalendarIDs
+                ) {
+                    OccurrenceStore.shared.requestRecompute(reason: "write-back enabled")
+                    onDone()
+                } else {
+                    activationError = writeBack.lastError ?? "Couldn\u{2019}t enable busy copies."
+                }
             }
             .buttonStyle(.primaryCapsule)
+            .disabled(!readiness.canEnable)
             .accessibilityIdentifier("calendars.continue")
             Button {
-                CalendarWriteBack.shared.setEnabled(false)
-                CalendarWriteBack.shared.answerQuestion()
+                writeBack.setEnabled(false)
+                writeBack.answerQuestion()
                 onDone()
             } label: {
                 Text("Don’t copy busy time")
@@ -177,7 +240,7 @@ struct WriteBackCalendarSetupSheet: View {
             Button {
                 Task {
                     await GoogleCalendarService.shared.connect()
-                    CalendarWriteBack.shared.refreshCalendars()
+                    writeBack.refreshCalendars()
                 }
             } label: {
                 Label("Add another Google account", systemImage: "person.badge.plus")
@@ -194,6 +257,7 @@ struct WriteBackCalendarSetupSheet: View {
         .presentationDetents([.large])
         .interactiveDismissDisabled()
         .onAppear { arrived += 1 }
+        .onChange(of: readiness.selectedDestinationIDs) { _, _ in activationError = nil }
         .sensoryFeedback(.success, trigger: arrived)
     }
 

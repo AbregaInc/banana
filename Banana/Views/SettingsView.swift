@@ -603,13 +603,31 @@ struct SettingsView: View {
         return (.ok, "Live \u{00B7} \(calendars) calendar\(calendars == 1 ? "" : "s")")
     }
 
+    private var writeBackStatus: WriteBackStatus {
+        let destinationCount = calendarWriteBack.resolvedDestinationIDs(
+            excluding: smart.settings.writeBackExcludedCalendarIDs,
+            includingShared: smart.settings.writeBackSharedCalendarIDs
+        ).count
+        return WriteBackStatus.resolve(
+            enabled: calendarWriteBack.enabled,
+            calendarAuthorized: calendarWriteBack.calendarAuthorized,
+            lastError: calendarWriteBack.lastError,
+            cleanupPending: calendarWriteBack.cleanupPending,
+            cleanupRunning: calendarWriteBack.cleanupRunning,
+            adoption: calendarWriteBack.adoption.statusPhase,
+            heldRemovalCount: calendarWriteBack.heldRemovalCount,
+            hasDegradedSources: googleCalendar.hasDegradedSources,
+            destinationCount: destinationCount
+        )
+    }
+
     private var featuresSection: some View {
         Section("Features") {
             if isShown(.modules) {
                 let onCount = modules.selectable.filter(modules.includes).count
                 featureRow(.modules, value: onCount == modules.selectable.count ? "All on" : "\(onCount) on")
             }
-            featureRow(.calendar, value: calendarWriteBack.enabled ? "Busy blocks on" : "Busy blocks off")
+            featureRow(.calendar, value: writeBackStatus.featureSummary, status: writeBackStatus.connectionStatus)
             featureRow(.booking, value: bookingSummary)
             featureRow(.travel, value: travelSummary)
             featureRow(.wake, value: smart.settings.enabled ? "On" : "Off")
@@ -717,22 +735,27 @@ struct SettingsView: View {
         }
     }
 
-    private func featureRow(_ page: SettingsPage, value: String?) -> some View {
+    private func featureRow(_ page: SettingsPage, value: String?, status: ConnectionStatus? = nil) -> some View {
         NavigationLink { self.page(page) } label: {
-            settingsRow(page.title, symbol: page.symbol, tint: page.tint, value: value)
+            settingsRow(page.title, symbol: page.symbol, tint: page.tint, value: value, status: status)
         }
     }
 
-    private func settingsRow(_ title: String, symbol: String, tint: Color, value: String?) -> some View {
+    private func settingsRow(_ title: String, symbol: String, tint: Color, value: String?, status: ConnectionStatus? = nil) -> some View {
         HStack(spacing: DS.Space.m) {
             IconTile(systemImage: symbol, tint: tint)
             Text(title)
                 .layoutPriority(1)
             Spacer(minLength: DS.Space.s)
             if let value {
-                Text(value)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: DS.Space.xs + 2) {
+                    if let status {
+                        StatusDot(status: status)
+                    }
+                    Text(value)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         }
     }
@@ -1571,12 +1594,12 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+        }
 
-            LabeledContent("Status") {
-                HStack(spacing: DS.Space.xs + 2) {
-                    StatusDot(status: .ok)
-                    Text("Active")
-                }
+        LabeledContent("Status") {
+            HStack(spacing: DS.Space.xs + 2) {
+                StatusDot(status: writeBackStatus.connectionStatus)
+                Text(writeBackStatus.detailLabel)
             }
         }
     }

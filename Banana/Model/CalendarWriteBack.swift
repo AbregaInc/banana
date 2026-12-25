@@ -94,6 +94,16 @@ final class CalendarWriteBack: ObservableObject {
         case running(done: Int, total: Int)
         case finished(LegacyAdoptionReport)
         case skipped
+
+        var statusPhase: WriteBackStatus.AdoptionPhase {
+            switch self {
+            case .notStarted: return .notStarted
+            case .awaitingConfirmation: return .awaitingConfirmation
+            case .running: return .running
+            case .finished: return .finished
+            case .skipped: return .skipped
+            }
+        }
     }
 
     private struct CalendarIdentity: Codable, Hashable {
@@ -440,6 +450,78 @@ final class CalendarWriteBack: ObservableObject {
         questionAnswered = true
         defaults.set(true, forKey: DefaultsKey.questionAnswered)
         refreshCalendars()
+    }
+
+    func resolvedDestinationIDs(excluding excludedCalendarIDs: Set<String>,
+                                includingShared includedShared: Set<String>,
+                                live: Bool? = nil) -> [String] {
+        targetCalendarIDs(excluding: excludedCalendarIDs,
+                          includingShared: includedShared,
+                          live: live)
+    }
+
+    func setupReadiness(isLoading: Bool,
+                        excludedIDs: Set<String>,
+                        includedShared: Set<String>) -> WriteBackSetupReadiness {
+        let candidates = GoogleCalendarService.shared.writeBackCandidates
+        let calendars = candidates.isEmpty
+            ? writableCalendars.map {
+                WriteBackDestinations.Calendar(
+                    infoID: $0.id,
+                    titles: [$0.title],
+                    accountEmail: $0.sourceTitle,
+                    isOwner: $0.isOwner
+                )
+            }
+            : candidates
+        return WriteBackSetupReadiness.evaluate(
+            calendars: calendars,
+            isLoading: isLoading,
+            excludedIDs: excludedIDs,
+            excludedIdentities: migratedExclusionIdentities,
+            includedShared: includedShared
+        )
+    }
+
+    @discardableResult
+    func enableFromSetup(excluding excludedCalendarIDs: Set<String>,
+                         includingShared includedShared: Set<String>) -> Bool {
+        guard !cleanupPending && !cleanupRunning else {
+            lastError = "Finish removing Banana\u{2019}s old busy copies before enabling copying again."
+            return false
+        }
+        refreshCalendars()
+        guard calendarAuthorized else {
+            lastError = "Connect a Google account before enabling write-back."
+            enabled = false
+            return false
+        }
+        let destinations = targetCalendarIDs(excluding: excludedCalendarIDs,
+                                             includingShared: includedShared,
+                                             live: true)
+        guard !destinations.isEmpty else {
+            lastError = writableCalendars.isEmpty
+                ? "No writable Google calendars are available."
+                : "Select at least one calendar to enable busy copies."
+            enabled = false
+            return false
+        }
+        recordUserPreference()
+        questionAnswered = true
+        defaults.set(true, forKey: DefaultsKey.questionAnswered)
+        if selectedCalendar == nil || !destinations.contains(liveCalendarID ?? "") {
+            liveCalendarID = destinations.first { id in
+                writableCalendars.first(where: { $0.id == id })?.isOwner == true && isPrimary(id)
+            } ?? destinations.first { id in
+                writableCalendars.first(where: { $0.id == id })?.isOwner == true
+            } ?? destinations.first
+        }
+        goLive = true
+        enabled = true
+        lastError = nil
+        SmartScheduleStore.shared.settings.writeBackEnabled = true
+        SmartScheduleStore.shared.settings.writeBackCalendarID = liveCalendarID.flatMap(Self.syncableCalendarID)
+        return true
     }
 
     private func enableDefaultWriteBackIfNeeded() {
