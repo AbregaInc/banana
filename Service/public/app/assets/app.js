@@ -1,11 +1,12 @@
 import { shareFeedControls } from './share-feeds.js';
 import {healthTrend,trendSpans,trendChartHTML} from './health-trends.js';
 import { CalendarWindowCache } from './calendar-window-cache.js';
-import {parseFilters,filterTitle,filterInterval,prepareFilters,dateLabels} from './live-filters.js';
+import {parseFilters,filterTitle,prepareFilters,dateLabels} from './live-filters.js';
 import { lzfseDecompress } from './vendor/lzfse.js';
 import { activeSeconds, mergeWorkouts } from './workout-model.js';
 import { workoutHTML, recordingHTML, distanceText, exactDuration } from './workout-view.js';
-import { visibleDays, eventOnDay, layoutEvents, stepDay, authoredEvents, calendarEventHeight, calendarEventStates, calendarEventLabel, allDayEventText } from './plan-model.js';
+import { eventOnDay, layoutEvents, stepDay, authoredEvents, calendarEventHeight, calendarEventStates, calendarEventLabel, allDayEventText } from './plan-model.js';
+import { loadAgendaData, resolvePlanOverrides } from './agenda-loader.js';
 import {metrics, period, inPeriod, readings, summary as metricSummary, nights, awakeMinutes, sleepVariation, refreshKind, doseInPeriod, displayMetric, latestReading, defaultHiddenMetrics, STATUS_INTERVAL_MS, shouldCheckStatus} from './health-model.js';
 import { sharingControls } from './sharing.js';
 import { canViewPage } from './sharing-navigation.js';
@@ -289,38 +290,36 @@ function applyCalendarLayout(){
   shell.scrollTop=kept?.top??(8*58);shell.scrollLeft=kept?.left??0;
 }
 async function agenda(){
-  const requestView=view,requestFilter=liveFilter,requestQuery=query,requestGeneration=generation,requestPass=renderId;
-  if(query)await loadFilterSources();else loadFilterSources().catch(()=>{});
-  if(requestPass!==renderId||requestView!==view||requestFilter!==liveFilter||requestQuery!==query||requestGeneration!==generation)return undefined;
-  if(query){liveFilter=parseFilters(query,filterScope(),filterSources);rememberFilters();filterControls();}
-  if(liveFilter.issues.length){viewCount(0,'items');return empty('Clarify your filter',liveFilter.issues.join(' '));}
-  const interval=filterInterval(liveFilter,new Date(),account.weekStartWeekday??2);
-  const days=interval?[]:visibleDays(planDay,planMode,account.weekStartWeekday??2);
-  if(interval){for(let d=new Date(interval[0]);d<interval[1];d.setDate(d.getDate()+1))days.push(dayKey(+d));}
-  const filterMode=liveFilter.terms.length?'1':'0';
-  const key=(filterMode==='1'?'filter/':'')+days.join('/');
-  const data=await agendas.read(key,async(signal)=>{
-    const pages=[];
-    for(let i=0;i<days.length;i+=7){
-      const from=new Date(days[i]+'T00:00:00'),to=new Date(dayStep(days[Math.min(i+6,days.length-1)],1)+'T00:00:00');
-      pages.push(await(await request(dataURL(`calendar?${new URLSearchParams({from:String(+from),to:String(+to),filter:filterMode})}`),{signal})).json());
-    }
-    const unique=new Map(pages.flatMap(p=>p.events).map(e=>[e.calendarID+':'+e.id,e]));
-    return {events:[...unique.values()],unavailable:pages.flatMap(p=>p.unavailable)};
+  const requestView=view,requestQuery=query,requestGeneration=generation,requestPass=renderId;
+  const isStale=()=>requestPass!==renderId||requestView!==view||requestQuery!==query||requestGeneration!==generation;
+  const loaded=await loadAgendaData({
+    query,
+    scope:filterScope(),
+    liveFilter,
+    getFilterSources:()=>filterSources,
+    setFilter:(next)=>{liveFilter=next;rememberFilters();filterControls();},
+    loadFilterSources,
+    agendas,
+    fetchChunk:async({from,to,filterMode,signal})=>(await request(dataURL(`calendar?${new URLSearchParams({from:String(from),to:String(to),filter:filterMode})}`),{signal})).json(),
+    records,
+    windowRecords,
+    planDay,
+    planMode,
+    weekStartWeekday:account.weekStartWeekday??2,
+    isStale,
   });
-  if(requestPass!==renderId||requestView!==view||requestQuery!==query||requestGeneration!==generation)return undefined;
-  const available=(data.events??[]).flatMap(e=>[{id:e.calendarID,name:e.calendar},...(e.alsoOn??[]).map(c=>({id:c.calendarID,name:c.calendar}))]).filter(s=>s.id);
-  const known=new Set(filterSources.map(s=>s.id));for(const s of available)if(!known.has(s.id)){filterSources.push(s);known.add(s.id);}
-  if(query){const next=parseFilters(query,filterScope(),filterSources);if(JSON.stringify(next)!==JSON.stringify(liveFilter)){liveFilter=next;rememberFilters();filterControls();}}
-  const overrideWindow=days.length?{fromDay:days[0],toDay:days.at(-1)}:null;
-  const [routines,alarms,extras,overrides,wakes]=await Promise.all([records('plan.routine'),records('plan.alarm'),records('plan.extra'),overrideWindow?windowRecords('plan.override',overrideWindow):Promise.resolve([]),records('core.wakePlan')]);
-  if(requestPass!==renderId)return undefined;
+  if(loaded===undefined)return undefined;
+  if(loaded.status==='issues'){
+    viewCount(0,'items');
+    return {html:empty('Clarify your filter',loaded.filter.issues.join(' ')),overrides:loaded.overrides,overrideWindow:loaded.overrideWindow};
+  }
+  const {days,data,routines,alarms,extras,overrides,wakes,overrideWindow}=loaded;
   const authored=authoredEvents({routines,alarms,extras,overrides,wakePlan:wakes[0]?fields(wakes[0]):null,meetings:data.events,days});
   const shown=[...data.events,...authored].filter(e=>!liveFilter.terms.length?livePredicate():livePredicate({text:[e.title,e.description,e.location].filter(Boolean).join(' '),date:+new Date(e.start.dateTime??e.start.date+'T00:00:00'),end:+new Date(e.end.dateTime??e.end.date+'T00:00:00'),calendarIDs:[e.calendarID,...(e.alsoOn??[]).map(x=>x.calendarID)],kind:e.cue?'routine':e.meeting?'meeting':'event',status:e.response??'accepted',allDay:e.allDay,person:(e.attendees??[]).map(a=>a.name+' '+a.email).join(' ')}));viewCount(shown.length,'items');
   if(liveFilter.terms.length||liveFilter.issues.length) {
     const unavailable=data.unavailable.length?'<p class="notice">Some calendars could not be read. Results are incomplete.</p>':'';
     const rows=shown.map(e=>`<button class="record" ${openAttr(e.record??{id:e.id,type:'calendar.event',fields:e})}><span class="record-date">${escape(date(e.start.dateTime??e.start.date))}</span><span class="record-body"><span class="record-copy"><span class="record-title">${escape(e.title)}</span><span class="record-sub">${escape(e.calendar)} · ${escape(e.allDay?'All day':time(e.start.dateTime))}</span></span></span></button>`).join('');
-    return section(`Matching events · ${escape(date(+new Date(days[0]+'T12:00:00')))}–${escape(date(+new Date(days.at(-1)+'T12:00:00')))}`,unavailable+(rows?`<div class="record-list">${rows}</div>`:empty('No matching events',liveFilter.issues.length?'Clarify the filter above.':'Try widening the date range or removing a filter.')));
+    return {html:section(`Matching events · ${escape(date(+new Date(days[0]+'T12:00:00')))}–${escape(date(+new Date(days.at(-1)+'T12:00:00')))}`,unavailable+(rows?`<div class="record-list">${rows}</div>`:empty('No matching events',liveFilter.issues.length?'Clarify the filter above.':'Try widening the date range or removing a filter.'))),overrides,overrideWindow};
   }
 
   const amount=planMode==='week'?7:1;
@@ -330,15 +329,26 @@ async function agenda(){
   const title=planMode==='day'?date(+from,{weekday:'long',month:'long',day:'numeric'}):`${date(+from)} – ${date(new Date(days.at(-1)+'T12:00:00'))}`;
   const hours=Array.from({length:24},(_,hour)=>`<span class="clock-label" data-hour="${hour}">${escape(clock(hour,0))}</span>`).join('');
   const grid=`<div class="calendar-shell" tabindex="0" role="region" aria-label="${planMode==='week'?'Week':'Day'} calendar, scroll to see all hours" data-period="${planMode}/${days[0]}"><div class="calendar-grid ${planMode==='week'?'week-grid':'day-grid'}" data-days="${days.length}"><div class="calendar-corner"></div>${days.map(day=>`<button class="calendar-day-head ${day===dayKey(Date.now())?'is-today':''}" data-select-day="${day}" aria-label="Open ${escape(date(new Date(day+'T12:00:00'),{weekday:'long',month:'long',day:'numeric'}))}"><span>${escape(date(new Date(day+'T12:00:00'),{weekday:'short'}))}</span><strong>${new Date(day+'T12:00:00').getDate()}</strong></button>`).join('')}<div class="calendar-all-label">All day</div>${days.map(day=>`<div class="calendar-all">${shown.filter(e=>e.allDay&&eventOnDay(e,day)).sort((a,b)=>Number(a.showsAsFree)-Number(b.showsAsFree)).map(e=>`<button class="all-day-event ${e.showsAsFree?'event-free':''}" ${openAttr({id:e.id,type:'calendar.event',fields:e})}>${escape(allDayEventText(e))}</button>`).join('')}</div>`).join('')}<div class="calendar-hours">${hours}</div>${days.map(day=>{const list=shown.filter(e=>!e.allDay&&eventOnDay(e,day));return `<div class="calendar-day" role="group" aria-label="${escape(day)}">${layoutEvents(list,day).map(({event:e,start,end,lane,lanes})=>{const states=calendarEventStates(e),cueStates=e.cue?states.filter(s=>s!=='Completed'):[];return `<button class="calendar-event ${e.showsAsFree?'event-free':''} ${e.cue?'event-cue':''} ${e.skipped?'event-skipped':''} ${e.completed?'event-completed':''}" ${openAttr(e.record??{id:e.id,type:'calendar.event',fields:e})} data-grid-start="${start}" data-grid-end="${end}" data-lane="${lane}" data-lanes="${lanes}" aria-label="${escape(calendarEventLabel(e,time))}"><span class="event-time">${escape(time(e.start.dateTime))}</span><strong>${e.completed?'✓ ':''}${escape(e.title)}${cueStates.length?` · ${escape(cueStates.join(' · '))}`:''}</strong><span>${states.length?`${escape(states.join(' · '))} · `:''}${escape(e.calendar)}${e.alsoOn?.length?` +${e.alsoOn.length}`:''}</span>${e.location?`<span>${escape(e.location)}</span>`:''}</button>`;}).join('')}${day===dayKey(Date.now())?`<div class="now-line" role="img" data-now="${new Date().getHours()*60+new Date().getMinutes()}" aria-label="Current time"></div>`:''}</div>`;}).join('')}</div></div>`;
-  return section(title,toolbar+errors+grid+(shown.length?'':`<p class="subtle">${query?'No events match your search.':data.unavailable.length?'Some calendars need reconnecting.':'No calendar events in this '+planMode+'.'}</p>`));
+  return {html:section(title,toolbar+errors+grid+(shown.length?'':`<p class="subtle">${query?'No events match your search.':data.unavailable.length?'Some calendars need reconnecting.':'No calendar events in this '+planMode+'.'}</p>`)),overrides,overrideWindow};
 }
 async function plans() {
-  const [routines,alarms,extras,workoutPlans,calendarHTML] = await Promise.all([...['plan.routine','plan.alarm','plan.extra','health.workoutPlan'].map(records),agenda()]);
-  if(calendarHTML===undefined)return undefined;
-  const overrides=await windowRecords('plan.override',{fromDay:planDay,toDay:planDay});
-  const completed=new Set(overrides.filter(r=>fields(r).completed&&r.id.endsWith('|'+planDay)).map(r=>r.id.split('|')[0]));
+  const requestView=view,requestQuery=query,requestGeneration=generation,requestPass=renderId;
+  const isStale=()=>requestPass!==renderId||requestView!==view||requestQuery!==query||requestGeneration!==generation;
+  const [routines,alarms,extras,workoutPlans,calendar] = await Promise.all([...['plan.routine','plan.alarm','plan.extra','health.workoutPlan'].map(records),agenda()]);
+  if(calendar===undefined||isStale())return undefined;
+  const calendarHTML=calendar.html;
   const all=liveFilter.terms.some(t=>t.field!=='text')?[]:[...routines,...alarms,...extras,...workoutPlans].filter(matches);
   if(!all.length)return calendarHTML;
+  const overrides=await resolvePlanOverrides({
+    liveFilter,
+    hasMatchingRows:all.length>0,
+    planDay,
+    overrideWindow:calendar.overrideWindow,
+    agendaOverrides:calendar.overrides,
+    fetchDayOverrides:(day)=>windowRecords('plan.override',{fromDay:day,toDay:day}),
+  });
+  if(isStale())return undefined;
+  const completed=new Set(overrides.filter(r=>fields(r).completed&&r.id.endsWith('|'+planDay)).map(r=>r.id.split('|')[0]));
   const filtered=(rows)=>rows.filter(matches);
   return calendarHTML+(filtered(routines).length ? section('Routines',listHTML(filtered(routines).sort((a,b)=>(fields(a).hour*60+fields(a).minute)-(fields(b).hour*60+fields(b).minute)),r=>completed.has(r.id)?row(r,fields(r).name||'Workout',routineDescription(fields(r)), '', '✓ Completed'):routineRow(r,overrides))) : '')
     +(filtered(alarms).length?section('Alarms',listHTML(filtered(alarms),(r)=>{const f=fields(r);return row(r,f.label||'Alarm','One-off alarm',date(f.fire),time(f.fire));})): '')
