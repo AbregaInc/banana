@@ -113,16 +113,21 @@ struct OnboardingReceipt: Equatable {
     var shown: [String]
     var busy: [String]
     var copies: Copies
+    var calendarsDeferred: Bool
 
-    init(choices: [CalendarChoice], copies: Copies, accounts: [String] = [], email: EmailSetup.Outcome? = nil) {
+    init(choices: [CalendarChoice], copies: Copies, accounts: [String] = [],
+         email: EmailSetup.Outcome? = nil, calendarsDeferred: Bool = false) {
         calendar = accounts
         self.email = email
-        shown = choices.filter(\.shown).map(\.title)
-        busy = choices.filter(\.busy).map(\.title)
+        shown = calendarsDeferred ? [] : choices.filter(\.shown).map(\.title)
+        busy = calendarsDeferred ? [] : choices.filter(\.busy).map(\.title)
         self.copies = copies
+        self.calendarsDeferred = calendarsDeferred
     }
 
     var calendarLine: String { Self.line(calendar) }
+    var shownLine: String { calendarsDeferred ? "Set up later" : Self.line(shown) }
+    var busyLine: String { calendarsDeferred ? "Set up later" : Self.line(busy) }
     var emailLine: String? {
         switch email {
         case .none, .off(.notInBuild): nil
@@ -230,6 +235,11 @@ enum OnboardingCalendarLoadState: Equatable {
         case .loaded, .empty: true
         case .loading, .failed: false
         }
+    }
+
+    var canDefer: Bool {
+        if case .failed = self { return true }
+        return false
     }
 }
 
