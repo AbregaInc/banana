@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { sqlitePort } from "../src/adapters/spaces-sqlite.js";
 import * as space from "../src/space.js";
+import { spaceLimits } from "../src/space-budget.js";
 import { canonical, merge, visible } from "../src/space.js";
 import { fsBlobs } from "../src/adapters/blobs-fs.js";
 import { trashStep } from "../src/trash.js";
@@ -713,6 +714,43 @@ test("space capacity includes outstanding uploads, accepts retries, and keeps hi
   assert.equal(space.read(p,"plan.extra","one").title,"first");
   assert.equal(syncAs(p,[{type:"plan.extra",id:"one",delete:clock(NOW,1),set:{},clocks:{}}],{limits}).answer.head,2);
   assert.equal([...space.exportRows(p)].filter(r=>r.kind==="history").length,2);
+});
+
+test("Beta alone uses bounded relay windows while retaining prior edits and journaling actions", () => {
+  const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  const limitsFor = (section) => {
+    const body = config.split("[" + section + "]")[1].split(/^\[/m)[0];
+    return spaceLimits(Object.fromEntries([...body.matchAll(/^(SPACE_\w+)\s*=\s*"([^"]+)"/gm)].map(([, key, value]) => [key, value])));
+  };
+  const beta = limitsFor("env.beta.vars");
+  const stable = limitsFor("vars");
+  assert.deepEqual(stable, spaceLimits());
+  assert.equal(stable.snapshots, null);
+  assert.deepEqual(beta, { ...stable, historyBytes: 2 * 1024 ** 3, snapshots: { bytes: 64 * 1024 ** 2, count: 8192 } });
+  const p = port();
+  const first = { type: "plan.extra", id: "saved", set: { title: "Keep" }, clocks: { title: clock(NOW) } };
+  const waiting = { type: "messaging.action", id: "act:waiting",
+    set: { v: { v: 1, kid: "k1", sealed: "example", updatedAt: NOW + 1 } }, clocks: { v: clock(NOW + 1) } };
+  assert.equal(syncAs(p, [first]).answer.head, 1);
+  p.exec("UPDATE space_usage SET edit_bytes=? WHERE singleton=1", stable.historyBytes);
+  assert.equal(syncAs(p, [waiting], { limits: stable }).answer.rejected[0].reason, "storage_limit");
+  const recovered = syncAs(p, [waiting], { limits: beta }).answer;
+  assert.deepEqual(recovered.rejected, []);
+  assert.equal(recovered.head, 2);
+  assert.equal(syncAs(p, [waiting], { limits: beta }).answer.head, 2);
+  assert.equal(space.read(p, first.type, first.id).title, first.set.title);
+  assert.deepEqual(space.read(p, waiting.type, waiting.id).v, waiting.set.v);
+  assert.equal([...space.exportRows(p)].filter(row => row.kind === "history").length, 2);
+  p.exec("UPDATE space_usage SET edit_bytes=? WHERE singleton=1", beta.historyBytes);
+  assert.equal(syncAs(p, [{ ...first, id: "more" }], { limits: beta }).answer.rejected[0].reason, "storage_limit");
+  const window = { ...waiting, type: "messaging.thread", id: "window" };
+  const newer = { ...window, clocks: { v: clock(NOW + 2) }, set: { v: { ...window.set.v, sealed: "replacement" } } };
+  assert.equal(syncAs(p, [window, newer], { limits: beta }).answer.applied.length, 2);
+  assert.equal(space.read(p, window.type, window.id).v.sealed, "replacement");
+  assert.deepEqual([...space.exportRows(p)].filter(row => row.kind === "history").map(row => row.type), [first.type, waiting.type]);
+  const regular = port();
+  assert.equal(syncAs(regular, [window, newer], { limits: stable }).answer.applied.length, 2);
+  assert.equal([...space.exportRows(regular)].filter(row => row.kind === "history").length, 2);
 });
 
 test("existing space usage backfills in indexed pages across restarts and concurrent removals", () => {
