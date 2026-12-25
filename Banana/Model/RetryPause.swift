@@ -31,3 +31,37 @@ struct OperationBackoff: Sendable, Equatable {
 
     mutating func accepted() { streak = 0; until = .distantPast }
 }
+
+struct ProviderOperationBackoff: Sendable {
+    enum Queue: String, Sendable { case mail, calendar }
+
+    private struct Refusal: Decodable {
+        struct Detail: Decodable { let scope: String }
+        let error: Detail
+    }
+
+    private var shared = OperationBackoff()
+    private var queues: [Queue: OperationBackoff] = [:]
+
+    func hasRefusal(for queue: Queue) -> Bool {
+        shared.streak > 0 || (queues[queue]?.streak ?? 0) > 0
+    }
+
+    func remaining(for queue: Queue, at now: Date) -> TimeInterval? {
+        [shared.remaining(at: now), queues[queue]?.remaining(at: now)].compactMap { $0 }.max()
+    }
+
+    mutating func record(_ status: Int, response: Data, for queue: Queue, at now: Date, jitter: Double = 1) {
+        if status == 429 {
+            let scope = (try? JSONDecoder().decode(Refusal.self, from: response))?.error.scope
+            if scope == "operation_queue" {
+                queues[queue, default: OperationBackoff()].refused(at: now, jitter: jitter)
+            } else {
+                shared.refused(at: now, jitter: jitter)
+            }
+        } else if (200..<300).contains(status) {
+            queues[queue] = nil
+            shared.accepted()
+        }
+    }
+}
