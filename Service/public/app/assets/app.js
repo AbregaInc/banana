@@ -120,7 +120,7 @@ function trendComparison(trend,unit){
 function trendCaption(trend){
   return `${trend.current.kind} · ${trend.current.recorded} days recorded vs ${trend.previous.recorded} previously`;
 }
-function periodControls(){if(view==='health')return trendControls();const w=healthWindow();return `<div class="health-controls"><div class="tabs" aria-label="${pages[view].name} period">${['day','week'].map(m=>`<button data-health-mode="${m}" aria-pressed="${healthMode===m}">${m==='day'?'Day':'Week'}</button>`).join('')}</div><div class="period-stepper"><button class="text-button" data-health-step="-1" aria-label="Previous ${healthMode}">←</button><label>Date <input type="date" id="health-day" value="${healthDay}"></label><button class="text-button" data-health-step="1" aria-label="Next ${healthMode}">→</button></div><button class="text-button" data-health-today>Today</button><span>${date(w.start)}${healthMode==='week'?` – ${date(w.end-1)}`:''}</span></div>`;}
+function periodControls(){if(view==='health')return trendControls();const w=healthWindow();return `<div class="health-controls"><div class="tabs" role="group" aria-label="${pages[view].name} period">${['day','week'].map(m=>`<button data-health-mode="${m}" aria-pressed="${healthMode===m}">${m==='day'?'Day':'Week'}</button>`).join('')}</div><div class="period-stepper"><button class="text-button" data-health-step="-1" aria-label="Previous ${healthMode}">←</button><label>Date <input type="date" id="health-day" value="${healthDay}"></label><button class="text-button" data-health-step="1" aria-label="Next ${healthMode}">→</button></div><button class="text-button" data-health-today>Today</button><span>${date(w.start)}${healthMode==='week'?` – ${date(w.end-1)}`:''}</span></div>`;}
 
 const sharing=sharingControls({request,escape,notice:showNotice,rerender:render});
 const receivedFeeds=shareFeedControls({request,escape,notice:showNotice});
@@ -222,7 +222,9 @@ function filterControls(force=false){
   const mount=$('#live-filters');if(!mount)return;
   if(!force&&mount.contains(document.activeElement)&&document.activeElement.classList.contains('filter-inline-editor'))return;
   mount.hidden=$('#tools').hidden;
-  mount.innerHTML=`<div class="filter-chips">${liveFilter.terms.map((t,i)=>`<span class="filter-chip"><button data-edit-filter="${i}" title="Edit filter">${escape(filterTitle(t))}</button><button data-remove-filter="${i}" aria-label="Remove ${escape(filterTitle(t))}">×</button></span>`).join('')}</div>${liveFilter.issues.map(s=>`<p class="filter-issue" role="status">${escape(s)}</p>`).join('')}`;
+  mount.innerHTML=`<div class="filter-chips">${liveFilter.terms.map((t,i)=>`<span class="filter-chip"><button data-edit-filter="${i}" title="Edit filter">${escape(filterTitle(t))}</button><button data-remove-filter="${i}" aria-label="Remove ${escape(filterTitle(t))}">×</button></span>`).join('')}</div>`;
+  const issues=$('#filter-issues');
+  if(issues)issues.innerHTML=$('#tools').hidden?'':liveFilter.issues.map(s=>`<p class="filter-issue">${escape(s)}</p>`).join('');
 }
 function rememberFilters(){filterStates.set(view,{query,filter:structuredClone(liveFilter)});saveViewPreferences();}
 function updateFilter(next){
@@ -322,12 +324,12 @@ async function agenda(){
   }
 
   const amount=planMode==='week'?7:1;
-  const toolbar=`<div class="agenda-toolbar"><div class="period-controls"><button class="text-button" data-plan-day="${dayStep(planDay,-amount)}" aria-label="Previous ${planMode}">←</button><button class="text-button" data-plan-day="${dayKey(Date.now())}">Today</button><button class="text-button" data-plan-day="${dayStep(planDay,amount)}" aria-label="Next ${planMode}">→</button></div><div class="tabs view-switch" aria-label="Plan view">${['day','week'].map(mode=>`<button data-plan-mode="${mode}" aria-pressed="${mode===planMode}">${mode==='day'?'Day':'Week'}</button>`).join('')}</div><label class="date-picker">Date <input type="date" id="plan-day" value="${planDay}" min="${dayStep(dayKey(Date.now()),-365)}" max="${dayStep(dayKey(Date.now()),365)}"></label></div>`;
+  const toolbar=`<div class="agenda-toolbar"><div class="period-controls"><button class="text-button" data-plan-day="${dayStep(planDay,-amount)}" aria-label="Previous ${planMode}">←</button><button class="text-button" data-plan-day="${dayKey(Date.now())}">Today</button><button class="text-button" data-plan-day="${dayStep(planDay,amount)}" aria-label="Next ${planMode}">→</button></div><div class="tabs view-switch" role="group" aria-label="Plan view">${['day','week'].map(mode=>`<button data-plan-mode="${mode}" aria-pressed="${mode===planMode}">${mode==='day'?'Day':'Week'}</button>`).join('')}</div><label class="date-picker">Date <input type="date" id="plan-day" value="${planDay}" min="${dayStep(dayKey(Date.now()),-365)}" max="${dayStep(dayKey(Date.now()),365)}"></label></div>`;
   const errors=data.unavailable.length?`<p class="notice">${escape([...new Set(data.unavailable.map(e=>e.email))].join(', '))}: ${data.unavailable.some(e=>e.reason==='reconnect')?account.shared?'Ask the owner to reconnect the calendar in Banana.':'Sign in again in Banana on your device to reconnect the calendar.':'some calendars could not be read. Try Refresh.'}</p>`:'';
   const from=new Date(days[0]+'T00:00:00');
   const title=planMode==='day'?date(+from,{weekday:'long',month:'long',day:'numeric'}):`${date(+from)} – ${date(new Date(days.at(-1)+'T12:00:00'))}`;
   const hours=Array.from({length:24},(_,hour)=>`<span class="clock-label" data-hour="${hour}">${escape(clock(hour,0))}</span>`).join('');
-  const grid=`<div class="calendar-shell" tabindex="0" role="region" aria-label="${planMode==='week'?'Week':'Day'} calendar, scroll to see all hours" data-period="${planMode}/${days[0]}"><div class="calendar-grid ${planMode==='week'?'week-grid':'day-grid'}" data-days="${days.length}"><div class="calendar-corner"></div>${days.map(day=>`<button class="calendar-day-head ${day===dayKey(Date.now())?'is-today':''}" data-select-day="${day}" aria-label="Open ${escape(date(new Date(day+'T12:00:00'),{weekday:'long',month:'long',day:'numeric'}))}"><span>${escape(date(new Date(day+'T12:00:00'),{weekday:'short'}))}</span><strong>${new Date(day+'T12:00:00').getDate()}</strong></button>`).join('')}<div class="calendar-all-label">All day</div>${days.map(day=>`<div class="calendar-all">${shown.filter(e=>e.allDay&&eventOnDay(e,day)).sort((a,b)=>Number(a.showsAsFree)-Number(b.showsAsFree)).map(e=>`<button class="all-day-event ${e.showsAsFree?'event-free':''}" ${openAttr({id:e.id,type:'calendar.event',fields:e})}>${escape(e.title)}</button>`).join('')}</div>`).join('')}<div class="calendar-hours">${hours}</div>${days.map(day=>{const list=shown.filter(e=>!e.allDay&&eventOnDay(e,day));return `<div class="calendar-day" aria-label="${escape(day)}">${layoutEvents(list,day).map(({event:e,start,end,lane,lanes})=>`<button class="calendar-event ${e.showsAsFree?'event-free':''} ${e.cue?'event-cue':''} ${e.skipped?'event-skipped':''} ${e.completed?'event-completed':''}" ${openAttr(e.record??{id:e.id,type:'calendar.event',fields:e})} data-grid-start="${start}" data-grid-end="${end}" data-lane="${lane}" data-lanes="${lanes}" aria-label="${escape(`${e.title}, ${time(e.start.dateTime)} to ${time(e.end.dateTime)}, ${e.calendar}${e.alsoOn?.length?', also on '+e.alsoOn.map(c=>c.calendar).join(', '):''}`)}"><span class="event-time">${escape(time(e.start.dateTime))}</span><strong>${e.completed?'✓ ':''}${escape(e.title)}</strong><span>${e.completed?'Completed · ':''}${escape(e.calendar)}${e.alsoOn?.length?` +${e.alsoOn.length}`:''}</span>${e.location?`<span>${escape(e.location)}</span>`:''}</button>`).join('')}${day===dayKey(Date.now())?`<div class="now-line" role="img" data-now="${new Date().getHours()*60+new Date().getMinutes()}" aria-label="Current time"></div>`:''}</div>`;}).join('')}</div></div>`;
+  const grid=`<div class="calendar-shell" tabindex="0" role="region" aria-label="${planMode==='week'?'Week':'Day'} calendar, scroll to see all hours" data-period="${planMode}/${days[0]}"><div class="calendar-grid ${planMode==='week'?'week-grid':'day-grid'}" data-days="${days.length}"><div class="calendar-corner"></div>${days.map(day=>`<button class="calendar-day-head ${day===dayKey(Date.now())?'is-today':''}" data-select-day="${day}" aria-label="Open ${escape(date(new Date(day+'T12:00:00'),{weekday:'long',month:'long',day:'numeric'}))}"><span>${escape(date(new Date(day+'T12:00:00'),{weekday:'short'}))}</span><strong>${new Date(day+'T12:00:00').getDate()}</strong></button>`).join('')}<div class="calendar-all-label">All day</div>${days.map(day=>`<div class="calendar-all">${shown.filter(e=>e.allDay&&eventOnDay(e,day)).sort((a,b)=>Number(a.showsAsFree)-Number(b.showsAsFree)).map(e=>`<button class="all-day-event ${e.showsAsFree?'event-free':''}" ${openAttr({id:e.id,type:'calendar.event',fields:e})}>${escape(e.title)}</button>`).join('')}</div>`).join('')}<div class="calendar-hours">${hours}</div>${days.map(day=>{const list=shown.filter(e=>!e.allDay&&eventOnDay(e,day));return `<div class="calendar-day" role="group" aria-label="${escape(day)}">${layoutEvents(list,day).map(({event:e,start,end,lane,lanes})=>`<button class="calendar-event ${e.showsAsFree?'event-free':''} ${e.cue?'event-cue':''} ${e.skipped?'event-skipped':''} ${e.completed?'event-completed':''}" ${openAttr(e.record??{id:e.id,type:'calendar.event',fields:e})} data-grid-start="${start}" data-grid-end="${end}" data-lane="${lane}" data-lanes="${lanes}" aria-label="${escape(`${e.title}, ${time(e.start.dateTime)} to ${time(e.end.dateTime)}, ${e.calendar}${e.alsoOn?.length?', also on '+e.alsoOn.map(c=>c.calendar).join(', '):''}`)}"><span class="event-time">${escape(time(e.start.dateTime))}</span><strong>${e.completed?'✓ ':''}${escape(e.title)}</strong><span>${e.completed?'Completed · ':''}${escape(e.calendar)}${e.alsoOn?.length?` +${e.alsoOn.length}`:''}</span>${e.location?`<span>${escape(e.location)}</span>`:''}</button>`).join('')}${day===dayKey(Date.now())?`<div class="now-line" role="img" data-now="${new Date().getHours()*60+new Date().getMinutes()}" aria-label="Current time"></div>`:''}</div>`;}).join('')}</div></div>`;
   return section(title,toolbar+errors+grid+(shown.length?'':`<p class="subtle">${query?'No events match your search.':data.unavailable.length?'Some calendars need reconnecting.':'No calendar events in this '+planMode+'.'}</p>`));
 }
 async function plans() {
@@ -422,7 +424,7 @@ async function health() {
 }
 async function podcasts() {
   const [listens,shows,transcripts,progress]=await Promise.all(['podcast.listen','podcast.show','podcast.transcript','podcast.progress'].map(records));
-  const tabs=`<div class="tabs" aria-label="Listening views">${[['history','History',listens],['shows','Shows',shows],['transcripts','Transcripts',transcripts],['progress','Progress',progress]].map(([id,label,a])=>`<button data-podcast-tab="${id}" aria-pressed="${podcastTab===id}">${label} · ${num(a.length)}</button>`).join('')}</div>`;
+  const tabs=`<div class="tabs" role="group" aria-label="Listening views">${[['history','History',listens],['shows','Shows',shows],['transcripts','Transcripts',transcripts],['progress','Progress',progress]].map(([id,label,a])=>`<button data-podcast-tab="${id}" aria-pressed="${podcastTab===id}">${label} · ${num(a.length)}</button>`).join('')}</div>`;
   const episodeNames=new Map(listens.map(r=>[fields(r).episodeID,fields(r).episodeTitle]));
   const data={history:listens,shows,transcripts,progress}[podcastTab];
   const shown=data.filter(r=>matches(r)||Boolean(query&&episodeNames.get(r.id)?.toLowerCase().includes(query.toLowerCase())));
@@ -487,14 +489,14 @@ async function render(keepContent=false,options={}) {
   filterControls();
   $('#navigation').innerHTML=Object.entries(pages).filter(([key])=>canView(key)).map(([key,p],i)=>`<a class="nav-link" href="#${key}" ${view===key?'aria-current="page"':''}><span class="nav-num">${String(i+1).padStart(2,'0')}</span>${p.name}</a>`).join('');
   $('#content').setAttribute('aria-busy','true');
-  if(!keepContent)$('#content').innerHTML='<p class="loading" role="status">Reading your data…</p>';
+  if(!keepContent){$('#content').replaceChildren();const status=$('#content-status');if(status)status.textContent='Reading your data…';}
   $('#content').inert=true;
   detailRecords=[];
   try {
     const html=await renders[view]();
-    if(pass===renderId && current===generation && selected===view && html!==undefined){ $('#content').innerHTML=html; if(selected==='plans')applyCalendarLayout();if(selected==='sharing')sharing.mounted();if(selected==='feeds')receivedFeeds.mount($('#received-feed-controls'),`/app/api/shared/${sharedContext.id}/feeds`,{preview:account.preview,previewManifest:account.feedPreview,sharedAccess:account.feedAccess,sharedTypes:account.allowedTypes,editShareURL:account.previewBack,previewVersion:sharedContext.preview,heading:false}); }
+    if(pass===renderId && current===generation && selected===view && html!==undefined){ $('#content').innerHTML=html; if(selected==='plans')applyCalendarLayout();if(selected==='sharing')sharing.mounted();if(selected==='feeds')receivedFeeds.mount($('#received-feed-controls'),`/app/api/shared/${sharedContext.id}/feeds`,{preview:account.preview,previewManifest:account.feedPreview,sharedAccess:account.feedAccess,sharedTypes:account.allowedTypes,editShareURL:account.previewBack,previewVersion:sharedContext.preview,heading:false,baseHeadingLevel:2}); }
   }catch(e){if(pass===renderId && current===generation && selected===view && account)$('#content').innerHTML=empty('Could not load this view',e.message)+'<button class="button error-action" data-retry>Try again</button>';}
-  finally{if(pass===renderId && current===generation && selected===view){$('#content').setAttribute('aria-busy','false');$('#content').inert=false;restoreFocus($('#content'),focusSnapshot);}}
+  finally{if(pass===renderId && current===generation && selected===view){const status=$('#content-status');if(status)status.textContent='';$('#content').setAttribute('aria-busy','false');$('#content').inert=false;restoreFocus($('#content'),focusSnapshot);}}
 }
 function navigate() {
   if(!account)return;
@@ -503,7 +505,15 @@ function navigate() {
   const next=location.hash.slice(1).split('/')[0];rememberFilters();view=Object.hasOwn(pages,next)&&canView(next)?next:'overview';const kept=filterStates.get(view);query=kept?.query??'';liveFilter=kept?.filter??parseFilters('',filterScope(),filterSources);$('#search').value=query;
   render();
 }
-function showNotice(text,error=false) {$('#notice').textContent=text;$('#notice').hidden=!text;$('#notice').classList.toggle('error',error);}
+let noticeTimer;
+function showNotice(text,error=false){
+  const el=$('#notice');if(!el)return;
+  clearTimeout(noticeTimer);
+  el.classList.toggle('error',Boolean(error&&text));
+  if(!text){el.textContent='';return;}
+  if(el.textContent===text){el.textContent='';noticeTimer=setTimeout(()=>{el.textContent=text;},20);}
+  else el.textContent=text;
+}
 function applyPreferences(next){
   next.preferences??={};
   if(!['miles','kilometers'].includes(next.preferences.distanceUnit)){
@@ -539,6 +549,7 @@ function signedOut() {
   hiddenMetrics=new Set();$('#refresh').textContent='Refresh';$('#refresh').removeAttribute('aria-label');
   generation++;detailGeneration++;account=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;filterStates.clear();clearTimeout(searchTimer);query='';liveFilter=parseFilters('','text');livePredicate=prepareFilters(liveFilter);cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;detailRecords=[];agendas.clear();workoutEntries=[];workoutEntriesMemo=null;currentWorkout=null;recordingWorker?.terminate();recordingWorker=null;
   $('#detail').close();$('#detail-content').replaceChildren();$('#content').replaceChildren();
+  showNotice('');const status=$('#content-status');if(status)status.textContent='';const issues=$('#filter-issues');if(issues)issues.replaceChildren();const loginError=$('#login-error');if(loginError)loginError.textContent='';
   $('#workspace').hidden=true;$('#account-controls').hidden=true;$('#login').hidden=false;
   guestHomeSession=null;$('#shared-home').hidden=true;$('#share-banner').hidden=true;$('#share-banner').replaceChildren();
   $('#google-signin').href=`/app/auth/google${sharedContext?`?share=${sharedContext.id}`:''}`;
@@ -588,7 +599,7 @@ async function showDetail(r) {
   currentHealthMetric=r.type==='health.metric'?f.key:null;
   currentWorkout=r.type==='workout.entry'?r:null;recordingWorker?.terminate();recordingWorker=null;dialog.classList.toggle('workout-detail',r.type==='workout.entry');
   $('#detail-kind').textContent=r.type==='workout.entry'?'WORKOUT':human(r.type.split('.').at(-1)).toUpperCase();
-  const heading=(title,sub='')=>`<h2>${escape(title)}</h2>${sub?`<p class="muted">${escape(sub)}</p>`:''}`;
+  const heading=(title,sub='')=>`<h2 id="detail-title">${escape(title)}</h2>${sub?`<p class="muted">${escape(sub)}</p>`:''}`;
   let html='';
   if(r.type==='health.metric'){
     const t=f.trend;
@@ -823,6 +834,7 @@ async function boot(){
   try{
     account=applyPreferences(await(await request(dataURL('account'))).json());lastStatusCheck=Date.now();
     guestHomeSession=null;$('#shared-home').hidden=true;
+    const loginError=$('#login-error');if(loginError)loginError.textContent='';
     $('#login').hidden=true;$('#workspace').hidden=false;$('#account-controls').hidden=false;$('.skip').href='#main';
     loadMetricPreferences();loadViewPreferences();updateAccount();navigate();
   }catch(e){
@@ -833,7 +845,9 @@ async function boot(){
     signedOut();
     const error=new URL(location.href).searchParams.get('error');
     const messages={expired:'That sign-in expired. Please try again.',cancelled:'Sign-in cancelled. You can try again when you’re ready.',refused:'Google could not complete that sign-in. Please try again.',unavailable:'Sign-in is temporarily unavailable. Please try again.',no_account:'Use a Google account connected to Banana or invited to a shared view.'};
-    if(error || e.message!=='Sign in again to open your space.'){$('#login-error').hidden=false;$('#login-error').textContent=messages[error]||e.message;}
+    const msg=(error || e.message!=='Sign in again to open your space.')?(messages[error]||e.message):'';
+    const loginError=$('#login-error');
+    if(loginError&&msg){loginError.textContent=msg;}
     if(error)history.replaceState(null,'',appHome);
   }
 }

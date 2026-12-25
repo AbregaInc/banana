@@ -15,7 +15,7 @@ export function shareFeedControls({ request, escape: esc, notice }) {
   const secrets = new Map(), states = new Map(); let generation = 0, credentialEpoch = 0;
   const json = async (path, method = 'GET', data) => (await request(path, { method,
     ...(data == null ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }) })).json();
-  async function mount(element, base, { policy, preview = false, previewManifest, previewVersion, sharedAccess, sharedTypes, editShareURL, heading = true } = {}) {
+  async function mount(element, base, { policy, preview = false, previewManifest, previewVersion, sharedAccess, sharedTypes, editShareURL, heading = true, baseHeadingLevel = heading ? 3 : 2 } = {}) {
     if (!element) return;
     const ticket = ++generation, epoch = credentialEpoch;
     const state = states.get(base) ?? { busy: false, feeds: [], selectedTypes: null, armed: null };
@@ -63,11 +63,14 @@ export function shareFeedControls({ request, escape: esc, notice }) {
             <button class="button${secondary?' secondary':''}" type="button" data-feed-copy="${key}" ${preview||busy||!value?'disabled':''}>${button}</button>
           </div>`;
       }
+      const rootLevel = Math.min(6, Math.max(1, baseHeadingLevel));
+      const innerLevel = Math.min(6, Math.max(1, heading ? rootLevel + 1 : rootLevel));
+      const rootTag = `h${rootLevel}`, innerTag = `h${innerLevel}`;
       const credentials = created ? `
         ${credentialRow('url', 'Private feed URL', preview ? 'Preview of the recipient’s URL' : url, 'Copy URL')}
         <p class="feed-footnote">This link includes its own access key. Use it directly in a browser or tool.</p>
         <div class="feed-api-credentials">
-          <h3>For tools that ask for an API token</h3>
+          <${innerTag}>For tools that ask for an API token</${innerTag}>
           ${credentialRow('endpoint', 'API URL', preview ? 'Preview of the API URL' : apiURL?.href ?? '', 'Copy API URL', true)}
           ${credentialRow('token', 'API token', preview ? 'EXAMPLE' : current?.token ?? '', 'Copy token', true)}
           <p class="feed-footnote">Use both together. For HTTP requests, send <code>Authorization: Bearer &lt;token&gt;</code>.</p>
@@ -77,11 +80,11 @@ export function shareFeedControls({ request, escape: esc, notice }) {
       const recovery=state.calendarIssue?`<div class="feed-warning" role="alert"><strong>Calendar export is incomplete</strong><p>${esc(state.calendarIssue.issues.some(i=>i.reason==='unavailable')?'The owner needs to restore or remove an unavailable calendar.':state.calendarIssue.issues.some(i=>i.reason==='reconnect')?'The owner needs to reconnect Google Calendar in Banana.':'Some calendar data could not be read. Try again.')}</p><div class="share-actions"><button class="text-button" data-feed-response>Retry</button>${editShareURL?`<a class="text-button" href="${esc(editShareURL)}">Edit shared calendars</a>`:''}${permittedTypes()?.some(type=>type!=='calendar')?'<button class="text-button" data-feed-exclude-calendar>Preview without Calendar</button>':''}</div><details><summary>Calendar details</summary><ul>${state.calendarIssue.issues.map(i=>`<li>${esc(i.calendar||'Shared calendar')}${i.ownerCalendarID?`<br><code>${esc(i.ownerCalendarID)}</code>`:''}</li>`).join('')}</ul></details></div>`:'';
       const open=name=>state.panels?.[name]?'open':'';
       element.innerHTML=`<div class="feed-page">
-        ${heading?'<h3>Data feed</h3>':''}
+        ${heading?`<${rootTag}>Data feed</${rootTag}>`:''}
         <section class="feed-main" aria-label="Data feed">
           ${scope?`<p class="feed-scope">${esc(scope)}</p>`:''}
           ${created ? credentials : createForm('Create data feed')}
-          ${feedGuide({access,created})}
+          ${feedGuide({access,created,baseHeadingLevel:innerLevel})}
         </section>
         <details class="feed-reference-panel" data-feed-panel="reference" ${open('reference')}><summary>Developer reference</summary><div class="feed-reference-content">
           <div class="share-actions feed-developer-links">
@@ -89,7 +92,7 @@ export function shareFeedControls({ request, escape: esc, notice }) {
             ${created&&!preview&&current?.manifestURL?`<a class="text-button" href="${esc(current.manifestURL)}" target="_blank" rel="noreferrer noopener">Feed metadata ↗</a>`:''}
           </div>
           ${current?.manifestError?'<p>Feed details could not be loaded. <button class="text-button" data-feed-retry>Retry</button></p>':''}
-          ${current?`<details data-feed-panel="response" ${open('response')}><summary>Response preview</summary><div class="feed-response"><button class="text-button" data-feed-response ${busy?'disabled':''}>${state.responseText==null?'Load response':'Refresh response'}</button>${state.responseLoading?'<p role="status">Loading…</p>':''}${recovery}${state.selectedTypes?'<p>Calendar excluded from this preview and download. The private feed URL still requests all shared data.</p><button class="text-button" data-feed-restore-calendar>Include Calendar again</button>':''}${state.responseText!=null?`<p>HTTP ${state.responseStatus}${state.responseClipped?' · Preview truncated':''}</p><pre tabindex="0" aria-label="Feed response"><code>${esc(state.responseText)}</code></pre><div class="share-actions"><a class="text-button" href="${esc(state.responseURL)}" target="_blank" rel="noreferrer noopener">Open full response ↗</a>${state.responseNext?`<button class="text-button" data-feed-next ${state.responseLoading?'disabled':''}>Next page</button>`:''}</div>`:state.responseError?'<p>Could not load the response. Try again.</p>':''}</div></details>
+          ${current?`<details data-feed-panel="response" ${open('response')}><summary>Response preview</summary><div class="feed-response"><button class="text-button" data-feed-response ${busy?'disabled':''}>${state.responseText==null?'Load response':'Refresh response'}</button><p role="status" data-response-status>${state.responseLoading?'Loading…':''}</p>${recovery}${state.selectedTypes?'<p>Calendar excluded from this preview and download. The private feed URL still requests all shared data.</p><button class="text-button" data-feed-restore-calendar>Include Calendar again</button>':''}${state.responseText!=null?`<p>HTTP ${state.responseStatus}${state.responseClipped?' · Preview truncated':''}</p><pre tabindex="0" aria-label="Feed response"><code>${esc(state.responseText)}</code></pre><div class="share-actions"><a class="text-button" href="${esc(state.responseURL)}" target="_blank" rel="noreferrer noopener">Open full response ↗</a>${state.responseNext?`<button class="text-button" data-feed-next ${state.responseLoading?'disabled':''}>Next page</button>`:''}</div>`:state.responseError?'<p data-feed-response-error>Could not load the response. Try again.</p>':''}</div></details>
           <details data-feed-panel="archive" ${open('archive')}><summary>Download a copy</summary><div class="feed-export"><label><input type="checkbox" data-feed-images ${state.includeImages!==false?'checked':''}> Include meal photos</label><div class="share-actions"><button class="button" data-feed-export ${busy||state.exportWorker?'disabled':''}>Download ZIP</button>${state.exportWorker?'<button class="text-button" data-feed-export-cancel>Cancel download</button>':''}</div><p role="status" data-export-status>${esc(state.exportStatus??'')}</p></div></details>`:''}
           <details data-feed-panel="api-details" ${open('api-details')}><summary>Parameters, data types and examples</summary></details>
         </div></details>
@@ -103,7 +106,7 @@ export function shareFeedControls({ request, escape: esc, notice }) {
       function renderReference() {
         if (apiDetails.open && !apiDetails.querySelector('.feed-guide')) {
           apiDetails.insertAdjacentHTML('beforeend', feedReference({
-            access, types: permittedTypes(), manifestURL: created&&!preview?current?.manifestURL:'', preview, escape: esc,
+            access, types: permittedTypes(), manifestURL: created&&!preview?current?.manifestURL:'', preview, baseHeadingLevel: innerLevel, escape: esc,
           }));
         }
       }
@@ -154,7 +157,17 @@ export function shareFeedControls({ request, escape: esc, notice }) {
       state.responseAbort?.abort();
       const controller = new AbortController(); state.responseAbort = controller;
       const owner = state.responseEpoch = (state.responseEpoch ?? 0) + 1;
-      state.responseLoading = true; state.responseError = false;state.calendarIssue=null; state.redraw?.();
+      state.responseLoading = true; state.responseError = false;state.calendarIssue=null;
+      const statusEl = element.querySelector('[data-response-status]');
+      if (statusEl) {
+        element.querySelector('.feed-warning')?.remove();
+        element.querySelector('[data-feed-response-error]')?.remove();
+        const nextBtn = element.querySelector('[data-feed-next]');
+        if (nextBtn) nextBtn.disabled = true;
+        statusEl.textContent = 'Loading…';
+      } else {
+        state.redraw?.();
+      }
       try {
         const target = new URL(url); if (target.origin !== location.origin) throw new Error('Feed origin changed.');
         const response = await fetch(target, { credentials: preview || saved()?.session ? 'same-origin' : 'omit', cache: 'no-store', signal: controller.signal });

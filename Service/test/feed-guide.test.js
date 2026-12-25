@@ -45,3 +45,16 @@ test('recipient explanation stays short and describes one private feed without s
  for(const text of ['<pre','<table','HTTP','API_TOKEN','food.meal','<input','<ol'])assert.equal(guide.includes(text),false,text);
  assert.ok(guide.replace(/<[^>]*>/g,' ').trim().split(/\s+/).length<100);
 });
+
+test('feedReference and feedGuide adapt heading levels sequentially from baseHeadingLevel', () => {
+  const defaultGuide = recipientGuide({ access: { sections: ['workouts'], calendars: { busy: 0, details: 0 } } });
+  assert.match(defaultGuide, /<h2 id="feed-explanation-title">How to use your feed<\/h2>/);
+  const nestedGuide = recipientGuide({ access: { sections: ['workouts'], calendars: { busy: 0, details: 0 } }, baseHeadingLevel: 4 });
+  assert.match(nestedGuide, /<h4 id="feed-explanation-title">How to use your feed<\/h4>/);
+
+  const nestedRef = feedGuide({ access: { sections: ['workouts'], calendars: { busy: 0, details: 0 } }, baseHeadingLevel: 4, escape });
+  assert.match(nestedRef, /<h4 id="feed-guide-title">Feed API<\/h4>/);
+  assert.match(nestedRef, /<h5>What is included<\/h5>/);
+  assert.match(nestedRef, /<h6>Health metrics<\/h6>/);
+  assert.doesNotMatch(nestedRef, /<h[1237]\b/);
+});
