@@ -1202,21 +1202,6 @@ final class VerifyTimelineUITest: XCTestCase {
         XCTAssertTrue(summary.contains("0 failed"), "assumptions failed — \(summary)")
     }
 
-    private func allowPendingSystemPrompt(in springboard: XCUIApplication) {
-        let labels = ["Allow Full Access", "Allow", "Allow While Using App", "OK", "Continue"]
-        let deadline = Date().addingTimeInterval(5)
-        while Date() < deadline {
-            for label in labels {
-                let button = springboard.buttons[label]
-                if button.exists && button.isHittable {
-                    button.tap()
-                    return
-                }
-            }
-            usleep(100_000)
-        }
-    }
-
     private func keepScreenshot(of app: XCUIApplication, named name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name

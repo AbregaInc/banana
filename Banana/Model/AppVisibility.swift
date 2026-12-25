@@ -53,10 +53,4 @@ final class AppVisibility: ObservableObject {
         }
     }
     #endif
-
-    func blankNowForTesting() {
-        blankTask?.cancel()
-        blankTask = nil
-        rendersContent = false
-    }
 }

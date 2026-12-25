@@ -20,15 +20,6 @@ final class GridCreateUITest: XCTestCase {
         app.textFields["event.title"].waitForExistence(timeout: 4)
     }
 
-    private func startLabel(_ app: XCUIApplication) -> String {
-        let cells = app.descendants(matching: .any).allElementsBoundByIndex
-        for element in cells where element.label.contains("Starts") {
-            return element.label
-        }
-        return app.staticTexts.allElementsBoundByIndex
-            .map(\.label).first { $0.contains(":") || $0.contains("AM") || $0.contains("PM") } ?? "<none>"
-    }
-
     private func measure(mode: String, drag: Bool) {
         let app = launch(mode: mode)
         XCTAssertTrue(firstColumn(app).waitForExistence(timeout: 25), "\(mode): no column appeared")

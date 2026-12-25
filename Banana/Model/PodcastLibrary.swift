@@ -791,18 +791,6 @@ final class PodcastLibrary: ObservableObject {
         }
         isLoaded = true
     }
-
-    func debugSeed(_ seeded: [Podcast]) {
-        podcasts = seeded
-        save()
-    }
-    func debugCatalogueURL() -> URL {
-        fileURL.deletingLastPathComponent().appending(path: "podcast-catalog.sqlite")
-    }
-    func debugProgressURL() -> URL { progressURL }
-    func debugWaitForProgressCompaction() async {
-        while let compactingProgress { await compactingProgress.value }
-    }
     #endif
 
     #if PERFORMANCE_TESTING
