@@ -843,12 +843,12 @@ async function boot(){
       try{const session=await(await request('/app/api/session')).json();if(session.kind==='guest'){showGuestHome(session);return;}}catch{}
     }
     signedOut();
-    const error=new URL(location.href).searchParams.get('error');
+    const url=new URL(location.href),error=url.searchParams.get('error');
     const messages={expired:'That sign-in expired. Please try again.',cancelled:'Sign-in cancelled. You can try again when you’re ready.',refused:'Google could not complete that sign-in. Please try again.',unavailable:'Sign-in is temporarily unavailable. Please try again.',no_account:'Use a Google account connected to Banana or invited to a shared view.'};
     const msg=(error || e.message!=='Sign in again to open your space.')?(messages[error]||e.message):'';
     const loginError=$('#login-error');
     if(loginError&&msg){loginError.textContent=msg;}
-    if(error)history.replaceState(null,'',appHome);
+    if(error){url.searchParams.delete('error');history.replaceState(null,'',url.pathname+url.search+url.hash);}
   }
 }
 boot();
