@@ -1,0 +1,183 @@
+import Foundation
+
+enum EventEditorAlert: Equatable, Sendable {
+    case saveFailed(String)
+    case deleteFailed(String)
+
+    static let saveFailureTitle = "Couldn\u{2019}t save event"
+    static let deleteFailureTitle = "Couldn\u{2019}t delete event"
+    static let defaultSaveFailureMessage = "Couldn\u{2019}t keep your changes on this device. Try again."
+    static let defaultDeleteFailureMessage = "Couldn\u{2019}t keep this deletion on this device. Try again."
+
+    var title: String {
+        switch self {
+        case .saveFailed:
+            return Self.saveFailureTitle
+        case .deleteFailed:
+            return Self.deleteFailureTitle
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .saveFailed(let detail), .deleteFailed(let detail):
+            return detail
+        }
+    }
+
+    static func saveFailure(detail: String) -> EventEditorAlert {
+        let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .saveFailed(defaultSaveFailureMessage)
+        }
+        return .saveFailed("Couldn\u{2019}t keep your changes on this device: \(trimmed)")
+    }
+
+    static func deleteFailure(detail: String? = nil) -> EventEditorAlert {
+        let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else {
+            return .deleteFailed(defaultDeleteFailureMessage)
+        }
+        return .deleteFailed(trimmed)
+    }
+}
+
+enum EventDeleteConfirmation: Equatable, Sendable {
+    case single
+    case recurring
+
+    static func forEvent(isRecurring: Bool) -> EventDeleteConfirmation {
+        isRecurring ? .recurring : .single
+    }
+
+    var title: String {
+        switch self {
+        case .single:
+            return "Delete event?"
+        case .recurring:
+            return "Delete repeating event?"
+        }
+    }
+}
+
+struct EventEditDraftSnapshot: Equatable {
+    var title: String
+    var start: Date
+    var end: Date
+    var isAllDay: Bool
+    var location: String
+    var structuredLocation: CalendarEventLocation?
+    var notes: String
+    var availability: CalendarEventAvailability
+    var destinationCalendarInfoID: String
+    var firstAlert: Int
+    var secondAlert: Int
+    var recurrence: EventRecurrence
+    var addedGuestEmails: [String]
+    var removedGuests: Set<String>
+    var guestQuery: String
+
+    func hasUnsavedChanges(comparedTo baseline: EventEditDraftSnapshot) -> Bool {
+        if !guestQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return normalizedForComparison() != baseline.normalizedForComparison()
+    }
+
+    private func normalizedForComparison() -> EventEditDraftSnapshot {
+        EventEditDraftSnapshot(
+            title: title,
+            start: start,
+            end: end,
+            isAllDay: isAllDay,
+            location: location,
+            structuredLocation: structuredLocation,
+            notes: notes,
+            availability: availability,
+            destinationCalendarInfoID: destinationCalendarInfoID,
+            firstAlert: firstAlert,
+            secondAlert: secondAlert,
+            recurrence: recurrence,
+            addedGuestEmails: addedGuestEmails.map { $0.lowercased() }.sorted(),
+            removedGuests: Set(removedGuests.map { $0.lowercased() }),
+            guestQuery: ""
+        )
+    }
+}
+
+struct NewEventDraftSnapshot: Equatable {
+    var title: String
+    var start: Date
+    var end: Date
+    var isAllDay: Bool
+    var location: String
+    var structuredLocation: CalendarEventLocation?
+    var videoCallLink: String
+    var hasGoogleMeet: Bool
+    var notes: String
+    var calendarID: String?
+    var recurrence: EventRecurrence
+    var alertMinutesBefore: Int
+    var secondaryAlertMinutesBefore: Int
+    var availability: CalendarEventAvailability
+    var guestEmails: [String]
+    var guestQuery: String
+
+    func hasUnsavedChanges(comparedTo baseline: NewEventDraftSnapshot) -> Bool {
+        if !guestQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return normalizedForComparison() != baseline.normalizedForComparison()
+    }
+
+    private func normalizedForComparison() -> NewEventDraftSnapshot {
+        NewEventDraftSnapshot(
+            title: title,
+            start: start,
+            end: end,
+            isAllDay: isAllDay,
+            location: location,
+            structuredLocation: structuredLocation,
+            videoCallLink: videoCallLink,
+            hasGoogleMeet: hasGoogleMeet,
+            notes: notes,
+            calendarID: calendarID,
+            recurrence: recurrence,
+            alertMinutesBefore: alertMinutesBefore,
+            secondaryAlertMinutesBefore: secondaryAlertMinutesBefore,
+            availability: availability,
+            guestEmails: guestEmails.map { $0.lowercased() }.sorted(),
+            guestQuery: ""
+        )
+    }
+}
+
+struct NewEventSaveEligibility: Equatable, Sendable {
+    var title: String
+    var timeRangeIsValid: Bool
+    var videoCallLinkIsValid: Bool
+    var isSaving: Bool
+    var isFilling: Bool = false
+    var calendarID: String?
+
+    var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && timeRangeIsValid
+            && videoCallLinkIsValid
+            && !isSaving
+            && !isFilling
+            && calendarID != nil
+    }
+}
+
+enum NewEventCalendarNotice {
+    static let assistantMessage = "Connect a writable Google calendar in Settings to save. Your draft stays in Assistant."
+    static let standaloneMessage = "Connect a writable Google calendar to save this event."
+
+    static func message(isAssistantDraft: Bool, hasWritableCalendars: Bool, calendarID: String?) -> String? {
+        if isAssistantDraft {
+            return calendarID == nil ? assistantMessage : nil
+        }
+        return hasWritableCalendars ? nil : standaloneMessage
+    }
+}
