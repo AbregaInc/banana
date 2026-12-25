@@ -239,7 +239,11 @@ writes `outcome`.
     - **eager:** Health snapshot, meal photos, routes;
     - **lazy**, meaning on first use: workout samples on spokes, transcripts, voice-note audio
       (fetched when played, as today it isn't moved on an expensive network).
-- **History.** Every accepted change appends `(seq, type, id, device, at, before, after)` with the
+- **History.** The default journal mode records all accepted changes. The optional relay policy in
+  [the service guide](../../Service/README.md) treats the encrypted inbox and thread windows as
+  replaceable snapshots. They remain in the current records and exports with their clocks and
+  deletion marks. Superseded versions written in this mode cannot be recovered from the journal.
+  The policy leaves prior history and action records intact. Every journaled change appends `(seq, type, id, device, at, before, after)` with the
   changed fields only. It is never trimmed except:
   - by deleting the account;
   - by withdrawing the Health consent (§7);
@@ -313,7 +317,7 @@ Blob routes:
 - `GET /v2/blobs/:sha256` streams the blob; `HEAD` works on the same path.
 
 Other routes:
-- `GET /v2/export` returns every record with its history, plus the blob list (GDPR Art. 20).
+- `GET /v2/export` returns every record with its retained history, plus the blob list (GDPR Art. 20).
 - `PUT /v2/consents/health` and `DELETE /v2/consents/health`.
 - `PUT /v2/devices/:id/sync-state` `{seeded, seededAt, flippedAt}` (`seeded`: the types this device
   has seeded). A device reports `seededAt` only when

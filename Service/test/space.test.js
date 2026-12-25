@@ -716,16 +716,17 @@ test("space capacity includes outstanding uploads, accepts retries, and keeps hi
   assert.equal([...space.exportRows(p)].filter(r=>r.kind==="history").length,2);
 });
 
-test("Beta resumes waiting edits at the former byte limit without dropping history or raising unrelated limits", () => {
+test("Beta alone uses bounded relay windows while retaining prior edits and journaling actions", () => {
   const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
   const limitsFor = (section) => {
     const body = config.split("[" + section + "]")[1].split(/^\[/m)[0];
-    return spaceLimits(Object.fromEntries([...body.matchAll(/^(SPACE_\w+)\s*=\s*"(\d+)"/gm)].map(([, key, value]) => [key, value])));
+    return spaceLimits(Object.fromEntries([...body.matchAll(/^(SPACE_\w+)\s*=\s*"([^"]+)"/gm)].map(([, key, value]) => [key, value])));
   };
   const beta = limitsFor("env.beta.vars");
   const stable = limitsFor("vars");
   assert.deepEqual(stable, spaceLimits());
-  assert.deepEqual(beta, { ...stable, historyBytes: 2 * 1024 ** 3 });
+  assert.equal(stable.snapshots, null);
+  assert.deepEqual(beta, { ...stable, historyBytes: 2 * 1024 ** 3, snapshots: { bytes: 64 * 1024 ** 2, count: 8192 } });
   const p = port();
   const first = { type: "plan.extra", id: "saved", set: { title: "Keep" }, clocks: { title: clock(NOW) } };
   const waiting = { type: "messaging.action", id: "act:waiting",
@@ -742,6 +743,14 @@ test("Beta resumes waiting edits at the former byte limit without dropping histo
   assert.equal([...space.exportRows(p)].filter(row => row.kind === "history").length, 2);
   p.exec("UPDATE space_usage SET edit_bytes=? WHERE singleton=1", beta.historyBytes);
   assert.equal(syncAs(p, [{ ...first, id: "more" }], { limits: beta }).answer.rejected[0].reason, "storage_limit");
+  const window = { ...waiting, type: "messaging.thread", id: "window" };
+  const newer = { ...window, clocks: { v: clock(NOW + 2) }, set: { v: { ...window.set.v, sealed: "replacement" } } };
+  assert.equal(syncAs(p, [window, newer], { limits: beta }).answer.applied.length, 2);
+  assert.equal(space.read(p, window.type, window.id).v.sealed, "replacement");
+  assert.deepEqual([...space.exportRows(p)].filter(row => row.kind === "history").map(row => row.type), [first.type, waiting.type]);
+  const regular = port();
+  assert.equal(syncAs(regular, [window, newer], { limits: stable }).answer.applied.length, 2);
+  assert.equal([...space.exportRows(regular)].filter(row => row.kind === "history").length, 2);
 });
 
 test("existing space usage backfills in indexed pages across restarts and concurrent removals", () => {

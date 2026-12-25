@@ -5,7 +5,13 @@ export function spaceLimits(env = {}) {
     if (!Number.isSafeInteger(n) || n < 1) throw new Error("invalid " + name);
     return n;
   }
+  const policy = env.SPACE_RELAY_SNAPSHOTS ?? "journal";
+  if (!["journal", "latest"].includes(policy)) throw new Error("invalid SPACE_RELAY_SNAPSHOTS");
   return {
+    snapshots: policy === "latest" ? {
+      bytes: limit("SPACE_SNAPSHOT_BYTES", 64 * 1024 ** 2),
+      count: limit("SPACE_SNAPSHOT_COUNT", 8192),
+    } : null,
     blobBytes: limit("SPACE_BLOB_BYTES", 20 * 1024 ** 3),
     blobCount: limit("SPACE_BLOB_COUNT", 100_000),
     historyBytes: limit("SPACE_HISTORY_BYTES", 1024 ** 3),

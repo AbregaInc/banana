@@ -127,6 +127,7 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
       throw error;
     }
     const { answer, accepted } = result;
+    for (const { pool, percent } of result.pressure ?? []) console.warn("sync capacity: " + pool + " reached " + percent + "%");
     await db.run("UPDATE devices SET last_sync_at = ? WHERE id = ?", t, device.id);
     if (accepted.length) {
       defer(syncPush(account, device.id, t).catch((error) => console.log(`push(sync): failed (${error.name})`)));
