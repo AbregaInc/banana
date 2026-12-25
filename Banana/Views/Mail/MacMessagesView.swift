@@ -28,6 +28,7 @@ struct MessagesAddAccountMenu: View {
 }
 
 struct WhatsAppSettingsSection: View {
+    var showsHistoryNotice = true
     @ObservedObject private var account = MacWhatsAppAccount.shared
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @EnvironmentObject private var settings: AppSettings
@@ -44,14 +45,17 @@ struct WhatsAppSettingsSection: View {
                         "WhatsApp account",
                         value: statusLabel
                     )
-                    if account.connection == .revoked || account.connection == .failed {
+                    if account.connection == .revoked {
                         Button("Reconnect WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
+                    } else if account.connection == .failed {
+                        Button("Retry WhatsApp sync") { account.startConnection() }
                     } else {
                         Toggle("Encrypted cloud sync", isOn: $settings.whatsAppCloudSyncEnabled)
-                        LabeledContent(
-                            "Phone & iPad access",
-                            value: settings.whatsAppCloudSyncEnabled ? "Live + encrypted sync" : "Direct from Mac only"
-                        )
+                        if settings.whatsAppCloudSyncEnabled {
+                            if showsHistoryNotice { CloudHistoryNotice() }
+                        } else {
+                            LabeledContent("Phone & iPad access", value: "Direct from Mac only")
+                        }
                         if account.desktopAccessNeeded {
                             Button("Allow Desktop history import…") { account.chooseDesktopHistoryFolder() }
                         }
@@ -60,7 +64,7 @@ struct WhatsAppSettingsSection: View {
                 }
             }
             .confirmationDialog("Disconnect WhatsApp from this Mac?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
-                Button("Disconnect WhatsApp", role: .destructive) { account.disconnect() }
+                Button("Disconnect WhatsApp", role: .destructive) { MacWhatsAppRelayHost.shared.disconnectAccount() }
                 Button("Cancel", role: .cancel) {}
             }
             .task {
@@ -74,8 +78,10 @@ struct WhatsAppSettingsSection: View {
         switch account.connection {
         case .online: "Connected"
         case .offline: "Offline"
-        case .revoked, .failed: "Reconnect needed"
-        case .idle, .linking, .qr: "Linked"
+        case .revoked: "Signed out"
+        case .failed: "Sync stopped"
+        case .idle, .linking: "Connecting…"
+        case .qr: "Waiting for scan"
         }
     }
 }

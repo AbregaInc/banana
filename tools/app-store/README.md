@@ -50,13 +50,12 @@ real raw capture.
 
 ## Another listing's set (flavours)
 
-`--flavour calendar-only` makes the App Store app's set from `flavours/calendar-only.json`: its
-scenes and captions, its metadata (`metadata/calendar-only/`), its output
-(`AppStore/Generated/calendar-only/`) and its landing copy
-(`LandingPage/assets/screenshots/calendar-only/`). The app is built with the flavour's xcconfig,
-which gives it exactly `BANANA_APP_STORE_MODULES`, and a build carrying any other module set is
-refused. A flavour has only the platforms it lists (no Watch here), and leaves the website's own
-images alone.
+Use `--flavour email-launch` for the production candidate. Its xcconfig follows
+`BANANA_APP_STORE_MODULES` for iPhone, iPad and Mac. Review the actual archives against the
+listing before submission.
+
+The historical `--flavour calendar-only` package is pinned to an empty optional module set.
+Keep it available for comparisons with the earlier store listing.
 
 ```sh
 python3 -u tools/app-store/generate.py --flavour calendar-only --platform iphone --ios-udid <phone>
@@ -75,6 +74,15 @@ python3 tools/app-store/generate.py --flavour email-launch --platform iphone --i
 python3 tools/app-store/generate.py --flavour email-launch --platform ipad --ios-udid <ipad-udid> --keep-output
 python3 tools/app-store/generate.py --flavour email-launch --platform mac --keep-output
 python3 LandingPage/build_site.py captures
+```
+
+Validate the Email package using its own appearance and three supported platforms.
+
+```sh
+out=AppStore/Generated/email-launch
+for platform in iphone ipad mac; do
+  python3 tools/app-store/validate.py "$out" --manifest "$out/manifest.json" --platform "$platform"
+done
 ```
 
 The App Previews are recorded from real app interactions driven by the Email launch UI test. The storyboard describes that capture. Review the prepared package against the exact release build before placement. [Preview storyboard](metadata/email-launch/app-preview-storyboard.md) · [UI test](../../BananaUITests/EmailLaunchMediaUITest.swift) · [Submission checklist](metadata/email-launch/submission-checklist.md)
