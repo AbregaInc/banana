@@ -17,7 +17,6 @@ struct LocationSegment: Equatable {
     let start: Date
     let end: Date
     let place: ResolvedPlace?
-    var isTransit: Bool { place == nil }
 }
 
 enum LocationTimeline {

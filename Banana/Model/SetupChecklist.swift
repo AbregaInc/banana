@@ -24,8 +24,6 @@ enum SetupItem: String, CaseIterable, Identifiable, Codable {
         default: nil
         }
     }
-
-    var carriedBy: AppModule? { module }
 }
 
 enum SetupState: Equatable {
@@ -36,7 +34,6 @@ enum SetupState: Equatable {
 
     var isGranted: Bool { self == .done }
     var isBlocked: Bool { self == .refused }
-    var isAsked: Bool { self == .asked }
 
     func settingsAction(askedWithoutAnswer: Bool) -> PermissionRowAction {
         switch self {

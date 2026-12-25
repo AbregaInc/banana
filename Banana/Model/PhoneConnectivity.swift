@@ -12,13 +12,6 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var episodesInFlight = 0
     @Published private(set) var watchVersion: String?
 
-    static var phoneVersion: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(short) (\(build))"
-    }
-
     func refreshTransferCount() {
         guard WCSession.isSupported() else { return }
         episodesInFlight = WCSession.default.outstandingFileTransfers.filter {

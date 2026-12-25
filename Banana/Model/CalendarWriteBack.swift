@@ -112,9 +112,6 @@ final class CalendarWriteBack: ObservableObject {
     }
 
     private(set) var lastSelfCommit: Date?
-    var eventStoreChangeDebounceDelay: TimeInterval {
-        CalendarChangeEchoPolicy.debounceDelay(lastSelfCommit: lastSelfCommit)
-    }
 
     struct LedgerEntry: Codable {
         var appItemID: AppItemID

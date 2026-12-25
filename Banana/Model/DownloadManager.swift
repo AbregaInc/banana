@@ -35,8 +35,6 @@ final class DownloadManager: NSObject, ObservableObject {
         PodcastPeerTransfer.shared.broadcastSettings(data)
     }
 
-    static var peerPairingToken: String { PodcastPeerTransfer.loadGroupToken() }
-
     weak var library: PodcastLibrary?
     weak var settings: AppSettings?
     weak var skipPlans: SkipPlanService?

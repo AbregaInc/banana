@@ -3,8 +3,6 @@ import UserNotifications
 
 @MainActor
 enum EventAlerts {
-    static let alertCategory = NotificationRoute.eventAlertCategory
-    static let inviteCategory = NotificationRoute.eventInviteCategory
     static let acceptAction = NotificationRoute.acceptInvite
     static let declineAction = NotificationRoute.declineInvite
     static let localPrefix = NotificationRoute.eventLocalPrefix

@@ -179,20 +179,6 @@ struct WakePlan: Codable, Equatable {
         }
         return summary + " Bed by \(bedTime)."
     }
-
-    var alarmEntries: [(minutes: Int, weekdays: [Int])] {
-        var minuteForWeekday: [Int: Int] = [:]
-        for day in days {
-            guard let wake = day.wake, minuteForWeekday[day.weekday] == nil else { continue }
-            minuteForWeekday[day.weekday] = Calendar.current.component(.hour, from: wake) * 60
-                + Calendar.current.component(.minute, from: wake)
-        }
-        var byMinute: [Int: [Int]] = [:]
-        for (weekday, minute) in minuteForWeekday { byMinute[minute, default: []].append(weekday) }
-        return byMinute
-            .sorted { $0.key < $1.key }
-            .map { (minutes: $0.key, weekdays: $0.value.sorted()) }
-    }
 }
 
 extension Calendar {
