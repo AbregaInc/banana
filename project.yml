@@ -603,6 +603,8 @@ targets:
       - path: Banana/Model/ArtworkDisk.swift
       - path: Banana/Model/PublisherDownload.swift
       - path: Banana/Model/FeedParser.swift
+      - path: Banana/Model/PodcastSearch.swift
+      - path: Banana/Model/AddPodcastModel.swift
       - path: Banana/Model/VoiceNote.swift
       - path: Banana/Model/LiveFilter.swift
       - path: Shared/LiveFilterRules.json
