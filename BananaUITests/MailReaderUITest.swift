@@ -358,9 +358,9 @@ final class MailReaderUITest: MailUITestCase {
     ].joined(separator: "\r\n")
 
     func testHardWrappedPlainTextReadsAsParagraphs() throws {
-        let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mail-reader-hard-wrapped.txt")
+        let file = URL(filePath: NSTemporaryDirectory()).appending(path: "mail-reader-hard-wrapped.txt")
         try Self.hardWrappedLetter.write(to: file, atomically: true, encoding: .utf8)
-        launch(open: "receipt", extra: ["--mail-plain-case", file.path])
+        launch(open: "receipt", extra: ["--mail-plain-case", file.path(percentEncoded: false)])
         let body = app.textViews.containing(NSPredicate(format: "value CONTAINS %@", "Hi Planner team")).firstMatch
         XCTAssertTrue(body.waitForExistence(timeout: 10), app.debugDescription)
         let shown = body.value as? String ?? ""

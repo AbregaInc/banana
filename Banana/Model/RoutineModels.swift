@@ -40,7 +40,7 @@ enum RoutineColor: String, Codable, Hashable, CaseIterable {
         switch self {
         case .orange: return .orange; case .blue: return .blue; case .green: return .green
         case .indigo: return .indigo; case .purple: return .purple; case .pink: return .pink
-        case .gray:  return Color(.systemGray)
+        case .gray:  return Color(uiColor: .systemGray)
         }
     }
 }

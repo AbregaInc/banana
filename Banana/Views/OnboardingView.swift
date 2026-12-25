@@ -43,6 +43,7 @@ struct OnboardingView: View {
             if let counted = Self.counted(step) { Telemetry.shared.record(.onboarding(counted, .shown)) }
             if step == .calendars { Task { await onboarding.loadCalendars() } }
             if step == .copies { Task { await onboarding.loadCopyPreview() } }
+            if step == .done { onboarding.settleEmail() }
         }
     }
 
@@ -61,7 +62,8 @@ struct OnboardingView: View {
     private var situation: OnboardingFlow.Situation {
         OnboardingFlow.Situation(accounts: accountEmails.count,
                                  copiesSettled: Self.isSample ? onboarding.copiesAnswer != nil : writeBack.questionSettled,
-                                 ownsWritableCalendar: Self.isSample || writeBack.writableCalendars.contains(where: \.isOwner),
+                                 ownsWritableCalendar: !onboarding.calendarLoad.canDefer
+                                     && (Self.isSample || writeBack.writableCalendars.contains(where: \.isOwner)),
                                  offersModules: ModuleStore.shared.selectable.contains { $0 != .email })
     }
 
@@ -221,28 +223,22 @@ struct OnboardingView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("onboarding.calendars.empty")
             case .failed(let message):
-                VStack(spacing: DS.Space.s) {
-                    Text(message)
-                        .font(.body)
-                        .foregroundStyle(DS.Palette.danger)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("onboarding.calendars.problem")
-                    Button("Retry") { Task { await onboarding.loadCalendars(force: true) } }
-                        .buttonStyle(AppButtonStyle(kind: .secondary))
-                        .accessibilityIdentifier("onboarding.calendars.retry")
-                }
-                .padding(DS.Space.l)
-                .frame(maxWidth: .infinity)
-                .background(FirstRun.card, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous).strokeBorder(FirstRun.cardLine) }
-                .accessibilityElement(children: .contain)
+                FirstRunFailureCard(
+                    message: message,
+                    problemID: "onboarding.calendars.problem",
+                    retryID: "onboarding.calendars.retry"
+                ) { Task { await onboarding.loadCalendars(force: true) } }
             }
         } actions: {
             Button("Continue") { advance() }
                 .buttonStyle(FirstRun.primary)
                 .disabled(!onboarding.calendarLoad.canContinue)
                 .accessibilityIdentifier("onboarding.continue")
+            if onboarding.calendarLoad.canDefer {
+                Button("Set up calendars later") { skip() }
+                    .buttonStyle(FirstRun.quiet)
+                    .accessibilityIdentifier("onboarding.calendars.skip")
+            }
         }
     }
 
@@ -291,7 +287,8 @@ struct OnboardingView: View {
             choices: calendarRows,
             copies: onboarding.copiesAnswer ?? (writeBack.enabled ? .on(count: nil, to: []) : .off),
             accounts: accountEmails,
-            email: onboarding.emailOutcome)
+            email: onboarding.emailOutcome,
+            calendarsDeferred: onboarding.calendarLoad.canDefer)
         return FirstRunPage(title: "Your day is ready") {
             ArtCanvas(top: FirstRunArt.done.top, bottom: FirstRunArt.done.bottom) { art in DoneScene(art: art) }
             ReceiptRows(receipt: receipt, copyProblem: writeBack.enabled ? writeBack.lastError : nil)
@@ -976,37 +973,67 @@ private struct CalendarChoiceList: View {
     }
 }
 
-private struct CopySummary: View {
-    let state: OnboardingStore.CopiesState
+private struct FirstRunFailureCard: View {
+    let message: String
+    let problemID: String
+    let retryID: String
     let retry: () -> Void
 
     var body: some View {
-        VStack(spacing: DS.Space.xs) {
-            switch state {
-            case .idle, .loading:
-                ProgressView().frame(minHeight: 56)
-                    .accessibilityLabel("Working out what would be copied")
-            case .ready(let preview, let updated):
-                numbers(preview, updated: updated)
-            case .applying(let preview):
-                numbers(preview, updated: false)
-            case .failed(let message):
-                Text(message)
-                    .font(.body)
-                    .foregroundStyle(DS.Palette.danger)
-                    .multilineTextAlignment(.center)
-                    .accessibilityIdentifier("onboarding.copies.problem")
-                Button("Retry", action: retry)
-                    .buttonStyle(AppButtonStyle(kind: .secondary))
-                    .accessibilityIdentifier("onboarding.copies.retry")
-            }
+        VStack(spacing: DS.Space.s) {
+            Text(message)
+                .font(.body)
+                .foregroundStyle(DS.Palette.danger)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(problemID)
+            Button("Retry", action: retry)
+                .buttonStyle(AppButtonStyle(kind: .secondary))
+                .accessibilityIdentifier(retryID)
         }
         .padding(DS.Space.l)
         .frame(maxWidth: .infinity)
         .background(FirstRun.card, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous).strokeBorder(FirstRun.cardLine) }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("onboarding.copies.summary")
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct CopySummary: View {
+    let state: OnboardingStore.CopiesState
+    let retry: () -> Void
+
+    var body: some View {
+        switch state {
+        case .failed(let message):
+            FirstRunFailureCard(
+                message: message,
+                problemID: "onboarding.copies.problem",
+                retryID: "onboarding.copies.retry",
+                retry: retry
+            )
+            .accessibilityIdentifier("onboarding.copies.summary")
+        case .idle, .loading, .ready, .applying:
+            VStack(spacing: DS.Space.xs) {
+                switch state {
+                case .idle, .loading:
+                    ProgressView().frame(minHeight: 56)
+                        .accessibilityLabel("Working out what would be copied")
+                case .ready(let preview, let updated):
+                    numbers(preview, updated: updated)
+                case .applying(let preview):
+                    numbers(preview, updated: false)
+                case .failed:
+                    EmptyView()
+                }
+            }
+            .padding(DS.Space.l)
+            .frame(maxWidth: .infinity)
+            .background(FirstRun.card, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous).strokeBorder(FirstRun.cardLine) }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("onboarding.copies.summary")
+        }
     }
 
     @ViewBuilder private func numbers(_ preview: BusyCopyPreview, updated: Bool) -> some View {
@@ -1060,9 +1087,9 @@ private struct ReceiptRows: View {
                 row("Email", email)
                 Divider()
             }
-            row("Shown", OnboardingReceipt.line(receipt.shown))
+            row("Shown", receipt.shownLine)
             Divider()
-            row("Busy", OnboardingReceipt.line(receipt.busy))
+            row("Busy", receipt.busyLine)
             Divider()
             row("Copies", receipt.copiesLine)
             if let copyProblem {

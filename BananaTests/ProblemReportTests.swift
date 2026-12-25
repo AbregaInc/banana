@@ -150,7 +150,7 @@ final class ProblemReportTests: XCTestCase {
     }
 
     private func folder() -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("problem-reports-\(UUID().uuidString)")
+        let url = FileManager.default.temporaryDirectory.appending(path: "problem-reports-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         return url
     }
@@ -217,14 +217,15 @@ final class ProblemReportTests: XCTestCase {
             return service.take(request)
         })
         let delivery = try XCTUnwrap(submitted)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: place.appendingPathComponent("report-mine-00001.json").path),
+        XCTAssertTrue(FileManager.default.fileExists(atPath: place.appending(path: "report-mine-00001.json").path),
                       "on disk the moment Send is pressed")
 
         let result = await delivery.value
-        XCTAssertEqual(result, .sent)
+        XCTAssertEqual(result, .sent(id: "mine-00001", omitted: ["screenshot"]))
         XCTAssertEqual(encodedWhenSent.withLock { $0 }, false, "sent without waiting for the slow part")
         XCTAssertEqual(service.ids, ["mine-00001"])
         XCTAssertEqual(attachmentNames(service.bodies.first), ["log"])
+        XCTAssertEqual((service.bodies.first?["context"] as? [String: Any])?["withoutAttachments"] as? [String], ["screenshot"])
         XCTAssertNil((service.bodies.first?["context"] as? [String: Any])?["partial"])
         let waiting = await outbox.waiting()
         XCTAssertEqual(waiting, [])
@@ -248,7 +249,7 @@ final class ProblemReportTests: XCTestCase {
         XCTAssertNil(meanwhile, "an upload already going leaves it alone")
         finishScreenshot.finish()
         let result = await delivery.value
-        XCTAssertEqual(result, .sent)
+        XCTAssertEqual(result, .sent(id: "mine-00001", omitted: []))
         XCTAssertEqual(service.ids, ["mine-00001"])
         XCTAssertEqual(attachmentNames(service.bodies.first), ["screenshot", "log"])
     }
@@ -264,7 +265,7 @@ final class ProblemReportTests: XCTestCase {
         let delivery = try XCTUnwrap(outbox.submit(personsReport, device: device, preparing: parts,
                                                    host: "service.test", transport: { service.take($0) }))
         let result = await delivery.value
-        XCTAssertEqual(result, .sent)
+        XCTAssertEqual(result, .sent(id: "mine-00001", omitted: []))
         XCTAssertEqual(attachmentNames(service.bodies.first), ["screenshot", "mail-plain", "log"])
 
         let leftOut = try XCTUnwrap(outbox.submit(ProblemReport(id: "mine-00002", kind: .problem, page: "plan"), device: device,
@@ -283,7 +284,7 @@ final class ProblemReportTests: XCTestCase {
 
         service.answers = [nil]
         let offline = await outbox.deliver(personsReport, device: device, host: "service.test", transport: transport, now: now)
-        XCTAssertEqual(offline, .queued)
+        XCTAssertEqual(offline, .queued(id: "mine-00001", omitted: []))
         XCTAssertTrue(journal.lines.contains("📝 report failed id=mine-000 status=none retry=60s"), journal.lines.joined(separator: "\n"))
         let tick = await outbox.send(host: "service.test", transport: transport, now: now.addingTimeInterval(5), automatic: true)
         XCTAssertNil(tick, "a timer tick waits out the backoff")
@@ -336,7 +337,7 @@ final class ProblemReportTests: XCTestCase {
             var report = personsReport
             report.attachments = [shot, log]
             let result = await outbox.deliver(report, device: device, host: "service.test", transport: { service.take($0) })
-            XCTAssertEqual(result, .sent, "\(status)")
+            XCTAssertEqual(result, .sent(id: "mine-00001", omitted: ["screenshot", "log"]), "\(status)")
             XCTAssertEqual(service.bodies.count, 2)
             XCTAssertEqual(attachmentNames(service.bodies.first), ["screenshot", "log"])
             let second = try XCTUnwrap(service.bodies.last)
@@ -401,14 +402,14 @@ final class ProblemReportTests: XCTestCase {
 
         release.finish()
         let unanswered = await delivery.value
-        XCTAssertEqual(unanswered, .queued)
+        XCTAssertEqual(unanswered, .queued(id: "mine-00001", omitted: []))
     }
 
     func testAnUnreadableReportIsKeptAndSaysWhy() async throws {
         let place = folder()
         let journal = Journal()
         let outbox = ProblemReportOutbox(folder: place, journal: { journal.write($0, $1) })
-        let garbled = place.appendingPathComponent("report-garbled-0001.json")
+        let garbled = place.appending(path: "report-garbled-0001.json")
         try Data("{ not a report".utf8).write(to: garbled)
         await outbox.add(personsReport, device: device)
         await outbox.add(ProblemReport(id: "spike-0001", kind: .spike, detector: .cpu, page: "plan"), device: device)
@@ -417,7 +418,7 @@ final class ProblemReportTests: XCTestCase {
         await outbox.discard(automaticOnly: true)
 
         XCTAssertEqual(service.ids, ["mine-00001", "spike-0001"], "the rest still goes")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: garbled.path), "kept for a later version or a person to read")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: garbled.path(percentEncoded: false)), "kept for a later version or a person to read")
         XCTAssertEqual(journal.lines.filter { $0 == "📝 report failed file=report-garbled-0001.json status=none retry=none reason=unreadable" }.count, 1,
                        journal.lines.joined(separator: "\n"))
         let empty = await outbox.isEmpty()
@@ -436,7 +437,7 @@ final class ProblemReportTests: XCTestCase {
         ]
         let service = FakeService()
         let result = await outbox.deliver(report, device: device, host: "service.test", transport: { service.take($0) })
-        XCTAssertEqual(result, .sent)
+        XCTAssertEqual(result, .sent(id: "mine-00001", omitted: ["screenshot", "log", "mail-plain"]))
         let body = try XCTUnwrap(service.bodies.first)
         XCTAssertEqual(attachmentNames(body), ["mail-plain"])
         XCTAssertEqual((body["context"] as? [String: Any])?["withoutAttachments"] as? [String], ["screenshot", "log", "mail-plain"])
@@ -451,7 +452,7 @@ final class ProblemReportTests: XCTestCase {
         let service = FakeService()
         service.answers = [400, 400]
         let result = await outbox.deliver(personsReport, device: device, host: "service.test", transport: { service.take($0) })
-        XCTAssertEqual(result, .refused)
+        XCTAssertEqual(result, .refused(id: "mine-00001"))
         XCTAssertTrue(journal.lines.contains("📝 report failed id=mine-000 status=400 retry=now without=context"))
         XCTAssertTrue(journal.lines.contains("📝 report failed id=mine-000 status=400 retry=next launch reason=refused"))
         let waiting = await outbox.waiting()
@@ -474,7 +475,7 @@ final class ProblemReportTests: XCTestCase {
         var report = personsReport
         report.attachments = [shot, log]
         let result = await outbox.deliver(report, device: device, host: "service.test", transport: { service.take($0) })
-        XCTAssertEqual(result, .refused)
+        XCTAssertEqual(result, .refused(id: "mine-00001"))
         XCTAssertEqual(service.bodies.count, 3)
 
         let nextLaunch = ProblemReportOutbox(folder: place)
@@ -495,7 +496,7 @@ final class ProblemReportTests: XCTestCase {
         report.numbers = ["seconds": .number(2)]
         report.attachments = [shot, log]
         let result = await outbox.deliver(report, device: device, host: "service.test", transport: { service.take($0) })
-        XCTAssertEqual(result, .sent)
+        XCTAssertEqual(result, .sent(id: "mine-00001", omitted: ["screenshot", "log", "context"]))
         let words = try XCTUnwrap(service.bodies.last)
         XCTAssertEqual(words["note"] as? String, "The day starts an hour late")
         XCTAssertEqual(words["page"] as? String, "plan")
@@ -681,7 +682,7 @@ final class ProblemReportTests: XCTestCase {
         }
         XCTAssertTrue(ProblemReportOutbox.isAutomatedTestProcess(), "live XCTest process must be detected")
 
-        let reporterURL = SourceTree.root.appendingPathComponent("Banana/Model/ProblemReports/ProblemReporter.swift")
+        let reporterURL = SourceTree.root.appending(path: "Banana/Model/ProblemReports/ProblemReporter.swift")
         let source = try String(contentsOf: reporterURL, encoding: .utf8)
         XCTAssertTrue(source.contains("!ProblemReportOutbox.isAutomatedTestProcess()"))
     }
@@ -748,5 +749,127 @@ final class ProblemReportTests: XCTestCase {
         XCTAssertEqual(recorded, ["a-spike-0001", "z-manual-0002"])
         let remaining = await outbox.waiting()
         XCTAssertEqual(remaining, ["a-spike-0001"])
+    }
+
+    func testPreparationReportsTimedOutPartsSeparatelyFromNilResults() async {
+        let (slowShot, finishShot) = AsyncStream<Void>.makeStream()
+        let (slowPage, finishPage) = AsyncStream<Void>.makeStream()
+        let parts = ProblemReportPreparation.start(
+            screenshot: { for await _ in slowShot {}; return nil },
+            log: { nil },
+            page: { for await _ in slowPage {}; return [] })
+        _ = await parts.log?.value(before: .now + .seconds(5))
+        let prepared = await parts.attachments(before: .now + .milliseconds(40))
+        XCTAssertEqual(prepared.attachments, [])
+        XCTAssertEqual(prepared.timedOut, ["screenshot", "page"])
+        finishShot.finish()
+        finishPage.finish()
+        parts.cancel()
+
+        let (slowLog, finishLog) = AsyncStream<Void>.makeStream()
+        let slowLogParts = ProblemReportPreparation.start(
+            screenshot: nil,
+            log: { for await _ in slowLog {}; return nil },
+            page: nil)
+        let logPrepared = await slowLogParts.attachments(before: .now + .milliseconds(40))
+        XCTAssertEqual(logPrepared.timedOut, ["log"])
+        finishLog.finish()
+        slowLogParts.cancel()
+    }
+
+    func testDeliveryToastMessagesDistinguishFullDegradedQueuedAndRefusedOutcomes() {
+        XCTAssertEqual(ProblemReportOutbox.Delivery.sent(id: "1", omitted: []).toastMessage, "Report sent")
+        XCTAssertEqual(ProblemReportOutbox.Delivery.sent(id: "1", omitted: ["screenshot"]).toastMessage, "Report sent without screenshot")
+        XCTAssertEqual(ProblemReportOutbox.Delivery.sent(id: "1", omitted: ["screenshot", "log"]).toastMessage, "Report sent without screenshot or log")
+        XCTAssertEqual(ProblemReportOutbox.Delivery.sent(id: "1", omitted: ["page"]).toastMessage, "Report sent without page details")
+        XCTAssertEqual(ProblemReportOutbox.Delivery.sent(id: "1", omitted: ["context"]).toastMessage, "Report sent without context")
+        XCTAssertEqual(ProblemReportOutbox.Delivery.sent(id: "1", omitted: ["screenshot", "log", "context"]).toastMessage,
+                       "Report sent without attachments or context")
+        XCTAssertEqual(ProblemReportOutbox.Delivery.queued(id: "1", omitted: []).toastMessage,
+                       "Report saved, it will send when you're online")
+        XCTAssertEqual(ProblemReportOutbox.Delivery.queued(id: "1", omitted: ["screenshot"]).toastMessage,
+                       "Report saved without screenshot; it will send when you're online")
+        XCTAssertEqual(ProblemReportOutbox.Delivery.refused(id: "1").toastMessage, "Server refused the report")
+    }
+
+    func testBackgroundDeliveryOwnsReportUntilTransportReturns() async throws {
+        let outbox = ProblemReportOutbox(folder: folder())
+        let report = personsReport
+        await outbox.add(report, device: device)
+        let service = FakeService()
+        service.answers = [204]
+        let sent = await outbox.send(host: "service.test", transport: { request in
+            let retry = await outbox.retry(id: report.id, host: "service.test", transport: { service.take($0) })
+            let editable = await outbox.userReport(id: report.id)
+            let discarded = await outbox.discard(id: report.id)
+            XCTAssertNil(retry)
+            XCTAssertNil(editable)
+            XCTAssertFalse(discarded)
+            return service.take(request)
+        }, automatic: false)?.value
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(service.bodies.count, 1)
+        let pending = await outbox.pendingUserReports()
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    func testRefusedUserReportCanBeInspectedRetriedAndDiscardedInTheSameSession() async throws {
+        let outbox = ProblemReportOutbox(folder: folder())
+        let service = FakeService()
+        await outbox.add(ProblemReport(id: "spike-0001", kind: .spike, detector: .cpu, page: "plan"), device: device)
+        service.answers = [400, 400, 400]
+        var report = personsReport
+        report.attachments = [shot, log]
+        let refused = await outbox.deliver(report, device: device, host: "service.test", transport: { service.take($0) })
+        XCTAssertEqual(refused, .refused(id: "mine-00001"))
+
+        let pending = await outbox.pendingUserReports()
+        XCTAssertEqual(pending.count, 1)
+        XCTAssertEqual(pending.first?.id, "mine-00001")
+        XCTAssertEqual(pending.first?.status, .refused)
+        XCTAssertEqual(pending.first?.note, "The day starts an hour late")
+        let stored = await outbox.userReport(id: "mine-00001")
+        XCTAssertEqual(stored?.attachments.count, 2)
+
+        service.answers = [204]
+        let retried = await outbox.retry(id: "mine-00001", host: "service.test", transport: { service.take($0) })
+        XCTAssertEqual(retried, .sent(id: "mine-00001", omitted: []))
+        let afterRetry = await outbox.pendingUserReports()
+        XCTAssertEqual(afterRetry, [])
+
+        service.answers = [400, 400]
+        let second = ProblemReport(id: "mine-00002", kind: .problem, page: "mail", note: "Still broken")
+        let secondRefused = await outbox.deliver(second, device: device, host: "service.test", transport: { service.take($0) })
+        XCTAssertEqual(secondRefused, .refused(id: "mine-00002"))
+        let discardedSpike = await outbox.discard(id: "spike-0001")
+        XCTAssertFalse(discardedSpike)
+        let discardedUser = await outbox.discard(id: "mine-00002")
+        XCTAssertTrue(discardedUser)
+        let afterDiscard = await outbox.pendingUserReports()
+        XCTAssertEqual(afterDiscard, [])
+    }
+
+    @MainActor
+    func testRefusalToastRetryActionRetriesTheRefusedReportImmediately() async throws {
+        let outbox = ProblemReportOutbox(folder: folder())
+        let service = FakeService()
+        service.answers = [400, 400]
+        let refused = await outbox.deliver(personsReport, device: device, host: "service.test", transport: { service.take($0) })
+        XCTAssertEqual(refused, .refused(id: "mine-00001"))
+
+        let toastCenter = ToastCenter { _ in }
+        var retryResult: ProblemReportOutbox.Delivery?
+        await toastCenter.offerRetry(refused.toastMessage) {
+            service.answers = [204]
+            retryResult = await outbox.retry(id: refused.id, host: "service.test", transport: { service.take($0) })
+        }
+        XCTAssertEqual(toastCenter.toast?.message, "Server refused the report")
+        XCTAssertEqual(toastCenter.toast?.actionTitle, "Retry")
+        XCTAssertEqual(toastCenter.toast?.canUndo, true)
+
+        await toastCenter.performUndo()
+        XCTAssertEqual(retryResult, .sent(id: "mine-00001", omitted: []))
+        let remaining = await outbox.pendingUserReports()
+        XCTAssertEqual(remaining, [])
     }
 }

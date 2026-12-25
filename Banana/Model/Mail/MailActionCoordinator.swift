@@ -91,38 +91,48 @@ actor MailActionCoordinator {
             do {
                 try await stores.withIndexSnapshot { snapshot in
                     var cursor: MailOrderKey?, first = true
+                    var bananaCache: [String: [String: String]] = [:]
                     var buffered: [MailIntentStore.StagedAssertion] = []
                     buffered.reserveCapacity(500)
                     while true {
                         try Task.checkCancellation()
-                        let boundary = cursor, inclusive = first
-                        let rows = try await snapshot.read { db in
+                        let boundary = cursor, inclusive = first, knownLabels = bananaCache
+                        let page = try await snapshot.read { db -> (last: IndexRow?, prepared: [MailIntentStore.StagedAssertion], addedLabels: [String: [String: String]]) in
+                            let rows: [IndexRow]
                             switch selection {
                             case .list(let view, let account, let filters, let from):
-                                return try MailIndexReader.page(PageRequest(view: view, account: account, filters: filters,
+                                rows = try MailIndexReader.page(PageRequest(view: view, account: account, filters: filters,
                                     before: boundary ?? from, limit: 100), in: db, includingBoundary: inclusive)
                             case .search(var query):
                                 query.before = boundary ?? query.before; query.limit = 100
-                                return try MailIndexReader.search(query, in: db, includingBoundary: inclusive)
+                                rows = try MailIndexReader.search(query, in: db, includingBoundary: inclusive)
                             }
-                        }
-                        guard let last = rows.last else { break }
-                        for row in rows {
-                            let prepared = try await snapshot.read { db -> [MailIntentStore.StagedAssertion] in
-                                let facts = try MailMessageImporter.facts(threadPK: row.threadPK, in: db)
+                            guard let last = rows.last else { return (nil, [], [:]) }
+                            var addedLabels: [String: [String: String]] = [:]
+                            for row in rows where knownLabels[row.account] == nil && addedLabels[row.account] == nil {
+                                addedLabels[row.account] = try Self.bananaLabelIDs(account: row.account, in: db)
+                            }
+                            let factsByThread = try MailMessageImporter.facts(threadPKs: rows.map(\.threadPK), in: db)
+                            var prepared: [MailIntentStore.StagedAssertion] = []
+                            for row in rows {
+                                let facts = factsByThread[row.threadPK] ?? []
                                 let labels = Dictionary(uniqueKeysWithValues: facts.map { ($0.gmailID, $0.labels) })
-                                return try OutboxRules.assertions(for: change, account: row.account, messages: facts, asOf: row.lastDate,
-                                                                  bananaLabelIDs: try Self.bananaLabelIDs(account: row.account, in: db)).map {
-                                    MailIntentStore.StagedAssertion(thread: row.thread, assertion: $0,
-                                        previous: labels[$0.messageID]?.contains($0.labelRef) == true)
+                                let bananaIDs = knownLabels[row.account] ?? addedLabels[row.account] ?? [:]
+                                for assertion in try OutboxRules.assertions(for: change, account: row.account, messages: facts, asOf: row.lastDate,
+                                                                            bananaLabelIDs: bananaIDs) {
+                                    prepared.append(MailIntentStore.StagedAssertion(thread: row.thread, assertion: assertion,
+                                        previous: labels[assertion.messageID]?.contains(assertion.labelRef) == true))
                                 }
                             }
-                            for value in prepared {
-                                buffered.append(value)
-                                if buffered.count == 500 {
-                                    try await intent.appendStage(stage, values: buffered)
-                                    buffered.removeAll(keepingCapacity: true)
-                                }
+                            return (last, prepared, addedLabels)
+                        }
+                        guard let last = page.last else { break }
+                        for (account, ids) in page.addedLabels { bananaCache[account] = ids }
+                        for value in page.prepared {
+                            buffered.append(value)
+                            if buffered.count == 500 {
+                                try await intent.appendStage(stage, values: buffered)
+                                buffered.removeAll(keepingCapacity: true)
                             }
                         }
                         cursor = MailOrderKey(group: 0, sortKey: last.sortKey, tie: last.tie)

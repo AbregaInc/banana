@@ -2,7 +2,7 @@ import XCTest
 
 final class MailIntentStoreTests: XCTestCase {
     private func setup() async throws -> (MailDirectories, MailIntentStore) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-intent-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-intent-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try await Task.detached {
             let directories = try MailDirectories(root: root)

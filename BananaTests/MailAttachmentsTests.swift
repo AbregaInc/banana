@@ -40,10 +40,10 @@ final class MailAttachmentsTests: XCTestCase {
     }
 
     private func file(_ name: String, bytes: Int = 2_000) throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("MailAttachmentsTests-\(UUID().uuidString)")
+        let folder = FileManager.default.temporaryDirectory.appending(path: "MailAttachmentsTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent(name)
+        let url = folder.appending(path: name)
         try Data(repeating: 0x61, count: bytes).write(to: url)
         return url
     }
@@ -251,14 +251,14 @@ final class MailAttachmentsTests: XCTestCase {
     func testAFolderOrAFileThatIsGoneIsNotAddedAndTheNoticeSaysSo() async throws {
         let h = Harness()
         let composer = await h.compose()
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("MailAttachmentsTests-folder-\(UUID().uuidString)")
+        let folder = FileManager.default.temporaryDirectory.appending(path: "MailAttachmentsTests-folder-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         composer.files.add([folder])
         await composer.files.settle()
         XCTAssertEqual(composer.files.items, [])
         XCTAssertEqual(composer.files.notice, MailAttachmentText.couldNotAttach(folder.lastPathComponent))
-        composer.files.add([FileManager.default.temporaryDirectory.appendingPathComponent("gone-\(UUID().uuidString).pdf")])
+        composer.files.add([FileManager.default.temporaryDirectory.appending(path: "gone-\(UUID().uuidString).pdf")])
         await composer.files.settle()
         XCTAssertNotNil(composer.files.notice)
         XCTAssertEqual(composer.files.pending, [], "and no chip is left waiting")
@@ -710,7 +710,7 @@ final class MailAttachmentsTests: XCTestCase {
         let id = MailAttachmentID(message: MailMessageID(account: account, message: "q3~1"), part: "0")
         let program = MailAttachmentDisplay(MailAttachment(
             id: id, name: "setup.pkg", mimeType: "application/octet-stream", typeMismatch: false, bytes: 1_000,
-            localFile: URL(fileURLWithPath: "/tmp/setup.pkg"), isBodyImage: false, isExecutable: false))
+            localFile: URL(filePath: "/tmp/setup.pkg"), isBodyImage: false, isExecutable: false))
         XCTAssertTrue(program.isProgram)
         opener.open(program)
         XCTAssertNil(opener.preview, "not even a file that is here")
@@ -731,16 +731,16 @@ final class MailAttachmentsTests: XCTestCase {
     }
 
     func testTheNextLaunchSweepsWhatTheLastLeftAndKeepsItsOwn() async throws {
-        let old = MailSampleFiles.root.appendingPathComponent("an-earlier-launch/draft-1", isDirectory: true)
+        let old = MailSampleFiles.root.appending(path: "an-earlier-launch/draft-1", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
-        try Data("x".utf8).write(to: old.appendingPathComponent("left.pdf"))
-        let own = MailSampleFiles.launchFolder.appendingPathComponent("draft-2", isDirectory: true)
+        try Data("x".utf8).write(to: old.appending(path: "left.pdf"))
+        let own = MailSampleFiles.launchFolder.appending(path: "draft-2", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-        try Data("y".utf8).write(to: own.appendingPathComponent("mine.pdf"))
+        try Data("y".utf8).write(to: own.appending(path: "mine.pdf"))
 
         await MailSampleFiles.sweepPreviousLaunches()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: MailSampleFiles.root.appendingPathComponent("an-earlier-launch").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: own.appendingPathComponent("mine.pdf").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: MailSampleFiles.root.appending(path: "an-earlier-launch").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: own.appending(path: "mine.pdf").path))
         XCTAssertTrue(inside(MailSampleFiles.launchFolder, FileManager.default.temporaryDirectory))
         XCTAssertNotEqual(MailSampleFiles.launchID, "")
     }

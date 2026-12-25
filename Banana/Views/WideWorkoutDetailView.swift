@@ -31,7 +31,7 @@ struct WideWorkoutDetailView: View {
                 .frame(maxWidth: WorkoutMetrics.detailContentMaxWidth)
                 .frame(maxWidth: .infinity)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle(workout.start.formatted(date: .abbreviated, time: .omitted))
             .focusable()
             .focusEffectDisabled()

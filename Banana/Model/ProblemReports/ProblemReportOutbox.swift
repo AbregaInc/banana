@@ -5,7 +5,87 @@ actor ProblemReportOutbox {
     typealias Transport = @Sendable (URLRequest) async -> Int?
     typealias Journal = @Sendable (_ event: String, _ detail: String) -> Void
 
-    enum Delivery: Equatable, Sendable { case sent, queued, refused }
+    enum Delivery: Equatable, Sendable {
+        case sent(id: String, omitted: [String] = [])
+        case queued(id: String, omitted: [String] = [])
+        case refused(id: String)
+
+        var id: String {
+            switch self {
+            case .sent(let id, _), .queued(let id, _), .refused(let id): id
+            }
+        }
+
+        var omitted: [String] {
+            switch self {
+            case .sent(_, let omitted), .queued(_, let omitted): omitted
+            case .refused: []
+            }
+        }
+
+        var isQueued: Bool {
+            if case .queued = self { true } else { false }
+        }
+
+        var omittedSummary: String? {
+            Self.summary(for: omitted)
+        }
+
+        var toastMessage: String {
+            switch self {
+            case .sent(_, let omitted):
+                if let summary = Self.summary(for: omitted) {
+                    return "Report sent without \(summary)"
+                }
+                return "Report sent"
+            case .queued(_, let omitted):
+                if let summary = Self.summary(for: omitted) {
+                    return "Report saved without \(summary); it will send when you're online"
+                }
+                return "Report saved, it will send when you're online"
+            case .refused:
+                return "Server refused the report"
+            }
+        }
+
+        static func summary(for omitted: [String]) -> String? {
+            guard !omitted.isEmpty else { return nil }
+            let hasContext = omitted.contains("context")
+            var attachmentLabels: [String] = []
+            for name in omitted where name != "context" {
+                let label: String
+                switch name {
+                case ProblemReport.Attachment.Name.screenshot.rawValue: label = "screenshot"
+                case ProblemReport.Attachment.Name.log.rawValue: label = "log"
+                case "page", ProblemReport.Attachment.Name.mailHTML.rawValue,
+                     ProblemReport.Attachment.Name.mailPrepared.rawValue,
+                     ProblemReport.Attachment.Name.mailPlain.rawValue,
+                     ProblemReport.Attachment.Name.ai.rawValue:
+                    label = "page details"
+                default: label = "attachments"
+                }
+                if !attachmentLabels.contains(label) { attachmentLabels.append(label) }
+            }
+            if hasContext {
+                return attachmentLabels.isEmpty ? "context" : "attachments or context"
+            }
+            switch attachmentLabels.count {
+            case 0: return nil
+            case 1: return attachmentLabels[0]
+            case 2: return "\(attachmentLabels[0]) or \(attachmentLabels[1])"
+            default: return "attachments"
+            }
+        }
+    }
+
+    struct PendingReport: Identifiable, Equatable, Sendable {
+        enum Status: Equatable, Sendable { case queued, refused }
+        let id: String
+        let createdAt: Date
+        let page: String
+        let note: String
+        let status: Status
+    }
 
     static let mostWaiting = 30
     static let mostBytes = 40 * 1024 * 1024
@@ -141,20 +221,82 @@ actor ProblemReportOutbox {
         return true
     }
 
+    func pendingUserReports() -> [PendingReport] {
+        let held = finishing.withLock { $0 }
+        return files().compactMap { url -> PendingReport? in
+            let id = Self.id(of: url)
+            guard !held.contains(id), let waiting = load(url), waiting.report.kind == .problem else { return nil }
+            let note = waiting.report.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let status: PendingReport.Status = refused.contains(id) ? .refused : .queued
+            return PendingReport(id: id, createdAt: waiting.report.createdAt, page: waiting.report.page, note: note, status: status)
+        }
+    }
+
+    func userReport(id: String) -> ProblemReport? {
+        guard !finishing.withLock({ $0.contains(id) }), let waiting = load(file(id)), waiting.report.kind == .problem else { return nil }
+        return waiting.report
+    }
+
+    func retry(id: String, host: String?, transport: @escaping Transport, now: Date = Date()) async -> Delivery? {
+        let acquired = finishing.withLock { $0.insert(id).inserted }
+        guard acquired else { return nil }
+        defer { finishing.withLock { _ = $0.remove(id) } }
+        let url = file(id)
+        guard let waiting = load(url), waiting.report.kind == .problem else {
+            refused.remove(id)
+            return nil
+        }
+        refused.remove(id)
+        personsRetryAfter = .distantPast
+        let omitted = Self.omitted(from: waiting.report)
+        guard let host else {
+            journal("📝 report failed", "id=\(Self.short(id)) status=none retry=none reason=no service")
+            return .queued(id: id, omitted: omitted)
+        }
+        switch await upload(url, waiting, host: host, transport: transport, now: now) {
+        case .sent(let sentOmitted): return .sent(id: id, omitted: sentOmitted)
+        case .refused: return .refused(id: id)
+        case .failed, .rateLimited: return .queued(id: id, omitted: omitted)
+        }
+    }
+
+    @discardableResult
+    func discard(id: String) -> Bool {
+        guard finishing.withLock({ $0.insert(id).inserted }) else { return false }
+        defer { finishing.withLock { _ = $0.remove(id) } }
+        let url = file(id)
+        guard let waiting = load(url), waiting.report.kind == .problem else { return false }
+        refused.remove(id)
+        remove(url)
+        journal("📝 report discarded", "id=\(Self.short(id))")
+        return true
+    }
+
+    private nonisolated static func omitted(from report: ProblemReport, extra: [String] = []) -> [String] {
+        var names: [String] = []
+        if case .list(let listed)? = report.context[ProblemReport.withoutAttachments] {
+            for name in listed where !names.contains(name) { names.append(name) }
+        }
+        for name in extra where !names.contains(name) { names.append(name) }
+        return names
+    }
+
     nonisolated func submit(_ report: ProblemReport, device: ProblemReport.Device, preparing parts: ProblemReportPreparation,
-                          waitingAtMost: Duration = .milliseconds(300), host: String?,
+                          waitingAtMost: Duration = .seconds(2), host: String?,
                           transport: @escaping Transport) -> Task<Delivery, Never>? {
         var bare = report
         bare.attachments = parts.readyLog.map { [$0] } ?? []
         bare.context[Self.partial] = .flag(true)
-        finishing.withLock { _ = $0.insert(report.id) }
+        guard finishing.withLock({ $0.insert(report.id).inserted }) else { return nil }
         guard write(Waiting(report: bare, device: device, privacyVersion: 2)) else {
             finishing.withLock { _ = $0.remove(report.id) }
             return nil
         }
         return Task.detached(priority: .userInitiated) {
             var full = report
-            full.attachments += await parts.attachments(before: .now + waitingAtMost)
+            let prepared = await parts.attachments(before: .now + waitingAtMost)
+            full.attachments += prepared.attachments
+            full = full.withoutAttachments(prepared.timedOut)
             return await self.deliver(full, device: device, host: host, transport: transport)
         }
     }
@@ -168,14 +310,15 @@ actor ProblemReportOutbox {
             kinds[url.lastPathComponent] = report.kind
             trim()
         }
+        let omitted = Self.omitted(from: report)
         guard let host else {
             journal("📝 report failed", "id=\(Self.short(report.id)) status=none retry=none reason=no service")
-            return .queued
+            return .queued(id: report.id, omitted: omitted)
         }
         switch await upload(url, waiting, host: host, transport: transport, now: now) {
-        case .sent: return .sent
-        case .refused: return .refused
-        case .failed, .rateLimited: return .queued
+        case .sent(let sentOmitted): return .sent(id: report.id, omitted: sentOmitted)
+        case .refused: return .refused(id: report.id)
+        case .failed, .rateLimited: return .queued(id: report.id, omitted: omitted)
         }
     }
 
@@ -227,13 +370,16 @@ actor ProblemReportOutbox {
         return firstAutomatic
     }
 
-    private enum Outcome { case sent, refused, rateLimited, failed }
+    private enum Outcome { case sent(omitted: [String]), refused, rateLimited, failed }
 
     private func drain(host: String, transport: Transport, now: Date, persons: Bool, automatic: Bool) async -> Int {
         defer { draining = nil }
         var sent = 0
         var automatic = automatic
         while let url = next(persons: persons, automatic: automatic) {
+            let id = Self.id(of: url)
+            guard finishing.withLock({ $0.insert(id).inserted }) else { continue }
+            defer { finishing.withLock { _ = $0.remove(id) } }
             guard let waiting = load(url) else { continue }
             switch await upload(url, waiting, host: host, transport: transport, now: now) {
             case .sent: sent += 1
@@ -249,6 +395,7 @@ actor ProblemReportOutbox {
         var waiting = waiting
         let id = waiting.report.id
         let person = waiting.report.kind == .problem
+        var strippedContext = false
         while true {
             guard let body = waiting.report.body(device: waiting.device) else {
                 return refuse(url, person: person, id: id, status: nil, reason: "body")
@@ -263,7 +410,8 @@ actor ProblemReportOutbox {
                 remove(url)
                 failures = 0
                 if person { journal("📝 report sent", "id=\(Self.short(id)) status=\(code)") }
-                return .sent
+                let extra = strippedContext ? leftOut + ["context"] : leftOut
+                return .sent(omitted: Self.omitted(from: waiting.report, extra: extra))
             case let code? where (code == 400 || code == 413) && person && !waiting.report.attachments.isEmpty:
                 journal("📝 report failed", "id=\(Self.short(id)) status=\(code) retry=now without=\(Self.names(waiting.report.attachments))")
                 waiting.report = waiting.report.withoutAttachments(waiting.report.attachments.map(\.name.rawValue))
@@ -271,6 +419,7 @@ actor ProblemReportOutbox {
             case let code? where code == 400 && person && waiting.report != waiting.report.wordsAlone:
                 journal("📝 report failed", "id=\(Self.short(id)) status=\(code) retry=now without=context")
                 waiting.report = waiting.report.wordsAlone
+                strippedContext = true
             case let code? where code == 400 || code == 413:
                 return refuse(url, person: person, id: id, status: code, reason: "refused")
             case 429? where !person:

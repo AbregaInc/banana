@@ -24,7 +24,7 @@ final class GmailVerificationSyncTests: XCTestCase {
         func untrash(token: String, id: String) async throws { XCTFail("Verification must not mutate Gmail"); throw GmailError.malformed }
     }
     private func setup() async throws -> MailStores {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("verify-sync-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "verify-sync-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let state = MailReconcileIndex.State(generation: 1, labels: [], maxPKAtStart: 1, startedAt: 10, phase: .verifying)

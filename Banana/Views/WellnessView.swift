@@ -70,7 +70,7 @@ struct WellnessView: View {
                     .addButton(identifier: "wellness.addSupplement") { addingSupplement = true }
             }
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Color(uiColor: .systemGroupedBackground))
         .onAdd(.supplement) { _ in addingSupplement = true }
         .pageNavigationTitle("Food")
         .navigationBarTitleDisplayMode(.inline)

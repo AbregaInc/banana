@@ -13,9 +13,9 @@ final class ReleaseLaunchTests: XCTestCase {
             throw NSError(domain: "ReleaseLaunch", code: 1, userInfo: [NSLocalizedDescriptionKey:
                 "Cannot resolve the test account home directory"])
         }
-        let marker = URL(fileURLWithPath: String(cString: accountHome), isDirectory: true)
-            .appendingPathComponent(".config/banana/mac-release-test-account")
-        guard FileManager.default.fileExists(atPath: marker.path),
+        let marker = URL(filePath: String(cString: accountHome), directoryHint: .isDirectory)
+            .appending(path: ".config/banana/mac-release-test-account")
+        guard FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)),
               let path = ProcessInfo.processInfo.environment["BANANA_RELEASE_APP"],
               let bundle = Bundle(path: path), let identifier = bundle.bundleIdentifier else {
             throw NSError(domain: "ReleaseLaunch", code: 1, userInfo: [NSLocalizedDescriptionKey:
@@ -31,7 +31,7 @@ final class ReleaseLaunchTests: XCTestCase {
                             "BANANA_MODULE_PODCASTS": "library"]
         sidebarPages.formUnion(modules.split(whereSeparator: \.isWhitespace).compactMap { destinations[String($0)] })
         localNetworkPurpose = bundle.object(forInfoDictionaryKey: "NSLocalNetworkUsageDescription") as? String
-        app = XCUIApplication(url: URL(fileURLWithPath: path))
+        app = XCUIApplication(url: URL(filePath: path))
     }
 
     override func tearDownWithError() throws {

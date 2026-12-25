@@ -11,14 +11,6 @@ struct WorkoutBuildResult: Sendable {
 }
 
 enum WorkoutPlanBuilder {
-    static var isAIAvailable: Bool {
-        #if canImport(FoundationModels)
-        return SystemLanguageModel.default.availability == .available
-        #else
-        return false
-        #endif
-    }
-
     static func build(preferences: WorkoutPreferences) async -> WorkoutBuildResult {
         let fallback = DeterministicWorkoutBuilder.build(preferences: preferences)
         #if canImport(FoundationModels)

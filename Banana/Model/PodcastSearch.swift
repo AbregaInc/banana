@@ -1,12 +1,26 @@
 #if BANANA_MODULE_PODCASTS
 import Foundation
 
-struct PodcastSearchResult: Identifiable, Hashable {
+struct PodcastSearchResult: Identifiable, Hashable, Sendable {
     let id: Int
     let title: String
     let author: String
     let feedURL: URL
     let artworkURL: URL?
+}
+
+enum PodcastSearchError: LocalizedError, Equatable, Sendable {
+    case httpStatus(Int)
+    case invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .httpStatus(let code):
+            return "Podcast search returned HTTP \(code). Try again later."
+        case .invalidResponse:
+            return "Podcast search returned an invalid response. Try again later."
+        }
+    }
 }
 
 enum PodcastSearch {
@@ -20,7 +34,7 @@ enum PodcastSearch {
         let artworkUrl100: String?
     }
 
-    static func search(_ term: String) async throws -> [PodcastSearchResult] {
+    static func search(_ term: String, session: URLSession = .shared) async throws -> [PodcastSearchResult] {
         let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
 
@@ -32,10 +46,16 @@ enum PodcastSearch {
         ]
         guard let url = comps.url else { return [] }
 
-        let (data, _) = try await URLSession.shared.data(from: url)
-        let response = try JSONDecoder().decode(Response.self, from: data)
+        let (data, response) = try await session.data(from: url)
+        guard let http = response as? HTTPURLResponse else {
+            throw PodcastSearchError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw PodcastSearchError.httpStatus(http.statusCode)
+        }
+        let decoded = try JSONDecoder().decode(Response.self, from: data)
 
-        return response.results.compactMap { item in
+        return decoded.results.compactMap { item in
             guard let id = item.collectionId,
                   let feed = item.feedUrl.flatMap(URL.init(string:)) else { return nil }
             return PodcastSearchResult(

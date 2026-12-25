@@ -120,7 +120,7 @@ final class MailWriterTests: MailStoreTestCase {
     }
 
     private func fileSize(_ url: URL) -> Int {
-        ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.intValue ?? 0
+        ((try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.size]) as? NSNumber)?.intValue ?? 0
     }
 
     private func holdTheWriter(_ writer: MailWriter) async -> (Piece, release: MailTestGate) {
@@ -394,7 +394,7 @@ final class MailWriterTests: MailStoreTestCase {
 
     func testALogGrownToTwelveMegabytesAndCheckpointedIsCutToEightMebibytesByTheNextWrite() async throws {
         let (stores, writer) = try await makeWriter()
-        let log = URL(fileURLWithPath: stores.directories.indexDatabase.path + "-wal")
+        let log = URL(filePath: stores.directories.indexDatabase.path + "-wal")
 
         writer.submit(heavyPiece(megabytes: 12))
         try await settle(writer)
@@ -446,7 +446,7 @@ final class MailWriterTests: MailStoreTestCase {
 
     func testTruncateCheckpointEmptiesTheIndexLogAndStartsTheCountAgain() async throws {
         let (stores, writer) = try await makeWriter()
-        let log = URL(fileURLWithPath: stores.directories.indexDatabase.path + "-wal")
+        let log = URL(filePath: stores.directories.indexDatabase.path + "-wal")
 
         writer.submit(heavyPiece(megabytes: 3))
         try await settle(writer)
@@ -535,7 +535,7 @@ final class MailWriterTests: MailStoreTestCase {
         let (stores, writer) = try await makeWriter()
         let events = EventLog()
         let first = KeptLog("first", log: events), second = KeptLog("second", log: events)
-        let indexLog = URL(fileURLWithPath: stores.directories.indexDatabase.path + "-wal")
+        let indexLog = URL(filePath: stores.directories.indexDatabase.path + "-wal")
         let sizeWhenAsked = MailTestList<Int>()
         let onQueue = MailTestList<Bool>()
         first.onTruncate = { sizeWhenAsked.add(self.fileSize(indexLog)); onQueue.add(MailWriter.isOnWriterQueue) }

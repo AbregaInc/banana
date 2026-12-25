@@ -149,4 +149,41 @@ enum NotesAudioFeedback {
 enum NotesSyncIndicatorText {
     static let unavailableHelp = "iCloud sync is unavailable"
 }
+
+final class SpeakerTurnsCache {
+    struct Key: Hashable {
+        let id: UUID
+        let transcript: String?
+        let speakerNames: [Int: String]?
+        let timedWords: [TranscriptWord]?
+
+        init(note: VoiceNote) {
+            self.id = note.id
+            self.transcript = note.transcript
+            self.speakerNames = note.speakerNames
+            self.timedWords = note.timedWords
+        }
+    }
+
+    private var cachedKey: Key?
+    private var cachedTurns: [SpeakerTurnLine] = []
+    private(set) var recomputationCount = 0
+
+    func turns(for note: VoiceNote) -> [SpeakerTurnLine] {
+        let key = Key(note: note)
+        if cachedKey == key {
+            return cachedTurns
+        }
+        let turns = note.speakerTurns()
+        cachedKey = key
+        cachedTurns = turns
+        recomputationCount += 1
+        return turns
+    }
+
+    func invalidate() {
+        cachedKey = nil
+        cachedTurns = []
+    }
+}
 #endif

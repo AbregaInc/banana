@@ -6,6 +6,6 @@ extension View {
     }
 
     func groupedPage() -> some View {
-        background(Color(.systemGroupedBackground))
+        background(Color(uiColor: .systemGroupedBackground))
     }
 }

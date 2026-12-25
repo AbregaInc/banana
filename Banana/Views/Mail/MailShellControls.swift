@@ -199,7 +199,7 @@ struct MailActionsMenu: View {
                     }
                 }
                 #endif
-                if conversationActions { MailDiscardDraftItem(session: session) }
+                MailDiscardDraftItem(session: session)
             }
         } label: {
             Image(systemName: "ellipsis")

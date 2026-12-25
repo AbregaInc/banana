@@ -5,7 +5,7 @@ final class PinnedModelFilesTests: XCTestCase {
     private var folder: URL!
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("pinned-\(UUID().uuidString)", isDirectory: true)
+        folder = FileManager.default.temporaryDirectory.appending(path: "pinned-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -24,7 +24,7 @@ final class PinnedModelFilesTests: XCTestCase {
     }
 
     func testTheShippedPinDecodesWithEveryFileHashedAndAServingProfile() throws {
-        let url = SourceTree.root.appendingPathComponent("Banana/Pi/Resources/pi-local-model.json")
+        let url = SourceTree.root.appending(path: "Banana/Pi/Resources/pi-local-model.json")
         let pin = try JSONDecoder().decode(PinnedModelFiles.Manifest.self, from: Data(contentsOf: url))
         XCTAssertEqual(pin.revision.count, 40, "a full commit, never a branch")
         XCTAssertNotNil(pin.files["model.safetensors"])
@@ -37,7 +37,7 @@ final class PinnedModelFilesTests: XCTestCase {
 
     func testLargeAndMediumMlxServePinsEnableDirectToolUseWhileCompactUsesRouting() throws {
         let decode = { (filename: String) throws -> PinnedModelFiles.Manifest in
-            let url = SourceTree.root.appendingPathComponent("Banana/Pi/Resources/\(filename)")
+            let url = SourceTree.root.appending(path: "Banana/Pi/Resources/\(filename)")
             return try JSONDecoder().decode(PinnedModelFiles.Manifest.self, from: Data(contentsOf: url))
         }
         let gemma = try decode("pi-local-model-gemma.json")
@@ -50,7 +50,7 @@ final class PinnedModelFilesTests: XCTestCase {
     }
 
     func testTheFolderIsNamedByRevisionSoANewPinNeverOverwritesTheOld() throws {
-        let base = URL(fileURLWithPath: "/tmp/base")
+        let base = URL(filePath: "/tmp/base")
         let a = PinnedModelFiles.folder(for: try manifest([:], revision: "aaaaaaaaaaaaaaaa"), base: base)
         let b = PinnedModelFiles.folder(for: try manifest([:], revision: "bbbbbbbbbbbbbbbb"), base: base)
         XCTAssertEqual(a.path, "/tmp/base/Banana Pi/Models/Tiny-Model@aaaaaaaaaaaa")
@@ -60,7 +60,7 @@ final class PinnedModelFilesTests: XCTestCase {
     func testFilesAreReadyOnlyOnceVerifiedAndStamped() async throws {
         let files = ["config.json": Data("{}".utf8), "weights.bin": Data(repeating: 7, count: 1000)]
         let pin = try manifest(files)
-        for (name, data) in files { try data.write(to: folder.appendingPathComponent(name)) }
+        for (name, data) in files { try data.write(to: folder.appending(path: name)) }
         XCTAssertFalse(PinnedModelFiles.isChecked(pin, in: folder), "present but never checked")
         try await PinnedModelFiles.verify(pin, in: folder)
         try PinnedModelFiles.stamp(pin, in: folder)
@@ -71,16 +71,16 @@ final class PinnedModelFilesTests: XCTestCase {
     func testAFileWhoseSizeChangedIsNoLongerReady() async throws {
         let files = ["weights.bin": Data(repeating: 1, count: 64)]
         let pin = try manifest(files)
-        try files["weights.bin"]!.write(to: folder.appendingPathComponent("weights.bin"))
+        try files["weights.bin"]!.write(to: folder.appending(path: "weights.bin"))
         try await PinnedModelFiles.verify(pin, in: folder)
         try PinnedModelFiles.stamp(pin, in: folder)
-        try Data(repeating: 1, count: 10).write(to: folder.appendingPathComponent("weights.bin"))
+        try Data(repeating: 1, count: 10).write(to: folder.appending(path: "weights.bin"))
         XCTAssertFalse(PinnedModelFiles.isChecked(pin, in: folder))
     }
 
     func testATamperedFileIsRejectedAndDeletedSoItIsFetchedAgain() async throws {
         let pin = try manifest(["weights.bin": Data(repeating: 1, count: 64)])
-        let url = folder.appendingPathComponent("weights.bin")
+        let url = folder.appending(path: "weights.bin")
         try Data(repeating: 2, count: 64).write(to: url)
         do {
             try await PinnedModelFiles.verify(pin, in: folder)
@@ -88,7 +88,7 @@ final class PinnedModelFilesTests: XCTestCase {
         } catch let failure as PinnedModelFailure {
             XCTAssertEqual(failure.message, "weights.bin didn’t match its checksum")
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
     }
 
     func testAMissingFileIsIncomplete() async throws {
@@ -104,7 +104,7 @@ final class PinnedModelFilesTests: XCTestCase {
     func testVerifyStopsPromptlyWhenCancelledWithoutDeletingFiles() async throws {
         let payload = Data(repeating: 9, count: 16 << 20)
         let pin = try manifest(["weights.bin": payload])
-        let url = folder.appendingPathComponent("weights.bin")
+        let url = folder.appending(path: "weights.bin")
         try payload.write(to: url)
         let task = Task { try await PinnedModelFiles.verify(pin, in: self.folder) }
         task.cancel()
@@ -112,7 +112,7 @@ final class PinnedModelFilesTests: XCTestCase {
             try await task.value
             XCTFail("cancelled verification should throw")
         } catch is CancellationError {
-            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "cancelling must keep already downloaded files")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path(percentEncoded: false)), "cancelling must keep already downloaded files")
         }
     }
 
@@ -120,7 +120,7 @@ final class PinnedModelFilesTests: XCTestCase {
         let partA = Data(repeating: 1, count: 400)
         let partB = Data(repeating: 2, count: 600)
         let pin = try manifest(["a.bin": partA, "b.bin": partB])
-        try partA.write(to: folder.appendingPathComponent("a.bin"))
+        try partA.write(to: folder.appending(path: "a.bin"))
 
         XCTAssertEqual(LocalModelDownloadPolicy.completedBytes(pin, in: folder), 400)
         XCTAssertEqual(LocalModelDownloadPolicy.remainingBytes(pin, in: folder), 600)

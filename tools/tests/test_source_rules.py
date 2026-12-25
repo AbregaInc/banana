@@ -76,7 +76,8 @@ class SourceRulesTests(unittest.TestCase):
         )
         self.assertEqual(len(rules.url_path_findings('Shared/A.swift', legacy)), 5)
         self.assertEqual(len(rules.url_path_findings('Banana/Model/A.swift', legacy)), 5)
-        self.assertEqual(rules.url_path_findings('BananaTests/A.swift', legacy), [])
+        for target in ('BananaTests/', 'BananaUITests/', 'BananaMacReleaseUITests/', 'BananaMacUITests/', 'BananaNativePerformanceUITests/'):
+            self.assertEqual(len(rules.url_path_findings(f'{target}A.swift', legacy)), 5)
         self.assertEqual(rules.url_path_findings('tools/A.swift', legacy), [])
 
         modern = (
@@ -118,6 +119,35 @@ class SourceRulesTests(unittest.TestCase):
         )
         findings = rules.url_path_findings('Banana/Model/A.swift', code)
         self.assertEqual([f.split(':')[1] for f in findings], ['4', '7', '7'])
+
+    def test_deprecated_color_initializer_rule_enforces_production_targets(self):
+        legacy = (
+            'let a = Color(.systemBackground)\n'
+            'let b = Color(.windowBackgroundColor)\n'
+            'let c = SwiftUI.Color(.secondarySystemGroupedBackground)\n'
+            'let d = Color.init(.separator)\n'
+            'let e = Color(UIColor.systemGray)\n'
+            'let f = Color(NSColor.controlBackgroundColor)\n'
+        )
+        for target in ('Banana/Views/A.swift', 'BananaWidget/A.swift', 'Shared/A.swift', 'BananaMac/A.swift'):
+            findings = rules.color_init_findings(target, legacy)
+            self.assertEqual([f.split(':')[1] for f in findings], ['1', '2', '3', '4', '5', '6'])
+        for excluded in ('docs/A.swift', 'tools/A.swift', 'BananaTests/A.swift'):
+            self.assertEqual(rules.color_init_findings(excluded, legacy), [])
+
+        valid = (
+            'let a = Color(uiColor: .systemBackground)\n'
+            'let b = Color(nsColor: .windowBackgroundColor)\n'
+            'let c = Color("BrandAccent")\n'
+            'let d = Color(.displayP3, red: 1, green: 0, blue: 0, opacity: 1)\n'
+            'let e = Color(.sRGB, white: 0.5, opacity: 1)\n'
+            'let f = Color(.sRGBLinear, red: 0, green: 0, blue: 0)\n'
+            'let g = Color(.customAssetSymbol)\n'
+            'let h = MyColor(.systemBackground)\n'
+            'let i = "Color(.systemBackground)"\n'
+            '// Color(.windowBackgroundColor)\n'
+        )
+        self.assertEqual(rules.color_init_findings('Banana/Views/A.swift', valid), [])
 
     def test_agent_doc_links_must_resolve(self):
         exists = {'docs/agents/OPERATIONS.md', 'tools/config.sh'}.__contains__

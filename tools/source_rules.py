@@ -348,6 +348,11 @@ MODERN_URL_TARGETS = (
     'PerformanceHarness/',
     'BananaWatch/',
     'Banana/',
+    'BananaTests/',
+    'BananaUITests/',
+    'BananaMacReleaseUITests/',
+    'BananaMacUITests/',
+    'BananaNativePerformanceUITests/',
 )
 LEGACY_URL_PATH_COMPONENT = re.compile(r'\.append(?:ing)?PathComponent\s*\(')
 LEGACY_FILE_URL_WITH_PATH = re.compile(r'\bURL(?:\.init)?\s*\(\s*fileURLWithPath\s*:')
@@ -383,9 +388,64 @@ def url_path_findings(rel, text):
     return found
 
 
+COLOR_INIT_TARGETS = (
+    'Banana/',
+    'BananaMac/',
+    'BananaWidget/',
+    'BananaWatch/',
+    'BananaWatchWidget/',
+    'Shared/',
+)
+PLATFORM_COLOR_PROPERTIES = frozenset({
+    'label', 'secondaryLabel', 'tertiaryLabel', 'quaternaryLabel', 'quinaryLabel',
+    'systemFill', 'secondarySystemFill', 'tertiarySystemFill', 'quaternarySystemFill', 'quinarySystemFill',
+    'placeholderText', 'tintColor',
+    'systemBackground', 'secondarySystemBackground', 'tertiarySystemBackground',
+    'systemGroupedBackground', 'secondarySystemGroupedBackground', 'tertiarySystemGroupedBackground',
+    'separator', 'opaqueSeparator', 'link', 'darkText', 'lightText',
+    'systemRed', 'systemGreen', 'systemBlue', 'systemOrange', 'systemYellow', 'systemPink',
+    'systemPurple', 'systemTeal', 'systemIndigo', 'systemBrown', 'systemMint', 'systemCyan',
+    'systemGray', 'systemGray2', 'systemGray3', 'systemGray4', 'systemGray5', 'systemGray6',
+    'labelColor', 'secondaryLabelColor', 'tertiaryLabelColor', 'quaternaryLabelColor',
+    'textColor', 'placeholderTextColor', 'selectedTextColor', 'textBackgroundColor',
+    'selectedTextBackgroundColor', 'keyboardFocusIndicatorColor',
+    'unemphasizedSelectedTextColor', 'unemphasizedSelectedTextBackgroundColor',
+    'linkColor', 'separatorColor', 'selectedContentBackgroundColor',
+    'unemphasizedSelectedContentBackgroundColor', 'selectedMenuItemTextColor',
+    'gridColor', 'headerTextColor', 'alternatingContentBackgroundColors',
+    'controlAccentColor', 'controlColor', 'controlBackgroundColor', 'controlTextColor',
+    'disabledControlTextColor', 'selectedControlColor', 'selectedControlTextColor',
+    'alternateSelectedControlTextColor', 'scrubberTexturedBackground',
+    'windowBackgroundColor', 'windowFrameTextColor', 'underPageBackgroundColor',
+    'findHighlightColor', 'highlightColor', 'shadowColor',
+})
+LEGACY_COLOR_DOT_INIT = re.compile(r'(?<![\w.])(?:SwiftUI\.)?Color(?:\.init)?\s*\(\s*\.([A-Za-z_]\w*)(?=\s*[.)])')
+LEGACY_COLOR_TYPE_INIT = re.compile(r'(?<![\w.])(?:SwiftUI\.)?Color(?:\.init)?\s*\(\s*(UIColor|NSColor)\b')
+
+
+def color_init_findings(rel, text):
+    if not rel.endswith('.swift') or not rel.startswith(COLOR_INIT_TARGETS):
+        return []
+    if not any(rule.search(text) for rule in (LEGACY_COLOR_DOT_INIT, LEGACY_COLOR_TYPE_INIT)):
+        return []
+    code = swift_code_only(text)
+    found = []
+    for m in LEGACY_COLOR_DOT_INIT.finditer(code):
+        if m.group(1) not in PLATFORM_COLOR_PROPERTIES:
+            continue
+        line = code.count('\n', 0, m.start()) + 1
+        found.append(f'{rel}:{line}: deprecated Color(_:) (use Color(uiColor:) or Color(nsColor:))')
+    for m in LEGACY_COLOR_TYPE_INIT.finditer(code):
+        line = code.count('\n', 0, m.start()) + 1
+        label = 'uiColor' if m.group(1) == 'UIColor' else 'nsColor'
+        found.append(f'{rel}:{line}: deprecated Color(_:) (use Color({label}:))')
+    return found
+
+
 def findings(rel, text, exists):
     return comment_findings(rel, text) + lock_findings(rel, text) + app_storage_findings(rel, text) \
-        + doc_link_findings(rel, text, exists) + page_menu_findings(rel, text) + url_path_findings(rel, text)
+        + doc_link_findings(rel, text, exists) + page_menu_findings(rel, text) + url_path_findings(rel, text) \
+        + color_init_findings(rel, text)
 
 
 def git(*args):

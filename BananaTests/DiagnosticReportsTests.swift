@@ -4,7 +4,7 @@ final class DiagnosticReportsTests: XCTestCase {
     private var folder: URL!
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("diagnostics-\(UUID().uuidString)", isDirectory: true)
+        folder = FileManager.default.temporaryDirectory.appending(path: "diagnostics-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -35,7 +35,7 @@ final class DiagnosticReportsTests: XCTestCase {
     }
 
     private func outbox(_ lines: Lines = Lines()) -> DiagnosticOutbox {
-        DiagnosticOutbox(file: folder.appendingPathComponent("outbox.json"), journal: { lines.add($0) })
+        DiagnosticOutbox(file: folder.appending(path: "outbox.json"), journal: { lines.add($0) })
     }
 
     private func report(_ kind: String, _ json: String, signature: String? = nil) -> DiagnosticReport {
@@ -88,8 +88,8 @@ final class DiagnosticReportsTests: XCTestCase {
     }
 
     func testTheClientStaysWithinWhatTheServiceAccepts() throws {
-        let diagnostics = try String(contentsOf: SourceTree.root.appendingPathComponent("Service/src/diagnostics.js"), encoding: .utf8)
-        let app = try String(contentsOf: SourceTree.root.appendingPathComponent("Service/src/app.js"), encoding: .utf8)
+        let diagnostics = try String(contentsOf: SourceTree.root.appending(path: "Service/src/diagnostics.js"), encoding: .utf8)
+        let app = try String(contentsOf: SourceTree.root.appending(path: "Service/src/app.js"), encoding: .utf8)
         func number(_ pattern: String, in text: String) throws -> Int {
             let expression = try NSRegularExpression(pattern: pattern)
             let match = try XCTUnwrap(expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), pattern)

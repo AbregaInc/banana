@@ -63,10 +63,10 @@ final class MailPagerFitUITest: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         guard let folder = ProcessInfo.processInfo.environment["READING_SHOTS"] else { return }
-        let url = URL(fileURLWithPath: folder, isDirectory: true)
+        let url = URL(filePath: folder, directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         let tag = isPad ? "ipad-" : ""
-        try? picture.pngRepresentation.write(to: url.appendingPathComponent(tag + name + ".png"))
+        try? picture.pngRepresentation.write(to: url.appending(path: tag + name + ".png"))
     }
 
     private func spread(in app: XCUIApplication, x: CGFloat, from top: CGFloat, to bottom: CGFloat) throws -> Int {

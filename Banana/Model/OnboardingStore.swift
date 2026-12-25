@@ -42,6 +42,7 @@ final class OnboardingStore: NSObject, ObservableObject {
     @Published private(set) var emailOutcome: EmailSetup.Outcome?
     #if DEBUG
     @Published private(set) var sampleConnected = !ProcessInfo.processInfo.arguments.contains("--onboarding-start-disconnected")
+    private var sampleCopiesFailedOnce = false
     #endif
     private let pendingEmailKey = "onboardingPendingEmailAccounts"
     private var emailPolicyWatch: AnyCancellable?
@@ -156,6 +157,13 @@ final class OnboardingStore: NSObject, ObservableObject {
         guard !loadingCalendars else { return }
         #if DEBUG
         if OnboardingView.isSample {
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("--onboarding-calendars-fail"),
+               !(force && arguments.contains("--onboarding-calendars-recover-on-retry")) {
+                calendarLoader.finish(visibleCount: 0, error: "Calendars couldn\u{2019}t be loaded.")
+                calendarLoad = calendarLoader.state
+                return
+            }
             let visible = OnboardingView.sampleCalendars.filter { !$0.isDeleted && !$0.isHidden }.count
             calendarLoader.finish(visibleCount: visible, error: nil)
             calendarLoad = calendarLoader.state
@@ -184,6 +192,14 @@ final class OnboardingStore: NSObject, ObservableObject {
     func loadCopyPreview() async {
         if case .applying = copies { return }
         copies = .loading
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if OnboardingView.isSample, arguments.contains("--onboarding-copies-fail"), !sampleCopiesFailedOnce {
+            sampleCopiesFailedOnce = arguments.contains("--onboarding-copies-recover-on-retry")
+            copies = .failed("Busy copies couldn\u{2019}t be checked.")
+            return
+        }
+        #endif
         switch await CalendarWriteBack.shared.previewCopies() {
         case .success(let preview): copies = .ready(preview, updated: false)
         case .failure(let failure): copies = .failed(failure.message)
@@ -313,7 +329,6 @@ final class OnboardingStore: NSObject, ObservableObject {
         GoogleCalendarService.shared.isConnected
     }
     var remindersGranted: Bool { remindersStatus == .fullAccess }
-    var locationDenied: Bool { locationStatus == .denied || locationStatus == .restricted }
     var locationGranted: Bool {
         #if os(iOS)
         return locationStatus == .authorizedWhenInUse || locationStatus == .authorizedAlways

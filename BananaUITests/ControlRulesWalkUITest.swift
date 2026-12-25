@@ -1,7 +1,7 @@
 import XCTest
 
 final class ControlRulesWalkUITest: XCTestCase {
-    private let folder = ProcessInfo.processInfo.environment["CONTROL_SHOTS"].map { URL(fileURLWithPath: $0) }
+    private let folder = ProcessInfo.processInfo.environment["CONTROL_SHOTS"].map { URL(filePath: $0) }
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "phone" }
     private var step = 0
 
@@ -18,7 +18,7 @@ final class ControlRulesWalkUITest: XCTestCase {
             return
         }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? shot.pngRepresentation.write(to: folder.appendingPathComponent(String(format: "%@-%02d-%@.png", device, step, name)))
+        try? shot.pngRepresentation.write(to: folder.appending(path: String(format: "%@-%02d-%@.png", device, step, name)))
     }
 
     private func launch(tab: String, fixedPlanMode: Bool = true) -> XCUIApplication {

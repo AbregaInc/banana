@@ -7,16 +7,11 @@ struct MacEventInspectorView: View {
     @Environment(\.weekSmartStore) private var smartRef
     @ObservedObject private var nav = MacNavigator.shared
 
-    private struct LoadKey: Equatable {
-        let meetingID: String
-        let attempt: Int
-    }
-
     @State private var loader = EventDetailLoadTracker<GoogleCalendarEvent>()
     @State private var loadAttempt = 0
-    @State private var notesText: AttributedString?
     private var details: GoogleCalendarEvent? { loader.details }
     private var loadState: DetailsLoadState { loader.loadState }
+    private var notesText: AttributedString? { loader.notesText }
     private var canEdit: Bool { DetailsLoadState.canEdit(detailsCanEditPersonal: details?.canEditPersonal) }
     @State private var editingGoogle = false
     #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
@@ -93,19 +88,26 @@ struct MacEventInspectorView: View {
                 GettingThereView(meeting: meeting)
                     .font(.system(size: 13))
 
-                detailsStatus
+                EventDetailStatusView(
+                    state: loadState,
+                    accessibilityPrefix: "mac.eventInspector",
+                    controlSize: .small,
+                    loadingFont: .system(size: 13),
+                    errorFont: .system(size: 13),
+                    retryStyle: .inline,
+                    onRetry: { loadAttempt += 1 }
+                )
 
                 if let attendees = details?.attendees, !attendees.isEmpty {
                     section("Guests · \(attendees.count)") {
                         VStack(alignment: .leading, spacing: DS.Space.s - 2) {
                             ForEach(attendees) { attendee in
-                                HStack(spacing: DS.Space.s) {
-                                    statusIcon(attendee.responseStatus)
+                                EventAttendeeRow(attendee: attendee) {
                                     #if os(macOS) && BANANA_UNRELEASED
                                     EntityNameButton(reference: .guest(email: attendee.email, name: attendee.displayName, organizer: attendee.isOrganizer, response: attendee.responseStatus)) {
                                         Text(attendee.displayName ?? attendee.email)
-                                        .font(.system(size: 13))
-                                        .lineLimit(1)
+                                            .font(.system(size: 13))
+                                            .lineLimit(1)
                                     }
                                     #else
                                     Text(attendee.displayName ?? attendee.email)
@@ -113,12 +115,6 @@ struct MacEventInspectorView: View {
                                         .lineLimit(1)
                                         .textSelection(.enabled)
                                     #endif
-                                    if attendee.isOrganizer {
-                                        Text("Organizer").font(.caption).foregroundStyle(DS.Palette.quietText)
-                                    }
-                                    if attendee.isCurrentUser {
-                                        Text("You").font(.caption).foregroundStyle(DS.Palette.quietText)
-                                    }
                                 }
                             }
                         }
@@ -134,23 +130,11 @@ struct MacEventInspectorView: View {
                 }
                 #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
                 section("Meeting notes") {
-                    let recording = noteStore.isRecording
-                    Button {
-                        if recording {
-                            noteStore.finishCapture()
-                        } else {
-                            let names = details?.attendees.map { $0.displayName ?? $0.email }
-                            noteStore.beginMeetingCapture(for: meeting, attendees: names)
-                        }
-                    } label: {
-                        Label(
-                            recording ? "Stop recording" : "Record meeting",
-                            systemImage: recording ? "stop.circle.fill" : "mic.circle.fill"
-                        )
-                        .foregroundStyle(recording ? .red : DS.Palette.accent)
-                    }
+                    EventMeetingCaptureButton(
+                        meeting: meeting,
+                        attendeeNames: details?.attendees.map { $0.displayName ?? $0.email }
+                    )
                     .buttonStyle(.secondary)
-                    .accessibilityIdentifier(recording ? "event.meeting.stop" : "event.meeting.record")
 
                     ForEach(noteStore.notes(forEventID: meeting.id)) { note in
                         HStack(spacing: DS.Space.s) {
@@ -201,7 +185,14 @@ struct MacEventInspectorView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onChange(of: meeting.id) { rsvpSelection.reset() }
-        .task(id: LoadKey(meetingID: meeting.id, attempt: loadAttempt)) { await reload() }
+        .task(id: EventDetailLoadKey(meetingID: meeting.id, attempt: loadAttempt)) {
+            await EventDetailLoadTracker<GoogleCalendarEvent>.reload(
+                override: debugLoadOverride,
+                fetch: { try await GoogleCalendarService.shared.event(for: meeting) },
+                notes: { ShowNotes.attributed($0.notes) },
+                apply: { $0(&loader) }
+            )
+        }
         .sheet(isPresented: $editingGoogle) {
             GoogleCalendarEventView(meeting: meeting) {
                 Task {
@@ -217,38 +208,6 @@ struct MacEventInspectorView: View {
                 .frame(minWidth: 460, minHeight: 520)
         }
         #endif
-    }
-
-    @ViewBuilder private var detailsStatus: some View {
-        switch loadState {
-        case .loaded:
-            EmptyView()
-        case .loading:
-            HStack(spacing: DS.Space.s) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Loading details\u{2026}")
-                    .foregroundStyle(.secondary)
-            }
-            .font(.system(size: 13))
-            .accessibilityIdentifier("mac.eventInspector.loading")
-        case .failed(let message):
-            VStack(alignment: .leading, spacing: DS.Space.s) {
-                Label {
-                    Text(message)
-                        .foregroundStyle(DS.Palette.danger)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(DS.Palette.danger)
-                }
-                .font(.system(size: 13))
-                Button("Retry") { loadAttempt += 1 }
-                    .buttonStyle(.inline)
-                    .accessibilityIdentifier("mac.eventInspector.retry")
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("mac.eventInspector.loadError")
-        }
     }
 
     private var rsvpRow: some View {
@@ -296,39 +255,13 @@ struct MacEventInspectorView: View {
         }
     }
 
-    private func reload() async {
-        loader.beginLoad()
-        notesText = nil
+    private var debugLoadOverride: EventDetailLoadOverride? {
         #if DEBUG
         if SmartScheduleStore.isStoreCapture {
-            loader.markLoadedWithoutDetails()
-            return
+            return .loadedWithoutDetails()
         }
         #endif
-        do {
-            let loaded = try await GoogleCalendarService.shared.event(for: meeting)
-            guard !Task.isCancelled else { return }
-            loader.finishLoad(loaded)
-            notesText = ShowNotes.attributed(loaded.notes)
-        } catch {
-            loader.failLoad(error, isCancelled: Task.isCancelled)
-            if case .failed = loader.loadState {
-                notesText = nil
-            }
-        }
-    }
-
-    @ViewBuilder private func statusIcon(_ status: String?) -> some View {
-        switch status {
-        case "accepted":
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.Palette.success)
-        case "declined":
-            Image(systemName: "xmark.circle.fill").foregroundStyle(DS.Palette.danger)
-        case "tentative":
-            Image(systemName: "questionmark.circle.fill").foregroundStyle(DS.Palette.warning)
-        default:
-            Image(systemName: "circle").foregroundStyle(.secondary)
-        }
+        return nil
     }
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {

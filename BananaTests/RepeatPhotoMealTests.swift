@@ -229,7 +229,7 @@ final class MealPhotoPrintsTests: XCTestCase {
     private var directory: URL!
 
     override func setUpWithError() throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("prints-\(UUID().uuidString)", isDirectory: true)
+        directory = FileManager.default.temporaryDirectory.appending(path: "prints-\(UUID().uuidString)", directoryHint: .isDirectory)
     }
 
     override func tearDownWithError() throws {
@@ -242,13 +242,13 @@ final class MealPhotoPrintsTests: XCTestCase {
         await prints.store([0.25, -0.5, 1], id)
         XCTAssertTrue(prints.url(id).lastPathComponent.hasSuffix(".r\(MealPhotoPrints.revision).print"))
         let again = MealPhotoPrints(directory: directory)
-        let read = await again.prints([id: directory.appendingPathComponent("no-such-photo.jpg")])
+        let read = await again.prints([id: directory.appending(path: "no-such-photo.jpg")])
         XCTAssertEqual(read[id], [0.25, -0.5, 1])
     }
 
     func testAPhotoNotHereHasNoPrint() async {
         let prints = MealPhotoPrints(directory: directory)
-        let read = await prints.prints([UUID(): directory.appendingPathComponent("missing.jpg")])
+        let read = await prints.prints([UUID(): directory.appending(path: "missing.jpg")])
         XCTAssertTrue(read.isEmpty)
     }
 
@@ -257,7 +257,7 @@ final class MealPhotoPrintsTests: XCTestCase {
         let kept = UUID(), gone = UUID()
         await prints.store([1, 2], kept)
         await prints.store([3, 4], gone)
-        let oldRevision = directory.appendingPathComponent("\(kept.uuidString).r1.print")
+        let oldRevision = directory.appending(path: "\(kept.uuidString).r1.print")
         try Data([0, 0, 128, 63]).write(to: oldRevision)
         await prints.prune(keeping: [kept])
         let left = try FileManager.default.contentsOfDirectory(atPath: directory.path)

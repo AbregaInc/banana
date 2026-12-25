@@ -603,6 +603,8 @@ targets:
       - path: Banana/Model/ArtworkDisk.swift
       - path: Banana/Model/PublisherDownload.swift
       - path: Banana/Model/FeedParser.swift
+      - path: Banana/Model/PodcastSearch.swift
+      - path: Banana/Model/AddPodcastModel.swift
       - path: Banana/Model/VoiceNote.swift
       - path: Banana/Model/LiveFilter.swift
       - path: Shared/LiveFilterRules.json
@@ -610,6 +612,7 @@ targets:
       - path: Banana/Model/NoteRepository.swift
       - path: Banana/Model/NoteQueryCache.swift
       - path: Banana/Model/NotesViewState.swift
+      - path: Banana/Model/VoiceCaptureState.swift
       - path: Banana/Model/PlanSearchIndex.swift
       - path: Banana/Model/TimeRangeIndex.swift
       - path: Banana/Model/ListenEvent.swift
@@ -619,6 +622,7 @@ targets:
       - path: Banana/Model/AppSupport.swift
       - path: Banana/Model/CalendarEventTitlePolicy.swift
       - path: Banana/Model/CalendarWriteBackPolicy.swift
+      - path: Banana/Model/WriteBackStatus.swift
       - path: Banana/Model/TravelBlockPolicy.swift
       - path: Banana/Model/TravelPlaces.swift
       - path: Banana/Model/TravelRouteCache.swift
@@ -692,6 +696,7 @@ targets:
       - path: Banana/Model/WhatsAppReadChanges.swift
       - path: Banana/Model/CalendarChangeRules.swift
       - path: Banana/Model/EventDetailLoadState.swift
+      - path: Banana/Model/EventAuthoringGuardrails.swift
       - path: Banana/Model/PeerBrowsePacing.swift
       - path: Banana/Model/PodcastDownloadTasks.swift
       - path: Banana/Model/GuidedSession.swift
@@ -821,6 +826,8 @@ targets:
       - path: BananaTests/GoogleRecurrenceTruncationTests.swift
       - path: Banana/Model/EventRepeat.swift
       - path: Banana/Model/RoutineEditorValues.swift
+      - path: Banana/Model/SheetDraftGuard.swift
+      - path: Banana/Model/FoodCaptureDraft.swift
       - path: Banana/Model/RedundantDefaults.swift
       - path: Banana/Model/ReachabilityJournal.swift
       - path: Banana/Model/EventPhrase.swift
@@ -877,6 +884,9 @@ targets:
       - path: Banana/Model/AlertClearOutbox.swift
       - path: Banana/Model/Sync/HealthConsentSender.swift
       - path: Shared/VoiceNoteHandoff.swift
+      - path: Shared/DiagnosticsTracing.swift
+      - path: Shared/VoiceCaptureSupport.swift
+      - path: Shared/ListenProgressMessage.swift
       - path: Banana/Model/ProblemReports/ProblemReport.swift
       - path: Banana/Model/ProblemReports/ReportScrubber.swift
       - path: Banana/Model/ProblemReports/ReportedConversation.swift
@@ -931,6 +941,7 @@ targets:
       - path: Banana/Model/Sync/Adapters/BookingTypeAdapter.swift
       - path: Banana/Model/Booking/BookingType.swift
       - path: Banana/Model/Booking/BookingHandle.swift
+      - path: Banana/Model/Booking/BookingCenter.swift
       - path: Banana/Model/Booking/BookingTypeStore.swift
       - path: Banana/Model/Booking/Whereabouts.swift
       - path: Banana/Model/Sync/Adapters/WhereaboutsAdapter.swift
@@ -1030,6 +1041,8 @@ targets:
       - path: Shared/PodcastSkipPlan.swift
       - path: Shared/PodcastSkipCorrections.swift
       - path: Shared/VoiceNoteHandoff.swift
+      - path: Shared/VoiceCaptureSupport.swift
+      - path: Shared/ListenProgressMessage.swift
     info:
       path: BananaWatch/Info.plist
       properties:

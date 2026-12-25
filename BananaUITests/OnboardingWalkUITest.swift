@@ -49,7 +49,7 @@ final class OnboardingWalkUITest: XCTestCase {
     }
 
     private var folder: URL? {
-        ProcessInfo.processInfo.environment["ONBOARDING_SHOTS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ProcessInfo.processInfo.environment["ONBOARDING_SHOTS"].map { URL(filePath: $0, directoryHint: .isDirectory) }
     }
 
     private func keep(_ app: XCUIApplication, _ name: String) {
@@ -64,7 +64,7 @@ final class OnboardingWalkUITest: XCTestCase {
             return
         }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? shot.pngRepresentation.write(to: folder.appendingPathComponent(title + ".png"))
+        try? shot.pngRepresentation.write(to: folder.appending(path: title + ".png"))
         var lines = ["", "== \(title)"]
         if springboard.alerts.firstMatch.exists, let alert = try? springboard.alerts.firstMatch.snapshot() {
             lines.append("  SYSTEM PROMPT")
@@ -184,7 +184,7 @@ final class OnboardingWalkUITest: XCTestCase {
 
     private func say(_ text: String) {
         guard let folder else { return }
-        let file = folder.appendingPathComponent("\(device)-\(walk)-walk.txt")
+        let file = folder.appending(path: "\(device)-\(walk)-walk.txt")
         let data = Data((text + "\n").utf8)
         if let handle = try? FileHandle(forWritingTo: file) {
             defer { try? handle.close() }
@@ -588,6 +588,106 @@ final class OnboardingWalkUITest: XCTestCase {
         XCTAssertFalse(app.buttons["onboarding.openEmail"].exists)
         pause(0.5)
         keep(app, "calendar-connected")
+    }
+
+    func testFailedCalendarLoadCanDeferToReceipt() {
+        continueAfterFailure = false
+        walk = "calendar-defer"
+        let app = XCUIApplication()
+        app.launchArguments = ["--disable-icloud", "--no-space-sync", "--modules", "plan", "-onboardingCompleted", "NO",
+                               "-calendarWriteBack.questionAnswered", "NO", "-calendarWriteBack.userConfigured", "NO",
+                               "--onboarding-sample", "--onboarding-email-eligible", "--onboarding-calendars-fail",
+                               "--onboarding-step", "calendars"]
+        app.withoutSpaceSync()
+        app.launch()
+
+        let problem = app.staticTexts["onboarding.calendars.problem"]
+        XCTAssertTrue(problem.waitForExistence(timeout: 25), "failed calendar message did not appear")
+        let retry = app.buttons["onboarding.calendars.retry"]
+        XCTAssertTrue(retry.exists && retry.isHittable, "calendar Retry button is not focusable and hittable")
+        assertFullSize(retry, "Retry")
+        let go = app.buttons["onboarding.continue"]
+        XCTAssertTrue(go.exists && !go.isEnabled, "Continue should stay disabled while calendars failed to load")
+        let skip = app.buttons["onboarding.calendars.skip"]
+        XCTAssertTrue(skip.exists && skip.isHittable, "Set up calendars later button did not appear")
+        XCTAssertEqual(skip.label, "Set up calendars later")
+        assertFullSize(skip, "Set up calendars later")
+        pause(0.5)
+        keep(app, "calendars-failed")
+
+        skip.tap()
+        let open = app.buttons["onboarding.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 8), "deferring calendars did not advance to Done receipt")
+        let account = app.descendants(matching: .any)["onboarding.receipt.calendar"]
+        XCTAssertTrue(account.label.contains("noor@plan.example"), "receipt lost connected account: \(account.label)")
+        let email = app.descendants(matching: .any)["onboarding.receipt.email"]
+        XCTAssertTrue(email.label.contains("Connected"), "receipt lost email status: \(email.label)")
+        let shown = app.descendants(matching: .any)["onboarding.receipt.shown"]
+        XCTAssertTrue(shown.label.contains("Set up later"), "deferred Shown row should say Set up later: \(shown.label)")
+        let busy = app.descendants(matching: .any)["onboarding.receipt.busy"]
+        XCTAssertTrue(busy.label.contains("Set up later"), "deferred Busy row should say Set up later: \(busy.label)")
+        XCTAssertTrue(app.buttons["onboarding.openEmail"].exists, "Open Email should remain available for eligible account")
+        pause(0.5)
+        keep(app, "receipt-deferred")
+
+        open.tap()
+        XCTAssertTrue(app.buttons["plan.calendar.connect"].waitForExistence(timeout: 15)
+                      || app.otherElements["plan"].waitForExistence(timeout: 1), "deferred receipt did not open the app")
+    }
+
+    func testFailedCalendarLoadRecoversOnRetry() {
+        continueAfterFailure = false
+        walk = "calendar-retry"
+        let app = XCUIApplication()
+        app.launchArguments = ["--disable-icloud", "--no-space-sync", "--modules", "plan", "-onboardingCompleted", "NO",
+                               "-calendarWriteBack.questionAnswered", "NO", "-calendarWriteBack.userConfigured", "NO",
+                               "--onboarding-sample", "--onboarding-email-eligible",
+                               "--onboarding-calendars-fail", "--onboarding-calendars-recover-on-retry",
+                               "--onboarding-step", "calendars"]
+        app.withoutSpaceSync()
+        app.launch()
+
+        let retry = app.buttons["onboarding.calendars.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 25), "calendar Retry button did not appear")
+        XCTAssertTrue(app.buttons["onboarding.calendars.skip"].exists)
+        XCTAssertFalse(app.buttons["onboarding.continue"].isEnabled)
+
+        retry.tap()
+        XCTAssertTrue(app.switches["onboarding.busy.Work"].waitForExistence(timeout: 8), "calendars did not load after Retry")
+        XCTAssertFalse(app.buttons["onboarding.calendars.skip"].exists, "skip button should disappear once calendars load")
+        XCTAssertFalse(app.staticTexts["onboarding.calendars.problem"].exists)
+        XCTAssertTrue(app.buttons["onboarding.continue"].isEnabled, "Continue should enable once calendars load")
+        pause(0.5)
+        keep(app, "calendars-recovered")
+    }
+
+    func testFailedCopyPreviewExposesAccessibleRetryButton() {
+        continueAfterFailure = false
+        walk = "copies-retry"
+        let app = XCUIApplication()
+        app.launchArguments = ["--disable-icloud", "--no-space-sync", "--modules", "plan", "-onboardingCompleted", "NO",
+                               "-calendarWriteBack.questionAnswered", "NO", "-calendarWriteBack.userConfigured", "NO",
+                               "--onboarding-sample", "--onboarding-copies-fail", "--onboarding-copies-recover-on-retry",
+                               "--onboarding-step", "copies"]
+        app.withoutSpaceSync()
+        app.launch()
+
+        let problem = app.staticTexts["onboarding.copies.problem"]
+        XCTAssertTrue(problem.waitForExistence(timeout: 25), "failed copy preview message did not appear")
+        let retry = app.buttons["onboarding.copies.retry"]
+        XCTAssertTrue(retry.exists && retry.isHittable, "Copy Busy Time Retry button must be exposed and hittable")
+        assertFullSize(retry, "Retry")
+        let create = app.buttons["onboarding.copies.create"]
+        XCTAssertTrue(create.exists && !create.isEnabled)
+        pause(0.5)
+        keep(app, "copies-failed")
+
+        retry.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { create.isEnabled }, "tapping Retry did not reload copy preview")
+        XCTAssertEqual(create.label, "Create 12 Busy events")
+        XCTAssertFalse(app.buttons["onboarding.copies.retry"].exists)
+        pause(0.5)
+        keep(app, "copies-recovered")
     }
 
     private func launchConnectionSample(at stage: String, gmailGranted: Bool = true) -> XCUIApplication {

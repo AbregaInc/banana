@@ -35,7 +35,7 @@ final class MailSenderPolicyTests: XCTestCase {
         }
     }
     private func directory() async throws -> MailDirectories {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sender-policy-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "sender-policy-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try await Task.detached { try MailDirectories(root: root) }.value
     }

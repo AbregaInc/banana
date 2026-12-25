@@ -96,6 +96,173 @@ final class EventDetailLoadAndDeclineTests: XCTestCase {
         XCTAssertNil(tracker.details)
     }
 
+    func testLoadKeyEqualityUsesMeetingIDAndAttempt() {
+        XCTAssertEqual(EventDetailLoadKey(meetingID: "evt-1", attempt: 0),
+                       EventDetailLoadKey(meetingID: "evt-1", attempt: 0))
+        XCTAssertNotEqual(EventDetailLoadKey(meetingID: "evt-1", attempt: 0),
+                          EventDetailLoadKey(meetingID: "evt-1", attempt: 1))
+        XCTAssertNotEqual(EventDetailLoadKey(meetingID: "evt-1", attempt: 0),
+                          EventDetailLoadKey(meetingID: "evt-2", attempt: 0))
+    }
+
+    @MainActor
+    func testReloadSuccessPopulatesDetailsAndNotes() async {
+        var tracker = EventDetailLoadTracker<LoadedEvent>()
+        var observedStates: [DetailsLoadState] = []
+        let expected = LoadedEvent(canEditPersonal: true, attendees: ["noor@plan.example"], notes: "Agenda: review")
+
+        await EventDetailLoadTracker<LoadedEvent>.reload(
+            fetch: {
+                XCTAssertEqual(tracker.loadState, .loading)
+                XCTAssertNil(tracker.details)
+                XCTAssertNil(tracker.notesText)
+                return expected
+            },
+            notes: { ShowNotes.attributed($0.notes) },
+            apply: { mutate in
+                mutate(&tracker)
+                observedStates.append(tracker.loadState)
+            }
+        )
+
+        XCTAssertEqual(observedStates, [.loading, .loaded])
+        XCTAssertEqual(tracker.loadState, .loaded)
+        XCTAssertEqual(tracker.details, expected)
+        XCTAssertEqual(tracker.notesText, ShowNotes.attributed("Agenda: review"))
+    }
+
+    @MainActor
+    func testReloadCancellationLeavesTrackerLoadingWithoutError() async {
+        var tracker = EventDetailLoadTracker<LoadedEvent>()
+
+        await EventDetailLoadTracker<LoadedEvent>.reload(
+            fetch: { throw CancellationError() },
+            notes: { ShowNotes.attributed($0.notes) },
+            apply: { $0(&tracker) }
+        )
+        XCTAssertEqual(tracker.loadState, .loading)
+        XCTAssertNil(tracker.details)
+        XCTAssertNil(tracker.notesText)
+
+        await EventDetailLoadTracker<LoadedEvent>.reload(
+            fetch: { throw URLError(.cancelled) },
+            notes: { ShowNotes.attributed($0.notes) },
+            apply: { $0(&tracker) }
+        )
+        XCTAssertEqual(tracker.loadState, .loading)
+        XCTAssertNil(tracker.details)
+        XCTAssertNil(tracker.notesText)
+
+        let task = Task { @MainActor in
+            var taskTracker = EventDetailLoadTracker<LoadedEvent>()
+            await EventDetailLoadTracker<LoadedEvent>.reload(
+                fetch: {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return LoadedEvent(canEditPersonal: true, attendees: [], notes: "Ignored")
+                },
+                notes: { ShowNotes.attributed($0.notes) },
+                apply: { $0(&taskTracker) }
+            )
+            return taskTracker
+        }
+        let cancelledTracker = await task.value
+        XCTAssertEqual(cancelledTracker.loadState, .loading)
+        XCTAssertNil(cancelledTracker.details)
+        XCTAssertNil(cancelledTracker.notesText)
+    }
+
+    @MainActor
+    func testReloadFailureRecordsErrorAndClearsPreviousDetailsAndNotes() async {
+        var tracker = EventDetailLoadTracker<LoadedEvent>()
+        let initial = LoadedEvent(canEditPersonal: true, attendees: ["noor@plan.example"], notes: "Old notes")
+        tracker.finishLoad(initial, notes: ShowNotes.attributed(initial.notes))
+
+        await EventDetailLoadTracker<LoadedEvent>.reload(
+            fetch: { throw SampleError(message: "Offline") },
+            notes: { ShowNotes.attributed($0.notes) },
+            apply: { $0(&tracker) }
+        )
+
+        XCTAssertEqual(tracker.loadState, .failed("Offline"))
+        XCTAssertNil(tracker.details)
+        XCTAssertNil(tracker.notesText)
+    }
+
+    @MainActor
+    func testReloadRetryRecoversFromFailure() async {
+        var tracker = EventDetailLoadTracker<LoadedEvent>()
+        var attempts = 0
+        let expected = LoadedEvent(canEditPersonal: true, attendees: ["noor@plan.example"], notes: "Recovered")
+
+        await EventDetailLoadTracker<LoadedEvent>.reload(
+            fetch: {
+                attempts += 1
+                throw SampleError(message: "Timed out")
+            },
+            notes: { ShowNotes.attributed($0.notes) },
+            apply: { $0(&tracker) }
+        )
+        XCTAssertEqual(attempts, 1)
+        XCTAssertEqual(tracker.loadState, .failed("Timed out"))
+
+        var retryStates: [DetailsLoadState] = []
+        await EventDetailLoadTracker<LoadedEvent>.reload(
+            fetch: {
+                attempts += 1
+                return expected
+            },
+            notes: { ShowNotes.attributed($0.notes) },
+            apply: { mutate in
+                mutate(&tracker)
+                retryStates.append(tracker.loadState)
+            }
+        )
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(retryStates, [.loading, .loaded])
+        XCTAssertEqual(tracker.loadState, .loaded)
+        XCTAssertEqual(tracker.details, expected)
+        XCTAssertEqual(tracker.notesText, ShowNotes.attributed("Recovered"))
+    }
+
+    @MainActor
+    func testReloadDebugOverrideSkipsFetchAndAppliesPreviewNotes() async {
+        var emptyOverrideTracker = EventDetailLoadTracker<LoadedEvent>()
+        var fetchCalled = false
+
+        await EventDetailLoadTracker<LoadedEvent>.reload(
+            override: .loadedWithoutDetails(),
+            fetch: {
+                fetchCalled = true
+                return LoadedEvent(canEditPersonal: true, attendees: [], notes: "Unused")
+            },
+            notes: { ShowNotes.attributed($0.notes) },
+            apply: { $0(&emptyOverrideTracker) }
+        )
+
+        XCTAssertFalse(fetchCalled)
+        XCTAssertEqual(emptyOverrideTracker.loadState, .loaded)
+        XCTAssertNil(emptyOverrideTracker.details)
+        XCTAssertNil(emptyOverrideTracker.notesText)
+
+        var linksOverrideTracker = EventDetailLoadTracker<LoadedEvent>()
+        let previewNotes = ShowNotes.attributed("Agenda: https://docs.example.com/review")
+
+        await EventDetailLoadTracker<LoadedEvent>.reload(
+            override: .loadedWithoutDetails(notes: previewNotes),
+            fetch: {
+                fetchCalled = true
+                return LoadedEvent(canEditPersonal: true, attendees: [], notes: "Unused")
+            },
+            notes: { ShowNotes.attributed($0.notes) },
+            apply: { $0(&linksOverrideTracker) }
+        )
+
+        XCTAssertFalse(fetchCalled)
+        XCTAssertEqual(linksOverrideTracker.loadState, .loaded)
+        XCTAssertNil(linksOverrideTracker.details)
+        XCTAssertEqual(linksOverrideTracker.notesText, previewNotes)
+    }
+
     func testDeclineThrowsNotInCalendarWhenEventIDIsMissing() {
         var called = false
         XCTAssertThrowsError(try InvitationReplyDecline.run(meeting(eventID: nil)) { _, _, _ in

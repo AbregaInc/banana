@@ -127,7 +127,7 @@ import GRDB
     }
 
     private func source(_ gmail: Gmail, held: [(thread: String, subject: String, date: Int64)]) async throws -> (MailLiveSource, MailStores) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-gmail-search-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-gmail-search-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         _ = try await MailWriter(stores: stores, sink: nil).transact { db in
@@ -306,7 +306,7 @@ import GRDB
 
 
     func testPreparedBodiesAreIndexedOffTheMainThreadAndFoundByLocalSearch() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-body-search-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-body-search-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let writer = MailWriter(stores: stores, sink: nil)
@@ -366,7 +366,7 @@ import GRDB
     }
 
     func testBodySearchIndexerRespectsPaceAndStopsWhenPaused() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-search-pace-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-search-pace-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let writer = MailWriter(stores: stores, sink: nil)

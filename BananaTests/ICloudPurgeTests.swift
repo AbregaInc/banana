@@ -66,7 +66,7 @@ final class FakePurgeDrive: ICloudPurgeDrive {
 
     struct Busy: Error {}
 
-    static func documents(_ container: String) -> URL { URL(fileURLWithPath: "/fake/\(container)/Documents") }
+    static func documents(_ container: String) -> URL { URL(filePath: "/fake/\(container)/Documents") }
 
     func documents(container: String) async -> URL? {
         reachable.contains(container) ? Self.documents(container) : nil
@@ -74,7 +74,7 @@ final class FakePurgeDrive: ICloudPurgeDrive {
 
     func remove(_ url: URL) async throws -> Int {
         if failing.contains(url.lastPathComponent) { throw Busy() }
-        let going = files.filter { $0 == url.path || $0.hasPrefix(url.path + "/") }
+        let going = files.filter { $0 == url.path(percentEncoded: false) || $0.hasPrefix(url.path(percentEncoded: false) + "/") }
         files.subtract(going)
         removed.append(contentsOf: going.sorted())
         return going.count
@@ -126,10 +126,10 @@ final class ICloudPurgeTests: XCTestCase {
         keyValues.values["googleCalendar.accountHint.v1"] = "me@example.com"
         keyValues.values["podcastPeerGroupToken.v1"] = "secret"
         defaults = UserDefaults(suiteName: "icloud-purge-\(UUID().uuidString)")
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("icloud-purge-\(UUID().uuidString)", isDirectory: true)
+        support = FileManager.default.temporaryDirectory.appending(path: "icloud-purge-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        for name in ICloudPurge.LocalState.files { try Data("x".utf8).write(to: support.appendingPathComponent(name)) }
-        try Data("keep".utf8).write(to: support.appendingPathComponent("wellness.json"))
+        for name in ICloudPurge.LocalState.files { try Data("x".utf8).write(to: support.appending(path: name)) }
+        try Data("keep".utf8).write(to: support.appending(path: "wellness.json"))
         for key in ["ckSyncEngine.controls.state", "ckSyncEngine.fitness.revisions", "zonePoll.wellness",
                     "dbChanges.private.token", "mealsPush.subscribed.v1"] {
             defaults.set(Data("s".utf8), forKey: key)
@@ -281,9 +281,9 @@ final class ICloudPurgeTests: XCTestCase {
         }
         XCTAssertTrue(defaults.bool(forKey: "onboardingDone"))
         for name in ICloudPurge.LocalState.files {
-            XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent(name).path), name)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: support.appending(path: name).path), name)
         }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("wellness.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appending(path: "wellness.json").path))
         XCTAssertEqual(report.localCleared, 5 + ICloudPurge.LocalState.files.count)
 
         XCTAssertEqual(modes.mode(.personal), .off)

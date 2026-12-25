@@ -49,14 +49,9 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     private var style: MailRowStyle
     var opensOnTap: Bool
     private let table = NSTableView()
-    private var order: [MailConversationID] = []
-    private var rows: [MailConversationID: MailRow] = [:]
-    private var displays: [MailConversationID: MailRowDisplay] = [:]
+    private var state = MailListHostState()
+    private let bridge = MailListHostBridge()
     private var subscriptions: Set<AnyCancellable> = []
-    private var shownWindow: MailOrderKey?
-    private var shownViewKey: String?
-    private var displayDay: Date?
-    private var showingDrafts = false
     private lazy var statusCell: NSView = {
         let session = self.session
         let view = NSHostingView(rootView: MailListStatusRow(feed: session.feed, navigation: session.navigation) { session.retryPaging() })
@@ -64,8 +59,6 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         view.identifier = Self.statusID
         return view
     }()
-    private var pendingViewport: MailViewport?
-    private var viewportDeliveryScheduled = false
     private let rowMenu = NSMenu()
     private var menuTargetID: MailConversationID?
     private static let cellID = NSUserInterfaceItemIdentifier("mail.row")
@@ -104,20 +97,17 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
                                                name: NSView.boundsDidChangeNotification,
                                                object: scrollView.contentView)
 
-        shownWindow = session.feed.shown.windowBefore
-        shownViewKey = session.feed.shown.viewKey
+        state = MailListHostState(shown: session.feed.shown)
         load(session.feed.shown.rows)
         table.reloadData()
-        session.feed.$shown.dropFirst().sink { [weak self] shown in
-            self?.show(shown)
-        }.store(in: &subscriptions)
-        session.hostCommands.sink { [weak self] command in
-            switch command {
-            case .reveal(let id, let beyond): self?.reveal(id, beyond: beyond)
-            case .scrollToTop: self?.scrollToTop()
-            case .restore(let viewport): self?.restore(viewport)
-            }
-        }.store(in: &subscriptions)
+        bridge.bind(
+            session: session,
+            into: &subscriptions,
+            onShown: { [weak self] shown in self?.show(shown) },
+            onReveal: { [weak self] id, beyond in self?.reveal(id, beyond: beyond) },
+            onScrollToTop: { [weak self] in self?.scrollToTop() },
+            onRestore: { [weak self] viewport in self?.restore(viewport) }
+        )
 
         if let viewport = session.model.restorableViewport {
             DispatchQueue.main.async { [weak self] in self?.restore(viewport) }
@@ -132,53 +122,20 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func refreshDatesIfNeeded() {
-        let day = Calendar.current.startOfDay(for: session.displayNow)
-        guard displayDay != nil, displayDay != day else { return }
+        guard state.needsDateRefresh(now: session.displayNow) else { return }
         apply(session.feed.shown.rows)
     }
 
     @discardableResult
-    private func load(_ shown: [MailRow]) -> Set<MailConversationID> {
-        let now = session.displayNow
-        let day = Calendar.current.startOfDay(for: now)
-        let dayChanged = displayDay != nil && displayDay != day
-        displayDay = day
-        let inDrafts = session.scope.isDrafts
-        let mailboxChanged = showingDrafts != inDrafts
-        showingDrafts = inDrafts
-        lazy var dates = MailDateText.Rows(now: now)
-        var seen = Set<MailConversationID>()
-        var newOrder: [MailConversationID] = []
-        var changed = Set<MailConversationID>()
-        for row in shown where seen.insert(row.id).inserted {
-            newOrder.append(row.id)
-            let existing = rows[row.id]
-            if existing != row {
-                if existing != nil { changed.insert(row.id) }
-                rows[row.id] = row
-                displays[row.id] = MailRowDisplay(row, dates: dates, inDrafts: inDrafts)
-            } else if dayChanged || mailboxChanged {
-                let updated = MailRowDisplay(row, dates: dates, inDrafts: inDrafts)
-                if displays[row.id] != updated {
-                    displays[row.id] = updated
-                    changed.insert(row.id)
-                }
-            }
-        }
-        for id in order where !seen.contains(id) {
-            rows.removeValue(forKey: id)
-            displays.removeValue(forKey: id)
-        }
-        order = newOrder
-        return changed
+    private func load(_ shown: [MailRow]) -> MailListHostState.Update {
+        state.update(shown, now: session.displayNow, inDrafts: session.scope.isDrafts)
     }
 
     private func apply(_ shown: [MailRow]) {
-        let old = order
-        let changed = load(shown)
+        let update = load(shown)
         var removals = IndexSet()
         var insertions = IndexSet()
-        for change in order.difference(from: old) {
+        for change in state.order.difference(from: update.previousOrder) {
             switch change {
             case .remove(let offset, _, _): removals.insert(offset)
             case .insert(let offset, _, _): insertions.insert(offset)
@@ -188,31 +145,31 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         table.removeRows(at: removals, withAnimation: [])
         table.insertRows(at: insertions, withAnimation: [])
         table.endUpdates()
-        let stale = IndexSet(order.enumerated().filter { changed.contains($0.element) }.map(\.offset))
+        let changed = Set(update.changed)
+        let stale = IndexSet(state.order.enumerated().filter { changed.contains($0.element) }.map(\.offset))
         if !stale.isEmpty { table.reloadData(forRowIndexes: stale, columnIndexes: IndexSet(integer: 0)) }
     }
 
     private func show(_ shown: MailListShown) {
-        if shown.viewKey != shownViewKey {
-            shownViewKey = shown.viewKey
-            shownWindow = shown.windowBefore
+        switch state.classify(shown) {
+        case .resetView:
             load(shown.rows)
             table.reloadData()
             scrollToTop()
-            return
-        }
-        guard shown.windowBefore != shownWindow else { return apply(shown.rows) }
-        shownWindow = shown.windowBefore
-        let visible = table.visibleRect
-        let range = table.rows(in: visible)
-        let anchor = order.indices.contains(range.location)
-            ? (id: order[range.location], fromTop: table.rect(ofRow: range.location).minY - visible.minY) : nil
-        apply(shown.rows)
-        guard let anchor, let row = order.firstIndex(of: anchor.id) else { return }
-        let y = table.rect(ofRow: row).minY - anchor.fromTop
-        if abs(y - visible.minY) > 0.5 {
-            scrollView.contentView.scroll(to: NSPoint(x: scrollView.contentView.bounds.minX, y: y))
-            scrollView.reflectScrolledClipView(scrollView.contentView)
+        case .incremental:
+            apply(shown.rows)
+        case .shiftWindow:
+            let visible = table.visibleRect
+            let range = table.rows(in: visible)
+            let anchor = state.order.indices.contains(range.location)
+                ? (id: state.order[range.location], fromTop: table.rect(ofRow: range.location).minY - visible.minY) : nil
+            apply(shown.rows)
+            guard let anchor, let row = state.order.firstIndex(of: anchor.id) else { return }
+            let y = table.rect(ofRow: row).minY - anchor.fromTop
+            if abs(y - visible.minY) > 0.5 {
+                scrollView.contentView.scroll(to: NSPoint(x: scrollView.contentView.bounds.minX, y: y))
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+            }
         }
     }
 
@@ -223,17 +180,17 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         table.reloadData()
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { order.count + 1 }
+    func numberOfRows(in tableView: NSTableView) -> Int { state.order.count + 1 }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        if row == order.count { return statusCell }
-        guard order.indices.contains(row), let display = displays[order[row]] else { return nil }
+        if row == state.order.count { return statusCell }
+        guard state.order.indices.contains(row), let display = state.displays[state.order[row]] else { return nil }
         let cell = (tableView.makeView(withIdentifier: Self.cellID, owner: nil) as? MailHostingCell) ?? {
             let made = MailHostingCell()
             made.identifier = Self.cellID
             return made
         }()
-        let id = order[row]
+        let id = state.order[row]
         cell.set(MailRowView(id: id, display: display,
                              style: style, height: style.height,
                              mark: session.marks.mark(for: id)))
@@ -243,11 +200,11 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let row = table.clickedRow
-        guard row >= 0, order.indices.contains(row), let item = rows[order[row]] else {
+        guard row >= 0, state.order.indices.contains(row), let item = state.rows[state.order[row]] else {
             menuTargetID = nil
             return
         }
-        let id = order[row]
+        let id = state.order[row]
         menuTargetID = id
 
         let command = MailArchiveCommand(item)
@@ -365,35 +322,25 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
 
     @objc private func rowClicked() {
         let row = table.clickedRow
-        guard order.indices.contains(row) else { return }
-        if opensOnTap { session.open(order[row]) } else { session.select(order[row]) }
+        guard state.order.indices.contains(row) else { return }
+        if opensOnTap { session.open(state.order[row]) } else { session.select(state.order[row]) }
     }
 
     @objc private func rowDoubleClicked() {
         let row = table.clickedRow
-        guard order.indices.contains(row) else { return }
-        session.open(order[row])
+        guard state.order.indices.contains(row) else { return }
+        session.open(state.order[row])
     }
 
     @objc private func clipBoundsChanged(_ notification: Notification) {
         let visible = table.visibleRect
         let range = table.rows(in: visible)
-        guard range.length > 0, order.indices.contains(range.location),
-              let row = rows[order[range.location]] else { return }
-        pendingViewport = MailViewport(firstRow: row.id, key: row.key,
-                                       offset: Int((table.rect(ofRow: range.location).minY - visible.minY).rounded()),
-                                       rowsOnScreen: min(range.length, order.count - range.location))
-        guard !viewportDeliveryScheduled else { return }
-        viewportDeliveryScheduled = true
-        let scope = session.scope
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.viewportDeliveryScheduled = false
-            guard let viewport = self.pendingViewport else { return }
-            self.pendingViewport = nil
-            guard self.session.scope == scope, self.session.model.viewport != viewport else { return }
-            self.session.send(.scrolled(viewport))
-        }
+        guard range.length > 0, state.order.indices.contains(range.location),
+              let row = state.rows[state.order[range.location]] else { return }
+        let viewport = MailViewport(firstRow: row.id, key: row.key,
+                                    offset: Int((table.rect(ofRow: range.location).minY - visible.minY).rounded()),
+                                    rowsOnScreen: min(range.length, state.order.count - range.location))
+        bridge.enqueueViewport(viewport, for: session)
     }
 
     private func scrollToTop() {
@@ -402,7 +349,7 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func restore(_ viewport: MailViewport) {
-        guard let row = order.firstIndex(of: viewport.firstRow) else { return }
+        guard let row = state.order.firstIndex(of: viewport.firstRow) else { return }
         let highest = max(0, table.bounds.height - scrollView.contentView.bounds.height)
         let target = min(max(table.rect(ofRow: row).minY - CGFloat(viewport.offset), 0), highest)
         guard abs(target - scrollView.contentView.bounds.minY) > 0.5 else { return }
@@ -411,10 +358,10 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func reveal(_ id: MailConversationID, beyond: MailDirection?) {
-        guard let row = order.firstIndex(of: id) else { return }
+        guard let row = state.order.firstIndex(of: id) else { return }
         if let beyond {
             let next = row + (beyond == .older ? 1 : -1)
-            if order.indices.contains(next) { table.scrollRowToVisible(next) }
+            if state.order.indices.contains(next) { table.scrollRowToVisible(next) }
         }
         table.scrollRowToVisible(row)
     }

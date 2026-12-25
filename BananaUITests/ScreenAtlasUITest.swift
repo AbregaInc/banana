@@ -1,7 +1,7 @@
 import XCTest
 
 final class ScreenAtlasUITest: XCTestCase {
-    private let folder = ProcessInfo.processInfo.environment["ATLAS_SHOTS"].map { URL(fileURLWithPath: $0) }
+    private let folder = ProcessInfo.processInfo.environment["ATLAS_SHOTS"].map { URL(filePath: $0) }
     private var missed: [String] = []
 
     override func setUpWithError() throws {
@@ -22,7 +22,7 @@ final class ScreenAtlasUITest: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         guard let folder else { return }
-        let file = folder.appendingPathComponent("\(id).png")
+        let file = folder.appending(path: "\(id).png")
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? shot.pngRepresentation.write(to: file)
     }

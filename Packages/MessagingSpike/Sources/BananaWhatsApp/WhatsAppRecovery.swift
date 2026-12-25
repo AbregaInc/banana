@@ -72,12 +72,59 @@ struct WhatsAppRecovery: Equatable {
     }
 }
 
-struct WhatsAppHistoryRepair {
+struct WhatsAppHistoryRepair: Sendable {
+    struct Fingerprint: Equatable, Sendable {
+        enum Entry: Equatable, Sendable {
+            case missing
+            case present(device: Int64, inode: UInt64, size: Int64,
+                         modifiedSeconds: Int64, modifiedNanoseconds: Int64,
+                         changedSeconds: Int64, changedNanoseconds: Int64)
+        }
+        let entries: [Entry]
+    }
+    final class Metrics {
+        var databaseOpens = 0
+        var queries = 0
+        var plistReads = 0
+        var mediaRootResolutions = 0
+    }
+
+    private struct MessageKey: Hashable {
+        let chat: String
+        let id: String
+    }
+
+    private struct DesktopRow {
+        let type: Int32
+        let text: String
+        let path: String
+        let caption: String
+    }
+
+    private enum DesktopMatch {
+        case unique(DesktopRow)
+        case ambiguous
+    }
+
+    private struct PollRow {
+        let question: String
+        let options: [String]?
+        let limit: Int
+    }
+
+    private struct BallotState {
+        var ballots = [String: [String]]()
+        var incomplete = false
+    }
+
     let store: URL
     #if os(macOS)
     var desktop = FileManager.default.homeDirectoryForCurrentUser
         .appending(path: "Library/Group Containers/group.net.whatsapp.WhatsApp.shared")
     #endif
+    var onDatabaseOpen: (@Sendable () -> Void)? = nil
+
+    static let batchChunkSize = 500
 
     private let schema = """
     CREATE TABLE IF NOT EXISTS history_classification
@@ -91,11 +138,91 @@ struct WhatsAppHistoryRepair {
     LEFT JOIN ZWAMEDIAITEM i ON i.Z_PK=m.ZMEDIAITEM WHERE m.ZSTANZAID=? AND c.ZCONTACTJID=? LIMIT 2
     """
 
-    private func withDatabase<T>(_ file: URL, writable: Bool = false, _ body: (OpaquePointer) -> T?) -> T? {
+    private static func databaseTargets(for file: URL) -> [String] {
+        let base = file.path(percentEncoded: false)
+        return [base, base + "-wal", base + "-journal"]
+    }
+
+    private static func entry(at path: String) -> Fingerprint.Entry? {
+        var info = stat()
+        guard stat(path, &info) == 0 else {
+            let code = errno
+            return code == ENOENT ? .missing : nil
+        }
+        guard (info.st_mode & S_IFMT) == S_IFREG, access(path, R_OK) == 0 else { return nil }
+        return .present(
+            device: Int64(info.st_dev),
+            inode: UInt64(info.st_ino),
+            size: Int64(info.st_size),
+            modifiedSeconds: Int64(info.st_mtimespec.tv_sec),
+            modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec),
+            changedSeconds: Int64(info.st_ctimespec.tv_sec),
+            changedNanoseconds: Int64(info.st_ctimespec.tv_nsec)
+        )
+    }
+
+    func fingerprint() -> Fingerprint? {
+        var targets = Self.databaseTargets(for: store.appending(path: "wacli.db"))
+            + Self.databaseTargets(for: store.appending(path: "banana-history.sqlite"))
+        #if os(macOS)
+        targets += Self.databaseTargets(for: desktop.appending(path: "ChatStorage.sqlite"))
+        targets.append(desktop.appending(path: "Library/Preferences/group.net.whatsapp.WhatsApp.shared.plist").path(percentEncoded: false))
+        #endif
+        var entries: [Fingerprint.Entry] = []
+        entries.reserveCapacity(targets.count)
+        for path in targets {
+            guard let item = Self.entry(at: path) else { return nil }
+            entries.append(item)
+        }
+        return Fingerprint(entries: entries)
+    }
+
+    private static func placeholders(_ count: Int) -> String {
+        Array(repeating: "?", count: max(count, 1)).joined(separator: ",")
+    }
+
+    private static func chunks(of values: [String], size: Int = batchChunkSize) -> [ArraySlice<String>] {
+        guard !values.isEmpty, size > 0 else { return [] }
+        return stride(from: 0, to: values.count, by: size).map { start in
+            values[start..<min(start + size, values.count)]
+        }
+    }
+
+    static func classificationBatchLookup(count: Int) -> String {
+        "SELECT id,source,kind FROM history_classification WHERE chat=? AND id IN (\(placeholders(count)))"
+    }
+
+    static func desktopBatchLookup(count: Int) -> String {
+        """
+        SELECT c.ZCONTACTJID,m.ZSTANZAID,m.ZMESSAGETYPE,m.ZTEXT,i.ZMEDIALOCALPATH,i.ZTITLE FROM ZWAMESSAGE m
+        JOIN ZWACHATSESSION c ON c.Z_PK=m.ZCHATSESSION
+        LEFT JOIN ZWAMEDIAITEM i ON i.Z_PK=m.ZMEDIAITEM WHERE m.ZSTANZAID IN (\(placeholders(count)))
+        """
+    }
+
+    static func locationBatchLookup(count: Int) -> String {
+        "SELECT msg_id,latitude,longitude,name,address,is_live FROM message_locations r WHERE chat_jid=? AND msg_id IN (\(placeholders(count))) AND NOT EXISTS (SELECT 1 FROM message_payload_purges p WHERE p.chat_jid=r.chat_jid AND p.msg_id=r.msg_id)"
+    }
+
+    static func pollBatchLookup(count: Int) -> String {
+        "SELECT msg_id,question,options_json,selectable_count FROM polls r WHERE chat_jid=? AND msg_id IN (\(placeholders(count))) AND NOT EXISTS (SELECT 1 FROM message_payload_purges p WHERE p.chat_jid=r.chat_jid AND p.msg_id=r.msg_id)"
+    }
+
+    static func ballotBatchLookup(count: Int) -> String {
+        "SELECT poll_msg_id,voter_jid,selected_options_json FROM poll_votes v WHERE chat_jid=? AND poll_msg_id IN (\(placeholders(count))) AND NOT EXISTS (SELECT 1 FROM message_payload_purges p WHERE p.chat_jid=v.chat_jid AND p.msg_id IN (v.poll_msg_id,v.vote_msg_id)) ORDER BY ts DESC"
+    }
+
+    static func voteBatchLookup(count: Int) -> String {
+        "SELECT vote_msg_id,poll_msg_id FROM poll_votes WHERE chat_jid=? AND vote_msg_id IN (\(placeholders(count)))"
+    }
+
+    private func withDatabase<T>(_ file: URL, writable: Bool = false, metrics: Metrics? = nil, _ body: (OpaquePointer) -> T?) -> T? {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
         let mode = writable ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY | SQLITE_OPEN_URI
         guard sqlite3_open_v2(writable ? file.path(percentEncoded: false) : WhatsAppDatabase.readOnlyURI(file), &db, mode | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let db else { return nil }
+        metrics?.databaseOpens += 1
+        onDatabaseOpen?()
         sqlite3_busy_timeout(db, writable ? 2000 : 20)
         return body(db)
     }
@@ -103,6 +230,22 @@ struct WhatsAppHistoryRepair {
     private func bind(_ values: [String], _ statement: OpaquePointer) -> Bool {
         for (index, value) in values.enumerated() {
             guard sqlite3_bind_text(statement, Int32(index + 1), value, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) == SQLITE_OK else { return false }
+        }
+        return true
+    }
+
+    private func field(_ statement: OpaquePointer, _ column: Int32) -> String {
+        sqlite3_column_text(statement, column).map { String(cString: $0) } ?? ""
+    }
+
+    private func queryBatch(_ db: OpaquePointer, sql: String, arguments: [String], metrics: Metrics?, _ onRow: (OpaquePointer) -> Void) -> Bool {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement,
+              bind(arguments, statement) else { return false }
+        metrics?.queries += 1
+        while sqlite3_step(statement) == SQLITE_ROW {
+            onRow(statement)
         }
         return true
     }
@@ -130,30 +273,64 @@ struct WhatsAppHistoryRepair {
         } ?? false
     }
 
-    private func desktopContent(id: String, chat: String, owner: String?, kind: String) -> [String: Any]? {
+    private func desktopContents(for requests: [MessageKey: String], owner: String?, metrics: Metrics?) -> [MessageKey: [String: Any]] {
         #if os(macOS)
+        guard !requests.isEmpty, let owner else { return [:] }
+        metrics?.plistReads += 1
         let preferences = desktop.appending(path: "Library/Preferences/group.net.whatsapp.WhatsApp.shared.plist")
-        guard let owner, let values = NSDictionary(contentsOf: preferences),
-              values["OwnJabberID"] as? String == owner else { return nil }
-        return withDatabase(desktop.appending(path: "ChatStorage.sqlite")) { db in
-            var statement: OpaquePointer?
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(db, Self.desktopLookup, -1, &statement, nil) == SQLITE_OK,
-                  let statement, bind([id,chat], statement), sqlite3_step(statement) == SQLITE_ROW else { return nil }
-            let type = sqlite3_column_int(statement, 0)
-            func field(_ i: Int32) -> String { sqlite3_column_text(statement, i).map { String(cString: $0) } ?? "" }
-            let text = field(1), path = field(2), caption = field(3)
-            guard sqlite3_step(statement) == SQLITE_DONE else { return nil }
-            if kind == "desktopText", [0,7].contains(type), !text.isEmpty { return ["Text": text, "DisplayText": text] }
-            guard (kind == "desktopPhoto" && type == 1) || (kind == "desktopSticker" && type == 15), !path.isEmpty else { return nil }
-            let file = desktop.appending(path: "Message").appending(path: path).standardizedFileURL.resolvingSymlinksInPath()
-            let media = desktop.appending(path: "Message/Media").resolvingSymlinksInPath()
-            guard file.pathComponents.count > media.pathComponents.count,
-                  file.pathComponents.starts(with: media.pathComponents), (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
-            return ["MediaType": type == 1 ? "image" : "sticker", "MediaCaption": caption, "BananaMediaFile": file.path(percentEncoded: false)]
-        }
+        guard let values = NSDictionary(contentsOf: preferences),
+              values["OwnJabberID"] as? String == owner else { return [:] }
+        let stanzaIDs = Set(requests.keys.map(\.id)).sorted()
+        return withDatabase(desktop.appending(path: "ChatStorage.sqlite"), metrics: metrics) { db in
+            var matches = [MessageKey: DesktopMatch]()
+            for chunk in Self.chunks(of: stanzaIDs) {
+                let sql = Self.desktopBatchLookup(count: chunk.count)
+                let ok = queryBatch(db, sql: sql, arguments: Array(chunk), metrics: metrics) { statement in
+                    let key = MessageKey(chat: field(statement, 0), id: field(statement, 1))
+                    guard requests[key] != nil else { return }
+                    if matches[key] != nil {
+                        matches[key] = .ambiguous
+                    } else {
+                        let row = DesktopRow(
+                            type: sqlite3_column_int(statement, 2),
+                            text: field(statement, 3),
+                            path: field(statement, 4),
+                            caption: field(statement, 5)
+                        )
+                        matches[key] = .unique(row)
+                    }
+                }
+                guard ok else { return [:] }
+            }
+            var mediaRoot: URL?
+            var resolved = [MessageKey: [String: Any]]()
+            for (key, match) in matches {
+                guard case let .unique(row) = match, let kind = requests[key] else { continue }
+                if kind == "desktopText", [0, 7].contains(row.type), !row.text.isEmpty {
+                    resolved[key] = ["Text": row.text, "DisplayText": row.text]
+                    continue
+                }
+                guard (kind == "desktopPhoto" && row.type == 1) || (kind == "desktopSticker" && row.type == 15),
+                      !row.path.isEmpty else { continue }
+                let media: URL
+                if let existing = mediaRoot {
+                    media = existing
+                } else {
+                    metrics?.mediaRootResolutions += 1
+                    let resolvedRoot = desktop.appending(path: "Message/Media").resolvingSymlinksInPath()
+                    mediaRoot = resolvedRoot
+                    media = resolvedRoot
+                }
+                let file = desktop.appending(path: "Message").appending(path: row.path).standardizedFileURL.resolvingSymlinksInPath()
+                guard file.pathComponents.count > media.pathComponents.count,
+                      file.pathComponents.starts(with: media.pathComponents),
+                      (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+                resolved[key] = ["MediaType": row.type == 1 ? "image" : "sticker", "MediaCaption": row.caption, "BananaMediaFile": file.path(percentEncoded: false)]
+            }
+            return resolved
+        } ?? [:]
         #else
-        return nil
+        return [:]
         #endif
     }
 
@@ -175,20 +352,35 @@ struct WhatsAppHistoryRepair {
 
     static let locationLookup = "SELECT latitude,longitude,name,address,is_live FROM message_locations r WHERE chat_jid=? AND msg_id=? AND NOT EXISTS (SELECT 1 FROM message_payload_purges p WHERE p.chat_jid=r.chat_jid AND p.msg_id=r.msg_id)"
 
-    private func attachLocations(_ indices: [Int], to rows: inout [[String: Any]], db: OpaquePointer) {
-        var statement: OpaquePointer?
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_prepare_v2(db, Self.locationLookup, -1, &statement, nil) == SQLITE_OK, let statement else { return }
-        for index in indices {
-            sqlite3_reset(statement)
-            guard let chat = rows[index]["ChatJID"] as? String, let id = rows[index]["MsgID"] as? String,
-                  bind([chat, id], statement), sqlite3_step(statement) == SQLITE_ROW else { continue }
-            let latitude = sqlite3_column_double(statement, 0), longitude = sqlite3_column_double(statement, 1)
-            guard (-90...90).contains(latitude), (-180...180).contains(longitude) else { continue }
-            rows[index]["BananaLocation"] = ["latitude": latitude, "longitude": longitude,
-                "name": sqlite3_column_text(statement, 2).map { String(cString: $0) } ?? "",
-                "address": sqlite3_column_text(statement, 3).map { String(cString: $0) } ?? "",
-                "live": sqlite3_column_int(statement, 4) != 0] as [String: Any]
+    private func attachLocations(_ candidates: [(Int, MessageKey)], to rows: inout [[String: Any]], db: OpaquePointer, metrics: Metrics?) {
+        var idsByChat = [String: Set<String>]()
+        for (_, key) in candidates {
+            idsByChat[key.chat, default: []].insert(key.id)
+        }
+        var locations = [MessageKey: [String: Any]]()
+        for chat in idsByChat.keys.sorted() {
+            guard let ids = idsByChat[chat] else { continue }
+            for chunk in Self.chunks(of: ids.sorted()) {
+                let sql = Self.locationBatchLookup(count: chunk.count)
+                let ok = queryBatch(db, sql: sql, arguments: [chat] + Array(chunk), metrics: metrics) { statement in
+                    let id = field(statement, 0)
+                    let latitude = sqlite3_column_double(statement, 1), longitude = sqlite3_column_double(statement, 2)
+                    guard (-90...90).contains(latitude), (-180...180).contains(longitude) else { return }
+                    locations[MessageKey(chat: chat, id: id)] = [
+                        "latitude": latitude,
+                        "longitude": longitude,
+                        "name": field(statement, 3),
+                        "address": field(statement, 4),
+                        "live": sqlite3_column_int(statement, 5) != 0
+                    ]
+                }
+                if !ok { return }
+            }
+        }
+        for (index, key) in candidates {
+            if let location = locations[key] {
+                rows[index]["BananaLocation"] = location
+            }
         }
     }
 
@@ -207,131 +399,255 @@ struct WhatsAppHistoryRepair {
     }
 
     func withMessageDetails(_ data: Data, names: WhatsAppNames) -> Data {
+        withMessageDetails(data, names: names, metrics: nil)
+    }
+
+    func withMessageDetails(_ data: Data, names: WhatsAppNames, metrics: Metrics?) -> Data {
         guard var envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               var page = envelope["data"] as? [String: Any], var rows = page["messages"] as? [[String: Any]] else { return data }
-        func candidate(_ row: [String: Any]) -> Bool {
-            let text = row["Text"] as? String ?? ""
-            return row["DeletedForMe"] as? Bool == false && row["Revoked"] as? Bool == false &&
-                row["PayloadKind"] as? String != "viewOnce" && row["BananaArchiveNotice"] == nil &&
-                Self.mayBePoll(kind: row["PayloadKind"] as? String, text: text)
-        }
-        let indices = rows.indices.filter { index in
+        var locationCandidates = [(Int, MessageKey)]()
+        var pollCandidates = [(Int, MessageKey)]()
+        for index in rows.indices {
             let row = rows[index]
-            return ["location", "live_location"].contains(row["MediaType"] as? String ?? "") &&
-                row["Revoked"] as? Bool == false && row["DeletedForMe"] as? Bool == false &&
-                row["PayloadKind"] as? String != "viewOnce" && row["BananaArchiveNotice"] == nil
+            guard row["DeletedForMe"] as? Bool == false, row["Revoked"] as? Bool == false,
+                  row["PayloadKind"] as? String != "viewOnce", row["BananaArchiveNotice"] == nil,
+                  let chat = row["ChatJID"] as? String, let id = row["MsgID"] as? String else { continue }
+            let key = MessageKey(chat: chat, id: id)
+            if ["location", "live_location"].contains(row["MediaType"] as? String ?? "") {
+                locationCandidates.append((index, key))
+            }
+            let text = row["Text"] as? String ?? ""
+            if Self.mayBePoll(kind: row["PayloadKind"] as? String, text: text) {
+                pollCandidates.append((index, key))
+            }
         }
-        let hasPolls = rows.contains(where: candidate)
-        guard hasPolls || !indices.isEmpty else { return data }
-        return withDatabase(store.appending(path: "wacli.db")) { db in
-            if !indices.isEmpty { attachLocations(indices, to: &rows, db: db) }
+        guard !pollCandidates.isEmpty || !locationCandidates.isEmpty else { return data }
+        return withDatabase(store.appending(path: "wacli.db"), metrics: metrics) { db in
+            if !locationCandidates.isEmpty { attachLocations(locationCandidates, to: &rows, db: db, metrics: metrics) }
             func output() -> Data? {
                 page["messages"] = rows
                 envelope["data"] = page
                 return try? JSONSerialization.data(withJSONObject: envelope)
             }
-            guard hasPolls else { return output() }
-            var polls, votes, targets: OpaquePointer?
-            defer { sqlite3_finalize(polls); sqlite3_finalize(votes); sqlite3_finalize(targets) }
-            guard sqlite3_prepare_v2(db, Self.pollLookup, -1, &polls, nil) == SQLITE_OK, let polls,
-                  sqlite3_prepare_v2(db, Self.ballotLookup, -1, &votes, nil) == SQLITE_OK, let votes,
-                  sqlite3_prepare_v2(db, Self.voteLookup, -1, &targets, nil) == SQLITE_OK, let targets else { return indices.isEmpty ? nil : output() }
-            func field(_ stmt: OpaquePointer, _ col: Int32) -> String {
-                sqlite3_column_text(stmt, col).map { String(cString: $0) } ?? ""
+            guard !pollCandidates.isEmpty else { return output() }
+            let decoder = JSONDecoder()
+            var pollCandidateIDsByChat = [String: Set<String>]()
+            for (_, key) in pollCandidates {
+                pollCandidateIDsByChat[key.chat, default: []].insert(key.id)
             }
-            func query(_ stmt: OpaquePointer, _ chat: String, _ id: String) -> Bool {
-                sqlite3_reset(stmt)
-                return bind([chat, id], stmt) && sqlite3_step(stmt) == SQLITE_ROW
-            }
-            var displayed = Set<[String]>()
-            var updates = [(Int, String, String)]()
-            for i in rows.indices where candidate(rows[i]) {
-                guard let chat = rows[i]["ChatJID"] as? String, let id = rows[i]["MsgID"] as? String else { continue }
-                if query(polls, chat, id),
-                   let options = try? JSONDecoder().decode([String].self, from: Data(field(polls, 1).utf8)) {
-                    var ballots = [String: [String]]()
-                    var incomplete = false
-                    if query(votes, chat, id) {
-                        repeat {
-                            let voter = names.key(field(votes, 0))
-                            guard ballots[voter] == nil else { continue }
-                            let value = try? JSONSerialization.jsonObject(with: Data(field(votes, 1).utf8))
-                            if let selected = value as? [String] { ballots[voter] = selected }
-                            else {
-                                ballots[voter] = (value as? [String: Any])?["selected"] as? [String] ?? []
-                                incomplete = true
-                            }
-                        } while sqlite3_step(votes) == SQLITE_ROW
+            var fetchedPolls = [MessageKey: PollRow]()
+            var pollTitles = [MessageKey: String]()
+            for chat in pollCandidateIDsByChat.keys.sorted() {
+                guard let ids = pollCandidateIDsByChat[chat] else { continue }
+                for chunk in Self.chunks(of: ids.sorted()) {
+                    let sql = Self.pollBatchLookup(count: chunk.count)
+                    let ok = queryBatch(db, sql: sql, arguments: [chat] + Array(chunk), metrics: metrics) { statement in
+                        let key = MessageKey(chat: chat, id: field(statement, 0))
+                        let question = field(statement, 1)
+                        let options = try? decoder.decode([String].self, from: Data(field(statement, 2).utf8))
+                        let limit = Int(sqlite3_column_int(statement, 3))
+                        fetchedPolls[key] = PollRow(question: question, options: options, limit: limit)
+                        pollTitles[key] = question
                     }
-                    rows[i]["BananaPoll"] = ["question": field(polls, 0), "options": options, "limit": Int(sqlite3_column_int(polls, 2)), "ballots": ballots, "incomplete": incomplete] as [String: Any]
-                    displayed.insert([chat,id])
-                } else if let kind = rows[i]["PayloadKind"] as? String, kind.hasPrefix("pollVote:") {
-                    updates.append((i,chat,String(kind.dropFirst(9))))
-                } else if query(targets, chat, id) {
-                    updates.append((i,chat,field(targets, 0)))
+                    guard ok else { return locationCandidates.isEmpty ? nil : output() }
                 }
             }
-            guard !displayed.isEmpty || !updates.isEmpty else { return indices.isEmpty ? nil : output() }
-            for (index,chat,id) in updates {
-                if displayed.contains([chat,id]) { rows[index]["PayloadKind"] = "pollUpdateApplied" }
-                else if query(polls, chat, id) {
-                    rows[index]["BananaArchiveNotice"] = "Vote updated · " + field(polls, 0)
-                    rows[index]["BananaPollTarget"] = id
+            var matchedPollsByChat = [String: Set<String>]()
+            var matchedPollIndices = [(Int, MessageKey, PollRow, [String])]()
+            var updates = [(Int, String, String)]()
+            var voteTargetCandidates = [(Int, MessageKey)]()
+            for (index, key) in pollCandidates {
+                if let poll = fetchedPolls[key], let options = poll.options {
+                    matchedPollsByChat[key.chat, default: []].insert(key.id)
+                    matchedPollIndices.append((index, key, poll, options))
+                } else if let kind = rows[index]["PayloadKind"] as? String, kind.hasPrefix("pollVote:") {
+                    updates.append((index, key.chat, String(kind.dropFirst(9))))
+                } else {
+                    voteTargetCandidates.append((index, key))
                 }
-                else { rows[index]["BananaArchiveNotice"] = "Vote received · Original poll unavailable" }
+            }
+            var ballotStates = [MessageKey: BallotState]()
+            for chat in matchedPollsByChat.keys.sorted() {
+                guard let ids = matchedPollsByChat[chat] else { continue }
+                for chunk in Self.chunks(of: ids.sorted()) {
+                    let sql = Self.ballotBatchLookup(count: chunk.count)
+                    let ok = queryBatch(db, sql: sql, arguments: [chat] + Array(chunk), metrics: metrics) { statement in
+                        let key = MessageKey(chat: chat, id: field(statement, 0))
+                        let voter = names.key(field(statement, 1))
+                        var state = ballotStates[key] ?? BallotState()
+                        guard state.ballots[voter] == nil else { return }
+                        let value = try? JSONSerialization.jsonObject(with: Data(field(statement, 2).utf8))
+                        if let selected = value as? [String] {
+                            state.ballots[voter] = selected
+                        } else {
+                            state.ballots[voter] = (value as? [String: Any])?["selected"] as? [String] ?? []
+                            state.incomplete = true
+                        }
+                        ballotStates[key] = state
+                    }
+                    guard ok else { return locationCandidates.isEmpty ? nil : output() }
+                }
+            }
+            var displayed = Set<MessageKey>()
+            for (index, key, poll, options) in matchedPollIndices {
+                let state = ballotStates[key] ?? BallotState()
+                rows[index]["BananaPoll"] = [
+                    "question": poll.question,
+                    "options": options,
+                    "limit": poll.limit,
+                    "ballots": state.ballots,
+                    "incomplete": state.incomplete
+                ] as [String: Any]
+                displayed.insert(key)
+            }
+            if !voteTargetCandidates.isEmpty {
+                var voteIDsByChat = [String: Set<String>]()
+                for (_, key) in voteTargetCandidates {
+                    voteIDsByChat[key.chat, default: []].insert(key.id)
+                }
+                var voteTargets = [MessageKey: String]()
+                for chat in voteIDsByChat.keys.sorted() {
+                    guard let ids = voteIDsByChat[chat] else { continue }
+                    for chunk in Self.chunks(of: ids.sorted()) {
+                        let sql = Self.voteBatchLookup(count: chunk.count)
+                        let ok = queryBatch(db, sql: sql, arguments: [chat] + Array(chunk), metrics: metrics) { statement in
+                            let key = MessageKey(chat: chat, id: field(statement, 0))
+                            if voteTargets[key] == nil {
+                                voteTargets[key] = field(statement, 1)
+                            }
+                        }
+                        guard ok else { return locationCandidates.isEmpty ? nil : output() }
+                    }
+                }
+                for (index, key) in voteTargetCandidates {
+                    if let targetID = voteTargets[key] {
+                        updates.append((index, key.chat, targetID))
+                    }
+                }
+            }
+            guard !displayed.isEmpty || !updates.isEmpty else { return locationCandidates.isEmpty ? nil : output() }
+            var unrenderedTargetsByChat = [String: Set<String>]()
+            for (_, chat, id) in updates {
+                let target = MessageKey(chat: chat, id: id)
+                if !displayed.contains(target), pollTitles[target] == nil {
+                    unrenderedTargetsByChat[chat, default: []].insert(id)
+                }
+            }
+            for chat in unrenderedTargetsByChat.keys.sorted() {
+                guard let ids = unrenderedTargetsByChat[chat] else { continue }
+                for chunk in Self.chunks(of: ids.sorted()) {
+                    let sql = Self.pollBatchLookup(count: chunk.count)
+                    let ok = queryBatch(db, sql: sql, arguments: [chat] + Array(chunk), metrics: metrics) { statement in
+                        let key = MessageKey(chat: chat, id: field(statement, 0))
+                        pollTitles[key] = field(statement, 1)
+                    }
+                    guard ok else { return locationCandidates.isEmpty ? nil : output() }
+                }
+            }
+            for (index, chat, id) in updates {
+                let target = MessageKey(chat: chat, id: id)
+                if displayed.contains(target) {
+                    rows[index]["PayloadKind"] = "pollUpdateApplied"
+                } else if let question = pollTitles[target] {
+                    rows[index]["BananaArchiveNotice"] = "Vote updated · " + question
+                    rows[index]["BananaPollTarget"] = id
+                } else {
+                    rows[index]["BananaArchiveNotice"] = "Vote received · Original poll unavailable"
+                }
             }
             return output()
         } ?? data
     }
 
+    private func eligibleClassificationKey(for row: [String: Any]) -> MessageKey? {
+        guard row["DeletedForMe"] as? Bool == false, row["Revoked"] as? Bool == false,
+              ["", "(message)"].contains(row["DisplayText"] as? String ?? ""),
+              ["Text", "MediaType", "MediaCaption", "Filename", "ReactionToID"].allSatisfy({ (row[$0] as? String ?? "").isEmpty }),
+              let chat = row["ChatJID"] as? String, let id = row["MsgID"] as? String else { return nil }
+        return MessageKey(chat: chat, id: id)
+    }
+
     func applying(to data: Data, owner: String?) -> Data {
+        applying(to: data, owner: owner, metrics: nil)
+    }
+
+    func applying(to data: Data, owner: String?, metrics: Metrics?) -> Data {
         let database = store.appending(path: "banana-history.sqlite")
         guard FileManager.default.fileExists(atPath: database.path(percentEncoded: false)) else { return data }
-        return withDatabase(database) { db -> Data? in
-            var statement: OpaquePointer?
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(db, Self.lookup, -1, &statement, nil) == SQLITE_OK, let statement,
-                  var envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  var page = envelope["data"] as? [String: Any], let rows = page["messages"] as? [[String: Any]] else { return nil }
-            var changed = false
-            let output = rows.compactMap { row -> [String: Any]? in
-                guard row["DeletedForMe"] as? Bool == false, row["Revoked"] as? Bool == false,
-                      ["","(message)"].contains(row["DisplayText"] as? String ?? ""),
-                      ["Text","MediaType","MediaCaption","Filename","ReactionToID"].allSatisfy({ (row[$0] as? String ?? "").isEmpty }),
-                      let chat = row["ChatJID"] as? String, let id = row["MsgID"] as? String else { return row }
-                sqlite3_reset(statement)
-                guard bind([chat,id], statement) else { return row }
-                var kinds = [String: String]()
-                while sqlite3_step(statement) == SQLITE_ROW {
-                    kinds[String(cString: sqlite3_column_text(statement, 0))] = String(cString: sqlite3_column_text(statement, 1))
-                }
-                guard !kinds.isEmpty else { return row }
-                var result = row
-                let unclassified = WhatsAppText.unclassifiedKinds.contains(row["PayloadKind"] as? String ?? "")
-                if let restriction = kinds["restriction"] {
-                    if restriction == "hidden" { changed = true; return nil }
-                    result["BananaArchiveNotice"] = "Open this view-once message in WhatsApp on your phone"
-                } else if kinds["desktop"] == "deleted" { result["Revoked"] = true }
-                else if !unclassified { return row }
-                else if kinds["appliedEdit"] != nil { changed = true; return nil }
-                else if kinds["desktop"]?.hasPrefix("group:") == true { result["BananaArchiveNotice"] = "Group update" }
-                else if kinds["desktop"] == "historyNotice" { result["PayloadKind"] = "messageHistoryNotice" }
-                else if kinds["desktop"] == "notice" { result["BananaArchiveNotice"] = "WhatsApp notice" }
-                else if kinds["payload"] == nil, let kind = kinds["desktop"], let fields = desktopContent(id: id, chat: chat, owner: owner, kind: kind) {
-                    result.merge(fields) { _, new in new }
-                } else if let payload = kinds["payload"] {
-                    let controls: Set<String> = ["senderKeyDistributionMessage","protocolMessage:APP_STATE_SYNC_KEY_SHARE","protocolMessage:HISTORY_SYNC_NOTIFICATION","protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"]
-                    if controls.contains(payload) { changed = true; return nil }
-                    result["PayloadKind"] = payload
-                } else { return row }
-                changed = true
-                return result
+        guard var envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              var page = envelope["data"] as? [String: Any], let rows = page["messages"] as? [[String: Any]] else { return data }
+        var eligibleByChat = [String: Set<String>]()
+        var rowKeys = [MessageKey?]()
+        rowKeys.reserveCapacity(rows.count)
+        for row in rows {
+            let key = eligibleClassificationKey(for: row)
+            rowKeys.append(key)
+            if let key {
+                eligibleByChat[key.chat, default: []].insert(key.id)
             }
-            guard changed else { return data }
-            page["messages"] = output
-            envelope["data"] = page
-            return try? JSONSerialization.data(withJSONObject: envelope)
-        } ?? data
+        }
+        guard !eligibleByChat.isEmpty else { return data }
+        guard let classifications = withDatabase(database, metrics: metrics, { db -> [MessageKey: [String: String]]? in
+            var map = [MessageKey: [String: String]]()
+            for chat in eligibleByChat.keys.sorted() {
+                guard let ids = eligibleByChat[chat] else { continue }
+                for chunk in Self.chunks(of: ids.sorted()) {
+                    let sql = Self.classificationBatchLookup(count: chunk.count)
+                    let ok = queryBatch(db, sql: sql, arguments: [chat] + Array(chunk), metrics: metrics) { statement in
+                        let key = MessageKey(chat: chat, id: field(statement, 0))
+                        map[key, default: [:]][field(statement, 1)] = field(statement, 2)
+                    }
+                    guard ok else { return nil }
+                }
+            }
+            return map
+        }), !classifications.isEmpty else { return data }
+        var desktopRequests = [MessageKey: String]()
+        let recoverableDesktopKinds: Set<String> = ["desktopText", "desktopPhoto", "desktopSticker"]
+        for (index, row) in rows.enumerated() {
+            guard let key = rowKeys[index], let kinds = classifications[key], !kinds.isEmpty else { continue }
+            let unclassified = WhatsAppText.unclassifiedKinds.contains(row["PayloadKind"] as? String ?? "")
+            if kinds["restriction"] != nil || kinds["desktop"] == "deleted" || !unclassified ||
+                kinds["appliedEdit"] != nil || kinds["desktop"]?.hasPrefix("group:") == true ||
+                kinds["desktop"] == "historyNotice" || kinds["desktop"] == "notice" { continue }
+            if kinds["payload"] == nil, let kind = kinds["desktop"], recoverableDesktopKinds.contains(kind) {
+                desktopRequests[key] = kind
+            }
+        }
+        let recovered = desktopContents(for: desktopRequests, owner: owner, metrics: metrics)
+        let controls: Set<String> = [
+            "senderKeyDistributionMessage",
+            "protocolMessage:APP_STATE_SYNC_KEY_SHARE",
+            "protocolMessage:HISTORY_SYNC_NOTIFICATION",
+            "protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"
+        ]
+        var changed = false
+        let output = rows.enumerated().compactMap { index, row -> [String: Any]? in
+            guard let key = rowKeys[index], let kinds = classifications[key], !kinds.isEmpty else { return row }
+            var result = row
+            let unclassified = WhatsAppText.unclassifiedKinds.contains(row["PayloadKind"] as? String ?? "")
+            if let restriction = kinds["restriction"] {
+                if restriction == "hidden" { changed = true; return nil }
+                result["BananaArchiveNotice"] = "Open this view-once message in WhatsApp on your phone"
+            } else if kinds["desktop"] == "deleted" { result["Revoked"] = true }
+            else if !unclassified { return row }
+            else if kinds["appliedEdit"] != nil { changed = true; return nil }
+            else if kinds["desktop"]?.hasPrefix("group:") == true { result["BananaArchiveNotice"] = "Group update" }
+            else if kinds["desktop"] == "historyNotice" { result["PayloadKind"] = "messageHistoryNotice" }
+            else if kinds["desktop"] == "notice" { result["BananaArchiveNotice"] = "WhatsApp notice" }
+            else if kinds["payload"] == nil, kinds["desktop"] != nil, let fields = recovered[key] {
+                result.merge(fields) { _, new in new }
+            } else if let payload = kinds["payload"] {
+                if controls.contains(payload) { changed = true; return nil }
+                result["PayloadKind"] = payload
+            } else { return row }
+            changed = true
+            return result
+        }
+        guard changed else { return data }
+        page["messages"] = output
+        envelope["data"] = page
+        return (try? JSONSerialization.data(withJSONObject: envelope)) ?? data
     }
 }
 

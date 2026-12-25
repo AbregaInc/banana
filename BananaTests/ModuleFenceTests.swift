@@ -12,8 +12,8 @@ final class ModuleFenceTests: XCTestCase {
     }
 
     private func modules() throws -> [Module] {
-        let url = SourceTree.root.appendingPathComponent("Config/Modules.json")
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path), "the source tree is not on this machine")
+        let url = SourceTree.root.appending(path: "Config/Modules.json")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path(percentEncoded: false)), "the source tree is not on this machine")
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let entries = try XCTUnwrap(json["modules"] as? [String: [String: Any]])
         let features = (json["features"] as? [String: Any] ?? [:]).compactMapValues { $0 as? [String: Any] }
@@ -42,10 +42,10 @@ final class ModuleFenceTests: XCTestCase {
     private func swiftSources(in folders: [String]) throws -> [(path: String, text: String)] {
         var files: [(String, String)] = []
         for folder in folders {
-            let root = SourceTree.root.appendingPathComponent(folder)
+            let root = SourceTree.root.appending(path: folder)
             guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { continue }
             for case let url as URL in walk where url.pathExtension == "swift" {
-                files.append((folder + url.path.dropFirst(root.path.count), try String(contentsOf: url, encoding: .utf8)))
+                files.append((folder + url.path(percentEncoded: false).dropFirst(root.path(percentEncoded: false).count), try String(contentsOf: url, encoding: .utf8)))
             }
         }
         return files

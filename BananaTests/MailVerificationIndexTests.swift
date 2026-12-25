@@ -4,10 +4,10 @@ import GRDB
 final class MailVerificationIndexTests: XCTestCase {
     private let account = "a@example.com"
     private func setup(count: Int) throws -> (DatabaseQueue, String) {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("verify-index-" + UUID().uuidString)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "verify-index-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
-        let path = folder.appendingPathComponent("index.sqlite").path
+        let path = folder.appending(path: "index.sqlite").path
         let queue = try DatabaseQueue(path: path)
         try MailSlices.migrations().index.migrate(queue)
         var state = try queue.write { db in
@@ -68,7 +68,7 @@ final class MailVerificationIndexTests: XCTestCase {
         if let path = ProcessInfo.processInfo.environment["MAIL_VERIFICATION_BENCHMARK_OUTPUT"] {
             let data = try JSONSerialization.data(withJSONObject: ["messages": 50, "firstBatchMS": ms,
                 "scope": "Temporary disk index: aggregate decision, 50 deletions and summaries; no UI, warm or eviction acceptance"], options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         }
         budget.expect(ms, below: 100)
         XCTAssertEqual(first.deleted.count, 50)

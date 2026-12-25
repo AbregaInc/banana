@@ -28,7 +28,7 @@ final class GmailIntentDeliveryTests: XCTestCase {
         func history(token: String, start: String, pageToken: String?, maxResults: Int) async throws -> GmailHistoryPage { throw GmailError.malformed }
     }
     private func setup() async throws -> (MailIntentStore, Provider, GmailIntentDelivery) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-delivery-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-delivery-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = try await Task.detached { try MailIntentStore(directories: MailDirectories(root: root)) }.value
         let api = Provider()

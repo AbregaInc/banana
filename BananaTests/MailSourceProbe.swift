@@ -93,9 +93,9 @@ enum MailSourceProbe {
 
         let made = await source.newDraft(.new(account: account))
         source.save(made)
-        _ = await source.addAttachment(URL(fileURLWithPath: "/dev/null"), to: draft)
+        _ = await source.addAttachment(URL(filePath: "/dev/null"), to: draft)
         source.removeAttachment("probe-attachment", from: draft)
-        _ = await source.addAttachment(URL(fileURLWithPath: "/dev/null"), to: draft, basedOn: "probe-version")
+        _ = await source.addAttachment(URL(filePath: "/dev/null"), to: draft, basedOn: "probe-version")
         source.removeAttachment("probe-attachment", from: draft, basedOn: "probe-version")
         _ = await source.makeEditable(draft)
         _ = await source.quoteAsText(in: draft)

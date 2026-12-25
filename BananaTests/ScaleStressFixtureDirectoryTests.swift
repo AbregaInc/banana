@@ -5,7 +5,7 @@ final class ScaleStressFixtureDirectoryTests: XCTestCase {
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("fixture-dir-tests-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "fixture-dir-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
 
@@ -14,9 +14,9 @@ final class ScaleStressFixtureDirectoryTests: XCTestCase {
     }
 
     private func folder(_ name: String) throws -> URL {
-        let url = root.appendingPathComponent(name, isDirectory: true)
+        let url = root.appending(path: name, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        try Data("x".utf8).write(to: url.appendingPathComponent("store.sqlite"))
+        try Data("x".utf8).write(to: url.appending(path: "store.sqlite"))
         return url
     }
 
@@ -24,7 +24,7 @@ final class ScaleStressFixtureDirectoryTests: XCTestCase {
         let stale1 = try folder("ScaleStress-AAAA")
         let stale2 = try folder("ScaleStress-BBBB")
         let unrelated = try folder("SomethingElse")
-        let plainFile = root.appendingPathComponent("ScaleStress-notes.txt")
+        let plainFile = root.appending(path: "ScaleStress-notes.txt")
         try Data("y".utf8).write(to: plainFile)
 
         let fresh = ScaleStressFixtureDirectory.make(in: root)
@@ -33,7 +33,7 @@ final class ScaleStressFixtureDirectoryTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: stale1.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: stale2.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: plainFile.path), "prefix match, not directory type, decides")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: plainFile.path(percentEncoded: false)), "prefix match, not directory type, decides")
         XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
     }
 

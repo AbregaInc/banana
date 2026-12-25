@@ -176,15 +176,6 @@ final class AssistantStore: ObservableObject {
     var desktopHostName: String? { DesktopAssistantLink.shared.targetHost?.name }
     var usesDesktopPeer: Bool { selectionUsesPeer }
     var hasConnectedDesktopModel: Bool { desktopModel != nil }
-    var modelPillLabel: String {
-        if selectionUsesPeer {
-            if let name = modelName ?? desktopModelName, !name.isEmpty {
-                return "\(name) · Mac"
-            }
-            return "On your Mac"
-        }
-        return "On this \(DeviceRole.current.name)"
-    }
     #endif
     var modelLocation: String {
         #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT

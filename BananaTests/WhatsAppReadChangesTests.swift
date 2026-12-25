@@ -15,7 +15,7 @@ final class WhatsAppReadChangesTests: XCTestCase {
     private var journal: [String] = []
 
     override func setUp() async throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -24,7 +24,7 @@ final class WhatsAppReadChangesTests: XCTestCase {
     }
 
     private func changes(starting: Bool = true) -> WhatsAppReadChanges {
-        let changes = WhatsAppReadChanges(file: folder.appendingPathComponent("pending-whatsapp-reads.json"),
+        let changes = WhatsAppReadChanges(file: folder.appending(path: "pending-whatsapp-reads.json"),
                                           now: { [clock] in clock.now }, jitter: { 1 },
                                           journal: { [weak self] in self?.journal.append($0) })
         if starting {

@@ -130,6 +130,36 @@ final class BookingTypeRecordTests: XCTestCase {
         XCTAssertEqual(BookingType.deviceZone(TimeZone(identifier: "Europe/Sofia")!), "Europe/Sofia")
         XCTAssertEqual(BookingType.deviceZone(TimeZone(secondsFromGMT: 3_600)!), "UTC", "an offset isn't a zone")
     }
+
+    func testSavingRequiresATrimmedTitleAndValidHTTPSMeetingLinks() {
+        var type = BookingType.standard(zone: "UTC")
+        XCTAssertTrue(type.canSave)
+
+        type.title = "   \n "
+        XCTAssertFalse(type.hasValidTitle)
+        XCTAssertFalse(type.canSave)
+
+        type.title = "Intro"
+        type.set(.zoom, to: BookingPlace(kind: .zoom, url: ""))
+        XCTAssertFalse(type.hasValidMeetingLinks)
+        XCTAssertFalse(type.canSave)
+
+        type.set(.zoom, to: BookingPlace(kind: .zoom, url: "http://zoom.us/j/1"))
+        XCTAssertFalse(type.hasValidMeetingLinks)
+        XCTAssertFalse(type.canSave)
+
+        type.set(.zoom, to: BookingPlace(kind: .zoom, url: "https://us02web.zoom.us/j/1"))
+        XCTAssertTrue(type.hasValidMeetingLinks)
+        XCTAssertTrue(type.canSave)
+
+        type.set(.link, to: BookingPlace(kind: .link, url: "example.com/room"))
+        XCTAssertFalse(type.hasValidMeetingLinks)
+        XCTAssertFalse(type.canSave)
+
+        type.set(.link, to: BookingPlace(kind: .link, url: "https://meet.example.com/room"))
+        XCTAssertTrue(type.hasValidMeetingLinks)
+        XCTAssertTrue(type.canSave)
+    }
 }
 
 @MainActor
@@ -139,7 +169,7 @@ final class BookingTypeStoreTests: XCTestCase {
     private var deleted: [String] = []
 
     override func setUp() async throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("booking-\(UUID().uuidString)")
+        folder = FileManager.default.temporaryDirectory.appending(path: "booking-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -281,6 +311,38 @@ final class BookingTypeStoreTests: XCTestCase {
         XCTAssertEqual(store.entry(id)?.type.title, "Coffee")
         XCTAssertEqual(changed.last, id)
     }
+
+    func testInvalidDraftEditsDoNotOverwriteTheStoredType() {
+        let store = store()
+        var type = BookingType.standard(zone: "UTC")
+        type.title = "Intro call"
+        type.locations = [BookingPlace(kind: .meet), BookingPlace(kind: .zoom, url: "https://us02web.zoom.us/j/1")]
+        let id = store.add(type)
+        let initialChangeCount = changed.count
+
+        var badLink = type
+        badLink.set(.zoom, to: BookingPlace(kind: .zoom, url: "http://zoom.us/j/1"))
+        XCTAssertFalse(store.updateIfValid(id, to: badLink))
+        XCTAssertEqual(store.entry(id)?.type.place(.zoom)?.url, "https://us02web.zoom.us/j/1")
+        XCTAssertEqual(changed.count, initialChangeCount)
+
+        var emptyTitle = type
+        emptyTitle.title = "   "
+        XCTAssertFalse(store.updateIfValid(id, to: emptyTitle))
+        XCTAssertEqual(store.entry(id)?.type.title, "Intro call")
+        XCTAssertEqual(changed.count, initialChangeCount)
+
+        var fixed = type
+        fixed.set(.zoom, to: BookingPlace(kind: .zoom, url: "https://us02web.zoom.us/j/2"))
+        XCTAssertTrue(store.updateIfValid(id, to: fixed))
+        XCTAssertEqual(store.entry(id)?.type.place(.zoom)?.url, "https://us02web.zoom.us/j/2")
+        XCTAssertEqual(changed.count, initialChangeCount + 1)
+
+        var zoomRemoved = fixed
+        zoomRemoved.set(.zoom, to: nil)
+        XCTAssertTrue(store.updateIfValid(id, to: zoomRemoved))
+        XCTAssertNil(store.entry(id)?.type.place(.zoom))
+    }
 }
 
 @MainActor
@@ -301,7 +363,7 @@ final class BookingTypeAdapterTests: XCTestCase {
     }
 
     private func store() throws -> BookingTypeStore {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("booking-\(UUID().uuidString)")
+        let folder = FileManager.default.temporaryDirectory.appending(path: "booking-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         folders.append(folder)
         return BookingTypeStore(directory: folder)
@@ -602,5 +664,92 @@ final class PlanOpenRequestsTests: XCTestCase {
         XCTAssertEqual(requests.pending, b)
         XCTAssertTrue(requests.take(b))
         XCTAssertFalse(requests.take(b), "taken once")
+    }
+}
+
+@MainActor
+final class BookingCenterTests: XCTestCase {
+    private var suiteName: String!
+    private var defaults: UserDefaults!
+
+    override func setUp() async throws {
+        suiteName = "booking-center-tests-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)!
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    func testOfflineClaimFailurePreservesPendingHandleAndRetriesToSuccess() async {
+        var attempts = 0
+        let center = BookingCenter(defaults: defaults, arguments: []) { _ in
+            attempts += 1
+            if attempts == 1 { return nil }
+            return (Data(#"{"handle":"noor","link":"https://book.bananatheapp.com/noor"}"#.utf8), 200)
+        }
+
+        XCTAssertTrue(center.claim("noor"))
+        await center.waitForClaim()
+        XCTAssertEqual(center.claimStatus, .failed("noor"))
+        XCTAssertEqual(center.pendingHandle, "noor")
+        XCTAssertEqual(center.failedHandle, "noor")
+        XCTAssertNil(center.state.handle)
+        XCTAssertEqual(defaults.string(forKey: "booking.pendingHandle.v1"), "noor")
+
+        XCTAssertTrue(center.retryClaim())
+        await center.waitForClaim()
+        XCTAssertEqual(center.claimStatus, .idle)
+        XCTAssertNil(center.pendingHandle)
+        XCTAssertNil(center.failedHandle)
+        XCTAssertEqual(center.state.handle, "noor")
+        XCTAssertEqual(center.link?.absoluteString, "https://book.bananatheapp.com/noor")
+        XCTAssertEqual(attempts, 2)
+    }
+
+    func testServerErrorTransitionsToFailedAndPreservesPendingHandle() async {
+        let center = BookingCenter(defaults: defaults, arguments: []) { _ in
+            (Data(), 503)
+        }
+
+        XCTAssertTrue(center.claim("noor"))
+        await center.waitForClaim()
+        XCTAssertEqual(center.claimStatus, .failed("noor"))
+        XCTAssertEqual(center.pendingHandle, "noor")
+        XCTAssertNil(center.state.handle)
+    }
+
+    func testRecognizedRefusalClearsPendingHandle() async {
+        let center = BookingCenter(defaults: defaults, arguments: []) { call in
+            if case .claimHandle = call {
+                return (Data(#"{"error":"taken"}"#.utf8), 409)
+            }
+            return (Data(), 500)
+        }
+
+        XCTAssertTrue(center.claim("noor"))
+        await center.waitForClaim()
+        XCTAssertEqual(center.claimStatus, .refused(handle: "noor", problem: .taken))
+        XCTAssertEqual(center.refusal?.handle, "noor")
+        XCTAssertEqual(center.refusal?.problem, .taken)
+        XCTAssertNil(center.pendingHandle)
+    }
+
+    func testPreviewClaimFailOnceFailsThenSucceedsOnRetry() async {
+        let center = BookingCenter(defaults: defaults, arguments: ["--booking-preview", "--booking-claim-fail-once"]) { _ in
+            XCTFail("Preview must never contact the service")
+            return nil
+        }
+
+        XCTAssertTrue(center.claim("noor"))
+        await center.waitForClaim()
+        XCTAssertEqual(center.claimStatus, .failed("noor"))
+        XCTAssertEqual(center.pendingHandle, "noor")
+
+        XCTAssertTrue(center.retryClaim())
+        await center.waitForClaim()
+        XCTAssertEqual(center.claimStatus, .idle)
+        XCTAssertNil(center.pendingHandle)
+        XCTAssertEqual(center.state.handle, "noor")
     }
 }

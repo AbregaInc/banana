@@ -10,7 +10,6 @@ struct PlanSearchIndex: Sendable {
     private let detailPostingData: [Int32]
 
     var count: Int { starts.count }
-    var uniqueTokenCount: Int { tokens.count }
 
     var indexPayloadBytes: Int {
         starts.capacity * MemoryLayout<Date>.stride

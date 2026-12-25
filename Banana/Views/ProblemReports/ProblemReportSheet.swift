@@ -15,7 +15,16 @@ struct ProblemReportSheet: View {
             iosSheet
             #endif
         }
-        .alert("Report Not Saved", isPresented: $unsaved) {}
+        .alert("Report Not Saved", isPresented: $unsaved) {
+            Button("Retry") {
+                if !send(draft) {
+                    Task { @MainActor in unsaved = true }
+                }
+            }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Banana couldn\u{2019}t save your report on this device. Your note is still here so you can try again.")
+        }
     }
 
     @ViewBuilder private var attachmentRows: some View {

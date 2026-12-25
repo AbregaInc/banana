@@ -63,8 +63,9 @@ struct CalendarEventArtwork: View {
                         .strikethrough(paint.completed || paint.skipped, color: .secondary)
                         .lineLimit(max(1, Int((height - 20) / 13)))
                 } else {
-                    (Text(paint.title).font(DS.Typeface.eventTitle)
-                        + Text("  \(paint.startText)").font(DS.Typeface.eventMeta))
+                    let title = Text(paint.title).font(DS.Typeface.eventTitle)
+                    let start = Text("  \(paint.startText)").font(DS.Typeface.eventMeta)
+                    Text("\(title)\(start)")
                         .strikethrough(paint.completed || paint.skipped, color: .secondary)
                         .lineLimit(1)
                 }

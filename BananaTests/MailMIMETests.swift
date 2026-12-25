@@ -164,7 +164,7 @@ final class MailMIMETests: XCTestCase {
             "scope": "Release component extraction, no HTML parse, disk I/O, UI or device latency; no cache used"]
         let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         if let path = ProcessInfo.processInfo.environment["MAIL_MIME_BENCHMARK_OUTPUT"] {
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         } else {
             let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
             attachment.lifetime = .keepAlways

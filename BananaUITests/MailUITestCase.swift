@@ -6,7 +6,7 @@ class MailUITestCase: XCTestCase {
     static let shotsDirectory: URL = {
         let base = ProcessInfo.processInfo.environment["MAIL_SHOTS"]
             ?? "/private/tmp/claude-501/-Users-owner-orca-workspaces-gtfuwgth-stingray/a2258f59-13ec-4139-b1e4-fd8203198777/scratchpad/uitest/shots"
-        return URL(fileURLWithPath: base, isDirectory: true)
+        return URL(filePath: base, directoryHint: .isDirectory)
     }()
 
     var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -271,12 +271,6 @@ class MailUITestCase: XCTestCase {
         return false
     }
 
-    func shortSwipeTrailing(_ row: XCUIElement) {
-        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.05)
-    }
-
     func shortSwipeLeading(_ row: XCUIElement) {
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5))
         let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
@@ -327,7 +321,7 @@ class MailUITestCase: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         let testName = name.split(separator: " ").last.map { $0.replacingOccurrences(of: "]", with: "") } ?? "test"
-        let file = Self.shotsDirectory.appendingPathComponent("\(testName)-\(step)-\(deviceTag).png")
+        let file = Self.shotsDirectory.appending(path: "\(testName)-\(step)-\(deviceTag).png")
         do {
             try shot.pngRepresentation.write(to: file, options: .atomic)
             return file

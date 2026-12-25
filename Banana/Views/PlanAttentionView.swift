@@ -182,8 +182,8 @@ private struct AttentionChip: View {
             Capsule().fill(DS.Palette.task.opacity(DS.Tint.subtle))
         } else {
             #if os(iOS)
-            Capsule().fill(Color(.systemBackground))
-                .overlay { Capsule().strokeBorder(Color(.separator), lineWidth: 0.5) }
+            Capsule().fill(Color(uiColor: .systemBackground))
+                .overlay { Capsule().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
             #endif
         }
     }

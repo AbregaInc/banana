@@ -119,3 +119,200 @@ final class BusyBlockDuplicatesTests: XCTestCase {
         XCTAssertNil(BusyBlockDuplicates.copyToKeep([]))
     }
 }
+
+final class WriteBackStatusTests: XCTestCase {
+    private func resolve(
+        enabled: Bool = true,
+        calendarAuthorized: Bool = true,
+        lastError: String? = nil,
+        cleanupPending: Bool = false,
+        cleanupRunning: Bool = false,
+        adoption: WriteBackStatus.AdoptionPhase = .finished,
+        heldRemovalCount: Int = 0,
+        hasDegradedSources: Bool = false,
+        destinationCount: Int = 1
+    ) -> WriteBackStatus {
+        WriteBackStatus.resolve(
+            enabled: enabled,
+            calendarAuthorized: calendarAuthorized,
+            lastError: lastError,
+            cleanupPending: cleanupPending,
+            cleanupRunning: cleanupRunning,
+            adoption: adoption,
+            heldRemovalCount: heldRemovalCount,
+            hasDegradedSources: hasDegradedSources,
+            destinationCount: destinationCount
+        )
+    }
+
+    func testDisabledStatesReflectOffCleanupPendingAndCleanupRunning() {
+        let off = resolve(enabled: false, lastError: "Ignored while off", hasDegradedSources: true, destinationCount: 0)
+        XCTAssertEqual(off, .off)
+        XCTAssertEqual(off.connectionStatus, .off)
+        XCTAssertEqual(off.detailLabel, "Off")
+        XCTAssertEqual(off.featureSummary, "Busy blocks off")
+
+        let pending = resolve(enabled: false, cleanupPending: true)
+        XCTAssertEqual(pending, .cleanupPending)
+        XCTAssertEqual(pending.connectionStatus, .attention)
+        XCTAssertEqual(pending.detailLabel, "Cleanup pending")
+        XCTAssertEqual(pending.featureSummary, "Cleanup pending")
+
+        let running = resolve(enabled: false, cleanupPending: true, cleanupRunning: true)
+        XCTAssertEqual(running, .working)
+        XCTAssertEqual(running.connectionStatus, .working)
+        XCTAssertEqual(running.detailLabel, "Updating")
+        XCTAssertEqual(running.featureSummary, "Updating")
+    }
+
+    func testEnabledErrorsAuthorizationDegradedSourcesAndEmptyDestinationsNeedAttention() {
+        let errorStatus = resolve(
+            lastError: "Sync failed",
+            cleanupPending: true,
+            cleanupRunning: true,
+            adoption: .running,
+            heldRemovalCount: 25
+        )
+        XCTAssertEqual(errorStatus, .needsAttention)
+        XCTAssertEqual(errorStatus.connectionStatus, .attention)
+        XCTAssertEqual(errorStatus.detailLabel, "Needs attention")
+        XCTAssertEqual(errorStatus.featureSummary, "Needs attention")
+
+        XCTAssertEqual(resolve(calendarAuthorized: false), .needsAttention)
+        XCTAssertEqual(resolve(adoption: .running, hasDegradedSources: true), .needsAttention)
+        XCTAssertEqual(resolve(adoption: .running, destinationCount: 0), .needsAttention)
+        XCTAssertEqual(resolve(cleanupPending: true), .cleanupPending)
+        XCTAssertEqual(resolve(cleanupPending: true, cleanupRunning: true), .working)
+    }
+
+    func testEnabledAdoptionAndHeldRemovalsReportWorkingOrPaused() {
+        let adopting = resolve(adoption: .running, heldRemovalCount: 30)
+        XCTAssertEqual(adopting, .working)
+        XCTAssertEqual(adopting.connectionStatus, .working)
+        XCTAssertEqual(adopting.detailLabel, "Updating")
+        XCTAssertEqual(adopting.featureSummary, "Updating")
+
+        let awaiting = resolve(adoption: .awaitingConfirmation)
+        XCTAssertEqual(awaiting, .paused)
+        XCTAssertEqual(awaiting.connectionStatus, .attention)
+        XCTAssertEqual(awaiting.detailLabel, "Paused")
+        XCTAssertEqual(awaiting.featureSummary, "Paused")
+
+        XCTAssertEqual(resolve(adoption: .notStarted), .paused)
+        XCTAssertEqual(resolve(adoption: .finished, heldRemovalCount: 20), .paused)
+    }
+
+    func testActiveOnlyWhenEnabledAuthorizedPermittedAndHealthy() {
+        let finished = resolve(adoption: .finished)
+        XCTAssertEqual(finished, .active)
+        XCTAssertEqual(finished.connectionStatus, .ok)
+        XCTAssertEqual(finished.detailLabel, "Active")
+        XCTAssertEqual(finished.featureSummary, "Busy blocks on")
+
+        let skipped = resolve(adoption: .skipped)
+        XCTAssertEqual(skipped, .active)
+        XCTAssertEqual(skipped.connectionStatus, .ok)
+    }
+}
+
+final class WriteBackSetupReadinessTests: XCTestCase {
+    private let ownedWork = WriteBackDestinations.Calendar(
+        infoID: "google:work",
+        titles: ["Work"],
+        accountEmail: "noor@plan.example",
+        isOwner: true
+    )
+    private let sharedTeam = WriteBackDestinations.Calendar(
+        infoID: "google:team",
+        titles: ["Team"],
+        accountEmail: "noor@plan.example",
+        isOwner: false
+    )
+
+    func testEmptyCalendarsDistinguishLoadingFromEmpty() {
+        let loading = WriteBackSetupReadiness.evaluate(
+            calendars: [],
+            isLoading: true,
+            excludedIDs: [],
+            includedShared: []
+        )
+        XCTAssertEqual(loading.pickerState, .loading)
+        XCTAssertEqual(loading.selectedDestinationIDs, [])
+        XCTAssertFalse(loading.canEnable)
+
+        let empty = WriteBackSetupReadiness.evaluate(
+            calendars: [],
+            isLoading: false,
+            excludedIDs: [],
+            includedShared: []
+        )
+        XCTAssertEqual(empty.pickerState, .empty)
+        XCTAssertEqual(empty.selectedDestinationIDs, [])
+        XCTAssertFalse(empty.canEnable)
+    }
+
+    func testReadyStateRequiresAtLeastOneSelectedDestination() {
+        let ownedReady = WriteBackSetupReadiness.evaluate(
+            calendars: [ownedWork, sharedTeam],
+            isLoading: true,
+            excludedIDs: [],
+            includedShared: []
+        )
+        XCTAssertEqual(ownedReady.pickerState, .ready)
+        XCTAssertEqual(ownedReady.selectedDestinationIDs, ["google:work"])
+        XCTAssertTrue(ownedReady.canEnable)
+
+        let allDeselected = WriteBackSetupReadiness.evaluate(
+            calendars: [ownedWork, sharedTeam],
+            isLoading: false,
+            excludedIDs: ["google:work"],
+            includedShared: []
+        )
+        XCTAssertEqual(allDeselected.pickerState, .ready)
+        XCTAssertEqual(allDeselected.selectedDestinationIDs, [])
+        XCTAssertFalse(allDeselected.canEnable)
+
+        let excludedByIdentity = WriteBackSetupReadiness.evaluate(
+            calendars: [ownedWork],
+            isLoading: false,
+            excludedIDs: [],
+            excludedIdentities: [.init(sourceTitle: "noor@plan.example", calendarTitle: "Work")],
+            includedShared: []
+        )
+        XCTAssertEqual(excludedByIdentity.pickerState, .ready)
+        XCTAssertEqual(excludedByIdentity.selectedDestinationIDs, [])
+        XCTAssertFalse(excludedByIdentity.canEnable)
+    }
+
+    func testOptedInSharedCalendarAllowsEnablingWhenNoOwnedCalendarSelected() {
+        let sharedUnselected = WriteBackSetupReadiness.evaluate(
+            calendars: [sharedTeam],
+            isLoading: false,
+            excludedIDs: [],
+            includedShared: []
+        )
+        XCTAssertEqual(sharedUnselected.pickerState, .ready)
+        XCTAssertEqual(sharedUnselected.selectedDestinationIDs, [])
+        XCTAssertFalse(sharedUnselected.canEnable)
+
+        let sharedSelected = WriteBackSetupReadiness.evaluate(
+            calendars: [sharedTeam],
+            isLoading: false,
+            excludedIDs: [],
+            includedShared: ["google:team"]
+        )
+        XCTAssertEqual(sharedSelected.pickerState, .ready)
+        XCTAssertEqual(sharedSelected.selectedDestinationIDs, ["google:team"])
+        XCTAssertTrue(sharedSelected.canEnable)
+
+        let sharedExcluded = WriteBackSetupReadiness.evaluate(
+            calendars: [sharedTeam],
+            isLoading: false,
+            excludedIDs: ["google:team"],
+            includedShared: ["google:team"]
+        )
+        XCTAssertEqual(sharedExcluded.pickerState, .ready)
+        XCTAssertEqual(sharedExcluded.selectedDestinationIDs, [])
+        XCTAssertFalse(sharedExcluded.canEnable)
+    }
+}

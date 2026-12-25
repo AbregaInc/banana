@@ -94,18 +94,9 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     private var rowHeight: CGFloat
     var opensOnTap: Bool
     private var dataSource: UICollectionViewDiffableDataSource<Int, MailConversationID>!
-    private var rows: [MailConversationID: MailRow] = [:]
-    private var displays: [MailConversationID: MailRowDisplay] = [:]
-    private var order: [MailConversationID] = []
-    private var snapshotGeneration: UInt64 = 0
-    private var retiredRows: [MailConversationID: UInt64] = [:]
+    private var state = MailListHostState()
+    private let bridge = MailListHostBridge()
     private var subscriptions: Set<AnyCancellable> = []
-    private var shownWindow: MailOrderKey?
-    private var shownViewKey: String?
-    private var displayDay: Date?
-    private var showingDrafts = false
-    private var pendingViewport: MailViewport?
-    private var viewportDeliveryScheduled = false
 
     init(session: MailSession, style: MailRowStyle, opensOnTap: Bool) {
         self.session = session
@@ -142,7 +133,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         let registration = UICollectionView.CellRegistration<MailFixedHeightCell, MailConversationID> {
             [unowned self] cell, _, id in
             cell.fixedHeight = self.rowHeight
-            guard let display = self.displays[id] else { return }
+            guard let display = self.state.displays[id] else { return }
             let view = MailRowView(id: id, display: display,
                                    style: self.style, height: self.rowHeight,
                                    mark: self.session.marks.mark(for: id))
@@ -166,19 +157,16 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         }
 
         updateAccessibilityCount(session.feed.shown)
-        shownWindow = session.feed.shown.windowBefore
-        shownViewKey = session.feed.shown.viewKey
+        state = MailListHostState(shown: session.feed.shown)
         apply(session.feed.shown.rows, animated: false)
-        session.feed.$shown.dropFirst().sink { [weak self] shown in
-            self?.show(shown)
-        }.store(in: &subscriptions)
-        session.hostCommands.sink { [weak self] command in
-            switch command {
-            case .reveal(let id, let beyond): self?.reveal(id, beyond: beyond)
-            case .scrollToTop: self?.scrollToTop()
-            case .restore(let viewport): self?.restore(viewport)
-            }
-        }.store(in: &subscriptions)
+        bridge.bind(
+            session: session,
+            into: &subscriptions,
+            onShown: { [weak self] shown in self?.show(shown) },
+            onReveal: { [weak self] id, beyond in self?.reveal(id, beyond: beyond) },
+            onScrollToTop: { [weak self] in self?.scrollToTop() },
+            onRestore: { [weak self] viewport in self?.restore(viewport) }
+        )
 
         if let viewport = session.model.restorableViewport {
             collectionView.pendingRestore = { [weak self] in self?.restore(viewport) }
@@ -203,8 +191,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     }
 
     private func refreshDatesIfNeeded() {
-        let day = Calendar.current.startOfDay(for: session.displayNow)
-        guard displayDay != nil, displayDay != day else { return }
+        guard state.needsDateRefresh(now: session.displayNow) else { return }
         apply(session.feed.shown.rows, animated: false)
     }
 
@@ -222,24 +209,23 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
 
     private func show(_ shown: MailListShown) {
         updateAccessibilityCount(shown)
-        if shown.viewKey != shownViewKey {
-            shownViewKey = shown.viewKey
-            shownWindow = shown.windowBefore
+        switch state.classify(shown) {
+        case .resetView:
             apply(shown.rows, animated: false)
             scrollToTop()
-            return
-        }
-        guard shown.windowBefore != shownWindow else { return apply(shown.rows, animated: true) }
-        shownWindow = shown.windowBefore
-        let anchor = firstRowOnScreen()
-        apply(shown.rows, animated: false)
-        guard let anchor else { return }
-        collectionView.layoutIfNeeded()
-        guard let path = dataSource.indexPath(for: anchor.id),
-              let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { return }
-        let target = frame.minY - anchor.fromTop
-        if abs(target - collectionView.contentOffset.y) > 0.5 {
-            collectionView.contentOffset = CGPoint(x: collectionView.contentOffset.x, y: target)
+        case .incremental:
+            apply(shown.rows, animated: true)
+        case .shiftWindow:
+            let anchor = firstRowOnScreen()
+            apply(shown.rows, animated: false)
+            guard let anchor else { return }
+            collectionView.layoutIfNeeded()
+            guard let path = dataSource.indexPath(for: anchor.id),
+                  let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { return }
+            let target = frame.minY - anchor.fromTop
+            if abs(target - collectionView.contentOffset.y) > 0.5 {
+                collectionView.contentOffset = CGPoint(x: collectionView.contentOffset.x, y: target)
+            }
         }
     }
 
@@ -254,50 +240,13 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     }
 
     private func apply(_ shown: [MailRow], animated: Bool) {
-        let now = session.displayNow
-        let day = Calendar.current.startOfDay(for: now)
-        let dayChanged = displayDay != nil && displayDay != day
-        displayDay = day
-        let inDrafts = session.scope.isDrafts
-        let mailboxChanged = showingDrafts != inDrafts
-        showingDrafts = inDrafts
-        lazy var dates = MailDateText.Rows(now: now)
-        snapshotGeneration &+= 1
-        let generation = snapshotGeneration
-        var seen = Set<MailConversationID>()
-        var newOrder: [MailConversationID] = []
-        var changed: [MailConversationID] = []
-        for row in shown where seen.insert(row.id).inserted {
-            retiredRows.removeValue(forKey: row.id)
-            newOrder.append(row.id)
-            let existing = rows[row.id]
-            if existing != row {
-                if existing != nil { changed.append(row.id) }
-                rows[row.id] = row
-                displays[row.id] = MailRowDisplay(row, dates: dates, inDrafts: inDrafts)
-            } else if dayChanged || mailboxChanged {
-                let updated = MailRowDisplay(row, dates: dates, inDrafts: inDrafts)
-                if displays[row.id] != updated {
-                    displays[row.id] = updated
-                    changed.append(row.id)
-                }
-            }
-        }
-        let retiring = order.filter { !seen.contains($0) }
-        for id in retiring { retiredRows[id] = generation }
-        let removed = order.count > newOrder.count
-        order = newOrder
+        let update = state.update(shown, now: session.displayNow, inDrafts: session.scope.isDrafts, deferRetirement: true)
         var snapshot = NSDiffableDataSourceSnapshot<Int, MailConversationID>()
         snapshot.appendSections([0])
-        snapshot.appendItems(newOrder)
-        snapshot.reconfigureItems(changed)
-        dataSource.apply(snapshot, animatingDifferences: animated && removed) { [weak self] in
-            guard let self else { return }
-            for id in retiring where self.retiredRows[id] == generation {
-                self.rows.removeValue(forKey: id)
-                self.displays.removeValue(forKey: id)
-                self.retiredRows.removeValue(forKey: id)
-            }
+        snapshot.appendItems(state.order)
+        snapshot.reconfigureItems(update.changed)
+        dataSource.apply(snapshot, animatingDifferences: animated && update.removed) { [weak self] in
+            self?.state.pruneRetired(update.retired, generation: update.generation)
         }
     }
 
@@ -321,20 +270,10 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             (collectionView.layoutAttributesForItem(at: $0)?.frame.maxY ?? -.infinity) > top
         }
         guard let path = visible.min(), let id = dataSource.itemIdentifier(for: path),
-              let row = rows[id], let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { return }
-        pendingViewport = MailViewport(firstRow: id, key: row.key, offset: Int((frame.minY - top).rounded()),
-                                       rowsOnScreen: visible.count)
-        guard !viewportDeliveryScheduled else { return }
-        viewportDeliveryScheduled = true
-        let scope = session.scope
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.viewportDeliveryScheduled = false
-            guard let viewport = self.pendingViewport else { return }
-            self.pendingViewport = nil
-            guard self.session.scope == scope, self.session.model.viewport != viewport else { return }
-            self.session.send(.scrolled(viewport))
-        }
+              let row = state.rows[id], let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { return }
+        let viewport = MailViewport(firstRow: id, key: row.key, offset: Int((frame.minY - top).rounded()),
+                                    rowsOnScreen: visible.count)
+        bridge.enqueueViewport(viewport, for: session)
     }
 
     private func scrollToTop() {
@@ -357,7 +296,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         var paths = [path]
         if let beyond {
             let next = IndexPath(item: path.item + (beyond == .older ? 1 : -1), section: 0)
-            if next.item >= 0, next.item < order.count { paths.append(next) }
+            if next.item >= 0, next.item < state.order.count { paths.append(next) }
         }
         let frames = paths.compactMap { collectionView.layoutAttributesForItem(at: $0)?.frame }
         guard var wanted = frames.first else { return }
@@ -392,7 +331,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
 
     fileprivate func trailingSwipes(at path: IndexPath) -> UISwipeActionsConfiguration? {
         guard let id = dataSource.itemIdentifier(for: path) else { return nil }
-        let archive = MailArchiveCommand(rows[id])
+        let archive = MailArchiveCommand(state.rows[id])
         guard session.canPerform(archive.action, on: id) else { return nil }
         let done = UIContextualAction(style: .destructive, title: archive.title) { [weak self] _, _, finished in
             self?.session.send(.place(id))
@@ -412,8 +351,8 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         guard let id = dataSource.itemIdentifier(for: indexPath) else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
-            let archive = MailArchiveCommand(self.rows[id])
-            let unread = self.rows[id]?.isUnread ?? false
+            let archive = MailArchiveCommand(self.state.rows[id])
+            let unread = self.state.rows[id]?.isUnread ?? false
             var children: [UIMenuElement] = [
                 UIAction(title: archive.title, image: UIImage(systemName: archive.icon),
                          attributes: self.session.canPerform(archive.action, on: id) ? [] : [.disabled]) { [weak self] _ in
@@ -466,7 +405,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     }
 
     fileprivate func leadingSwipes(at path: IndexPath) -> UISwipeActionsConfiguration? {
-        guard let id = dataSource.itemIdentifier(for: path), let row = rows[id] else { return nil }
+        guard let id = dataSource.itemIdentifier(for: path), let row = state.rows[id] else { return nil }
         let reading = UIContextualAction(style: .normal, title: row.isUnread ? "Read" : "Unread") {
             [weak self] _, _, finished in
             self?.session.act(.toggleRead, on: id)

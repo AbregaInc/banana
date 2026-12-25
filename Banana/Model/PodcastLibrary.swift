@@ -116,49 +116,61 @@ final class PodcastLibrary: ObservableObject {
     func podcast(_ id: UUID) -> Podcast? { podcasts.first { $0.id == id } }
 
     @discardableResult
-    func addPodcast(from urlString: String) async -> UUID? {
+    func subscribe(to urlString: String) async throws -> UUID {
         await whenLoaded()
-        guard !catalogSaveIsUnsafe else { return nil }
+        guard !catalogSaveIsUnsafe else {
+            throw PodcastSubscriptionError.catalogUnavailable
+        }
         let cleaned = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return nil }
+        guard !cleaned.isEmpty else {
+            throw PodcastSubscriptionError.emptyURL
+        }
         let normalized = cleaned.contains("://") ? cleaned : "https://\(cleaned)"
-        guard let url = URL(string: normalized) else {
-            errorMessage = "That doesn't look like a valid URL."
-            return nil
+        guard let url = URL(string: normalized),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else {
+            throw PodcastSubscriptionError.invalidURL
         }
         if podcasts.contains(where: { $0.feedURL == url }) {
-            errorMessage = "You're already subscribed to that feed."
-            return nil
+            throw PodcastSubscriptionError.alreadySubscribed
         }
 
         isWorking = true
         defer { isWorking = false }
+        guard case .fresh(let feed, let etag, let lastModified) = try await FeedParser.load(url) else {
+            throw FeedError.notXML
+        }
+        let owned = try await reserveEpisodes(feed.episodes, for: url)
+        defer { reservations.release(owned.claim) }
+        if owned.kept.count < feed.episodes.count { Self.log.notice("subscribe: \(feed.episodes.count - owned.kept.count) episode ids already belong to another show, left out") }
+        var podcast = Podcast(
+            feedURL: url,
+            title: feed.title,
+            author: feed.author,
+            artworkURL: feed.artworkURL,
+            episodes: owned.kept
+        )
+        podcast.etag = etag
+        podcast.lastModified = lastModified
+        if let catalog {
+            let incoming = podcast
+            podcast = try await Task.detached(priority: .utility) { try catalog.stage(incoming) }.value
+        }
+        if let existing = podcasts.first(where: { $0.feedURL == url }) { return existing.id }
+        podcasts.append(podcast)
+        save()
+        episodesArrived()
+        ControlChangeReporter.changed(.show, podcast.id.uuidString)
+        return podcast.id
+    }
+
+    @discardableResult
+    func addPodcast(from urlString: String) async -> UUID? {
         do {
-            guard case .fresh(let feed, let etag, let lastModified) = try await FeedParser.load(url) else {
-                return nil
-            }
-            let owned = try await reserveEpisodes(feed.episodes, for: url)
-            defer { reservations.release(owned.claim) }
-            if owned.kept.count < feed.episodes.count { Self.log.notice("subscribe: \(feed.episodes.count - owned.kept.count) episode ids already belong to another show, left out") }
-            var podcast = Podcast(
-                feedURL: url,
-                title: feed.title,
-                author: feed.author,
-                artworkURL: feed.artworkURL,
-                episodes: owned.kept
-            )
-            podcast.etag = etag
-            podcast.lastModified = lastModified
-            if let catalog {
-                let incoming = podcast
-                podcast = try await Task.detached(priority: .utility) { try catalog.stage(incoming) }.value
-            }
-            if let existing = podcasts.first(where: { $0.feedURL == url }) { return existing.id }
-            podcasts.append(podcast)
-            save()
-            episodesArrived()
-            ControlChangeReporter.changed(.show, podcast.id.uuidString)
-            return podcast.id
+            return try await subscribe(to: urlString)
+        } catch PodcastSubscriptionError.catalogUnavailable, PodcastSubscriptionError.emptyURL {
+            return nil
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             return nil
@@ -778,18 +790,6 @@ final class PodcastLibrary: ObservableObject {
             return podcast
         }
         isLoaded = true
-    }
-
-    func debugSeed(_ seeded: [Podcast]) {
-        podcasts = seeded
-        save()
-    }
-    func debugCatalogueURL() -> URL {
-        fileURL.deletingLastPathComponent().appending(path: "podcast-catalog.sqlite")
-    }
-    func debugProgressURL() -> URL { progressURL }
-    func debugWaitForProgressCompaction() async {
-        while let compactingProgress { await compactingProgress.value }
     }
     #endif
 

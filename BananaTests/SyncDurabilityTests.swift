@@ -34,7 +34,7 @@ final class SyncDurabilityTests: XCTestCase {
         server = MemorySyncServer(catalog: catalog)
         server.hubDevices = ["phone"]
         logs = SpaceSyncTests.LogBox()
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("sync-durability-\(UUID().uuidString)")
+        folder = FileManager.default.temporaryDirectory.appending(path: "sync-durability-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         MoveOver.current?.stop()
     }
@@ -61,8 +61,8 @@ final class SyncDurabilityTests: XCTestCase {
     private func item(_ title: String) -> [String: JSONValue] { ["title": .string(title)] }
 
     func testAnEditNotedThenTheProcessEndsBeforeTheDebounceGoesUpAtTheNextStart() async throws {
-        let journalFile = folder.appendingPathComponent("acc.edits.sqlite")
-        let mirrorFile = folder.appendingPathComponent("acc.sqlite")
+        let journalFile = folder.appending(path: "acc.edits.sqlite")
+        let mirrorFile = folder.appending(path: "acc.sqlite")
         let store = TestStore(types: [extra])
         let first = try await engine(store, journal: LocalEditJournal(url: journalFile), mirror: RecordMirror(url: mirrorFile))
         await first.seed(types: [extra])
@@ -204,7 +204,7 @@ final class SyncDurabilityTests: XCTestCase {
     }
 
     func testNotesLeaveTheCheckpointToTheEngine() throws {
-        let file = folder.appendingPathComponent("wal.edits.sqlite")
+        let file = folder.appending(path: "wal.edits.sqlite")
         let journal = try LocalEditJournal(url: file)
         func walBytes() -> Int {
             ((try? FileManager.default.attributesOfItem(atPath: file.path + "-wal"))?[.size] as? NSNumber)?.intValue ?? -1
@@ -347,9 +347,9 @@ final class SyncDurabilityTests: XCTestCase {
         let without = measureNotes(baseline, prefix: "base")
         await baseline.stop()
 
-        let journal = try LocalEditJournal(url: folder.appendingPathComponent("cost.edits.sqlite"))
+        let journal = try LocalEditJournal(url: folder.appending(path: "cost.edits.sqlite"))
         let kept = try await engine(TestStore(types: [extra]), journal: journal,
-                                    mirror: RecordMirror(url: folder.appendingPathComponent("cost.sqlite")))
+                                    mirror: RecordMirror(url: folder.appending(path: "cost.sqlite")))
         let quiet = measureNotes(kept, prefix: "quiet")
 
         let mirror = kept.mirror
@@ -373,7 +373,7 @@ final class SyncDurabilityTests: XCTestCase {
         let mirrorWritesMeanwhile = await busy.value
         XCTAssertEqual(mirrorWritesMeanwhile, 200)
 
-        let fresh = folder.appendingPathComponent("open.edits.sqlite")
+        let fresh = folder.appending(path: "open.edits.sqlite")
         let openStarted = ContinuousClock.now
         let opened = try LocalEditJournal(url: fresh)
         let firstOpen = ContinuousClock.now - openStarted

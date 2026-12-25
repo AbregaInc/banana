@@ -151,6 +151,69 @@ enum MailMessageImporter {
         try mapFacts(threadPK: threadPK, reuseStatements: reuseStatements, in: db) { facts, _, _ in facts }
     }
 
+    static func batchedMessagesSQL(count: Int) -> String {
+        let slots = Array(repeating: "?", count: max(1, count)).joined(separator: ",")
+        return "SELECT * FROM message WHERE thread_pk IN (\(slots)) ORDER BY thread_pk, internal_date, gmail_id"
+    }
+
+    static func batchedLabelsSQL(count: Int) -> String {
+        let slots = Array(repeating: "?", count: max(1, count)).joined(separator: ",")
+        return """
+            SELECT m.thread_pk,ml.msg_pk,l.gmail_id,l.name FROM message_label ml
+            JOIN message m ON m.msg_pk=ml.msg_pk JOIN label l ON l.label_pk=ml.label_pk WHERE m.thread_pk IN (\(slots))
+            """
+    }
+
+    static func batchedOverlaysSQL(count: Int) -> String {
+        let slots = Array(repeating: "?", count: max(1, count)).joined(separator: ",")
+        return """
+            SELECT m.thread_pk,o.msg_pk,l.gmail_id,l.name,o.want,o.refused FROM overlay o
+            JOIN message m ON m.msg_pk=o.msg_pk JOIN label l ON l.label_pk=o.label_pk WHERE m.thread_pk IN (\(slots))
+            """
+    }
+
+    static func facts(threadPKs: [Int64], in db: Database) throws -> [Int64: [MessageFacts]] {
+        guard !threadPKs.isEmpty else { return [:] }
+        var seen = Set<Int64>()
+        let unique = threadPKs.filter { seen.insert($0).inserted }
+        var result: [Int64: [MessageFacts]] = [:]
+        result.reserveCapacity(unique.count)
+        let decoder = JSONDecoder()
+        for offset in stride(from: 0, to: unique.count, by: 500) {
+            let chunk = Array(unique[offset..<min(offset + 500, unique.count)])
+            for pk in chunk { result[pk] = [] }
+            let args = StatementArguments(chunk)
+            let rows = try Row.fetchAll(db, sql: batchedMessagesSQL(count: chunk.count), arguments: args)
+            let labelRows = try Row.fetchAll(db, sql: batchedLabelsSQL(count: chunk.count), arguments: args)
+            var labels: [Int64: Set<String>] = [:]
+            var namesByThread: [Int64: [String: String]] = [:]
+            for row in labelRows {
+                let threadPK: Int64 = row[0], pk: Int64 = row[1], id: String = row[2], name: String = row[3]
+                labels[pk, default: []].insert(id)
+                namesByThread[threadPK, default: [:]][id] = name
+            }
+            let overlays = try Row.fetchAll(db, sql: batchedOverlaysSQL(count: chunk.count), arguments: args)
+            var pending = Set<Int64>(), refused = Set<Int64>()
+            for row in overlays {
+                let threadPK: Int64 = row[0], pk: Int64 = row[1], id: String = row[2], name: String = row[3]
+                let want: Bool = row[4], wasRefused: Bool = row[5]
+                if !wasRefused {
+                    if want { labels[pk, default: []].insert(id) } else { labels[pk, default: []].remove(id) }
+                }
+                pending.insert(pk)
+                namesByThread[threadPK, default: [:]][id] = name
+                if wasRefused { refused.insert(pk) }
+            }
+            for row in rows {
+                let threadPK: Int64 = row["thread_pk"]
+                let (facts, _) = try makeFacts(row: row, labels: labels, names: namesByThread[threadPK] ?? [:],
+                                               pending: pending, refused: refused, decoder: decoder)
+                result[threadPK, default: []].append(facts)
+            }
+        }
+        return result
+    }
+
     static func mapFacts<Value>(threadPK: Int64, reuseStatements: Bool = true, in db: Database,
                                 _ project: (MessageFacts, Recipients, Row) -> Value) throws -> [Value] {
         func statement(_ sql: String) throws -> Statement {
@@ -182,28 +245,36 @@ enum MailMessageImporter {
         }
         let decoder = JSONDecoder()
         return try rows.map { row in
-            let pk: Int64 = row["msg_pk"], flags = MailMessageFlags(rawValue: row["flags"])
-            let json: String? = row["recipients"]
-            var recipients = Recipients(to: [], cc: [], bcc: [])
-            if let json {
-                guard let decoded = try? decoder.decode(Recipients.self, from: Data(json.utf8)) else { throw Failure.corruptRecipients }
-                recipients = decoded
-            }
-            let effective = labels[pk] ?? []
-            var banana: [String: String] = [:]
-            for id in effective { if let name = names[id], name.hasPrefix("Banana/") { banana[name] = id } }
-            let storedVis: Int = row["vis"]
-            let vis = storedVis >= 3 ? storedVis : effective.contains("TRASH") ? 1 : effective.contains("SPAM") ? 2 : 0
-            let facts = MessageFacts(gmailID: row["gmail_id"], rowID: pk, arrivalSequence: row["arrival_seq"], internalDate: row["internal_date"],
-                fetchState: row["fetch_state"], vis: vis, labels: effective, labelsKnown: flags.contains(.labelsKnown),
-                bananaLabels: banana.keys.sorted(),
-                fromName: row["from_name"], fromAddress: row["from_addr"] ?? "", isFromMe: flags.contains(.fromMe),
-                toAddresses: recipients.to, ccAddresses: recipients.cc, subject: row["subject"] ?? "",
-                snippet: row["snippet"] ?? "", hasAttachment: flags.contains(.hasAttachment), hasInvite: flags.contains(.hasInvite),
-                listID: row["list_id"], hasUndeliveredIntent: pending.contains(pk), hasRefusedIntent: refused.contains(pk),
-                isSenderUnverified: flags.contains(.unverifiedSender), bananaLabelIDs: banana)
+            let (facts, recipients) = try makeFacts(row: row, labels: labels, names: names,
+                                                    pending: pending, refused: refused, decoder: decoder)
             return project(facts, recipients, row)
         }
+    }
+
+    private static func makeFacts(row: Row, labels: [Int64: Set<String>], names: [String: String],
+                                  pending: Set<Int64>, refused: Set<Int64>,
+                                  decoder: JSONDecoder) throws -> (MessageFacts, Recipients) {
+        let pk: Int64 = row["msg_pk"], flags = MailMessageFlags(rawValue: row["flags"])
+        let json: String? = row["recipients"]
+        var recipients = Recipients(to: [], cc: [], bcc: [])
+        if let json {
+            guard let decoded = try? decoder.decode(Recipients.self, from: Data(json.utf8)) else { throw Failure.corruptRecipients }
+            recipients = decoded
+        }
+        let effective = labels[pk] ?? []
+        var banana: [String: String] = [:]
+        for id in effective { if let name = names[id], name.hasPrefix("Banana/") { banana[name] = id } }
+        let storedVis: Int = row["vis"]
+        let vis = storedVis >= 3 ? storedVis : effective.contains("TRASH") ? 1 : effective.contains("SPAM") ? 2 : 0
+        let facts = MessageFacts(gmailID: row["gmail_id"], rowID: pk, arrivalSequence: row["arrival_seq"], internalDate: row["internal_date"],
+            fetchState: row["fetch_state"], vis: vis, labels: effective, labelsKnown: flags.contains(.labelsKnown),
+            bananaLabels: banana.keys.sorted(),
+            fromName: row["from_name"], fromAddress: row["from_addr"] ?? "", isFromMe: flags.contains(.fromMe),
+            toAddresses: recipients.to, ccAddresses: recipients.cc, subject: row["subject"] ?? "",
+            snippet: row["snippet"] ?? "", hasAttachment: flags.contains(.hasAttachment), hasInvite: flags.contains(.hasInvite),
+            listID: row["list_id"], hasUndeliveredIntent: pending.contains(pk), hasRefusedIntent: refused.contains(pk),
+            isSenderUnverified: flags.contains(.unverifiedSender), bananaLabelIDs: banana)
+        return (facts, recipients)
     }
 
     static func tie(account: String, thread: String) -> Int64 {

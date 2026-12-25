@@ -21,7 +21,7 @@ final class SpaceSyncHTTPTests: XCTestCase {
         guard let path = ProcessInfo.processInfo.environment["BANANA_E2E"], !path.isEmpty else {
             throw XCTSkip("no local service: run tools/e2e-sync.sh")
         }
-        seed = try JSONDecoder().decode(Seed.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        seed = try JSONDecoder().decode(Seed.self, from: Data(contentsOf: URL(filePath: path)))
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "DataCatalog", withExtension: "json"))
         catalog = try DataCatalog.decode(Data(contentsOf: url))
         logs = SpaceSyncTests.LogBox()
@@ -67,7 +67,7 @@ final class SpaceSyncHTTPTests: XCTestCase {
     }
 
     private func attach(_ store: TestStore, _ type: String, _ id: String, field: String, data: Data) throws -> BlobReference {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("e2e-blob-\(UUID().uuidString)")
+        let url = FileManager.default.temporaryDirectory.appending(path: "e2e-blob-\(UUID().uuidString)")
         try data.write(to: url)
         store.files["\(type)/\(id)/\(field)"] = url
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

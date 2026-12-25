@@ -130,9 +130,9 @@ final class BottomBarShellUITest: XCTestCase {
 
     private func shot(_ name: String) {
         guard let path = ProcessInfo.processInfo.environment["SHELL_SHOTS"] else { return }
-        let folder = URL(fileURLWithPath: path)
+        let folder = URL(filePath: path)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("\(name).png"))
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appending(path: "\(name).png"))
     }
 
     func testDetailsOpenAsASheetFromMoreAndFromTheSender() throws {

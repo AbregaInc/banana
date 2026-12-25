@@ -14,16 +14,11 @@ struct EventDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private struct LoadKey: Equatable {
-        let meetingID: String
-        let attempt: Int
-    }
-
     @State private var loader = EventDetailLoadTracker<GoogleCalendarEvent>()
     @State private var loadAttempt = 0
-    @State private var notesText: AttributedString?
     private var details: GoogleCalendarEvent? { loader.details }
     private var loadState: DetailsLoadState { loader.loadState }
+    private var notesText: AttributedString? { loader.notesText }
     @State private var editing = false
     #if BANANA_AI
     @State private var asking = false
@@ -79,7 +74,14 @@ struct EventDetailView: View {
                 }
             }
         }
-        .task(id: LoadKey(meetingID: meeting.id, attempt: loadAttempt)) { await reload() }
+        .task(id: EventDetailLoadKey(meetingID: meeting.id, attempt: loadAttempt)) {
+            await EventDetailLoadTracker<GoogleCalendarEvent>.reload(
+                override: debugLoadOverride,
+                fetch: { try await GoogleCalendarService.shared.event(for: meeting) },
+                notes: { ShowNotes.attributed($0.notes) },
+                apply: { $0(&loader) }
+            )
+        }
         #if BANANA_AI
         .sheet(isPresented: $asking) {
             AssistantView(showsDoneButton: true, initialEventContext: meeting)
@@ -440,69 +442,34 @@ struct EventDetailView: View {
         switch loadState {
         case .loaded:
             EmptyView()
-        case .loading:
+        case .loading, .failed:
             if usesWorkspaceLayout {
-                loadingDetailsRow
-                    .font(.subheadline)
+                statusView
             } else {
-                Section { loadingDetailsRow }
-            }
-        case .failed(let message):
-            if usesWorkspaceLayout {
-                failedDetailsRow(message)
-            } else {
-                Section { failedDetailsRow(message) }
+                Section { statusView }
             }
         }
     }
 
-    private var loadingDetailsRow: some View {
-        HStack(spacing: DS.Space.s) {
-            ProgressView()
-                .controlSize(usesWorkspaceLayout ? .small : .regular)
-            Text("Loading details\u{2026}")
-                .foregroundStyle(.secondary)
-        }
-        .accessibilityIdentifier("eventDetail.loading")
-    }
-
-    private func failedDetailsRow(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            Label {
-                Text(message)
-                    .foregroundStyle(DS.Palette.danger)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(DS.Palette.danger)
-            }
-            .font(.subheadline)
-            if usesWorkspaceLayout {
-                Button("Retry") { loadAttempt += 1 }
-                    .buttonStyle(.inline)
-                    .accessibilityIdentifier("eventDetail.retry")
-            } else {
-                Button("Retry") { loadAttempt += 1 }
-                    .accessibilityIdentifier("eventDetail.retry")
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("eventDetail.loadError")
+    private var statusView: some View {
+        EventDetailStatusView(
+            state: loadState,
+            accessibilityPrefix: "eventDetail",
+            controlSize: usesWorkspaceLayout ? .small : .regular,
+            loadingFont: usesWorkspaceLayout ? .subheadline : nil,
+            errorFont: .subheadline,
+            retryStyle: usesWorkspaceLayout ? .inline : .automatic,
+            onRetry: { loadAttempt += 1 }
+        )
     }
 
     @ViewBuilder private var guests: some View {
         if let attendees = details?.attendees, !attendees.isEmpty {
             detailSection("Guests \u{00B7} \(attendees.count)") {
                 ForEach(attendees) { attendee in
-                    HStack(spacing: DS.Space.s) {
-                        statusIcon(attendee.responseStatus)
+                    EventAttendeeRow(attendee: attendee) {
                         Text(attendee.displayName ?? attendee.email)
                             .lineLimit(1)
-                        if attendee.isOrganizer {
-                            Text("Organizer").font(.caption).foregroundStyle(DS.Palette.quietText)
-                        }
-                        if attendee.isCurrentUser {
-                            Text("You").font(.caption).foregroundStyle(DS.Palette.quietText)
-                        }
                     }
                     .font(.subheadline)
                 }
@@ -514,7 +481,10 @@ struct EventDetailView: View {
         #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
         let linked = noteStore.notes(forEventID: meeting.id)
         detailSection("Meeting notes") {
-            meetingRecordButton
+            EventMeetingCaptureButton(
+                meeting: meeting,
+                attendeeNames: details?.attendees.map { $0.displayName ?? $0.email }
+            )
             ForEach(linked) { note in
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
                     Button {
@@ -546,7 +516,10 @@ struct EventDetailView: View {
         let linked = noteStore.notes(forEventID: meeting.id)
         detailSection("Meeting notes") {
             VStack(alignment: .leading, spacing: DS.Space.s) {
-                meetingRecordButton
+                EventMeetingCaptureButton(
+                    meeting: meeting,
+                    attendeeNames: details?.attendees.map { $0.displayName ?? $0.email }
+                )
                 ForEach(linked) { note in
                     HStack(spacing: DS.Space.xs) {
                         Button {
@@ -574,27 +547,6 @@ struct EventDetailView: View {
         }
         #endif
     }
-
-    #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
-    private var meetingRecordButton: some View {
-        let recording = noteStore.isRecording
-        return Button {
-            if recording {
-                noteStore.finishCapture()
-            } else {
-                let names = details?.attendees.map { $0.displayName ?? $0.email }
-                noteStore.beginMeetingCapture(for: meeting, attendees: names)
-            }
-        } label: {
-            Label(
-                recording ? "Stop recording" : "Record meeting",
-                systemImage: recording ? "stop.circle.fill" : "mic.circle.fill"
-            )
-            .foregroundStyle(recording ? .red : DS.Palette.accent)
-        }
-        .accessibilityIdentifier(recording ? "event.meeting.stop" : "event.meeting.record")
-    }
-    #endif
 
     @ViewBuilder private var notes: some View {
         if let notesText {
@@ -656,19 +608,6 @@ struct EventDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private func statusIcon(_ status: String?) -> some View {
-        switch status {
-        case "accepted":
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.Palette.success)
-        case "declined":
-            Image(systemName: "xmark.circle.fill").foregroundStyle(DS.Palette.danger)
-        case "tentative":
-            Image(systemName: "questionmark.circle.fill").foregroundStyle(DS.Palette.warning)
-        default:
-            Image(systemName: "circle").foregroundStyle(.secondary)
-        }
-    }
-
     private func directions() {
         if let provider = settings.mapsProvider { openDirections(provider) } else { askDirections = true }
     }
@@ -702,37 +641,22 @@ struct EventDetailView: View {
         }
     }
 
-    private func reload() async {
-        loader.beginLoad()
-        notesText = nil
+    private var debugLoadOverride: EventDetailLoadOverride? {
         #if DEBUG
         if SmartScheduleStore.isStoreCapture {
-            loader.markLoadedWithoutDetails()
-            return
+            return .loadedWithoutDetails()
         }
         if ProcessInfo.processInfo.arguments.contains("--event-detail-links") {
-            notesText = Self.linkified("""
+            return .loadedWithoutDetails(notes: Self.linkified("""
             Agenda: https://docs.example.com/review
             Questions: mailto:sam@example.com
             Run this first: shortcuts://run-shortcut?name=Export
             Or: javascript:alert(document.cookie)
             Settings: prefs:root=General
-            """)
-            loader.markLoadedWithoutDetails()
-            return
+            """))
         }
         #endif
-        do {
-            let loaded = try await GoogleCalendarService.shared.event(for: meeting)
-            guard !Task.isCancelled else { return }
-            loader.finishLoad(loaded)
-            notesText = ShowNotes.attributed(loaded.notes)
-        } catch {
-            loader.failLoad(error, isCancelled: Task.isCancelled)
-            if case .failed = loader.loadState {
-                notesText = nil
-            }
-        }
+        return nil
     }
 
     static func linkified(_ text: String) -> AttributedString {

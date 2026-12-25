@@ -29,7 +29,6 @@ struct GoogleCalendarEventView: View {
     var preloaded: GoogleCalendarEvent? = nil
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @EnvironmentObject private var smart: SmartScheduleStore
     @StateObject private var google = GoogleCalendarService.shared
     @State private var source: GoogleCalendarEvent?
@@ -48,13 +47,41 @@ struct GoogleCalendarEventView: View {
     @State private var secondAlert = -1
     @State private var recurrence: EventRecurrence = .none
     @State private var loading = true
-    @State private var errorMessage: String?
+    @State private var loadErrorMessage: String?
+    @State private var editorAlert: EventEditorAlert?
     @State private var question: GoogleEventEditQuestion?
-    @State private var deleteQuestion = false
+    @State private var deleteConfirmation: EventDeleteConfirmation?
+    @State private var initialDraft: EventEditDraftSnapshot?
+    @State private var confirmingDiscard = false
     @State private var addedGuests: [GuestPerson] = []
     @State private var removedGuests: Set<String> = []
     @State private var guestQuery = ""
     @State private var people: [GuestPerson] = []
+
+    private var currentDraft: EventEditDraftSnapshot {
+        EventEditDraftSnapshot(
+            title: title,
+            start: start,
+            end: displayedEnd,
+            isAllDay: isAllDay,
+            location: location,
+            structuredLocation: structuredLocation,
+            notes: notes,
+            availability: availability,
+            destinationCalendarInfoID: destinationCalendarInfoID,
+            firstAlert: firstAlert,
+            secondAlert: secondAlert,
+            recurrence: recurrence,
+            addedGuestEmails: addedGuests.map(\.email),
+            removedGuests: removedGuests,
+            guestQuery: guestQuery
+        )
+    }
+
+    private var hasUnsavedChanges: Bool {
+        guard source != nil, let initialDraft else { return false }
+        return currentDraft.hasUnsavedChanges(comparedTo: initialDraft)
+    }
 
     private var cleanTitle: String {
         title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -118,7 +145,7 @@ struct GoogleCalendarEventView: View {
                     ContentUnavailableView {
                         Label("Event unavailable", systemImage: "calendar.badge.exclamationmark")
                     } description: {
-                        Text(errorMessage ?? "This Google Calendar event is no longer available.")
+                        Text(loadErrorMessage ?? "This Google Calendar event is no longer available.")
                     } actions: {
                         Button("Try again") { Task { await load() } }
                             .buttonStyle(.secondary)
@@ -130,7 +157,7 @@ struct GoogleCalendarEventView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                SheetCancel { dismiss() }
+                SheetCancel { requestCancel() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(addedGuests.isEmpty ? "Save" : "Save & Invite") { requestSave() }
                         .sheetConfirm()
@@ -145,6 +172,7 @@ struct GoogleCalendarEventView: View {
         .presentationDetents([.large])
         #endif
         .task(id: meeting.eventID) { await load() }
+        .unsavedDraftGuard(hasUnsavedChanges: hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) { dismiss() }
         .confirmationDialog(
             questionTitle,
             isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
@@ -165,19 +193,27 @@ struct GoogleCalendarEventView: View {
                 Text("This event and the ones before it stay; the ones after it are removed.")
             }
         }
-        .confirmationDialog("Delete repeating event?", isPresented: $deleteQuestion, titleVisibility: .visible) {
-            Button("Delete this event only", role: .destructive) { performDelete(scope: .occurrence) }
-            Button("Delete this and following", role: .destructive) { performDelete(scope: .thisAndFollowing) }
-            Button("Delete entire series", role: .destructive) { performDelete(scope: .series) }
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog(
+            deleteConfirmation?.title ?? "",
+            isPresented: Binding(get: { deleteConfirmation != nil }, set: { if !$0 { deleteConfirmation = nil } }),
+            titleVisibility: .visible
+        ) {
+            if deleteConfirmation == .recurring {
+                Button("Delete this event only", role: .destructive) { performDelete(scope: .occurrence) }
+                Button("Delete this and following", role: .destructive) { performDelete(scope: .thisAndFollowing) }
+                Button("Delete entire series", role: .destructive) { performDelete(scope: .series) }
+            } else if deleteConfirmation == .single {
+                Button("Delete event", role: .destructive) { performDelete(scope: .occurrence) }
+            }
+            Button("Cancel", role: .cancel) { deleteConfirmation = nil }
         }
-        .alert("Couldn’t delete event", isPresented: Binding(
-            get: { errorMessage != nil && source != nil },
-            set: { if !$0 { errorMessage = nil } }
+        .alert(editorAlert?.title ?? "", isPresented: Binding(
+            get: { editorAlert != nil },
+            set: { if !$0 { editorAlert = nil } }
         )) {
-            Button("OK", role: .cancel) { errorMessage = nil }
+            Button("OK", role: .cancel) { editorAlert = nil }
         } message: {
-            Text(errorMessage ?? "")
+            Text(editorAlert?.message ?? "")
         }
     }
 
@@ -296,11 +332,7 @@ struct GoogleCalendarEventView: View {
                     Text($0.title)
                 }
                 .accessibilityIdentifier("eventEditor.availability")
-                if dynamicTypeSize.isAccessibilitySize {
-                    alertPickers.pickerStyle(.inline)
-                } else {
-                    alertPickers
-                }
+                EventAlertPickers(first: $firstAlert, second: $secondAlert, identifier: "eventEditor", mode: .edit)
             } header: {
                 Text("Scheduling")
             } footer: {
@@ -445,44 +477,14 @@ struct GoogleCalendarEventView: View {
                 .accessibilityIdentifier("eventEditor.guest.added")
             }
             if canEdit {
-                TextField("Guest", text: $guestQuery, prompt: Text("Add a guest \u{2014} name or email"))
-                    .labelsHidden()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.emailAddress)
-                    #endif
-                    .autocorrectionDisabled()
-                    .onSubmit(addTypedGuest)
-                    .onChange(of: guestQuery) { _, query in
-                        guard !query.isEmpty, people.isEmpty || !GuestSources.contactsAllowed else { return }
-                        Task {
-                            _ = await GuestSources.requestContactsIfNeeded()
-                            people = await GuestSources.people()
-                        }
-                    }
-                    .accessibilityIdentifier("eventEditor.guestField")
-                if !guestQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text("Guest not added yet. Choose a suggestion or submit an email address.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("event.guestPending")
-                }
-                ForEach(guestSuggestions) { person in
-                    Button {
-                        addGuest(person)
-                    } label: {
-                        HStack(spacing: DS.Space.s) {
-                            GuestAvatar(person: person)
-                            VStack(alignment: .leading, spacing: DS.Space.hair) {
-                                Text(person.displayName).foregroundStyle(.primary)
-                                Text(person.isFavorite ? "\(person.email) \u{00B7} you meet often" : person.email)
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("eventEditor.guest.suggestion")
+                EventGuestField(
+                    query: $guestQuery,
+                    people: $people,
+                    excludedEmails: excludedGuestEmails,
+                    identifier: "eventEditor",
+                    validateAddress: GoogleGuestPatch.isAddress
+                ) { person, _ in
+                    addGuest(person)
                 }
             }
         } header: {
@@ -505,32 +507,16 @@ struct GoogleCalendarEventView: View {
             : (source.attendees.isEmpty ? "People you meet most come first." : "Guests and their responses are kept.")
     }
 
-    private var guestSuggestions: [GuestPerson] {
-        let query = guestQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return [] }
-        let onIt = Set((source?.attendees.map { $0.email.lowercased() } ?? []) + addedGuests.map(\.email))
+    private var excludedGuestEmails: Set<String> {
+        Set((source?.attendees.map { $0.email.lowercased() } ?? []) + addedGuests.map(\.email))
             .subtracting(removedGuests)
-        return Array(GuestDirectory.matches(query, in: people, picks: GuestPicks.picks(for: query))
-            .filter { !onIt.contains($0.email) }.prefix(4))
     }
 
     private func addGuest(_ person: GuestPerson) {
-        guestQuery = ""
         if removedGuests.remove(person.email) != nil { return }
         guard source?.attendees.contains(where: { $0.email.lowercased() == person.email }) != true,
               !addedGuests.contains(where: { $0.email == person.email }) else { return }
         addedGuests.append(person)
-    }
-
-    private func addTypedGuest() {
-        let query = guestQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
-        if let person = guestSuggestions.first ?? GuestDirectory.best(query, in: people),
-           GoogleGuestPatch.isAddress(person.email) {
-            addGuest(person)
-        } else if GoogleGuestPatch.isAddress(query.lowercased()) {
-            addGuest(GuestPerson(email: query))
-        }
     }
 
     private var guestChange: GoogleGuestChange {
@@ -538,30 +524,11 @@ struct GoogleCalendarEventView: View {
         return GoogleGuestChange(adding: addedGuests.map(\.email), removing: removedGuests.sorted())
     }
 
-    @ViewBuilder private var alertPickers: some View {
-        let alerts = EventAlertPresentation(first: firstAlert, second: secondAlert)
-        EventSchedulingPicker(title: "Alert", selection: $firstAlert, choices: EventAlertPresentation.editFirstChoices) {
-            Text(EventAlertPresentation.title(for: $0))
-        }
-        .accessibilityIdentifier("eventEditor.alert")
-        if alerts.showsSecondInEditor {
-            EventSchedulingPicker(title: "Second alert", selection: $secondAlert, choices: EventAlertPresentation.secondChoices) {
-                Text(EventAlertPresentation.title(for: $0))
-            }
-            .accessibilityIdentifier("eventEditor.secondAlert")
-        }
-        if let notice = alerts.notice {
-            Text(notice)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier(alerts.hasMatchingTimes ? "eventEditor.matchingAlerts" : "eventEditor.secondAlertOnly")
-        }
-    }
-
     private func load() async {
         loading = true
-        errorMessage = nil
+        loadErrorMessage = nil
+        editorAlert = nil
+        initialDraft = nil
         do {
             let loaded: GoogleCalendarEvent
             if let preloaded { loaded = preloaded } else { loaded = try await google.event(for: meeting) }
@@ -584,10 +551,14 @@ struct GoogleCalendarEventView: View {
                 : event.end
             isAllDay = event.isAllDay
             location = event.location
+            structuredLocation = nil
             notes = event.notes
             availability = event.availability
             destinationCalendarInfoID = event.calendarInfoID
             recurrence = event.recurrence
+            addedGuests = []
+            removedGuests = []
+            guestQuery = ""
             switch event.reminders {
             case .calendarDefault:
                 firstAlert = -2
@@ -599,10 +570,12 @@ struct GoogleCalendarEventView: View {
                 firstAlert = minutes.first ?? -1
                 secondAlert = minutes.dropFirst().first ?? -1
             }
+            initialDraft = currentDraft
         } catch {
             source = nil
             shown = nil
-            errorMessage = error.localizedDescription
+            initialDraft = nil
+            loadErrorMessage = error.localizedDescription
         }
         loading = false
     }
@@ -695,22 +668,28 @@ struct GoogleCalendarEventView: View {
                 guests: guests,
                 message: message))
         } catch {
-            errorMessage = "Couldn\u{2019}t keep your changes on this device: \(error.localizedDescription)"
+            editorAlert = EventEditorAlert.saveFailure(detail: error.localizedDescription)
             return
         }
         onComplete?()
         dismiss()
     }
 
-    private func requestDelete() {
-        if source?.isRecurring == true {
-            deleteQuestion = true
+    private func requestCancel() {
+        if hasUnsavedChanges {
+            confirmingDiscard = true
         } else {
-            performDelete(scope: .occurrence)
+            dismiss()
         }
     }
 
+    private func requestDelete() {
+        guard let source else { return }
+        deleteConfirmation = EventDeleteConfirmation.forEvent(isRecurring: source.isRecurring)
+    }
+
     private func performDelete(scope: GoogleCalendarEventScope) {
+        deleteConfirmation = nil
         guard let source else { return }
         let span: CalendarEditSpan
         switch scope {
@@ -719,7 +698,10 @@ struct GoogleCalendarEventView: View {
         case .series: span = .allEvents
         }
         guard CalendarChanges.shared.delete(eventID: source.id, title: source.title, start: source.start,
-                                            span: span) != nil else { return }
+                                            span: span) != nil else {
+            editorAlert = EventEditorAlert.deleteFailure()
+            return
+        }
         onComplete?()
         dismiss()
     }

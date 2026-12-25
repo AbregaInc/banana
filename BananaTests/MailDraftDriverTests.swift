@@ -59,7 +59,7 @@ final class MailDraftDriverTests: XCTestCase {
             attachments: [], format: .banana, schedule: nil, remindIfNoReply: nil, delivery: nil, encodedBytes: 0, editedAt: Date())
     }
     private func setup() async throws -> (MailDirectories, MailIntentStore, Provider) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-draft-test-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-draft-test-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let values = try await Task.detached { () -> (MailDirectories, MailIntentStore) in
             let directories = try MailDirectories(root: root)
@@ -367,7 +367,7 @@ final class MailDraftDriverTests: XCTestCase {
     func testAttachmentCopyAndPendingPartsSurviveSourceRemovalAndNewerEdits() async throws {
         let (directories, store, api) = try await setup(); let source = driver(store, api); let local = draft()
         try await source.create(local)
-        let original = directories.root.appendingPathComponent("notes.txt")
+        let original = directories.root.appending(path: "notes.txt")
         try Data(repeating: 42, count: MailDraftFiles.chunkBytes + 3).write(to: original)
         let kept = try await source.addAttachment(original, to: local.id)
         XCTAssertNotEqual(kept.file, original)

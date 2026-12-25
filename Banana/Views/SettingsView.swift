@@ -93,6 +93,7 @@ struct SettingsView: View {
     @ObservedObject private var modules = ModuleStore.shared
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var booking = BookingCenter.shared
+    @ObservedObject private var problemReporter = ProblemReporter.shared
     @State private var confirmingAccountDelete = false
     @State private var confirmingSignOut = false
     #if BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
@@ -603,13 +604,31 @@ struct SettingsView: View {
         return (.ok, "Live \u{00B7} \(calendars) calendar\(calendars == 1 ? "" : "s")")
     }
 
+    private var writeBackStatus: WriteBackStatus {
+        let destinationCount = calendarWriteBack.resolvedDestinationIDs(
+            excluding: smart.settings.writeBackExcludedCalendarIDs,
+            includingShared: smart.settings.writeBackSharedCalendarIDs
+        ).count
+        return WriteBackStatus.resolve(
+            enabled: calendarWriteBack.enabled,
+            calendarAuthorized: calendarWriteBack.calendarAuthorized,
+            lastError: calendarWriteBack.lastError,
+            cleanupPending: calendarWriteBack.cleanupPending,
+            cleanupRunning: calendarWriteBack.cleanupRunning,
+            adoption: calendarWriteBack.adoption.statusPhase,
+            heldRemovalCount: calendarWriteBack.heldRemovalCount,
+            hasDegradedSources: googleCalendar.hasDegradedSources,
+            destinationCount: destinationCount
+        )
+    }
+
     private var featuresSection: some View {
         Section("Features") {
             if isShown(.modules) {
                 let onCount = modules.selectable.filter(modules.includes).count
                 featureRow(.modules, value: onCount == modules.selectable.count ? "All on" : "\(onCount) on")
             }
-            featureRow(.calendar, value: calendarWriteBack.enabled ? "Busy blocks on" : "Busy blocks off")
+            featureRow(.calendar, value: writeBackStatus.featureSummary, status: writeBackStatus.connectionStatus)
             featureRow(.booking, value: bookingSummary)
             featureRow(.travel, value: travelSummary)
             featureRow(.wake, value: smart.settings.enabled ? "On" : "Off")
@@ -717,22 +736,27 @@ struct SettingsView: View {
         }
     }
 
-    private func featureRow(_ page: SettingsPage, value: String?) -> some View {
+    private func featureRow(_ page: SettingsPage, value: String?, status: ConnectionStatus? = nil) -> some View {
         NavigationLink { self.page(page) } label: {
-            settingsRow(page.title, symbol: page.symbol, tint: page.tint, value: value)
+            settingsRow(page.title, symbol: page.symbol, tint: page.tint, value: value, status: status)
         }
     }
 
-    private func settingsRow(_ title: String, symbol: String, tint: Color, value: String?) -> some View {
+    private func settingsRow(_ title: String, symbol: String, tint: Color, value: String?, status: ConnectionStatus? = nil) -> some View {
         HStack(spacing: DS.Space.m) {
             IconTile(systemImage: symbol, tint: tint)
             Text(title)
                 .layoutPriority(1)
             Spacer(minLength: DS.Space.s)
             if let value {
-                Text(value)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: DS.Space.xs + 2) {
+                    if let status {
+                        StatusDot(status: status)
+                    }
+                    Text(value)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         }
     }
@@ -1311,7 +1335,16 @@ struct SettingsView: View {
     @ViewBuilder private var diagnosticsSection: some View {
             Section {
                 NavigationLink("Diagnostics") { PlaybackLogView() }
+                if !problemReporter.pendingUserReports.isEmpty {
+                    NavigationLink {
+                        PendingProblemReportsView()
+                    } label: {
+                        LabeledContent("Unsent Reports", value: "\(problemReporter.pendingUserReports.count)")
+                    }
+                    .accessibilityIdentifier("settings.unsentReports")
+                }
             }
+            .task { await problemReporter.refreshPendingUserReports() }
     }
     @ViewBuilder private var privacySection: some View {
         Section {
@@ -1571,12 +1604,12 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+        }
 
-            LabeledContent("Status") {
-                HStack(spacing: DS.Space.xs + 2) {
-                    StatusDot(status: .ok)
-                    Text("Active")
-                }
+        LabeledContent("Status") {
+            HStack(spacing: DS.Space.xs + 2) {
+                StatusDot(status: writeBackStatus.connectionStatus)
+                Text(writeBackStatus.detailLabel)
             }
         }
     }
@@ -1932,5 +1965,67 @@ extension View {
         #else
         self.readableColumn().formControls()
         #endif
+    }
+}
+
+private struct PendingProblemReportsView: View {
+    @ObservedObject private var reporter = ProblemReporter.shared
+    @State private var retrying: Set<String> = []
+
+    var body: some View {
+        List {
+            if reporter.pendingUserReports.isEmpty {
+                ContentUnavailableView("No Unsent Reports", systemImage: "checkmark.circle")
+            } else {
+                ForEach(reporter.pendingUserReports) { report in
+                    VStack(alignment: .leading, spacing: DS.Space.s) {
+                        Text(report.note.isEmpty ? report.page.capitalized : report.note)
+                            .lineLimit(3)
+                        HStack(spacing: DS.Space.s) {
+                            Text(report.status == .refused ? "Refused by server" : "Waiting to send")
+                                .foregroundStyle(report.status == .refused ? .red : .secondary)
+                            Text(report.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.footnote)
+                        HStack(spacing: DS.Space.m) {
+                            Button("Retry") {
+                                Task { await retry(report.id) }
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("settings.unsentReports.retry")
+                            Button("Edit") {
+                                Task {
+                                    if let full = await reporter.userReport(id: report.id) {
+                                        ProblemReportCenter.shared.reopen(full)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("settings.unsentReports.reopen")
+                            Button("Delete", role: .destructive) {
+                                Task { await reporter.discard(id: report.id) }
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("settings.unsentReports.delete")
+                        }
+                        .disabled(retrying.contains(report.id))
+                    }
+                    .padding(.vertical, DS.Space.xs)
+                }
+            }
+        }
+        .navigationTitle("Unsent Reports")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task { await reporter.refreshPendingUserReports() }
+    }
+
+    @MainActor
+    private func retry(_ id: String) async {
+        retrying.insert(id)
+        defer { retrying.remove(id) }
+        await ProblemReportCenter.shared.retryReport(id: id)
     }
 }

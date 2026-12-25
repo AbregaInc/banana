@@ -902,8 +902,12 @@ private actor MobileWhatsAppTransport {
         if isUsingMacHub {
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             if let progress = await hubArchiveProgress() {
-                var page = WhatsAppInbox.HistoryReader(owner: reader.owner, chat: reader.chat, limit: reader.limit, anchor: reader.anchor)
-                let held = try? await transport.timeline(&page, names: names)
+                let held: WhatsAppInbox.Timeline?
+                do {
+                    held = try await transport.timeline(&reader, names: names) ?? reader.cachedTimeline
+                } catch {
+                    held = nil
+                }
                 guard ownerAccount == reader.owner, isUsingMacHub else { throw MobileWhatsAppRelayError.unavailable }
                 return try await relayClient.history(reader.chat, limit: reader.limit, anchor: reader.anchor,
                                                      archive: held, archiveComplete: progress.complete)

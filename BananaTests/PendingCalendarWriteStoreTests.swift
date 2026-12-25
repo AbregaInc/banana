@@ -56,7 +56,7 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
     }
 
     func testAssistantReceiptSurvivesReadBackAndRelaunch() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let operation = UUID()
@@ -72,10 +72,10 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
     }
 
     func testFailedLocalEnqueueDoesNotAcknowledgeOrPublishIntent() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let notDirectory = root.appendingPathComponent("not-a-directory")
+        let notDirectory = root.appending(path: "not-a-directory")
         try Data("preserve me".utf8).write(to: notDirectory)
         let store = PendingCalendarWriteStore(directory: notDirectory, now: now)
         XCTAssertThrowsError(try store.enqueue(input: input, calendarID: "test-calendar", now: now))
@@ -84,7 +84,7 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
     }
 
     func testImmediateRelaunchSendsAnInterruptedWriteAgainOnItsOwn() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let first = PendingCalendarWriteStore(directory: root, now: now)
@@ -99,7 +99,7 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
     }
 
     func testLostAcknowledgementRetryKeepsEventIdentityAndPayloadReceipt() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let first = PendingCalendarWriteStore(directory: root, now: now)
@@ -120,19 +120,19 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
     }
 
     func testLegacyDraftDoesNotReceiveAnIdentityAfterAnUnknownProviderOutcome() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let legacy = PendingCalendarWrite(input: input, calendarID: "test-calendar", createdAt: now)
         let data = try JSONEncoder().encode([legacy])
-        try data.write(to: root.appendingPathComponent("pending-calendar-writes.json"))
+        try data.write(to: root.appending(path: "pending-calendar-writes.json"))
         let store = PendingCalendarWriteStore(directory: root, now: now)
         XCTAssertNil(store.entry(legacy.id)?.input.clientOperationID)
         XCTAssertEqual(store.entry(legacy.id)?.state, .failed)
     }
 
     func testEnqueueComponentCostAtRetainedBacklogSizes() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         var results: [[String: Any]] = []
@@ -144,9 +144,9 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
             let data = try JSONEncoder().encode(seed)
             var samples: [Double] = []
             for trial in 0..<7 {
-                let directory = root.appendingPathComponent("\(count)-\(trial)")
+                let directory = root.appending(path: "\(count)-\(trial)")
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let file = directory.appendingPathComponent("pending-calendar-writes.json")
+                let file = directory.appending(path: "pending-calendar-writes.json")
                 try data.write(to: file, options: .atomic)
                 let store = PendingCalendarWriteStore(directory: directory, now: now)
                 let began = DispatchTime.now().uptimeNanoseconds
@@ -169,7 +169,7 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
     }
 
     func testRecurringMasterRetiresWhenExpandedInstanceComesBack() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let cal = "primary@example.com"
@@ -192,7 +192,7 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
     }
 
     func testFailedOrOutOfRangeReadNeverExpiresAwaitingPlaceholder() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let calInfoID = GoogleCalendarIDs.calendarInfoID("primary@example.com")

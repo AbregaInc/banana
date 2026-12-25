@@ -1,4 +1,5 @@
 #if BANANA_MODULE_NOTES
+import AVFoundation
 import Foundation
 import SwiftUI
 import os
@@ -50,20 +51,22 @@ final class VoiceNoteStore: ObservableObject {
                                 limit: limit, filter: filter, kind: kind, eventID: eventID)
         }.value
     }
-    @Published private(set) var capturing: VoiceNote.Kind?
+    @Published private(set) var captureState: VoiceCaptureState = .idle
     @Published private(set) var syncState: SyncState = .idle
     #if BANANA_FEATURE_VOICE
     @Published private(set) var recordingOrigin: MeetingRecordingOrigin = .manual
     @Published private(set) var recordingMeetingSourceID: String?
+    private var failedOrigin: MeetingRecordingOrigin = .manual
+    private var failedMeetingSourceID: String?
     #endif
     private var transcribing: Set<UUID> = []
 
     let recorder = VoiceMemoRecorder()
-    private var pendingFilename: String?
+    private var captureLifecycle = VoiceCaptureLifecycle()
     private var pendingKind: VoiceNote.Kind = .general
-    private var resumeAfter = false
     private var captureTrace: DiagnosticSpan?
     private var pendingExcerpt: Task<String?, Never>?
+    private var permissionRequestTask: Task<Void, Never>?
     #if os(macOS) && BANANA_FEATURE_VOICE
     private var meetingStartOutputRoute: MeetingOutputRouteSnapshot?
     private var meetingBypassAECByFilename: [String: Bool] = [:]
@@ -140,7 +143,9 @@ final class VoiceNoteStore: ObservableObject {
     }
     #endif
 
-    var isRecording: Bool { capturing != nil }
+    var capturing: VoiceNote.Kind? { captureState.capturingKind }
+    var isRecording: Bool { captureState.isRecording }
+    var isCapturePresented: Bool { captureState.isPresented }
 
     #if os(iOS)
     private var resumeWhenInterruptionEnds = false
@@ -151,7 +156,7 @@ final class VoiceNoteStore: ObservableObject {
         return resumeWhenInterruptionEnds
     }
 
-    func resumePlaybackWhenDone() { resumeAfter = true }
+    func resumePlaybackWhenDone() { captureLifecycle.markResumeAfter() }
 
     var justEndedByInterruption: Bool {
         lastInterruptedFinish.map { Date().timeIntervalSince($0) < 8 } ?? false
@@ -210,12 +215,7 @@ final class VoiceNoteStore: ObservableObject {
         origin: MeetingRecordingOrigin,
         sourceID: String? = nil
     ) {
-        performBeginCapture(kind: kind, context: context, parent: parent) {
-            if kind == .meeting {
-                recordingOrigin = origin
-                recordingMeetingSourceID = sourceID
-            }
-        }
+        performBeginCapture(kind: kind, context: context, parent: parent, origin: origin, sourceID: sourceID)
     }
     #endif
 
@@ -224,101 +224,289 @@ final class VoiceNoteStore: ObservableObject {
         context: VoiceNote.Context? = nil,
         parent: DiagnosticTraceContext? = nil
     ) {
+        #if BANANA_FEATURE_VOICE
+        performBeginCapture(kind: kind, context: context, parent: parent, origin: .manual, sourceID: nil)
+        #else
         performBeginCapture(kind: kind, context: context, parent: parent)
+        #endif
     }
 
+    private static func currentMicrophonePermission() -> VoiceMicrophonePermission {
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted:
+            .granted
+        case .denied:
+            .denied
+        case .undetermined:
+            .undetermined
+        @unknown default:
+            .undetermined
+        }
+    }
+
+    private func makeCaptureHooks(
+        parent: DiagnosticTraceContext?,
+        request: VoiceCaptureRequest?,
+        configureMeeting: @escaping () -> Void = {},
+        storeFailedMeeting: @escaping () -> Void = {},
+        clearFailedMeeting: @escaping () -> Void = {}
+    ) -> VoiceCaptureLifecycle.Hooks {
+        VoiceCaptureLifecycle.Hooks(
+            permission: { Self.currentMicrophonePermission() },
+            isMicrophoneBusy: {
+                #if os(iOS) && BANANA_FEATURE_VOICE
+                VoiceSession.inUse
+                #else
+                false
+                #endif
+            },
+            pausePlayback: { [weak self] in
+                guard let self else { return false }
+                if let player = self.player, player.isPlaying {
+                    player.setPlaying(false, reason: "voice note")
+                    return true
+                }
+                #if os(iOS)
+                return self.player?.takePendingInterruptionResume() ?? false
+                #else
+                return false
+                #endif
+            },
+            resumePlayback: { [weak self] reason in
+                let label = reason == .cancelled ? "voice note cancelled" : "voice note aborted"
+                self?.player?.setPlaying(true, reason: label)
+            },
+            startRecorder: { [weak self] captureRequest in
+                guard let self else { return nil }
+                let source = Self.currentDeviceSource
+                let trace = DiagnosticJournal.shared.startSpan(
+                    "voiceNote.capture",
+                    parent: parent,
+                    attributes: [
+                        "source": source.rawValue,
+                        "kind": captureRequest.kind.rawValue,
+                        "remote_trigger": parent == nil ? "false" : "true",
+                    ])
+                self.captureTrace = trace
+
+                if let context = captureRequest.context {
+                    self.liveContext = context
+                    self.pendingExcerpt = nil
+                } else if captureRequest.kind == .podcastCapture {
+                    self.liveContext = self.snapshotPodcastContextFast()
+                } else {
+                    self.liveContext = nil
+                    self.pendingExcerpt = nil
+                }
+                self.pendingKind = captureRequest.kind
+                configureMeeting()
+
+                let startedFilename: String?
+                #if os(macOS) && BANANA_FEATURE_VOICE
+                self.meetingStartOutputRoute = (captureRequest.kind == .meeting)
+                    ? MacAudioDeviceManager.currentOutputRouteSnapshot()
+                    : nil
+                if captureRequest.kind == .meeting {
+                    let sysAudioEnabled = UserDefaults.standard.object(forKey: "meetingSystemAudioEnabled") as? Bool ?? true
+                    let preferredMic = MacAudioDeviceManager.preferredInputDeviceIDForCapture()
+                    startedFilename = self.recorder.startMeetingCapture(
+                        parent: trace.context,
+                        captureSystemAudio: sysAudioEnabled,
+                        preferredInputDeviceID: preferredMic
+                    )
+                } else {
+                    startedFilename = self.recorder.start(parent: trace.context)
+                }
+                #else
+                startedFilename = self.recorder.start(parent: trace.context)
+                #endif
+
+                guard let filename = startedFilename else {
+                    #if os(macOS) && BANANA_FEATURE_VOICE
+                    self.meetingStartOutputRoute = nil
+                    #endif
+                    self.liveContext = nil
+                    #if BANANA_FEATURE_VOICE
+                    self.recordingOrigin = .manual
+                    self.recordingMeetingSourceID = nil
+                    #endif
+                    storeFailedMeeting()
+                    return nil
+                }
+                clearFailedMeeting()
+                return filename
+            },
+            discardRecorder: { [weak self] in
+                guard let self else { return }
+                #if os(macOS) && BANANA_FEATURE_VOICE
+                self.meetingStartOutputRoute = nil
+                #endif
+                self.liveContext = nil
+                #if BANANA_FEATURE_VOICE
+                self.recordingOrigin = .manual
+                self.recordingMeetingSourceID = nil
+                #endif
+                self.recorder.discard()
+            },
+            deleteAudioFile: { [weak self] filename in
+                #if os(macOS) && BANANA_FEATURE_VOICE
+                self?.meetingBypassAECByFilename.removeValue(forKey: filename)
+                #endif
+                try? FileManager.default.removeItem(at: Self.audioDirectory.appending(path: filename))
+            },
+            cancelPendingExcerpt: { [weak self] in
+                self?.pendingExcerpt?.cancel()
+                self?.pendingExcerpt = nil
+            },
+            notifyWatchStart: { [weak self] in
+                #if os(iOS)
+                self?.connectivity?.sendNoteStart(parent: self?.captureTrace?.context)
+                #endif
+            },
+            notifyWatchStop: { [weak self] in
+                #if os(iOS)
+                self?.connectivity?.sendNoteStop(parent: self?.captureTrace?.context)
+                #endif
+            },
+            recordDiagnostic: { [weak self] outcome in
+                guard let self else { return }
+                let trace: DiagnosticSpan
+                if let existing = self.captureTrace {
+                    trace = existing
+                    self.captureTrace = nil
+                } else {
+                    let kind = request?.kind ?? self.pendingKind
+                    trace = DiagnosticJournal.shared.startSpan(
+                        "voiceNote.capture",
+                        parent: parent,
+                        attributes: [
+                            "source": Self.currentDeviceSource.rawValue,
+                            "kind": kind.rawValue,
+                            "remote_trigger": parent == nil ? "false" : "true",
+                        ])
+                }
+                switch outcome {
+                case .failed(let reason):
+                    storeFailedMeeting()
+                    DiagnosticJournal.shared.finish(trace, status: .failed, reason: reason)
+                case .cancelled(let reason):
+                    DiagnosticJournal.shared.finish(trace, status: .cancelled, reason: reason)
+                }
+            }
+        )
+    }
+
+    #if BANANA_FEATURE_VOICE
     private func performBeginCapture(
         kind: VoiceNote.Kind,
         context: VoiceNote.Context?,
         parent: DiagnosticTraceContext?,
-        configureOrigin: () -> Void = {}
+        origin: MeetingRecordingOrigin,
+        sourceID: String?
     ) {
-        guard capturing == nil else { finishCapture(); return }
-        #if os(iOS) && BANANA_FEATURE_VOICE
-        guard !VoiceSession.inUse else { return }
-        #endif
-        let source = Self.currentDeviceSource
-        let trace = DiagnosticJournal.shared.startSpan(
-            "voiceNote.capture",
+        guard !captureState.isRecording else { finishCapture(); return }
+        permissionRequestTask?.cancel()
+        permissionRequestTask = nil
+
+        let request = VoiceCaptureRequest(kind: kind, context: context)
+        let hooks = makeCaptureHooks(
             parent: parent,
-            attributes: [
-                "source": source.rawValue,
-                "kind": kind.rawValue,
-                "remote_trigger": parent == nil ? "false" : "true",
-            ])
-        captureTrace = trace
+            request: request,
+            configureMeeting: { [weak self] in
+                guard let self else { return }
+                self.recordingOrigin = kind == .meeting ? origin : .manual
+                self.recordingMeetingSourceID = kind == .meeting ? sourceID : nil
+            },
+            storeFailedMeeting: { [weak self] in
+                self?.failedOrigin = origin
+                self?.failedMeetingSourceID = sourceID
+            },
+            clearFailedMeeting: { [weak self] in
+                self?.failedOrigin = .manual
+                self?.failedMeetingSourceID = nil
+            }
+        )
+        let decision = captureLifecycle.begin(request: request, hooks: hooks)
+        captureState = captureLifecycle.state
 
-        if let context {
-            liveContext = context
-            pendingExcerpt = nil
-        } else if kind == .podcastCapture {
-            liveContext = snapshotPodcastContextFast()
-        } else {
-            liveContext = nil
-            pendingExcerpt = nil
+        if case .requestPermission(let pendingRequest) = decision {
+            permissionRequestTask = Task { @MainActor [weak self] in
+                let granted = await AVAudioApplication.requestRecordPermission()
+                guard let self, !Task.isCancelled else { return }
+                self.permissionRequestTask = nil
+                _ = self.captureLifecycle.resolvePermission(granted: granted, request: pendingRequest, hooks: hooks)
+                self.captureState = self.captureLifecycle.state
+            }
         }
-        pendingKind = kind
+    }
+    #else
+    private func performBeginCapture(
+        kind: VoiceNote.Kind,
+        context: VoiceNote.Context?,
+        parent: DiagnosticTraceContext?
+    ) {
+        guard !captureState.isRecording else { finishCapture(); return }
+        permissionRequestTask?.cancel()
+        permissionRequestTask = nil
+
+        let request = VoiceCaptureRequest(kind: kind, context: context)
+        let hooks = makeCaptureHooks(parent: parent, request: request)
+        let decision = captureLifecycle.begin(request: request, hooks: hooks)
+        captureState = captureLifecycle.state
+
+        if case .requestPermission(let pendingRequest) = decision {
+            permissionRequestTask = Task { @MainActor [weak self] in
+                let granted = await AVAudioApplication.requestRecordPermission()
+                guard let self, !Task.isCancelled else { return }
+                self.permissionRequestTask = nil
+                _ = self.captureLifecycle.resolvePermission(granted: granted, request: pendingRequest, hooks: hooks)
+                self.captureState = self.captureLifecycle.state
+            }
+        }
+    }
+    #endif
+
+    func cancelCapture() {
+        permissionRequestTask?.cancel()
+        permissionRequestTask = nil
         #if BANANA_FEATURE_VOICE
-        recordingOrigin = .manual
-        recordingMeetingSourceID = nil
-        configureOrigin()
+        failedOrigin = .manual
+        failedMeetingSourceID = nil
         #endif
-        if let player, player.isPlaying {
-            resumeAfter = true
-            player.setPlaying(false, reason: "voice note")
-        } else {
-            #if os(iOS)
-            resumeAfter = player?.takePendingInterruptionResume() ?? false
-            #else
-            resumeAfter = false
-            #endif
-        }
+        let hooks = makeCaptureHooks(parent: nil, request: nil)
+        _ = captureLifecycle.cancel(hooks: hooks)
+        captureState = captureLifecycle.state
+    }
 
-        let startedFilename: String?
-        #if os(macOS) && BANANA_FEATURE_VOICE
-        meetingStartOutputRoute = (kind == .meeting) ? MacAudioDeviceManager.currentOutputRouteSnapshot() : nil
-        if kind == .meeting {
-            let sysAudioEnabled = UserDefaults.standard.object(forKey: "meetingSystemAudioEnabled") as? Bool ?? true
-            let preferredMic = MacAudioDeviceManager.preferredInputDeviceIDForCapture()
-            startedFilename = recorder.startMeetingCapture(
-                parent: trace.context,
-                captureSystemAudio: sysAudioEnabled,
-                preferredInputDeviceID: preferredMic
-            )
-        } else {
-            startedFilename = recorder.start(parent: trace.context)
-        }
+    func retryCapture() {
+        guard case .failed(_, let request) = captureState else { return }
+        #if BANANA_FEATURE_VOICE
+        let origin = failedOrigin
+        let sourceID = failedMeetingSourceID
+        failedOrigin = .manual
+        failedMeetingSourceID = nil
+        captureLifecycle.dismissFailure()
+        captureState = captureLifecycle.state
+        beginCapture(kind: request.kind, context: request.context, origin: origin, sourceID: sourceID)
         #else
-        startedFilename = recorder.start(parent: trace.context)
+        captureLifecycle.dismissFailure()
+        captureState = captureLifecycle.state
+        beginCapture(kind: request.kind, context: request.context)
         #endif
+    }
 
-        guard let filename = startedFilename else {
-            #if os(macOS) && BANANA_FEATURE_VOICE
-            meetingStartOutputRoute = nil
-            #endif
-            if resumeAfter { player?.setPlaying(true, reason: "voice note aborted") }
-            liveContext = nil
-            pendingExcerpt = nil
-            #if BANANA_FEATURE_VOICE
-            recordingOrigin = .manual
-            recordingMeetingSourceID = nil
-            #endif
-            DiagnosticJournal.shared.finish(
-                trace,
-                status: .failed,
-                reason: "recorder_start_failed")
-            captureTrace = nil
-            return
-        }
-        #if os(iOS)
-        connectivity?.sendNoteStart(parent: trace.context)
+    func dismissCaptureFailure() {
+        guard case .failed = captureState else { return }
+        #if BANANA_FEATURE_VOICE
+        failedOrigin = .manual
+        failedMeetingSourceID = nil
         #endif
-        pendingFilename = filename
-        capturing = kind
+        captureLifecycle.dismissFailure()
+        captureState = captureLifecycle.state
     }
 
     func finishCapture(interrupted: Bool = false) {
-        guard capturing != nil, let filename = pendingFilename else { return }
+        guard capturing != nil, let filename = captureLifecycle.activeFilename else { return }
         #if os(macOS) && BANANA_FEATURE_VOICE
         if capturing == .meeting, let startRoute = meetingStartOutputRoute {
             let endRoute = MacAudioDeviceManager.currentOutputRouteSnapshot()
@@ -329,7 +517,9 @@ final class VoiceNoteStore: ObservableObject {
         #endif
         let result = recorder.stop()
         let trace = captureTrace
-        capturing = nil
+        let shouldResume = captureLifecycle.resumeAfter
+        captureLifecycle.complete()
+        captureState = captureLifecycle.state
         #if BANANA_FEATURE_VOICE
         recordingOrigin = .manual
         recordingMeetingSourceID = nil
@@ -337,7 +527,7 @@ final class VoiceNoteStore: ObservableObject {
         #if os(iOS)
         if interrupted { lastInterruptedFinish = Date() }
         connectivity?.sendNoteStop(parent: trace?.context)
-        if resumeAfter {
+        if shouldResume {
             if interrupted {
                 resumeWhenInterruptionEnds = true
             } else {
@@ -345,7 +535,7 @@ final class VoiceNoteStore: ObservableObject {
             }
         }
         #else
-        if resumeAfter {
+        if shouldResume {
             player?.setPlaying(true, reason: "voice note done")
         }
         #endif
@@ -360,7 +550,6 @@ final class VoiceNoteStore: ObservableObject {
             let context = liveContext
             let excerptTask = pendingExcerpt
             let diagnosticAttributes = result.diagnosticAttributes
-            pendingFilename = nil
             liveContext = nil
             pendingExcerpt = nil
             captureTrace = nil
@@ -400,7 +589,6 @@ final class VoiceNoteStore: ObservableObject {
                     reason: "capture_too_short",
                     attributes: result.diagnosticAttributes)
             }
-            pendingFilename = nil
             liveContext = nil
             pendingExcerpt = nil
             captureTrace = nil
@@ -412,7 +600,6 @@ final class VoiceNoteStore: ObservableObject {
         let context = liveContext
         let excerptTask = pendingExcerpt
         let diagnosticAttributes = result.diagnosticAttributes
-        pendingFilename = nil
         liveContext = nil
         pendingExcerpt = nil
         captureTrace = nil

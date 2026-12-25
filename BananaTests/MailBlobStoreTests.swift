@@ -3,7 +3,7 @@ import GRDB
 
 final class MailBlobStoreTests: XCTestCase {
     func testBodyStorageDoesNotWaitForBusyListReaders() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-reader-contention-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-reader-contention-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let occupied = expectation(description: "Both list readers occupied")
@@ -41,7 +41,7 @@ final class MailBlobStoreTests: XCTestCase {
     }
 
     func testRemovalRecoveryRejectsLateBodiesAndPreservesOtherAccounts() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-removal-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-removal-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let intents = try await Task.detached { try MailIntentStore(directories: stores.directories) }.value
@@ -52,10 +52,10 @@ final class MailBlobStoreTests: XCTestCase {
             try await blobs.put(message, account: account, extraction: extraction, ftsRowID: 1, at: 1)
             _ = try await blobs.prepare(account: account, messageID: "m1", at: 2)
         }
-        let file = stores.directories.attachments.appendingPathComponent("cached.bin")
+        let file = stores.directories.attachments.appending(path: "cached.bin")
         try Data([1, 2, 3]).write(to: file)
         try await stores.blobs.write { db in
-            try db.execute(sql: "INSERT INTO attachment(account,gmail_id,part_id,path) VALUES('a@example.com','m1','p',?)", arguments: [file.path])
+            try db.execute(sql: "INSERT INTO attachment(account,gmail_id,part_id,path) VALUES('a@example.com','m1','p',?)", arguments: [file.path(percentEncoded: false)])
         }
         try await stores.index.write { db in
             try db.execute(sql: "INSERT INTO account(account_pk,email) VALUES(1,'a@example.com')")
@@ -74,24 +74,24 @@ final class MailBlobStoreTests: XCTestCase {
         let prepared = try await blobs.prepared(account: "a@example.com", messageID: "m1")
         let other = try await blobs.content(account: "b@example.com", messageID: "m1")
         XCTAssertNil(removed); XCTAssertNil(prepared); XCTAssertEqual(other?.plain, "Hello")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
         let attachments = try await stores.blobs.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM attachment") }
         XCTAssertEqual(attachments, 0)
     }
 
     func testRemovalRecoveryRetainsUnsafeFileForExplicitRepair() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-removal-path-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-removal-path-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let intents = try await Task.detached { try MailIntentStore(directories: stores.directories) }.value
-        let protectedFile = stores.directories.intentAttachments.appendingPathComponent("draft.bin")
+        let protectedFile = stores.directories.intentAttachments.appending(path: "draft.bin")
         try Data([42]).write(to: protectedFile)
         try await stores.index.write { db in
             try db.execute(sql: "INSERT INTO account(account_pk,email) VALUES(1,'a@example.com')")
             try db.execute(sql: "INSERT INTO tombstone(account_pk,gmail_id,at) VALUES(1,'m',1)")
         }
         try await stores.blobs.write { db in
-            try db.execute(sql: "INSERT INTO attachment(account,gmail_id,part_id,path) VALUES('a@example.com','m','p',?)", arguments: [protectedFile.path])
+            try db.execute(sql: "INSERT INTO attachment(account,gmail_id,part_id,path) VALUES('a@example.com','m','p',?)", arguments: [protectedFile.path(percentEncoded: false)])
         }
         do {
             _ = try await MailRemovalRecovery(stores: stores, intents: intents).recover(account: "a@example.com")
@@ -120,7 +120,7 @@ final class MailBlobStoreTests: XCTestCase {
         XCTAssertThrowsError(try MailBlobCodec.decode(excessive))
     }
     func testDisplaySurvivesDerivedWriteFailureAndRetriesFromOriginal() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let store = MailBlobStore(stores: stores), account = "a@example.com"
@@ -173,7 +173,7 @@ final class MailBlobStoreTests: XCTestCase {
     }
 
     @MainActor func testPreparedOpeningAndTailUseTheSameRevisionDuringReplacement() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let store = MailBlobStore(stores: stores)
@@ -207,7 +207,7 @@ final class MailBlobStoreTests: XCTestCase {
     }
 
     func testBodyCommitReadsBackAndSeparatesAccounts() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-bodies-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-bodies-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let store = MailBlobStore(stores: stores)

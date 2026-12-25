@@ -4,7 +4,7 @@ import Darwin
 
 final class MailIndexReaderTests: XCTestCase {
     private func reader(count: Int) async throws -> MailIndexReader {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-index-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-index-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached {
             return try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations())
@@ -342,7 +342,7 @@ final class MailIndexReaderTests: XCTestCase {
             "scope": "Real GRDB keyset versus OFFSET with identical decode and row parity. First, warm and page-cache eviction samples retained; not cold filesystem, UI or frame acceptance."]
         if let output {
             try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
-                .write(to: URL(fileURLWithPath: output))
+                .write(to: URL(filePath: output))
         } else {
             let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: result), uniformTypeIdentifier: "public.json")
             attachment.name = "mail-index-keyset-ablation"; attachment.lifetime = .keepAlways; add(attachment)

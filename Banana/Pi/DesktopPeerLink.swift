@@ -60,13 +60,6 @@ enum DesktopPeerLink {
         }
     }
 
-    struct EnrollmentRequest: Codable, Equatable, Sendable {
-        let deviceId: String
-        let name: String
-        let platform: String
-        let token: String
-    }
-
     struct EnrollmentResponse: Codable, Equatable, Sendable {
         let hostDeviceId: String
         let hostName: String

@@ -65,7 +65,7 @@ final class MoveOverTests: XCTestCase {
     private var asked: [TimeInterval] = []
 
     private func mirrorFile(_ device: String) -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("move-over-\(device)-\(UUID().uuidString).sqlite")
+        FileManager.default.temporaryDirectory.appending(path: "move-over-\(device)-\(UUID().uuidString).sqlite")
     }
 
     override func setUp() async throws {

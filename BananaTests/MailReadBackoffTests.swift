@@ -54,7 +54,7 @@ import GRDB
     }
 
     private func check(labels: GmailError?, page: GmailError?, minimumDelay: TimeInterval) async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-read-backoff-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-read-backoff-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached {
             try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations())

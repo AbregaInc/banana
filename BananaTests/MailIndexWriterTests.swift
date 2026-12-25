@@ -3,7 +3,7 @@ import GRDB
 
 final class MailIndexWriterTests: XCTestCase {
     private func stores() async throws -> MailStores {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-writer-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-writer-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached {
             try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations())

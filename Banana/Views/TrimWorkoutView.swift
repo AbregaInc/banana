@@ -170,7 +170,7 @@ struct TrimWorkoutView: View {
             let x0 = CGFloat(startOffset / duration) * w
             let x1 = CGFloat(endOffset / duration) * w
             ZStack(alignment: .leading) {
-                Capsule().fill(Color(.systemGray5)).frame(height: 6)
+                Capsule().fill(Color(uiColor: .systemGray5)).frame(height: 6)
                 Capsule().fill(DS.Palette.accent).frame(width: max(0, x1 - x0), height: 6).offset(x: x0)
                 handle(.start, x: x0, width: w)
                 handle(.end, x: x1, width: w)

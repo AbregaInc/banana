@@ -9,8 +9,21 @@ struct RoutineEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State var draft: Routine
+    private let initialDraft: Routine
     let isNew: Bool
     var showsScheduleLink = true
+    @State private var confirmingDiscard = false
+
+    init(draft: Routine, isNew: Bool, showsScheduleLink: Bool = true) {
+        _draft = State(initialValue: draft)
+        initialDraft = draft
+        self.isNew = isNew
+        self.showsScheduleLink = showsScheduleLink
+    }
+
+    private var hasUnsavedChanges: Bool {
+        SheetDraftDirtyState.hasUnsavedChanges(current: draft, initial: initialDraft)
+    }
 
     private let icons = ["sunrise.fill", "figure.run", "car.fill", "scope", "figure.walk",
                          "moon.fill", "moon.zzz.fill", "cup.and.saucer.fill", "book.fill", "circle.fill"]
@@ -168,9 +181,14 @@ struct RoutineEditorView: View {
             .navigationTitle(isNew ? "New routine" : draft.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                SheetCancel { dismiss() }
+                SheetCancel {
+                    if hasUnsavedChanges { confirmingDiscard = true } else { dismiss() }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.sheetConfirm() }
             }
+        }
+        .unsavedDraftGuard(hasUnsavedChanges: hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) {
+            dismiss()
         }
         #if os(macOS)
         .frame(width: 500, height: 620)
@@ -248,7 +266,7 @@ struct RoutineEditorView: View {
             Image(systemName: name)
                 .font(.system(size: 18))
                 .frame(width: 38, height: 38)
-                .background(draft.icon == name ? draft.color.color.opacity(DS.Tint.fill) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
+                .background(draft.icon == name ? draft.color.color.opacity(DS.Tint.fill) : Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
                 .foregroundStyle(draft.icon == name ? draft.color.color : .secondary)
                 .onTapGesture { draft.icon = name }
         }

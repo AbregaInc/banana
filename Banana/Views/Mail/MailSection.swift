@@ -920,7 +920,7 @@ struct MailWhatsAppConversationScreen: View {
 extension Color {
     static var mailBackground: Color {
         #if os(iOS)
-        Color(.systemBackground)
+        Color(uiColor: .systemBackground)
         #else
         Color(nsColor: .windowBackgroundColor)
         #endif

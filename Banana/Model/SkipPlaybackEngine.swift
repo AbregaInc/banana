@@ -47,8 +47,6 @@ struct SkipPlaybackEngine {
         lastSkip = nil
     }
 
-    var hasAutomaticSpans: Bool { !(plan?.automaticSpans.isEmpty ?? true) }
-
     var automaticSpanStarts: [Double] {
         guard isEnabled, let plan else { return [] }
         return plan.automaticSpans.map(\.start).sorted()

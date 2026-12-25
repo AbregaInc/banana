@@ -127,7 +127,7 @@ class MailStoreTestCase: XCTestCase {
 
     func makeRoot() throws -> URL {
         let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mail-test-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "mail-test-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return root
@@ -351,7 +351,7 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testAPlainGRDBOpenOfAWALStoreReadsBackSynchronousNormalWhateverTheConfigurationSaid() async throws {
-        let path = try makeRoot().appendingPathComponent("plain.sqlite").path
+        let path = try makeRoot().appending(path: "plain.sqlite").path
         var configuration = Configuration()
         configuration.journalMode = .wal
         configuration.prepareDatabase { db in
@@ -372,7 +372,7 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testSettingSynchronousInsideATransactionIsRefusedAndChangesNothing() async throws {
-        let path = try makeRoot().appendingPathComponent("in-transaction.sqlite").path
+        let path = try makeRoot().appending(path: "in-transaction.sqlite").path
         var configuration = Configuration()
         configuration.journalMode = .wal
         let queue = try DatabaseQueue(path: path, configuration: configuration)
@@ -620,7 +620,7 @@ final class MailStoresTests: MailStoreTestCase {
 
     func testNoMailSourceFileNamesWhatErasesADatabaseHoldsATransactionOrShowsBoundValues() throws {
         let folder = SourceTree.root
-            .appendingPathComponent("Banana/Model/Mail")
+            .appending(path: "Banana/Model/Mail")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: folder.path),
                           "the source tree is not on this machine")
         let files = try XCTUnwrap(FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil))
@@ -914,9 +914,9 @@ final class MailStoresTests: MailStoreTestCase {
 
     func testTheFirstPagePathIsPathArithmeticOnTheMainThreadWithNoFileWorkAndNoStore() async throws {
         let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mail-never-made-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "mail-never-made-\(UUID().uuidString)", directoryHint: .isDirectory)
         let path = await MainActor.run { MailDirectories.firstPage(under: root) }
-        XCTAssertEqual(path.path, root.appendingPathComponent("Cache").appendingPathComponent("first-page.json").path)
+        XCTAssertEqual(path.path, root.appending(path: "Cache").appending(path: "first-page.json").path)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path), "asking for the path made a directory")
 
         let real = try makeRoot()
@@ -1010,7 +1010,7 @@ final class MailStoresTests: MailStoreTestCase {
         for (name, url) in [("Intent/", directories.intent), ("Cache/", directories.cache),
                             ("Attachments.noindex/", directories.attachments),
                             ("index.sqlite", directories.indexDatabase),
-                            ("index.sqlite-wal", URL(fileURLWithPath: directories.indexDatabase.path + "-wal"))] {
+                            ("index.sqlite-wal", URL(filePath: directories.indexDatabase.path + "-wal"))] {
             let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
             let reported = (attributes?[.protectionKey] as? FileProtectionType).map { MailAttributeRecorder.name($0) }
             lines.append("\(name)=\(reported ?? "not reported")")

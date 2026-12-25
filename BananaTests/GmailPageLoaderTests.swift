@@ -35,7 +35,7 @@ final class GmailPageLoaderTests: XCTestCase {
         func untrash(token: String, id: String) async throws { throw GmailError.malformed }
     }
     private func stores() async throws -> MailStores {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-page-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-page-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
     }

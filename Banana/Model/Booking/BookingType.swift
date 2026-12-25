@@ -108,8 +108,6 @@ struct BookingType: Codable, Equatable, Sendable {
         init(from decoder: Decoder) throws { place = try? BookingPlace(from: decoder) }
     }
 
-    var openDays: [Int] { (0..<7).filter { !hours[$0].isEmpty } }
-
     func place(_ kind: BookingPlace.Kind) -> BookingPlace? {
         locations.first { $0.kind == kind || ($0.kind.isPhone && kind.isPhone) }
     }
@@ -124,7 +122,11 @@ struct BookingType: Codable, Equatable, Sendable {
         }
     }
 
-    var usablePlaces: [BookingPlace] { locations.filter(\.isUsable) }
+    var hasValidTitle: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var hasValidMeetingLinks: Bool { locations.allSatisfy(\.hasValidLink) }
+
+    var canSave: Bool { hasValidTitle && hasValidMeetingLinks }
 }
 
 struct BookingSpan: Codable, Hashable, Sendable {
@@ -217,6 +219,13 @@ struct BookingPlace: Codable, Equatable, Sendable {
         case .phoneGuestCalls: try c.encodeIfPresent(phone, forKey: .phone)
         case .inPerson: try c.encodeIfPresent(address, forKey: .address)
         case .meet, .phoneHostCalls: break
+        }
+    }
+
+    var hasValidLink: Bool {
+        switch kind {
+        case .zoom, .link: BookingPlace.httpsURL(url) != nil
+        case .meet, .phoneHostCalls, .phoneGuestCalls, .inPerson: true
         }
     }
 

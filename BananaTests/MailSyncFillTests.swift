@@ -40,7 +40,7 @@ final class MailSyncFillTests: XCTestCase {
 
     func testSparseFillUsesBoundedQueueAtLargeRetainedHistory() async throws {
         let budget = CostBudget(self)
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("fill-cost-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "fill-cost-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         try await stores.index.write { db in

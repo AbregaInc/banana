@@ -74,7 +74,7 @@ final class MailSenderImagesTests: XCTestCase {
     private var folder: URL!
 
     override func setUp() {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("sender-images-\(UUID().uuidString)")
+        folder = FileManager.default.temporaryDirectory.appending(path: "sender-images-\(UUID().uuidString)")
         MailSenderImages.memory.removeAllObjects()
     }
 

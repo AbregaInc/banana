@@ -54,12 +54,6 @@ final class AssistantComposerDraftState: ObservableObject {
         if pendingQuestion != value { pendingQuestion = value }
     }
 
-    func takePendingQuestion() -> String? {
-        guard let question = pendingQuestion else { return nil }
-        pendingQuestion = nil
-        return question
-    }
-
     func restoreDraft(legacyKey: String, selected: String?) {
         let key = Self.draftKey(legacyKey: legacyKey, selected: selected)
         if pendingWrite?.key != key {

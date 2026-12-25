@@ -21,7 +21,7 @@ import XCTest
     }
 
     func testTransferFollowsSaveAccessAndLocalAvailabilityWithoutOfferingPrograms() {
-        let url = URL(fileURLWithPath: "/tmp/Report.docx")
+        let url = URL(filePath: "/tmp/Report.docx")
         XCTAssertEqual(display().transfer(canChooseDestination: false), .download)
         XCTAssertEqual(display(file: url).transfer(canChooseDestination: false), .share(url))
         XCTAssertEqual(display().transfer(canChooseDestination: true), .save)
@@ -35,7 +35,7 @@ import XCTest
     func testSavingACachedAttachmentDoesNotPreviewOrFetchIt() {
         let source = Source()
         let opener = MailAttachmentOpener(source: source)
-        let file = display(file: URL(fileURLWithPath: "/tmp/Report.docx"))
+        let file = display(file: URL(filePath: "/tmp/Report.docx"))
         opener.save(file)
         XCTAssertEqual(opener.export, file)
         XCTAssertNil(opener.preview)
@@ -65,7 +65,7 @@ import XCTest
         opener.save(file)
         XCTAssertEqual(source.asked, [file.id])
         XCTAssertNil(opener.export)
-        message.attachments[0].localFile = URL(fileURLWithPath: "/tmp/Report.pdf")
+        message.attachments[0].localFile = URL(filePath: "/tmp/Report.pdf")
         opener.update([MailMessageDisplay(message)])
         XCTAssertEqual(opener.export?.id, file.id)
         XCTAssertNil(opener.waiting)
@@ -114,7 +114,7 @@ import XCTest
 
     func testTheFileArrivingOpensItAndClearsTheTimeout() async throws {
         let opener = MailAttachmentOpener(source: Source(), timeout: .milliseconds(150))
-        let url = URL(fileURLWithPath: "/tmp/Report.docx")
+        let url = URL(filePath: "/tmp/Report.docx")
         let found = await MailFixtureSource().conversation(MailConversationID(account: MailFixtureConversations.account, thread: "attachments"))
         var message = try XCTUnwrap(found?.messages.first { !$0.attachments.isEmpty })
         message.attachments[0].localFile = url
@@ -131,7 +131,7 @@ import XCTest
     func testAFileThatIsHereOpensWithoutAskingAnyone() {
         let source = Source()
         let opener = MailAttachmentOpener(source: source)
-        let url = URL(fileURLWithPath: "/tmp/Report.docx")
+        let url = URL(filePath: "/tmp/Report.docx")
         opener.open(display(file: url))
         XCTAssertEqual(opener.preview, url)
         XCTAssertEqual(source.asked, [])

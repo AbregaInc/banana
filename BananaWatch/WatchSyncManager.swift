@@ -241,15 +241,12 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
     }
 
     static func sendListenProgress(episodeID: String, position: Double, duration: Double, completed: Bool) {
-        guard WCSession.default.activationState == .activated else { return }
-        WCSession.default.transferUserInfo([
-            "type": "listenProgress",
-            "episodeID": episodeID,
-            "position": position,
-            "duration": duration,
-            "completed": completed,
-            "at": Date().timeIntervalSince1970,
-        ])
+        ListenProgressMessage(
+            episodeID: episodeID,
+            position: position,
+            duration: duration,
+            completed: completed
+        ).transfer()
     }
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
@@ -469,14 +466,15 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
                     name: "phone_acknowledged",
                     attributes: ["note_id": id.lowercased()])
             }
-        case "listenProgress":
-            if let id = userInfo["episodeID"] as? String {
-                let position = userInfo["position"] as? Double ?? 0
-                let duration = userInfo["duration"] as? Double ?? 0
-                let completed = userInfo["completed"] as? Bool ?? false
-                let at = Date(timeIntervalSince1970: userInfo["at"] as? TimeInterval ?? 0)
+        case ListenProgressMessage.type:
+            if let progress = ListenProgressMessage(userInfo: userInfo) {
                 Task { @MainActor in
-                    WatchEpisodeStore.shared.applyRemoteProgress(episodeID: id, position: position, duration: duration, completed: completed, at: at)
+                    WatchEpisodeStore.shared.applyRemoteProgress(
+                        episodeID: progress.episodeID,
+                        position: progress.position,
+                        duration: progress.duration,
+                        completed: progress.completed,
+                        at: progress.at)
                 }
             }
         default:
