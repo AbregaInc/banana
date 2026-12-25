@@ -941,6 +941,7 @@ targets:
       - path: Banana/Model/Sync/Adapters/BookingTypeAdapter.swift
       - path: Banana/Model/Booking/BookingType.swift
       - path: Banana/Model/Booking/BookingHandle.swift
+      - path: Banana/Model/Booking/BookingCenter.swift
       - path: Banana/Model/Booking/BookingTypeStore.swift
       - path: Banana/Model/Booking/Whereabouts.swift
       - path: Banana/Model/Sync/Adapters/WhereaboutsAdapter.swift

@@ -8,8 +8,6 @@ import AppKit
 
 @MainActor
 final class BookingCenter: ObservableObject {
-    static let shared = BookingCenter()
-
     enum ClaimStatus: Equatable, Sendable {
         case idle
         case claiming(String)
@@ -30,7 +28,8 @@ final class BookingCenter: ObservableObject {
     private var previewAlwaysFailsClaim = false
     private let defaults: UserDefaults
     private let callService: @MainActor (BananaService.Call) async -> (data: Data, status: Int)?
-    private var accountWatch: AnyCancellable?
+    var accountWatch: AnyCancellable?
+    private let signedIn: @MainActor () -> Bool
     private static let stateKey = "booking.state.v1"
     private static let pendingKey = "booking.pendingHandle.v1"
     private static let accountKey = "booking.account.v1"
@@ -38,10 +37,12 @@ final class BookingCenter: ObservableObject {
     init(
         defaults: UserDefaults = .standard,
         arguments: [String] = ProcessInfo.processInfo.arguments,
-        callService: (@MainActor (BananaService.Call) async -> (data: Data, status: Int)?)? = nil
+        signedIn: @escaping @MainActor () -> Bool = { false },
+        callService: @escaping @MainActor (BananaService.Call) async -> (data: Data, status: Int)?
     ) {
         self.defaults = defaults
-        self.callService = callService ?? { await BananaAccount.shared.bookingCall($0) }
+        self.signedIn = signedIn
+        self.callService = callService
         #if DEBUG
         isPreview = (arguments.contains("--booking-preview") || arguments.contains("--booking-fixture"))
         #else
@@ -57,13 +58,6 @@ final class BookingCenter: ObservableObject {
         state = defaults.data(forKey: Self.stateKey)
             .flatMap { try? JSONDecoder().decode(BananaService.BookingState.self, from: $0) } ?? .init()
         pendingHandle = defaults.string(forKey: Self.pendingKey)
-        if callService == nil {
-            accountWatch = BananaAccount.shared.$account.dropFirst().sink { [weak self] account in
-                guard let self else { return }
-                self.objectWillChange.send()
-                self.accountChanged(to: account?.id, signedIn: BananaAccount.shared.isSignedIn)
-            }
-        }
     }
 
     var refusal: (handle: String, problem: BookingHandle.Problem)? {
@@ -81,7 +75,7 @@ final class BookingCenter: ObservableObject {
         return nil
     }
 
-    var isAvailable: Bool { isPreview || (BananaService.isAvailable && BananaAccount.shared.isSignedIn) }
+    var isAvailable: Bool { isPreview || (BananaService.isAvailable && signedIn()) }
 
     var handle: String? { pendingHandle ?? state.handle }
 
@@ -92,12 +86,6 @@ final class BookingCenter: ObservableObject {
     var sitePrefix: String { (URL(string: site).map(BookingHandle.display) ?? site) + "/" }
 
     var link: URL? { state.handle.flatMap { BookingHandle.link(base: site, handle: $0) } }
-
-    var suggestion: String? {
-        guard handle == nil else { return nil }
-        return state.suggested.first
-            ?? BookingHandle.ideas(name: state.name, email: GoogleCalendarService.shared.accounts.first?.email).first
-    }
 
     var shareURL: URL? { link ?? sharedSuggestion.flatMap { BookingHandle.link(base: site, handle: $0) } }
 

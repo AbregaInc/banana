@@ -736,7 +736,10 @@ final class BookingCenterTests: XCTestCase {
     }
 
     func testPreviewClaimFailOnceFailsThenSucceedsOnRetry() async {
-        let center = BookingCenter(defaults: defaults, arguments: ["--booking-preview", "--booking-claim-fail-once"])
+        let center = BookingCenter(defaults: defaults, arguments: ["--booking-preview", "--booking-claim-fail-once"]) { _ in
+            XCTFail("Preview must never contact the service")
+            return nil
+        }
 
         XCTAssertTrue(center.claim("noor"))
         await center.waitForClaim()
