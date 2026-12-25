@@ -411,7 +411,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
                 diagnosticSpan,
                 status: .cancelled,
                 reason: "capture_cancelled",
-                attributes: Self.audioRouteAttributes())
+                attributes: VoiceCaptureAudio.audioRouteAttributes())
         }
         diagnosticSpan = nil
     }
