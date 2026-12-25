@@ -7,7 +7,6 @@ struct NewCalendarEventSheet: View {
     @EnvironmentObject private var occurrences: OccurrenceStore
     @Environment(\.dismiss) private var dismiss
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var title = ""
     @State private var eventStart: Date
     @State private var eventEnd: Date
@@ -472,14 +471,6 @@ struct NewCalendarEventSheet: View {
         connectingCalendar = false
     }
 
-    private var guestSuggestions: [GuestPerson] {
-        let query = guestQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return [] }
-        let chosen = Set(guests.map(\.email))
-        return Array(GuestDirectory.matches(query, in: people, picks: GuestPicks.picks(for: query))
-            .filter { !chosen.contains($0.email) }.prefix(4))
-    }
-
     private var guestsSection: some View {
         Section {
             ForEach(guests) { person in
@@ -522,57 +513,15 @@ struct NewCalendarEventSheet: View {
                     }
                 }
             }
-            TextField("Guest", text: $guestQuery, prompt: Text("Add a guest \u{2014} name or email"))
-                .labelsHidden()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                .keyboardType(.emailAddress)
-                #endif
-                .autocorrectionDisabled()
-                .onSubmit(addTypedGuest)
-                .onChange(of: guestQuery) { _, query in
-                    guard !query.isEmpty, people.isEmpty || !GuestSources.contactsAllowed else { return }
-                    Task {
-                        _ = await GuestSources.requestContactsIfNeeded()
-                        people = await GuestSources.people()
-                    }
-                }
-                .accessibilityIdentifier("event.guestField")
-            if !guestQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("Guest not added yet. Choose a suggestion or submit an email address.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("event.guestPending")
-            }
-            ForEach(guestSuggestions) { person in
-                Button {
-                    addGuest(person, for: guestQuery)
-                    guestQuery = ""
-                } label: {
-                    HStack(spacing: DS.Space.s) {
-                        GuestAvatar(person: person)
-                        VStack(alignment: .leading, spacing: DS.Space.hair) {
-                            Text(person.displayName).foregroundStyle(.primary)
-                            Text(person.isFavorite ? "\(person.email) \u{00B7} you meet often" : person.email)
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("event.guest.suggestion")
+            EventGuestField(
+                query: $guestQuery,
+                people: $people,
+                excludedEmails: Set(guests.map(\.email))
+            ) { person, query in
+                addGuest(person, for: query)
             }
         } header: {
             Text("Guests")
-        }
-    }
-
-    private func addTypedGuest() {
-        let query = guestQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
-        if let person = guestSuggestions.first ?? GuestDirectory.best(query, in: people) {
-            addGuest(person, for: query)
-            guestQuery = ""
         }
     }
 
@@ -767,11 +716,7 @@ struct NewCalendarEventSheet: View {
                 Text($0.title)
             }
             .accessibilityIdentifier("event.availability")
-            if dynamicTypeSize.isAccessibilitySize {
-                alertPickers.pickerStyle(.inline)
-            } else {
-                alertPickers
-            }
+            EventAlertPickers(first: $alertMinutesBefore, second: $secondaryAlertMinutesBefore)
             RepeatPicker(recurrence: $recurrence, start: normalizedStart, isAllDay: isAllDay)
         } header: {
             Text("Scheduling")
@@ -813,26 +758,6 @@ struct NewCalendarEventSheet: View {
         #else
         MomentField(title, selection: selection)
         #endif
-    }
-
-    @ViewBuilder private var alertPickers: some View {
-        let alerts = EventAlertPresentation(first: alertMinutesBefore, second: secondaryAlertMinutesBefore)
-        EventSchedulingPicker(title: "Alert", selection: $alertMinutesBefore, choices: EventAlertPresentation.newFirstChoices) {
-            Text(EventAlertPresentation.title(for: $0, empty: alerts.emptyFirstChoice))
-        }
-        .accessibilityIdentifier("event.alert")
-        EventSchedulingPicker(title: "Second alert", selection: $secondaryAlertMinutesBefore,
-                              choices: EventAlertPresentation.secondChoices) {
-            Text(EventAlertPresentation.title(for: $0))
-        }
-        .accessibilityIdentifier("event.secondAlert")
-        if let notice = alerts.notice {
-            Text(notice)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier(alerts.hasMatchingTimes ? "event.matchingAlerts" : "event.secondAlertOnly")
-        }
     }
 
     private var durationButtons: some View {
@@ -1054,25 +979,6 @@ struct AuthoringConflictSection: View {
                 Text("And \(conflicts.count - 3) more")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-struct GuestAvatar: View {
-    let person: GuestPerson
-
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Circle()
-                .fill(Color.primary.opacity(DS.Tint.soft))
-                .frame(width: 30, height: 30)
-                .overlay { Text(String(person.displayName.prefix(1)).uppercased()).font(.footnote.weight(.semibold)) }
-            if person.isFavorite {
-                Image(systemName: "star.fill")
-                    .font(DS.Typeface.small(.bold))
-                    .foregroundStyle(DS.Palette.accent)
-                    .offset(x: 2, y: 2)
-                    .accessibilityLabel("You meet often")
             }
         }
     }

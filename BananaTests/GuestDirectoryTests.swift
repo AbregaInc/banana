@@ -68,4 +68,81 @@ final class GuestDirectoryTests: XCTestCase {
         XCTAssertTrue(EventPhrase.preview(draft).contains("With Sam, Jess"))
         XCTAssertTrue(EventPhrase.parse("Lunch with Sam").saysMore)
     }
+
+    func testSuggestionsFilterTrimExcludeAndCapAtFour() {
+        let samKim = GuestPerson(email: "sam.kim@example.com", name: "Sam Kim", met: 4)
+        let samChen = GuestPerson(email: "sam.chen@example.com", name: "Sam Chen", met: 3)
+        let samPatel = GuestPerson(email: "sam.patel@example.com", name: "Sam Patel", met: 2)
+        let samDiaz = GuestPerson(email: "sam.diaz@example.com", name: "Sam Diaz", met: 1)
+        let all = [samDiaz, samOrtiz, samPatel, samChen, samKim, samLee, jess]
+
+        XCTAssertEqual(GuestDirectory.suggestions(for: "   \n ", in: all), [])
+
+        let topFour = GuestDirectory.suggestions(for: "  Sam  ", in: all)
+        XCTAssertEqual(topFour.map(\.email), [
+            "sam.lee@example.com",
+            "sam.kim@example.com",
+            "sam.chen@example.com",
+            "sam.patel@example.com",
+        ])
+
+        let excludingExisting = GuestDirectory.suggestions(
+            for: "Sam",
+            in: all,
+            excluding: ["SAM.LEE@example.com", "sam.kim@example.com"],
+            picks: ["sam.diaz@example.com": 1]
+        )
+        XCTAssertEqual(excludingExisting.map(\.email), [
+            "sam.diaz@example.com",
+            "sam.chen@example.com",
+            "sam.patel@example.com",
+            "sam.ortiz@example.com",
+        ])
+    }
+
+    func testTypedGuestCreateModeUsesTopSuggestionAndBestFallback() {
+        let people = [samLee, samOrtiz, jess]
+
+        XCTAssertNil(GuestDirectory.typedGuest(for: "   ", in: people))
+        XCTAssertEqual(
+            GuestDirectory.typedGuest(for: "Sam", in: people, excluding: ["sam.lee@example.com"])?.email,
+            "sam.ortiz@example.com"
+        )
+        XCTAssertEqual(
+            GuestDirectory.typedGuest(for: "Sam", in: people, picks: ["sam.ortiz@example.com": 2])?.email,
+            "sam.ortiz@example.com"
+        )
+        XCTAssertEqual(
+            GuestDirectory.typedGuest(for: "  alex@example.com ", in: people)?.email,
+            "alex@example.com"
+        )
+        XCTAssertNil(GuestDirectory.typedGuest(for: "zzyzx", in: people))
+    }
+
+    func testTypedGuestEditModeValidatesAddressesAndFallsBackToRawEmail() {
+        let people = [samLee, samOrtiz, jess]
+
+        XCTAssertEqual(
+            GuestDirectory.typedGuest(for: "Sam", in: people, validateAddress: GoogleGuestPatch.isAddress)?.email,
+            "sam.lee@example.com"
+        )
+        XCTAssertEqual(
+            GuestDirectory.typedGuest(for: "alex@example.com", in: people, validateAddress: GoogleGuestPatch.isAddress)?.email,
+            "alex@example.com"
+        )
+        XCTAssertNil(
+            GuestDirectory.typedGuest(for: "sam@localhost", in: people, validateAddress: GoogleGuestPatch.isAddress)
+        )
+        XCTAssertNil(
+            GuestDirectory.typedGuest(for: "zzyzx", in: people, validateAddress: GoogleGuestPatch.isAddress)
+        )
+        XCTAssertEqual(
+            GuestDirectory.typedGuest(
+                for: "room@resource.calendar.google.com",
+                in: people,
+                validateAddress: GoogleGuestPatch.isAddress
+            )?.email,
+            "room@resource.calendar.google.com"
+        )
+    }
 }

@@ -110,6 +110,42 @@ enum GuestDirectory {
         return top.isFavorite && top.met >= 2 * next.met ? top : nil
     }
 
+    static func suggestions(
+        for rawQuery: String,
+        in people: [GuestPerson],
+        excluding excludedEmails: Set<String> = [],
+        picks: [String: Int] = [:],
+        limit: Int = 4
+    ) -> [GuestPerson] {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return [] }
+        let excluded = Set(excludedEmails.map { $0.lowercased() })
+        return Array(matches(query, in: people, picks: picks)
+            .filter { !excluded.contains($0.email) }
+            .prefix(limit))
+    }
+
+    static func typedGuest(
+        for rawQuery: String,
+        in people: [GuestPerson],
+        excluding excludedEmails: Set<String> = [],
+        picks: [String: Int] = [:],
+        validateAddress: ((String) -> Bool)? = nil
+    ) -> GuestPerson? {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return nil }
+        let top = suggestions(for: query, in: people, excluding: excludedEmails, picks: picks).first
+        let candidate = top ?? best(query, in: people)
+        guard let validateAddress else { return candidate }
+        if let candidate, validateAddress(candidate.email) {
+            return candidate
+        }
+        if validateAddress(query.lowercased()) {
+            return GuestPerson(email: query)
+        }
+        return nil
+    }
+
     static func names(in text: String) -> [String] {
         guard let range = text.range(of: #"\b(?:with|w/)\s+"#, options: [.regularExpression, .caseInsensitive]) else { return [] }
         var rest = String(text[range.upperBound...])

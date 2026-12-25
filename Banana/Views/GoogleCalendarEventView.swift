@@ -29,7 +29,6 @@ struct GoogleCalendarEventView: View {
     var preloaded: GoogleCalendarEvent? = nil
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @EnvironmentObject private var smart: SmartScheduleStore
     @StateObject private var google = GoogleCalendarService.shared
     @State private var source: GoogleCalendarEvent?
@@ -334,11 +333,7 @@ struct GoogleCalendarEventView: View {
                     Text($0.title)
                 }
                 .accessibilityIdentifier("eventEditor.availability")
-                if dynamicTypeSize.isAccessibilitySize {
-                    alertPickers.pickerStyle(.inline)
-                } else {
-                    alertPickers
-                }
+                EventAlertPickers(first: $firstAlert, second: $secondAlert, identifier: "eventEditor", mode: .edit)
             } header: {
                 Text("Scheduling")
             } footer: {
@@ -483,44 +478,14 @@ struct GoogleCalendarEventView: View {
                 .accessibilityIdentifier("eventEditor.guest.added")
             }
             if canEdit {
-                TextField("Guest", text: $guestQuery, prompt: Text("Add a guest \u{2014} name or email"))
-                    .labelsHidden()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.emailAddress)
-                    #endif
-                    .autocorrectionDisabled()
-                    .onSubmit(addTypedGuest)
-                    .onChange(of: guestQuery) { _, query in
-                        guard !query.isEmpty, people.isEmpty || !GuestSources.contactsAllowed else { return }
-                        Task {
-                            _ = await GuestSources.requestContactsIfNeeded()
-                            people = await GuestSources.people()
-                        }
-                    }
-                    .accessibilityIdentifier("eventEditor.guestField")
-                if !guestQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text("Guest not added yet. Choose a suggestion or submit an email address.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("event.guestPending")
-                }
-                ForEach(guestSuggestions) { person in
-                    Button {
-                        addGuest(person)
-                    } label: {
-                        HStack(spacing: DS.Space.s) {
-                            GuestAvatar(person: person)
-                            VStack(alignment: .leading, spacing: DS.Space.hair) {
-                                Text(person.displayName).foregroundStyle(.primary)
-                                Text(person.isFavorite ? "\(person.email) \u{00B7} you meet often" : person.email)
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("eventEditor.guest.suggestion")
+                EventGuestField(
+                    query: $guestQuery,
+                    people: $people,
+                    excludedEmails: excludedGuestEmails,
+                    identifier: "eventEditor",
+                    validateAddress: GoogleGuestPatch.isAddress
+                ) { person, _ in
+                    addGuest(person)
                 }
             }
         } header: {
@@ -543,58 +508,21 @@ struct GoogleCalendarEventView: View {
             : (source.attendees.isEmpty ? "People you meet most come first." : "Guests and their responses are kept.")
     }
 
-    private var guestSuggestions: [GuestPerson] {
-        let query = guestQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return [] }
-        let onIt = Set((source?.attendees.map { $0.email.lowercased() } ?? []) + addedGuests.map(\.email))
+    private var excludedGuestEmails: Set<String> {
+        Set((source?.attendees.map { $0.email.lowercased() } ?? []) + addedGuests.map(\.email))
             .subtracting(removedGuests)
-        return Array(GuestDirectory.matches(query, in: people, picks: GuestPicks.picks(for: query))
-            .filter { !onIt.contains($0.email) }.prefix(4))
     }
 
     private func addGuest(_ person: GuestPerson) {
-        guestQuery = ""
         if removedGuests.remove(person.email) != nil { return }
         guard source?.attendees.contains(where: { $0.email.lowercased() == person.email }) != true,
               !addedGuests.contains(where: { $0.email == person.email }) else { return }
         addedGuests.append(person)
     }
 
-    private func addTypedGuest() {
-        let query = guestQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
-        if let person = guestSuggestions.first ?? GuestDirectory.best(query, in: people),
-           GoogleGuestPatch.isAddress(person.email) {
-            addGuest(person)
-        } else if GoogleGuestPatch.isAddress(query.lowercased()) {
-            addGuest(GuestPerson(email: query))
-        }
-    }
-
     private var guestChange: GoogleGuestChange {
         guard canEdit else { return GoogleGuestChange() }
         return GoogleGuestChange(adding: addedGuests.map(\.email), removing: removedGuests.sorted())
-    }
-
-    @ViewBuilder private var alertPickers: some View {
-        let alerts = EventAlertPresentation(first: firstAlert, second: secondAlert)
-        EventSchedulingPicker(title: "Alert", selection: $firstAlert, choices: EventAlertPresentation.editFirstChoices) {
-            Text(EventAlertPresentation.title(for: $0))
-        }
-        .accessibilityIdentifier("eventEditor.alert")
-        if alerts.showsSecondInEditor {
-            EventSchedulingPicker(title: "Second alert", selection: $secondAlert, choices: EventAlertPresentation.secondChoices) {
-                Text(EventAlertPresentation.title(for: $0))
-            }
-            .accessibilityIdentifier("eventEditor.secondAlert")
-        }
-        if let notice = alerts.notice {
-            Text(notice)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier(alerts.hasMatchingTimes ? "eventEditor.matchingAlerts" : "eventEditor.secondAlertOnly")
-        }
     }
 
     private func load() async {
