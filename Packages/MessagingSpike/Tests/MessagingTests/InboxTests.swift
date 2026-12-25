@@ -227,6 +227,25 @@ private func executeSQLite(_ file: URL, _ sql: String) throws {
     #expect(try poll(seconds: 64) == nil)
 }
 
+@Test func repairFingerprintTracksUncheckpointedWritesWhileAnotherConnectionIsOpen() throws {
+    let store = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    let file = store.appending(path: "wacli.db")
+    let repair = isolatedRepair(store: store)
+    var writer: OpaquePointer?
+    defer { sqlite3_close(writer) }
+    try #require(sqlite3_open(file.path(percentEncoded: false), &writer) == SQLITE_OK)
+    try #require(sqlite3_exec(writer, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE polls(question TEXT);", nil, nil, nil) == SQLITE_OK)
+    let initial = try #require(repair.fingerprint())
+    try executeSQLite(file, "SELECT question FROM polls")
+    #expect(repair.fingerprint() == initial)
+    try #require(sqlite3_exec(writer, "INSERT INTO polls VALUES ('When?')", nil, nil, nil) == SQLITE_OK)
+    let changed = try #require(repair.fingerprint())
+    #expect(changed != initial)
+    #expect(repair.fingerprint() == changed)
+}
+
 @Test func historyReaderInvalidatesOnUnresolvedOversizeExpiredChangedAndUnreadableRepairStore() throws {
     let store = URL.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)

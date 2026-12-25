@@ -77,7 +77,8 @@ struct WhatsAppHistoryRepair: Sendable {
         enum Entry: Equatable, Sendable {
             case missing
             case present(device: Int64, inode: UInt64, size: Int64,
-                         modifiedSeconds: Int64, modifiedNanoseconds: Int64, header: [UInt8])
+                         modifiedSeconds: Int64, modifiedNanoseconds: Int64,
+                         changedSeconds: Int64, changedNanoseconds: Int64)
         }
         let entries: [Entry]
     }
@@ -137,55 +138,26 @@ struct WhatsAppHistoryRepair: Sendable {
     LEFT JOIN ZWAMEDIAITEM i ON i.Z_PK=m.ZMEDIAITEM WHERE m.ZSTANZAID=? AND c.ZCONTACTJID=? LIMIT 2
     """
 
-    private static func databaseTargets(for file: URL) -> [(String, Int)] {
+    private static func databaseTargets(for file: URL) -> [String] {
         let base = file.path(percentEncoded: false)
-        return [
-            (base, 100),
-            (base + "-wal", 32),
-            (base + "-shm", 96),
-            (base + "-journal", 32),
-        ]
+        return [base, base + "-wal", base + "-journal"]
     }
 
-    private static func readHeader(descriptor: Int32, count: Int) -> [UInt8]? {
-        guard count > 0 else { return [] }
-        var buffer = [UInt8](repeating: 0, count: count)
-        var offset = 0
-        while offset < count {
-            let received = buffer.withUnsafeMutableBytes { raw in
-                guard let base = raw.baseAddress else { return -1 }
-                return pread(descriptor, base.advanced(by: offset), count - offset, off_t(offset))
-            }
-            if received < 0 {
-                if errno == EINTR { continue }
-                return nil
-            }
-            if received == 0 { return nil }
-            offset += received
-        }
-        return buffer
-    }
-
-    private static func entry(at path: String, headerBytes: Int) -> Fingerprint.Entry? {
-        let descriptor = open(path, O_RDONLY | O_CLOEXEC)
-        if descriptor < 0 {
-            let code = errno
-            return (code == ENOENT || code == ENOTDIR) ? .missing : nil
-        }
-        defer { close(descriptor) }
+    private static func entry(at path: String) -> Fingerprint.Entry? {
         var info = stat()
-        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
-        let size = Int64(info.st_size)
-        guard size >= 0 else { return nil }
-        let want = Int(min(size, Int64(headerBytes)))
-        guard let header = readHeader(descriptor: descriptor, count: want) else { return nil }
+        guard stat(path, &info) == 0 else {
+            let code = errno
+            return code == ENOENT ? .missing : nil
+        }
+        guard (info.st_mode & S_IFMT) == S_IFREG, access(path, R_OK) == 0 else { return nil }
         return .present(
             device: Int64(info.st_dev),
             inode: UInt64(info.st_ino),
-            size: size,
+            size: Int64(info.st_size),
             modifiedSeconds: Int64(info.st_mtimespec.tv_sec),
             modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec),
-            header: header
+            changedSeconds: Int64(info.st_ctimespec.tv_sec),
+            changedNanoseconds: Int64(info.st_ctimespec.tv_nsec)
         )
     }
 
@@ -194,12 +166,12 @@ struct WhatsAppHistoryRepair: Sendable {
             + Self.databaseTargets(for: store.appending(path: "banana-history.sqlite"))
         #if os(macOS)
         targets += Self.databaseTargets(for: desktop.appending(path: "ChatStorage.sqlite"))
-        targets.append((desktop.appending(path: "Library/Preferences/group.net.whatsapp.WhatsApp.shared.plist").path(percentEncoded: false), 256))
+        targets.append(desktop.appending(path: "Library/Preferences/group.net.whatsapp.WhatsApp.shared.plist").path(percentEncoded: false))
         #endif
         var entries: [Fingerprint.Entry] = []
         entries.reserveCapacity(targets.count)
-        for (path, headerBytes) in targets {
-            guard let item = Self.entry(at: path, headerBytes: headerBytes) else { return nil }
+        for path in targets {
+            guard let item = Self.entry(at: path) else { return nil }
             entries.append(item)
         }
         return Fingerprint(entries: entries)
