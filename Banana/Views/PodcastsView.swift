@@ -215,8 +215,10 @@ struct PodcastCard: View {
     let podcast: Podcast
     let isWake: Bool
 
-    private var unplayed: Int {
-        podcast.episodes.filter { !podcast.completed.contains($0.id) }.count
+    @State private var unplayed = 0
+    private struct CountsKey: Hashable {
+        let episodes: String
+        let completed: Set<String>
     }
 
     var body: some View {
@@ -243,6 +245,15 @@ struct PodcastCard: View {
         .frame(width: 150, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .task(id: CountsKey(episodes: podcast.episodeRevision, completed: podcast.completed)) {
+            let podcast = podcast
+            let completed = podcast.completed
+            let count = await Task.detached(priority: .utility) {
+                podcast.episodeIDs().subtracting(completed).count
+            }.value
+            guard !Task.isCancelled else { return }
+            if unplayed != count { unplayed = count }
+        }
     }
 }
 

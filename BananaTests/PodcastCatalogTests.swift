@@ -118,6 +118,64 @@ final class PodcastCatalogTests: XCTestCase {
         print("Podcast downloads (ms) all \((matching - start) * 1000), matching \((idsOnly - matching) * 1000), ids \((end - idsOnly) * 1000)")
     }
 
+    func testUnplayedCountWithEpisodeIDsMatchesMemoryAndCatalogAcrossEdgeCases() throws {
+        let (url, _) = try paths()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let catalog = try PodcastCatalog.open(at: url)
+
+        let memory = fixture(25)
+        let disk = try catalog.stage(memory)
+        let allIDs = Set((0..<25).map { "e\($0)" })
+        let cases: [(completed: Set<String>, expected: Int)] = [
+            ([], 25),
+            (["e0", "e5", "e24"], 22),
+            (["e0", "e5", "stale-1", "stale-2"], 23),
+            (allIDs, 0),
+            (allIDs.union(["stale-1"]), 0),
+        ]
+        for testCase in cases {
+            let expected = memory.episodes.filter { !testCase.completed.contains($0.id) }.count
+            XCTAssertEqual(expected, testCase.expected)
+            XCTAssertEqual(memory.episodeIDs().subtracting(testCase.completed).count, testCase.expected)
+            XCTAssertEqual(disk.episodeIDs().subtracting(testCase.completed).count, testCase.expected)
+        }
+
+        let emptyMemory = fixture(0)
+        let emptyDisk = try catalog.stage(emptyMemory)
+        for completed: Set<String> in [[], ["stale-1"]] {
+            XCTAssertEqual(emptyMemory.episodeIDs().subtracting(completed).count, 0)
+            XCTAssertEqual(emptyDisk.episodeIDs().subtracting(completed).count, 0)
+        }
+
+        var duplicatedMemory = fixture(5)
+        duplicatedMemory.episodes.append(duplicatedMemory.episodes[2])
+        let duplicatedDisk = try catalog.stage(duplicatedMemory)
+        XCTAssertEqual(duplicatedMemory.episodeIDs().subtracting(["e0", "stale-1"]).count, 4)
+        XCTAssertEqual(duplicatedDisk.episodeIDs().subtracting(["e0", "stale-1"]).count, 4)
+    }
+
+    func testUnplayedCountWithEpisodeIDsAvoidsWholeArchiveDecoding() throws {
+        let (url, _) = try paths()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let catalog = try PodcastCatalog.open(at: url)
+        var disk = try catalog.stage(fixture(10_000))
+        disk.completed = Set((0..<2_500).map { "e\($0)" }).union(["stale-episode"])
+        let completed = disk.completed
+        let start = ProcessInfo.processInfo.systemUptime
+        let allEpisodes = try XCTUnwrap(disk.episodeSnapshot).all()
+        let fullDecodeCount = allEpisodes.filter { !completed.contains($0.id) }.count
+        let idsStart = ProcessInfo.processInfo.systemUptime
+        let idOnlyCount = disk.episodeIDs().subtracting(completed).count
+        let end = ProcessInfo.processInfo.systemUptime
+        XCTAssertEqual(allEpisodes.count, 10_000)
+        XCTAssertEqual(idOnlyCount, 7_500)
+        XCTAssertEqual(idOnlyCount, fullDecodeCount)
+        let fullDecodeDuration = idsStart - start
+        let idOnlyDuration = end - idsStart
+        XCTAssertLessThan(idOnlyDuration, fullDecodeDuration)
+        print("Podcast unplayed count (ms) all \(fullDecodeDuration * 1000), ids \(idOnlyDuration * 1000)")
+    }
+
     func testPlaybackAndDownloadsMatchMemoryAcrossListenedPrefixesAndResumes() throws {
         let (url, _) = try paths()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
