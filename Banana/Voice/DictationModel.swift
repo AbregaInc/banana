@@ -255,10 +255,6 @@ actor DictationModel {
         return try await slot.perform { try await self.decodeSamples(samples, hints: hints) }.text
     }
 
-    func transcribeSamples(_ samples: [Float], hints: [String] = []) async throws -> String {
-        try await transcribeDetailed(samples, hints: hints).text
-    }
-
     func transcribeDetailed(_ samples: [Float], hints: [String] = []) async throws -> DictationOutcome {
         try await slot.perform { try await self.decodeSamples(samples, hints: hints) }
     }
