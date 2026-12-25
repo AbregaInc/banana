@@ -3,7 +3,7 @@ import XCTest
 final class FitnessIndexPersistenceTests: XCTestCase {
     private func makeTempDirectory(_ label: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(label)-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "\(label)-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -37,7 +37,7 @@ final class FitnessIndexPersistenceTests: XCTestCase {
     func testIndex_oneCorruptSummaryAmongSeveralLoadsTheGoodOnesAndReportsDroppedCount() throws {
         let dir = try makeTempDirectory("FitnessIndex")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("summaries.json")
+        let url = dir.appending(path: "summaries.json")
 
         let good1 = makeSummary()
         let good2 = makeSummary()
@@ -57,7 +57,7 @@ final class FitnessIndexPersistenceTests: XCTestCase {
     func testIndex_whollyUnparseableFileIsQuarantinedWithOriginalBytesIntact() throws {
         let dir = try makeTempDirectory("FitnessIndex")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("summaries.json")
+        let url = dir.appending(path: "summaries.json")
         let garbage = Data("definitely not valid json [{".utf8)
         try garbage.write(to: url)
 
@@ -75,7 +75,7 @@ final class FitnessIndexPersistenceTests: XCTestCase {
         let dir = try makeTempDirectory("FitnessIndex")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let result = FitnessIndexLoader.load(from: dir.appendingPathComponent("summaries.json"))
+        let result = FitnessIndexLoader.load(from: dir.appending(path: "summaries.json"))
         guard case .empty = result else {
             return XCTFail("expected .empty for a brand-new install, got \(result)")
         }
@@ -177,7 +177,7 @@ final class FitnessIndexPersistenceTests: XCTestCase {
     func testIndex_distantPastSummaryIsRejectedAndReportedSeparatelyFromDecodeFailures() throws {
         let dir = try makeTempDirectory("FitnessIndex")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("summaries.json")
+        let url = dir.appending(path: "summaries.json")
 
         let good = makeSummary()
         var phantom = makeSummary()
@@ -197,7 +197,7 @@ final class FitnessIndexPersistenceTests: XCTestCase {
     func testIndex_legitimatelyOldSummaryOnDiskLoadsNormally() throws {
         let dir = try makeTempDirectory("FitnessIndex")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("summaries.json")
+        let url = dir.appending(path: "summaries.json")
 
         var old = makeSummary()
         old.start = Date(timeIntervalSince1970: 1_420_070_400)

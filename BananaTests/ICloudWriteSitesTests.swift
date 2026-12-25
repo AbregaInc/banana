@@ -3,7 +3,7 @@ import XCTest
 final class ICloudWriteSitesTests: XCTestCase {
     private static let root = SourceTree.root
     private static let directories = ["Banana", "Shared", "BananaMac", "BananaWatch", "BananaWidget", "BananaWatchWidget"]
-    private static let listURL = root.appendingPathComponent("tools/icloud-write-sites.tsv")
+    private static let listURL = root.appending(path: "tools/icloud-write-sites.tsv")
 
     private static let cloudKit = regex(#"sendChanges\(|state\.add\(pending|modifyRecords\(|modifyRecordZones\(|modifySubscriptions\(|CKModify\w*Operation|[Dd]atabase\.save\(|deleteRecord\(withID|deleteRecordZone\(withID|deleteSubscription\(withID"#)
     private static let fileWrite = regex(#"\.write\(to:|removeItem\(|createDirectory\(|copyItem\(|moveItem\(|replaceItem|setUbiquitous\(|coordinate\(writingItemAt"#)
@@ -43,7 +43,7 @@ final class ICloudWriteSitesTests: XCTestCase {
     private func swiftFiles() -> [String] {
         var paths: [String] = []
         for directory in Self.directories {
-            let base = Self.root.appendingPathComponent(directory)
+            let base = Self.root.appending(path: directory)
             guard let walker = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
             for case let url as URL in walker where url.pathExtension == "swift" {
                 paths.append(String(url.standardizedFileURL.path.dropFirst(Self.root.standardizedFileURL.path.count + 1)))
@@ -53,7 +53,7 @@ final class ICloudWriteSitesTests: XCTestCase {
     }
 
     private func text(_ path: String) throws -> String {
-        try String(contentsOf: Self.root.appendingPathComponent(path), encoding: .utf8)
+        try String(contentsOf: Self.root.appending(path: path), encoding: .utf8)
     }
 
     private func scan() throws -> [Found] {

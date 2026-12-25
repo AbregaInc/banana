@@ -18,7 +18,7 @@ final class PurposeStringTests: XCTestCase {
     private func keysTheSourcesNeed() throws -> [String: String] {
         var needed: [String: String] = [:]
         for folder in ["Banana", "Shared"] {
-            let files = FileManager.default.enumerator(at: Self.root.appendingPathComponent(folder),
+            let files = FileManager.default.enumerator(at: Self.root.appending(path: folder),
                                                        includingPropertiesForKeys: nil)
             while let file = files?.nextObject() as? URL {
                 guard file.pathExtension == "swift" else { continue }
@@ -43,7 +43,7 @@ final class PurposeStringTests: XCTestCase {
     }
 
     private func target(_ name: String) throws -> String {
-        let project = try String(contentsOf: Self.root.appendingPathComponent("project.yml"), encoding: .utf8)
+        let project = try String(contentsOf: Self.root.appending(path: "project.yml"), encoding: .utf8)
         var combined = try block(name, inSection: "targets", of: project)
         if let line = combined.split(separator: "\n", omittingEmptySubsequences: false).first(where: { $0.hasPrefix("    templates:") }),
            let open = line.firstIndex(of: "["), let close = line.lastIndex(of: "]"), open < close {

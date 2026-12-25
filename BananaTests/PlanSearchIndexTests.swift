@@ -216,7 +216,7 @@ final class PlanSearchIndexTests: XCTestCase {
 
     func testOccurrenceStoreInvalidatesSearchIndexAndAssistantWorkspaceAwaitsSearch() throws {
         let storeSource = try String(
-            contentsOf: SourceTree.root.appendingPathComponent("Banana/Model/OccurrenceStore.swift"),
+            contentsOf: SourceTree.root.appending(path: "Banana/Model/OccurrenceStore.swift"),
             encoding: .utf8
         )
         XCTAssertTrue(storeSource.contains("cachedPlanSearchIndex = nil"))
@@ -224,7 +224,7 @@ final class PlanSearchIndexTests: XCTestCase {
         XCTAssertTrue(storeSource.contains("func planSearchSnapshot() async -> PlanSearchSnapshot"))
 
         let assistantSource = try String(
-            contentsOf: SourceTree.root.appendingPathComponent("Banana/Pi/AssistantWorkspace.swift"),
+            contentsOf: SourceTree.root.appending(path: "Banana/Pi/AssistantWorkspace.swift"),
             encoding: .utf8
         )
         XCTAssertTrue(assistantSource.contains("let found = await calendarSearch(query)"))

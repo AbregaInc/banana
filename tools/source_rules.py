@@ -348,6 +348,11 @@ MODERN_URL_TARGETS = (
     'PerformanceHarness/',
     'BananaWatch/',
     'Banana/',
+    'BananaTests/',
+    'BananaUITests/',
+    'BananaMacReleaseUITests/',
+    'BananaMacUITests/',
+    'BananaNativePerformanceUITests/',
 )
 LEGACY_URL_PATH_COMPONENT = re.compile(r'\.append(?:ing)?PathComponent\s*\(')
 LEGACY_FILE_URL_WITH_PATH = re.compile(r'\bURL(?:\.init)?\s*\(\s*fileURLWithPath\s*:')

@@ -3,7 +3,7 @@ import GRDB
 
 final class MailConversationReaderTests: XCTestCase {
     private func stores() async throws -> MailStores {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-conversation-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-conversation-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
     }

@@ -14,7 +14,7 @@ final class CalendarWriteRetryTests: XCTestCase {
     private var folder: URL!
 
     override func setUp() async throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -80,7 +80,7 @@ final class CalendarWriteRetryTests: XCTestCase {
     func testEachTemporaryConditionIsSentAgainOnItsOwnWithoutATap() async throws {
         for (name, error) in Self.temporary {
             var sent = 0
-            let queue = PendingChangeQueue<Note>(file: folder.appendingPathComponent("\(UUID()).json"),
+            let queue = PendingChangeQueue<Note>(file: folder.appending(path: "\(UUID()).json"),
                                                  now: { [clock] in clock.now }, jitter: { 1 })
             queue.start { _ in
                 sent += 1

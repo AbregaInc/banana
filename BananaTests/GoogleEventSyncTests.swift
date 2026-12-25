@@ -177,7 +177,7 @@ final class GoogleEventSyncTests: XCTestCase {
 
     func testSnapshotsRoundTripAndPruneOnDisk() throws {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("google-sync-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "google-sync-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let kept = snapshot(events: [event("a"), event("b")])
         GoogleEventDiskCache.save(kept, calendarID: "me@example.com", in: directory)

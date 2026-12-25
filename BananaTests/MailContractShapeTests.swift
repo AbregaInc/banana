@@ -391,7 +391,7 @@ final class MailContractShapeTests: XCTestCase {
         XCTAssertNil(ofMessage)
         let ofDraft = await source.resource(picture, forDraft: draftID, presentation: .onScreen)
         XCTAssertNil(ofDraft)
-        let attached = await source.addAttachment(URL(fileURLWithPath: "/dev/null"), to: draftID)
+        let attached = await source.addAttachment(URL(filePath: "/dev/null"), to: draftID)
         XCTAssertNil(attached)
         let rewritten = await source.makeEditable(draftID)
         XCTAssertNil(rewritten)

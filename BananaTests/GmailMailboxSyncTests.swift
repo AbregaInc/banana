@@ -44,7 +44,7 @@ final class GmailMailboxSyncTests: XCTestCase {
         func untrash(token: String, id: String) async throws { XCTFail("Sync may not mutate Gmail"); throw GmailError.malformed }
     }
     private func setup(_ api: Provider) async throws -> (MailStores, GmailMailboxSync) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mailbox-sync-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mailbox-sync-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (stores, intents) = try await Task.detached {
             let directories = try MailDirectories(root: root)

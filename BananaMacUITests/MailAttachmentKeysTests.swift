@@ -53,7 +53,7 @@ final class MailAttachmentKeysTests: MacMailTestCase {
 
     func testAFileOnThePasteboardIsPastedFromTheAttachMenuAsAChip() throws {
         borrowPasteboard()
-        let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pasted-by-the-test.txt")
+        let file = URL(filePath: NSTemporaryDirectory()).appending(path: "pasted-by-the-test.txt")
         try "from the clipboard".write(to: file, atomically: true, encoding: .utf8)
         addTeardownBlock { try? FileManager.default.removeItem(at: file) }
         NSPasteboard.general.clearContents()

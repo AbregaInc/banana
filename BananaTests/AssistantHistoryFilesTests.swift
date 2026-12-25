@@ -24,7 +24,7 @@ final class AssistantHistoryFilesTests: XCTestCase {
     func testClearingThePreviousAccountRetiresItsDatabasePendingInputAndPreferencesAcrossRelaunch() throws {
         let suite = "assistant-history-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let root = FileManager.default.temporaryDirectory.appending(path: suite)
         defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
         let files = AssistantHistoryFiles(root: root, defaults: defaults, previouslyBound: "first")
         XCTAssertEqual(files.directory(for: "first").lastPathComponent, "PiAssistant")
@@ -32,7 +32,7 @@ final class AssistantHistoryFilesTests: XCTestCase {
             let directory = files.directory(for: owner)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             for item in ["conversation.sqlite", "pending-input.json"] {
-                try Data(owner.utf8).write(to: directory.appendingPathComponent(item))
+                try Data(owner.utf8).write(to: directory.appending(path: item))
             }
             for setting in ["assistant.selection", "assistant.savedNotes", "assistant.draft"] {
                 defaults.set(owner, forKey: files.key(setting, for: owner))
@@ -44,7 +44,7 @@ final class AssistantHistoryFilesTests: XCTestCase {
         XCTAssertEqual(reopened.lastOwner, "second")
         XCTAssertFalse(FileManager.default.fileExists(atPath: reopened.directory(for: "first").path))
         for item in ["conversation.sqlite", "pending-input.json"] {
-            XCTAssertEqual(try Data(contentsOf: reopened.directory(for: "second").appendingPathComponent(item)), Data("second".utf8))
+            XCTAssertEqual(try Data(contentsOf: reopened.directory(for: "second").appending(path: item)), Data("second".utf8))
         }
         for setting in ["assistant.selection", "assistant.savedNotes", "assistant.draft"] {
             XCTAssertNil(defaults.object(forKey: reopened.key(setting, for: "first")))

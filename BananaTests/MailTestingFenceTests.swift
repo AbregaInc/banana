@@ -6,10 +6,10 @@ final class MailTestingFenceTests: XCTestCase {
 
     private func testingFolder() throws -> URL {
         let root = SourceTree.root
-        let contract = root.appendingPathComponent("Banana/Model/Mail/MailContract.swift")
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: contract.path),
+        let contract = root.appending(path: "Banana/Model/Mail/MailContract.swift")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: contract.path(percentEncoded: false)),
                           "the source tree is not on this machine")
-        return root.appendingPathComponent("Banana/Model/Mail/Testing")
+        return root.appending(path: "Banana/Model/Mail/Testing")
     }
 
     private func swiftFiles(under folder: URL) throws -> [URL] {

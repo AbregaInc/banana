@@ -111,7 +111,7 @@ final class TripLearningTests: XCTestCase {
 
     @MainActor
     private func storedVisits() throws -> URL {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).json")
         addTeardownBlock { try? FileManager.default.removeItem(at: file) }
         let log = TripVisitLog(fileURL: file)
         log.stored = .init(visits: [visit(home, arrive: 0, leave: 60), visit(gym, arrive: 82, leave: nil)],

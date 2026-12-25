@@ -22,7 +22,7 @@ final class SkipPlaybackTests: XCTestCase {
 
     private func makeTempDirectory(_ label: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(label)-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "\(label)-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -218,7 +218,7 @@ final class SkipPlaybackTests: XCTestCase {
     func testUnreadableCorrectionsAreQuarantinedRatherThanOverwritten() throws {
         let dir = try makeTempDirectory("AdSkip")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("skip-corrections.json")
+        let url = dir.appending(path: "skip-corrections.json")
         try Data("definitely not { valid json [".utf8).write(to: url)
 
         _ = SkipPlanStore(directory: dir)
@@ -233,7 +233,7 @@ final class SkipPlaybackTests: XCTestCase {
     func testOneCorruptPlanDoesNotTakeTheOthersWithIt() throws {
         let dir = try makeTempDirectory("AdSkip")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("skip-plans.json")
+        let url = dir.appending(path: "skip-plans.json")
         let json = """
         {
           "good": {"plan": {"episodeID":"good","podcastID":"\(show.uuidString)","spans":[],"engineVersion":\(EpisodeSkipPlan.currentEngineVersion)}},
@@ -373,7 +373,7 @@ final class SkipPlaybackTests: XCTestCase {
 
     func testAVPlayerCallbacksHopToMainQueueBeforeAssumingMainActor() throws {
         let source = try String(
-            contentsOf: SourceTree.root.appendingPathComponent("Banana/Model/PlayerController.swift"),
+            contentsOf: SourceTree.root.appending(path: "Banana/Model/PlayerController.swift"),
             encoding: .utf8
         )
         let seekStart = try XCTUnwrap(source.range(of: "private func performSeek("))

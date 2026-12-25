@@ -176,11 +176,11 @@ final class MailReconcileIndexTests: XCTestCase {
 
     func testEnumerationStatementReuseMatchesUncachedAndSurvivesEviction() async throws {
         let budget = CostBudget(self)
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("reconcile-statements-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "reconcile-statements-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached {
             try (0..<3).map { policy in
-                try MailStores.open(MailDirectories(root: root.appendingPathComponent(String(policy))), migrations: MailSlices.migrations())
+                try MailStores.open(MailDirectories(root: root.appending(path: String(policy))), migrations: MailSlices.migrations())
             }
         }.value
         var states: [MailReconcileIndex.State] = []
@@ -248,7 +248,7 @@ final class MailReconcileIndexTests: XCTestCase {
         if let path = ProcessInfo.processInfo.environment["MAIL_RECONCILE_STATEMENTS_OUTPUT"] {
             let data = try JSONSerialization.data(withJSONObject: ["samples": measurements,
                 "scope": "Alternating same-workload disk transactions; statement memory only, not total RSS or physical UI acceptance"], options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         }
         for sample in measurements where sample["projectionCached"] as? Bool == true {
             budget.expect(try XCTUnwrap(sample["durationMS"] as? Double), below: 100,
@@ -259,7 +259,7 @@ final class MailReconcileIndexTests: XCTestCase {
 
     func testInboxRepairCostOnDiskWithLargeRetainedInbox() async throws {
         let budget = CostBudget(self)
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("inbox-repair-cost-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "inbox-repair-cost-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let initial = try await stores.index.write { db in
@@ -290,7 +290,7 @@ final class MailReconcileIndexTests: XCTestCase {
 
     func testEnumerationPageCostOnDisk() async throws {
         let budget = CostBudget(self)
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("reconcile-cost-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "reconcile-cost-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         var current = try await stores.index.write { try self.begin($0) }
@@ -312,7 +312,7 @@ final class MailReconcileIndexTests: XCTestCase {
         if let path = ProcessInfo.processInfo.environment["MAIL_RECONCILE_BENCHMARK_OUTPUT"] {
             let data = try JSONSerialization.data(withJSONObject: ["samplesMS": timings,
                 "scope": "Actual disk enumeration page plus durable cursor; first/warm only, no UI or eviction acceptance"], options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         }
         for (size, samples) in timings.sorted(by: { Int($0.key)! < Int($1.key)! }) {
             budget.expect(samples, below: 100, "enumeration page of \(size)")

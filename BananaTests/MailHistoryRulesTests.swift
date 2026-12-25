@@ -85,7 +85,7 @@ final class MailHistoryRulesTests: XCTestCase {
         if let path = ProcessInfo.processInfo.environment["MAIL_HISTORY_BENCHMARK_OUTPUT"] {
             let data = try JSONSerialization.data(withJSONObject: ["samplesMS": samples,
                 "scope": "100 history records, 2000 message deltas; first and five warm planner calls only. No database, UI, eviction or device acceptance."], options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         }
         budget.expect(samples, below: 100)
         try budget.finish()

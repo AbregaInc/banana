@@ -3,7 +3,7 @@ import XCTest
 final class CreditsTests: XCTestCase {
     func testSettingsAndTheNoticesFileListTheSameSources() throws {
         let root = SourceTree.root
-        let notice = try String(contentsOf: root.appendingPathComponent("NOTICE.md"), encoding: .utf8)
+        let notice = try String(contentsOf: root.appending(path: "NOTICE.md"), encoding: .utf8)
         let links = try NSRegularExpression(pattern: #"\]\((https?://[^)\s]+)\)"#)
         let listed = Set(links.matches(in: notice, range: NSRange(notice.startIndex..., in: notice)).map {
             String(notice[Range($0.range(at: 1), in: notice)!])
@@ -17,7 +17,7 @@ final class CreditsTests: XCTestCase {
     func testNoSourceAsksOpenMeteo() throws {
         let root = SourceTree.root
         for folder in ["Banana", "Shared", "BananaMac"] {
-            let files = FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil)
+            let files = FileManager.default.enumerator(at: root.appending(path: folder), includingPropertiesForKeys: nil)
             for case let file as URL in files! where file.pathExtension == "swift" {
                 let text = try String(contentsOf: file, encoding: .utf8).lowercased()
                 XCTAssertFalse(text.contains("open-meteo") || text.contains("openmeteo"), file.lastPathComponent)

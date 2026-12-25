@@ -13,7 +13,7 @@ final class MailInviteDeliveryTests: XCTestCase {
     private var folder: URL!
 
     override func setUp() async throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -323,7 +323,7 @@ final class MailInviteDeliveryTests: XCTestCase {
     }
 
     func testAnAnswerSurvivesRelaunchAndTheLatestAnswerWins() throws {
-        let file = folder.appendingPathComponent("calendar-changes.json")
+        let file = folder.appending(path: "calendar-changes.json")
         let queue = PendingChangeQueue<CalendarChange>(file: file)
         let accepted = CalendarChange.invitation(invitation(.accepted))
         try queue.enqueue(accepted, replacing: CalendarChangeRules.supersedes(accepted))
@@ -356,7 +356,7 @@ final class MailInviteDeliveryTests: XCTestCase {
     }
 
     func testAnAnswerCutOffMidSendIsSentAgainAfterRelaunch() async throws {
-        let file = folder.appendingPathComponent("calendar-changes.json")
+        let file = folder.appending(path: "calendar-changes.json")
         var sending = PendingChange(id: answerID, change: CalendarChange.invitation(invitation()), createdAt: Date())
         sending.state = .sending
         try JSONEncoder().encode([sending]).write(to: file)

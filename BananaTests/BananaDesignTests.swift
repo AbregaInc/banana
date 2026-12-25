@@ -108,8 +108,8 @@ final class PlaceholderTests: XCTestCase {
         XCTAssertEqual(DS.Palette.accent, Color.accentColor)
         let root = SourceTree.root
         for catalog in ["Banana/Assets.xcassets", "BananaMac/Assets.xcassets"] {
-            let asset = root.appendingPathComponent(catalog).appendingPathComponent("AccentColor.colorset")
-            XCTAssertFalse(FileManager.default.fileExists(atPath: asset.path), catalog)
+            let asset = root.appending(path: catalog).appending(path: "AccentColor.colorset")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: asset.path(percentEncoded: false)), catalog)
         }
     }
 

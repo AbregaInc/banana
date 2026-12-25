@@ -49,7 +49,7 @@ final class OnboardingWalkUITest: XCTestCase {
     }
 
     private var folder: URL? {
-        ProcessInfo.processInfo.environment["ONBOARDING_SHOTS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ProcessInfo.processInfo.environment["ONBOARDING_SHOTS"].map { URL(filePath: $0, directoryHint: .isDirectory) }
     }
 
     private func keep(_ app: XCUIApplication, _ name: String) {
@@ -64,7 +64,7 @@ final class OnboardingWalkUITest: XCTestCase {
             return
         }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? shot.pngRepresentation.write(to: folder.appendingPathComponent(title + ".png"))
+        try? shot.pngRepresentation.write(to: folder.appending(path: title + ".png"))
         var lines = ["", "== \(title)"]
         if springboard.alerts.firstMatch.exists, let alert = try? springboard.alerts.firstMatch.snapshot() {
             lines.append("  SYSTEM PROMPT")
@@ -184,7 +184,7 @@ final class OnboardingWalkUITest: XCTestCase {
 
     private func say(_ text: String) {
         guard let folder else { return }
-        let file = folder.appendingPathComponent("\(device)-\(walk)-walk.txt")
+        let file = folder.appending(path: "\(device)-\(walk)-walk.txt")
         let data = Data((text + "\n").utf8)
         if let handle = try? FileHandle(forWritingTo: file) {
             defer { try? handle.close() }

@@ -10,7 +10,7 @@ final class MailHistoryIndexTests: XCTestCase {
     }
 
     private func diskDatabase(count: Int) async throws -> any DatabaseWriter {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-history-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-history-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try await Task.detached { () throws -> DatabasePool in
             let index = try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()).index
@@ -149,7 +149,7 @@ final class MailHistoryIndexTests: XCTestCase {
         if let path = ProcessInfo.processInfo.environment["MAIL_HISTORY_INDEX_BENCHMARK_OUTPUT"] {
             let data = try JSONSerialization.data(withJSONObject: ["samplesMS": samples,
                 "scope": "100 distinct conversations per atomic history page in actual MailStores disk index; first/five warm transactions. Excludes crash/power-loss, UI, device and eviction acceptance."], options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(filePath: path))
         }
         budget.expect(samples, below: 100)
         try budget.finish()

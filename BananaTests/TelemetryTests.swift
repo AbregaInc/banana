@@ -71,7 +71,7 @@ final class TelemetryTests: XCTestCase {
 
     func testEveryWordTheAppSendsIsOnTheCollectorsList() throws {
         let source = SourceTree.root
-            .appendingPathComponent("Service/src/usage.js")
+            .appending(path: "Service/src/usage.js")
         let list = try String(contentsOf: source, encoding: .utf8)
         func listed(_ word: String) -> Bool { word.isEmpty || list.contains("\"\(word)\"") || list.contains("\(word):") }
         let words = Telemetry.Signal.Step.allCasesRaw + Telemetry.Signal.StepAction.allCasesRaw

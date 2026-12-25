@@ -443,8 +443,8 @@ final class ShellRulesTests: XCTestCase {
     }
 
     func testAttentionChipsDelegateRoutineSheetsToWeekViewWithoutLoopSheetContention() throws {
-        let attentionSource = try String(contentsOf: SourceTree.root.appendingPathComponent("Banana/Views/PlanAttentionView.swift"), encoding: .utf8)
-        let weekSource = try String(contentsOf: SourceTree.root.appendingPathComponent("Banana/Views/WeekView.swift"), encoding: .utf8)
+        let attentionSource = try String(contentsOf: SourceTree.root.appending(path: "Banana/Views/PlanAttentionView.swift"), encoding: .utf8)
+        let weekSource = try String(contentsOf: SourceTree.root.appending(path: "Banana/Views/WeekView.swift"), encoding: .utf8)
 
         XCTAssertFalse(attentionSource.contains("CueOccurrenceSheet"),
                        "PlanAttentionView must delegate routine sheets to WeekView's CalendarSharedSheetsModifier")
@@ -478,7 +478,7 @@ final class ShellRulesTests: XCTestCase {
     }
 
     func testThePlanGridDoesNotObserveTheAttentionStores() throws {
-        let source = try String(contentsOf: SourceTree.root.appendingPathComponent("Banana/Views/WeekView.swift"), encoding: .utf8)
+        let source = try String(contentsOf: SourceTree.root.appending(path: "Banana/Views/WeekView.swift"), encoding: .utf8)
         for store in ["MealInboxStore", "WellnessStore", "AnchoredTimingHub"] {
             XCTAssertFalse(source.contains("@ObservedObject private var") && source.contains("= \(store).shared"),
                            "WeekView observes \(store)")

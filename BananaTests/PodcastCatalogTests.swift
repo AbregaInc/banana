@@ -10,9 +10,9 @@ final class PodcastCatalogTests: XCTestCase {
         })
     }
     private func paths() throws -> (URL, URL) {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("PodcastCatalogTests-\(UUID())")
+        let directory = FileManager.default.temporaryDirectory.appending(path: "PodcastCatalogTests-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return (directory.appendingPathComponent("catalog.sqlite"), directory.appendingPathComponent("podcasts.json"))
+        return (directory.appending(path: "catalog.sqlite"), directory.appending(path: "podcasts.json"))
     }
 
     func testMigrationPagesAndPlaybackOrder() throws {

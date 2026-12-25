@@ -88,7 +88,7 @@ final class GmailConversationLoaderTests: XCTestCase {
         func untrash(token: String, id: String) async throws { throw GmailError.malformed }
     }
     private func setup() async throws -> (MailStores, Provider, GmailConversationLoader) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-full-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-full-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let api = Provider()

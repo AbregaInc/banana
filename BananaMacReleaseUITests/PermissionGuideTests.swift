@@ -14,7 +14,7 @@ final class PermissionGuideTests: XCTestCase {
             throw NSError(domain: "PermissionGuideTests", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "Use the dedicated permission-test VM"])
         }
-        app = XCUIApplication(url: URL(fileURLWithPath: path))
+        app = XCUIApplication(url: URL(filePath: path))
     }
 
     override func tearDownWithError() throws {

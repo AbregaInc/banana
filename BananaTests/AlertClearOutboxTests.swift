@@ -4,7 +4,7 @@ final class AlertClearOutboxTests: XCTestCase {
     private var folder: URL!
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("alert-clears-\(UUID().uuidString)", isDirectory: true)
+        folder = FileManager.default.temporaryDirectory.appending(path: "alert-clears-\(UUID().uuidString)", directoryHint: .isDirectory)
     }
 
     override func tearDownWithError() throws {
@@ -22,7 +22,7 @@ final class AlertClearOutboxTests: XCTestCase {
     }
 
     private func outbox(_ record: Record) -> AlertClearOutbox {
-        AlertClearOutbox(file: folder.appendingPathComponent("alert-clears.json"), journal: { record.say($0) })
+        AlertClearOutbox(file: folder.appending(path: "alert-clears.json"), journal: { record.say($0) })
     }
 
     private let event = AlertClear.Target.event(id: "noor@plan.example|e1|lead")

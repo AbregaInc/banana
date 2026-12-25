@@ -7,7 +7,7 @@ final class MyFoodsStoreTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        url = FileManager.default.temporaryDirectory.appendingPathComponent("my-foods-\(UUID().uuidString).json")
+        url = FileManager.default.temporaryDirectory.appending(path: "my-foods-\(UUID().uuidString).json")
     }
 
     override func tearDown() {

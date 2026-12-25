@@ -58,7 +58,7 @@ final class MailInlinePicturesTests: XCTestCase {
     private let id = MailMessageID(account: "a@example.com", message: "m1")
 
     private func setup(_ api: Provider) async throws -> (MailStores, MailInlinePictures) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-inline-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-inline-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let message = await api.message
@@ -84,7 +84,7 @@ final class MailInlinePicturesTests: XCTestCase {
         XCTAssertEqual(row?["bytes"] as Int?, data.count)
         let path: String = try XCTUnwrap(row?["path"])
         XCTAssertTrue(MailInlinePictures.isSafe(path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: stores.directories.attachments.appendingPathComponent(path).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stores.directories.attachments.appending(path: path).path))
     }
 
     func testStaleAttachmentIDIsReplacedByReadingTheMessageAgain() async throws {

@@ -69,11 +69,11 @@ final class FakeWorkouts: WorkoutSyncPort {
     var reports: HealthFood.Reports?
 
     init() {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("fake-fitness-\(UUID().uuidString)")
+        directory = FileManager.default.temporaryDirectory.appending(path: "fake-fitness-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    func url(_ id: UUID) -> URL { directory.appendingPathComponent("\(id.uuidString).samples") }
+    func url(_ id: UUID) -> URL { directory.appending(path: "\(id.uuidString).samples") }
     func samplesFile(_ id: UUID) -> URL? { FileManager.default.fileExists(atPath: url(id).path) ? url(id) : nil }
 
     func adoptSpaceSummaries(_ incoming: [FitnessSessionSummary]) {
@@ -197,7 +197,7 @@ final class HealthFoodAdapterTests: XCTestCase {
         for id in sent.keys {
             for field in blobs {
                 guard let source = a.blobFile(type, id: id, field: field) else { continue }
-                let copy = FileManager.default.temporaryDirectory.appendingPathComponent("blob-\(UUID().uuidString)")
+                let copy = FileManager.default.temporaryDirectory.appending(path: "blob-\(UUID().uuidString)")
                 try FileManager.default.copyItem(at: source, to: copy)
                 b.storeBlob(type, id: id, field: field, file: copy)
             }
@@ -224,9 +224,9 @@ final class HealthFoodAdapterTests: XCTestCase {
     }
 
     private func allAdapters(isHub: Bool) -> [any RecordAdapter] {
-        let photos = MealPhotoStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("p-\(UUID().uuidString)"))
-        let foods = MyFoodsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("f-\(UUID().uuidString).json"))
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("s-\(UUID().uuidString)")
+        let photos = MealPhotoStore(directory: FileManager.default.temporaryDirectory.appending(path: "p-\(UUID().uuidString)"))
+        let foods = MyFoodsStore(fileURL: FileManager.default.temporaryDirectory.appending(path: "f-\(UUID().uuidString).json"))
+        let dir = FileManager.default.temporaryDirectory.appending(path: "s-\(UUID().uuidString)")
         return [
             WellnessAdapter(port: FakeWellness()),
             HealthFood.ControlSourceAdapter(source: FakeControlSource(), kinds: FoodKinds.wellnessControls),
@@ -288,8 +288,8 @@ final class HealthFoodAdapterTests: XCTestCase {
 
     func testMyFoodsRoundTripThroughTheRealStoreInOneSave() throws {
         let dir = FileManager.default.temporaryDirectory
-        let phone = MyFoodsStore(fileURL: dir.appendingPathComponent("foods-\(UUID().uuidString).json"))
-        let mac = MyFoodsStore(fileURL: dir.appendingPathComponent("foods-\(UUID().uuidString).json"))
+        let phone = MyFoodsStore(fileURL: dir.appending(path: "foods-\(UUID().uuidString).json"))
+        let mac = MyFoodsStore(fileURL: dir.appending(path: "foods-\(UUID().uuidString).json"))
         phone.save(MyFood(name: "Pumpkin gnocchi", barcode: "0123", per100g: .init(calories: 160, proteinGrams: 4, carbohydrateGrams: 33, fatGrams: 1),
                           servingLabel: "1 cup", servingGrams: 140, packageGrams: 500, source: .barcode, addedAt: t0,
                           standsFor: ["gnocchi"], bought: [t0]))
@@ -303,8 +303,8 @@ final class HealthFoodAdapterTests: XCTestCase {
 
     func testMealPhotosRoundTripAsTheirBlob() throws {
         let dir = FileManager.default.temporaryDirectory
-        let phone = MealPhotoStore(directory: dir.appendingPathComponent("photos-\(UUID().uuidString)"))
-        let mac = MealPhotoStore(directory: dir.appendingPathComponent("photos-\(UUID().uuidString)"))
+        let phone = MealPhotoStore(directory: dir.appending(path: "photos-\(UUID().uuidString)"))
+        let mac = MealPhotoStore(directory: dir.appending(path: "photos-\(UUID().uuidString)"))
         let id = UUID()
         let jpeg = Data((0..<4_000).map { UInt8($0 % 251) })
         phone.save(jpeg, id: id)
@@ -344,9 +344,9 @@ final class HealthFoodAdapterTests: XCTestCase {
         let phone = FakeWorkouts(), mac = FakeWorkouts()
         let workout = try summary(start: t0)
         phone.record(workout, samples: Data(repeating: 7, count: 10_000))
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("w-\(UUID().uuidString)")
-        let a = WorkoutAdapter(port: phone, isHub: true, directory: dir.appendingPathComponent("a"), hashes: hashes)
-        let b = WorkoutAdapter(port: mac, isHub: false, directory: dir.appendingPathComponent("b"), hashes: hashes)
+        let dir = FileManager.default.temporaryDirectory.appending(path: "w-\(UUID().uuidString)")
+        let a = WorkoutAdapter(port: phone, isHub: true, directory: dir.appending(path: "a"), hashes: hashes)
+        let b = WorkoutAdapter(port: mac, isHub: false, directory: dir.appending(path: "b"), hashes: hashes)
         let sent = try roundTrip(WorkoutAdapter.type, from: a, to: b, blobs: ["samples"])
         XCTAssertEqual(sent[workout.id.uuidString]?["samples"]?.blobReference?.size, 10_000)
         XCTAssertEqual(mac.summaries, [workout])
@@ -357,22 +357,22 @@ final class HealthFoodAdapterTests: XCTestCase {
         let phone = FakeWorkouts(), mac = FakeWorkouts()
         let workout = try summary(start: t0)
         phone.record(workout, samples: Data(repeating: 1, count: 500))
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("w-\(UUID().uuidString)")
-        let a = WorkoutAdapter(port: phone, isHub: true, directory: dir.appendingPathComponent("a"), hashes: hashes)
-        let b = WorkoutAdapter(port: mac, isHub: false, directory: dir.appendingPathComponent("b"), hashes: hashes)
+        let dir = FileManager.default.temporaryDirectory.appending(path: "w-\(UUID().uuidString)")
+        let a = WorkoutAdapter(port: phone, isHub: true, directory: dir.appending(path: "a"), hashes: hashes)
+        let b = WorkoutAdapter(port: mac, isHub: false, directory: dir.appending(path: "b"), hashes: hashes)
         let sent = try roundTrip(WorkoutAdapter.type, from: a, to: b)
         XCTAssertNil(mac.samplesFile(workout.id))
-        let again = WorkoutAdapter(port: mac, isHub: false, directory: dir.appendingPathComponent("b"), hashes: hashes)
+        let again = WorkoutAdapter(port: mac, isHub: false, directory: dir.appending(path: "b"), hashes: hashes)
         XCTAssertEqual(try encoded(again.snapshot(WorkoutAdapter.type))[workout.id.uuidString]?["samples"],
                        sent[workout.id.uuidString]?["samples"], "kept across launches")
     }
 
     func testTheHealthSnapshotGoesToASpokeWhole() async throws {
         let phone = FakeSnapshot(), mac = FakeSnapshot()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hs-\(UUID().uuidString)")
-        let hub = HealthSnapshotAdapter(port: phone, isHub: true, directory: dir.appendingPathComponent("a"),
+        let dir = FileManager.default.temporaryDirectory.appending(path: "hs-\(UUID().uuidString)")
+        let hub = HealthSnapshotAdapter(port: phone, isHub: true, directory: dir.appending(path: "a"),
                                         defaults: UserDefaults(suiteName: UUID().uuidString)!)
-        let spoke = HealthSnapshotAdapter(port: mac, isHub: false, directory: dir.appendingPathComponent("b"),
+        let spoke = HealthSnapshotAdapter(port: mac, isHub: false, directory: dir.appending(path: "b"),
                                           defaults: UserDefaults(suiteName: UUID().uuidString)!)
         let sent = try encoded(hub.snapshot(HealthSnapshotAdapter.type))
         let reference = try XCTUnwrap(sent[HealthSnapshotAdapter.id]?["v"]?.blobReference)
@@ -415,7 +415,7 @@ final class HealthFoodAdapterTests: XCTestCase {
         let removals = FakeRequests<HealthRemovalRequest> { $0.askedAt }
         let request = HealthRemovalRequest(target: .healthWorkout(UUID()), askedAt: t0.addingTimeInterval(42))
         removals.requests = [request]
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("seed-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "seed-\(UUID().uuidString)")
         let phone = try await engine("phone", hub: true, [
             WellnessAdapter(port: wellness),
             HealthFood.ControlSourceAdapter(source: source, kinds: FoodKinds.wellnessControls,
@@ -523,11 +523,11 @@ final class HealthFoodAdapterTests: XCTestCase {
     }
 
     func testOnlyTheHubPublishesTheHealthSnapshot() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hub-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "hub-\(UUID().uuidString)")
         let phonePort = FakeSnapshot(), macPort = FakeSnapshot()
-        let hubAdapter = HealthSnapshotAdapter(port: phonePort, isHub: true, directory: dir.appendingPathComponent("a"),
+        let hubAdapter = HealthSnapshotAdapter(port: phonePort, isHub: true, directory: dir.appending(path: "a"),
                                                defaults: UserDefaults(suiteName: UUID().uuidString)!)
-        let spokeAdapter = HealthSnapshotAdapter(port: macPort, isHub: false, directory: dir.appendingPathComponent("b"),
+        let spokeAdapter = HealthSnapshotAdapter(port: macPort, isHub: false, directory: dir.appending(path: "b"),
                                                  defaults: UserDefaults(suiteName: UUID().uuidString)!)
         let phone = try await engine("phone", hub: true, [hubAdapter])
         let mac = try await engine("mac", hub: false, [spokeAdapter])
@@ -545,7 +545,7 @@ final class HealthFoodAdapterTests: XCTestCase {
     }
 
     func testASnapshotBlobIsFoundByItsOwnHash() {
-        let files = SnapshotFiles(directory: FileManager.default.temporaryDirectory.appendingPathComponent("snapfiles-\(UUID().uuidString)"))
+        let files = SnapshotFiles(directory: FileManager.default.temporaryDirectory.appending(path: "snapfiles-\(UUID().uuidString)"))
         let first = files.write(Data("one".utf8)), second = files.write(Data("two".utf8))
         let a = try? XCTUnwrap(first), b = try? XCTUnwrap(second)
         XCTAssertNotNil(files.file(sha: a?.sha256 ?? ""), "the one before the latest is kept (an upload may be reading it)")
@@ -561,7 +561,7 @@ final class HealthFoodAdapterTests: XCTestCase {
         var scheduled: [(Date, @MainActor () -> Void)] = []
         var published = 0
         let adapter = HealthSnapshotAdapter(
-            port: FakeSnapshot(), isHub: true, directory: FileManager.default.temporaryDirectory.appendingPathComponent("pace-\(UUID().uuidString)"),
+            port: FakeSnapshot(), isHub: true, directory: FileManager.default.temporaryDirectory.appending(path: "pace-\(UUID().uuidString)"),
             reports: HealthFood.Reports(changed: { _, _ in published += 1 }, deleted: { _, _ in }, offered: { _, _ in }),
             defaults: UserDefaults(suiteName: UUID().uuidString)!, now: { now }, schedule: { scheduled.append(($0, $1)) })
         adapter.snapshotChanged(urgent: false)
@@ -621,9 +621,9 @@ final class HealthFoodAdapterTests: XCTestCase {
 
     func testAWorkoutWithItsRecordingRoundTripsAndTheSpokeFetchesItWhenNeeded() async throws {
         let phoneStore = FakeWorkouts(), macStore = FakeWorkouts()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wk-\(UUID().uuidString)")
-        let phoneAdapter = WorkoutAdapter(port: phoneStore, isHub: true, directory: dir.appendingPathComponent("a"), hashes: hashes)
-        let macAdapter = WorkoutAdapter(port: macStore, isHub: false, directory: dir.appendingPathComponent("b"), hashes: hashes)
+        let dir = FileManager.default.temporaryDirectory.appending(path: "wk-\(UUID().uuidString)")
+        let phoneAdapter = WorkoutAdapter(port: phoneStore, isHub: true, directory: dir.appending(path: "a"), hashes: hashes)
+        let macAdapter = WorkoutAdapter(port: macStore, isHub: false, directory: dir.appending(path: "b"), hashes: hashes)
         let phone = try await engine("phone", hub: true, [phoneAdapter])
         let mac = try await engine("mac", hub: false, [macAdapter])
         macAdapter.hooks = .engine(mac)
@@ -648,9 +648,9 @@ final class HealthFoodAdapterTests: XCTestCase {
 
     func testAnEditWithANewRecordingIsTakenWithIt() async throws {
         let phoneStore = FakeWorkouts(), macStore = FakeWorkouts()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("trim-\(UUID().uuidString)")
-        let phoneAdapter = WorkoutAdapter(port: phoneStore, isHub: true, directory: dir.appendingPathComponent("a"), hashes: hashes)
-        let macAdapter = WorkoutAdapter(port: macStore, isHub: false, directory: dir.appendingPathComponent("b"), hashes: hashes)
+        let dir = FileManager.default.temporaryDirectory.appending(path: "trim-\(UUID().uuidString)")
+        let phoneAdapter = WorkoutAdapter(port: phoneStore, isHub: true, directory: dir.appending(path: "a"), hashes: hashes)
+        let macAdapter = WorkoutAdapter(port: macStore, isHub: false, directory: dir.appending(path: "b"), hashes: hashes)
         let phone = try await engine("phone", hub: true, [phoneAdapter])
         let mac = try await engine("mac", hub: false, [macAdapter])
         phoneAdapter.hooks = .engine(phone)
@@ -678,9 +678,9 @@ final class HealthFoodAdapterTests: XCTestCase {
 
     func testAnEditThatKeepsTheRecordingIsTakenAtOnce() async throws {
         let phoneStore = FakeWorkouts(), macStore = FakeWorkouts()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pool-\(UUID().uuidString)")
-        let phoneAdapter = WorkoutAdapter(port: phoneStore, isHub: true, directory: dir.appendingPathComponent("a"), hashes: hashes)
-        let macAdapter = WorkoutAdapter(port: macStore, isHub: false, directory: dir.appendingPathComponent("b"),
+        let dir = FileManager.default.temporaryDirectory.appending(path: "pool-\(UUID().uuidString)")
+        let phoneAdapter = WorkoutAdapter(port: phoneStore, isHub: true, directory: dir.appending(path: "a"), hashes: hashes)
+        let macAdapter = WorkoutAdapter(port: macStore, isHub: false, directory: dir.appending(path: "b"),
                                         hashes: HealthFood.BlobHashes(file: nil))
         let workout = try summary(start: t0, samples: 100)
         phoneStore.summaries = [workout]
@@ -803,7 +803,7 @@ final class HealthFoodAdapterTests: XCTestCase {
         let store = FakeWorkouts()
         let workout = try summary(start: t0)
         store.summaries = [workout]
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("want-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "want-\(UUID().uuidString)")
         let recording = Data(repeating: 9, count: 300)
         let calls = SpaceSyncTests.LogBox()
         let adapter = WorkoutAdapter(port: store, isHub: true, directory: dir, hashes: hashes)
@@ -811,7 +811,7 @@ final class HealthFoodAdapterTests: XCTestCase {
         adapter.hooks = HealthFood.EngineHooks(ensureBlob: { _, id, _ in
             calls.add(id)
             guard calls.all.count >= 3 else { return false }
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent("rec-\(UUID().uuidString)")
+            let file = FileManager.default.temporaryDirectory.appending(path: "rec-\(UUID().uuidString)")
             try? recording.write(to: file)
             await MainActor.run { _ = store.installSpaceSamples(workout.id, from: file) }
             return true
@@ -836,7 +836,7 @@ final class HealthFoodAdapterTests: XCTestCase {
         var published = 0
         var scheduled: [(Date, @MainActor () -> Void)] = []
         let reports = HealthFood.Reports(changed: { _, _ in published += 1 }, deleted: { _, _ in }, offered: { _, _ in })
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pace2-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "pace2-\(UUID().uuidString)")
         let first = HealthSnapshotAdapter(port: FakeSnapshot(), isHub: true, directory: dir, reports: reports, defaults: defaults,
                                           now: { now }, schedule: { scheduled.append(($0, $1)) })
         first.snapshotChanged(urgent: false)
@@ -864,7 +864,7 @@ final class HealthFoodAdapterTests: XCTestCase {
             try Data(repeating: UInt8(n % 256), count: 64 * 1024).write(to: workouts.url(workout.id))
             workouts.summaries.append(workout)
         }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("perf-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "perf-\(UUID().uuidString)")
         let mealsAdapter = WellnessAdapter(port: wellness)
         let workoutAdapter = WorkoutAdapter(port: workouts, isHub: true, directory: dir, hashes: HealthFood.BlobHashes(file: nil))
 

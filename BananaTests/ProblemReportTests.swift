@@ -150,7 +150,7 @@ final class ProblemReportTests: XCTestCase {
     }
 
     private func folder() -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("problem-reports-\(UUID().uuidString)")
+        let url = FileManager.default.temporaryDirectory.appending(path: "problem-reports-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         return url
     }
@@ -217,7 +217,7 @@ final class ProblemReportTests: XCTestCase {
             return service.take(request)
         })
         let delivery = try XCTUnwrap(submitted)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: place.appendingPathComponent("report-mine-00001.json").path),
+        XCTAssertTrue(FileManager.default.fileExists(atPath: place.appending(path: "report-mine-00001.json").path),
                       "on disk the moment Send is pressed")
 
         let result = await delivery.value
@@ -409,7 +409,7 @@ final class ProblemReportTests: XCTestCase {
         let place = folder()
         let journal = Journal()
         let outbox = ProblemReportOutbox(folder: place, journal: { journal.write($0, $1) })
-        let garbled = place.appendingPathComponent("report-garbled-0001.json")
+        let garbled = place.appending(path: "report-garbled-0001.json")
         try Data("{ not a report".utf8).write(to: garbled)
         await outbox.add(personsReport, device: device)
         await outbox.add(ProblemReport(id: "spike-0001", kind: .spike, detector: .cpu, page: "plan"), device: device)
@@ -418,7 +418,7 @@ final class ProblemReportTests: XCTestCase {
         await outbox.discard(automaticOnly: true)
 
         XCTAssertEqual(service.ids, ["mine-00001", "spike-0001"], "the rest still goes")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: garbled.path), "kept for a later version or a person to read")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: garbled.path(percentEncoded: false)), "kept for a later version or a person to read")
         XCTAssertEqual(journal.lines.filter { $0 == "📝 report failed file=report-garbled-0001.json status=none retry=none reason=unreadable" }.count, 1,
                        journal.lines.joined(separator: "\n"))
         let empty = await outbox.isEmpty()
@@ -682,7 +682,7 @@ final class ProblemReportTests: XCTestCase {
         }
         XCTAssertTrue(ProblemReportOutbox.isAutomatedTestProcess(), "live XCTest process must be detected")
 
-        let reporterURL = SourceTree.root.appendingPathComponent("Banana/Model/ProblemReports/ProblemReporter.swift")
+        let reporterURL = SourceTree.root.appending(path: "Banana/Model/ProblemReports/ProblemReporter.swift")
         let source = try String(contentsOf: reporterURL, encoding: .utf8)
         XCTAssertTrue(source.contains("!ProblemReportOutbox.isAutomatedTestProcess()"))
     }

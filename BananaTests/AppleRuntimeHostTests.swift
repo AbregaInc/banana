@@ -6,10 +6,10 @@ import XCTest
 @available(iOS 26.0, macOS 26.0, *)
 final class AppleRuntimeHostTests: XCTestCase {
     private var directory: URL!
-    private var databasePath: String { directory.appendingPathComponent("runtime.sqlite").path }
+    private var databasePath: String { directory.appending(path: "runtime.sqlite").path }
 
     override func setUpWithError() throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("AppleRuntimeHostTests-\(UUID().uuidString)")
+        directory = FileManager.default.temporaryDirectory.appending(path: "AppleRuntimeHostTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
@@ -18,7 +18,7 @@ final class AppleRuntimeHostTests: XCTestCase {
     }
 
     private func writeScript(_ name: String, body: String) throws -> URL {
-        let url = directory.appendingPathComponent(name)
+        let url = directory.appending(path: name)
         try Data(body.utf8).write(to: url)
         return url
     }

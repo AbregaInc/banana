@@ -48,7 +48,7 @@ final class MailSyncCheckpointTests: XCTestCase {
     }
 
     func testHistoryExpirationAllowsFreshEnumerationHandshake() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("checkpoint-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "checkpoint-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         let labels = ["INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "UNREAD", "STARRED"].map { GmailLabel(id: $0, name: $0, type: "system") }
@@ -71,7 +71,7 @@ final class MailSyncCheckpointTests: XCTestCase {
 
     func testExpirationCostOnDisk() async throws {
         let budget = CostBudget(self)
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("checkpoint-cost-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "checkpoint-cost-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
         var samples: [Double] = []

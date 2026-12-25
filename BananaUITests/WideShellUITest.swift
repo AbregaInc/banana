@@ -1,7 +1,7 @@
 import XCTest
 
 final class WideShellUITest: XCTestCase {
-    private let folder = ProcessInfo.processInfo.environment["SHELL_SHOTS"].map { URL(fileURLWithPath: $0) }
+    private let folder = ProcessInfo.processInfo.environment["SHELL_SHOTS"].map { URL(filePath: $0) }
 
     override func setUp() {
         continueAfterFailure = false
@@ -28,7 +28,7 @@ final class WideShellUITest: XCTestCase {
     private func shot(_ name: String) {
         guard let folder else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("\(name).png"))
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appending(path: "\(name).png"))
     }
 
     private func capture(_ name: String) {

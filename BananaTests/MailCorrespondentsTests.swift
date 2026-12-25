@@ -5,7 +5,7 @@ final class MailCorrespondentsTests: XCTestCase {
     private let me = "noor@plan.example"
 
     private func stores() async throws -> MailStores {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-people-" + UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: "mail-people-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
     }

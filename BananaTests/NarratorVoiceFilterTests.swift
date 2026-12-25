@@ -107,7 +107,7 @@ final class NarratorVoiceOverrideTests: XCTestCase {
 
     private func store() -> NarratorVoiceStore {
         NarratorVoiceStore(directory: FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true))
+            .appending(path: UUID().uuidString, directoryHint: .isDirectory))
     }
 
     private let judged = NarratorVoiceStore.Reading(

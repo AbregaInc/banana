@@ -1,7 +1,7 @@
 import XCTest
 
 final class PiDesignTourUITest: XCTestCase {
-    private let folder = ProcessInfo.processInfo.environment["DESIGN_SHOTS"].map { URL(fileURLWithPath: $0) }
+    private let folder = ProcessInfo.processInfo.environment["DESIGN_SHOTS"].map { URL(filePath: $0) }
     private var missed: [String] = []
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone" }
 
@@ -132,7 +132,7 @@ final class PiDesignTourUITest: XCTestCase {
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
         guard let folder else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? shot.pngRepresentation.write(to: folder.appendingPathComponent("\(device)-\(name).png"))
+        try? shot.pngRepresentation.write(to: folder.appending(path: "\(device)-\(name).png"))
     }
 }
 

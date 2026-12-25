@@ -76,7 +76,8 @@ class SourceRulesTests(unittest.TestCase):
         )
         self.assertEqual(len(rules.url_path_findings('Shared/A.swift', legacy)), 5)
         self.assertEqual(len(rules.url_path_findings('Banana/Model/A.swift', legacy)), 5)
-        self.assertEqual(rules.url_path_findings('BananaTests/A.swift', legacy), [])
+        for target in ('BananaTests/', 'BananaUITests/', 'BananaMacReleaseUITests/', 'BananaMacUITests/', 'BananaNativePerformanceUITests/'):
+            self.assertEqual(len(rules.url_path_findings(f'{target}A.swift', legacy)), 5)
         self.assertEqual(rules.url_path_findings('tools/A.swift', legacy), [])
 
         modern = (

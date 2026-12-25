@@ -46,9 +46,9 @@ final class MailReadingClearanceUITest: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         guard let folder = ProcessInfo.processInfo.environment["READING_SHOTS"] else { return }
-        let url = URL(fileURLWithPath: folder, isDirectory: true)
+        let url = URL(filePath: folder, directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        try? picture.pngRepresentation.write(to: url.appendingPathComponent(name + ".png"))
+        try? picture.pngRepresentation.write(to: url.appending(path: name + ".png"))
     }
 
     private func floatingTop(above element: XCUIElement, in app: XCUIApplication) -> CGFloat {

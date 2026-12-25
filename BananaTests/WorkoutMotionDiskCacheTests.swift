@@ -3,7 +3,7 @@ import XCTest
 final class WorkoutMotionDiskCacheTests: XCTestCase {
 
     private func tempURL(_ name: String = UUID().uuidString) -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("motion-cache-tests-\(name).json")
+        FileManager.default.temporaryDirectory.appending(path: "motion-cache-tests-\(name).json")
     }
 
     func testFloatArrayPackedDataRoundTrips() {

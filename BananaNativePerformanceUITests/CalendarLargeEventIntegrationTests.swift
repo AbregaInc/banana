@@ -13,7 +13,7 @@ final class CalendarLargeEventIntegrationTests: XCTestCase {
         continueAfterFailure = false
         let environment = ProcessInfo.processInfo.environment
         let path = try XCTUnwrap(environment["BANANA_LARGE_EVENT_APP"])
-        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        let url = URL(filePath: path).resolvingSymlinksInPath()
         let bundle = try XCTUnwrap(Bundle(url: url))
         XCTAssertEqual(bundle.bundleIdentifier, "com.boris.banana.mac.large-event-review")
         guard bundle.bundleIdentifier == "com.boris.banana.mac.large-event-review" else { return }

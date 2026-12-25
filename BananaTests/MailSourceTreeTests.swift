@@ -6,20 +6,20 @@ final class MailSourceTreeTests: XCTestCase {
 
     private func repositoryRoot() throws -> URL {
         let root = SourceTree.root
-        let contract = root.appendingPathComponent("Banana/Model/Mail/MailContract.swift")
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: contract.path),
+        let contract = root.appending(path: "Banana/Model/Mail/MailContract.swift")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: contract.path(percentEncoded: false)),
                           "the source tree is not on this machine")
         return root
     }
 
     private func source(_ path: String) throws -> String {
-        try String(contentsOf: try repositoryRoot().appendingPathComponent(path), encoding: .utf8)
+        try String(contentsOf: try repositoryRoot().appending(path: path), encoding: .utf8)
     }
 
     func testTheDirectoriesXcodeTakesWholeHoldOnlySwiftFiles() throws {
         let root = try repositoryRoot()
         for directory in Self.wholeDirectories {
-            let folder = root.appendingPathComponent(directory)
+            let folder = root.appending(path: directory)
             let files = try XCTUnwrap(FileManager.default.enumerator(
                 at: folder, includingPropertiesForKeys: [.isRegularFileKey],
                 options: [.skipsHiddenFiles]))
@@ -43,12 +43,12 @@ final class MailSourceTreeTests: XCTestCase {
     }
 
     func testTheIdentifierFilesImportOnlyFoundation() throws {
-        let folder = try repositoryRoot().appendingPathComponent("Banana/Model/MailUI/Pure")
+        let folder = try repositoryRoot().appending(path: "Banana/Model/MailUI/Pure")
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             .filter { $0.hasPrefix("MailIdentifiers") && $0.hasSuffix(".swift") }
         XCTAssertTrue(files.contains("MailIdentifiers.swift"))
         for file in files {
-            let imports = try String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
+            let imports = try String(contentsOf: folder.appending(path: file), encoding: .utf8)
                 .split(separator: "\n")
                 .filter { $0.hasPrefix("import ") }
             XCTAssertEqual(imports, ["import Foundation"], file)

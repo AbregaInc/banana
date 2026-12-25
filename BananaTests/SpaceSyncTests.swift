@@ -44,7 +44,7 @@ final class TestStore: RecordAdapter {
     }
 
     func attach(_ type: String, _ id: String, field: String, data: Data) -> BlobReference {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("test-blob-\(UUID().uuidString)")
+        let url = FileManager.default.temporaryDirectory.appending(path: "test-blob-\(UUID().uuidString)")
         try! data.write(to: url)
         files[key(type, id, field)] = url
         return BlobReference(sha256: Self.sha(data), size: Int64(data.count), ext: "bin")
@@ -150,10 +150,10 @@ final class SpaceSyncTests: XCTestCase {
 
 
     func testStorageCapacityKeepsAnEditAcrossRelaunchAndStillSendsDeletionsDuringBackoff() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let url = root.appendingPathComponent("mirror.sqlite")
+        let url = root.appending(path: "mirror.sqlite")
         let store = TestStore(types: [extra])
         let phone = try await engine("phone", hub: true, store: store, mirror: RecordMirror(url: url))
         await phone.seed(types: [extra])
@@ -623,7 +623,7 @@ final class SpaceSyncTests: XCTestCase {
         let phone = try await engine("phone", hub: true, store: phoneStore)
         await phone.seed(types: [alarm])
 
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("touched-\(UUID().uuidString).sqlite")
+        let file = FileManager.default.temporaryDirectory.appending(path: "touched-\(UUID().uuidString).sqlite")
         let ipadStore = TestStore(types: [alarm])
         ipadStore.items[alarm] = ["old": ["title": .string("A default")]]
         let ipad = try await engine("ipad", hub: false, store: ipadStore, mirror: try RecordMirror(url: file))
@@ -862,7 +862,7 @@ final class SpaceSyncTests: XCTestCase {
     }
 
     func testAnEngineStartedAgainOnItsMirrorCarriesOnWhereItLeftOff() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = RecordMirror.url(account: "acc", in: folder)
         let store = TestStore(types: [extra])
@@ -1062,9 +1062,9 @@ final class SpaceSyncTests: XCTestCase {
     }
 
     private func mirrorFile() throws -> (root: URL, url: URL) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        return (root, root.appendingPathComponent("mirror.sqlite"))
+        return (root, root.appending(path: "mirror.sqlite"))
     }
 
     func testARecordRefusedForItsShapeGoesUpOnceAnUpdatedAppReadsItDifferently() async throws {

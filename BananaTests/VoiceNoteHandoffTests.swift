@@ -4,7 +4,7 @@ final class VoiceNoteHandoffTests: XCTestCase {
     private var root: URL!
 
     override func setUpWithError() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-handoff-\(UUID().uuidString)", isDirectory: true)
+        root = FileManager.default.temporaryDirectory.appending(path: "voice-handoff-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
 
@@ -12,11 +12,11 @@ final class VoiceNoteHandoffTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private var inbox: VoiceNoteHandoff { VoiceNoteHandoff(folder: root.appendingPathComponent("inbox", isDirectory: true)) }
-    private var notes: URL { root.appendingPathComponent("notes", isDirectory: true) }
+    private var inbox: VoiceNoteHandoff { VoiceNoteHandoff(folder: root.appending(path: "inbox", directoryHint: .isDirectory)) }
+    private var notes: URL { root.appending(path: "notes", directoryHint: .isDirectory) }
 
     private func received(_ bytes: String = "audio") throws -> URL {
-        let file = root.appendingPathComponent("received-\(UUID().uuidString).m4a")
+        let file = root.appending(path: "received-\(UUID().uuidString).m4a")
         try Data(bytes.utf8).write(to: file)
         return file
     }
@@ -66,7 +66,7 @@ final class VoiceNoteHandoffTests: XCTestCase {
     func testAMoveCutShortByACrashIsFinishedOnTheNextLaunch() throws {
         try inbox.take(try received(), meta: ["id": id, "recordedAt": 5.0])
         try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: inbox.audio(id), to: notes.appendingPathComponent("\(id).m4a"))
+        try FileManager.default.moveItem(at: inbox.audio(id), to: notes.appending(path: "\(id).m4a"))
         var stored: [URL] = []
         let delivery = inbox.deliver(try XCTUnwrap(inbox.items().first), into: notes, known: { _ in false }) { _, audio in
             stored.append(audio)
@@ -100,7 +100,7 @@ final class VoiceNoteHandoffTests: XCTestCase {
     }
 
     func testTheWatchKeepsARecordingUntilThePhoneSaysItIsStored() throws {
-        let watch = VoiceNoteHandoff(folder: root.appendingPathComponent("outbox", isDirectory: true))
+        let watch = VoiceNoteHandoff(folder: root.appending(path: "outbox", directoryHint: .isDirectory))
         let recording = watch.newRecording()
         try Data("audio".utf8).write(to: recording.audio)
         try watch.save(["type": "voiceNote", "id": recording.id, "reportedDuration": Double.nan, "fileBytes": 5], for: recording.id)

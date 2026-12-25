@@ -258,7 +258,7 @@ final class WellnessModelsTests: XCTestCase {
 
     private func makeTempWellnessDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("WellnessSnapshotLoaderTests-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "WellnessSnapshotLoaderTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -283,7 +283,7 @@ final class WellnessModelsTests: XCTestCase {
     func testCompletelyUnparseableFileIsQuarantinedAndLeftIntact() throws {
         let dir = try makeTempWellnessDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("wellness.json")
+        let url = dir.appending(path: "wellness.json")
         let garbage = Data("not json at all { [ ".utf8)
         try garbage.write(to: url)
 
@@ -301,7 +301,7 @@ final class WellnessModelsTests: XCTestCase {
     func testOneCorruptElementAmongSeveralLoadsTheGoodOnesAndReportsTheDroppedCount() throws {
         let dir = try makeTempWellnessDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("wellness.json")
+        let url = dir.appending(path: "wellness.json")
         let json = """
         {"supplements":[
             {"id":"11111111-1111-1111-1111-111111111111","hour":8,"minute":0},
@@ -324,7 +324,7 @@ final class WellnessModelsTests: XCTestCase {
         let dir = try makeTempWellnessDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let result = WellnessSnapshotLoader.load(from: dir.appendingPathComponent("wellness.json"))
+        let result = WellnessSnapshotLoader.load(from: dir.appending(path: "wellness.json"))
 
         guard case .empty = result else {
             return XCTFail("expected .empty for a brand-new install, got \(result)")

@@ -11,11 +11,11 @@ final class NoteRepositoryTests: XCTestCase {
     }
 
     private func make(_ values: [VoiceNote] = []) throws -> (NoteRepository, URL) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("NoteRepositoryTests-\(UUID())")
+        let root = FileManager.default.temporaryDirectory.appending(path: "NoteRepositoryTests-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let legacy = root.appendingPathComponent("notes.json")
+        let legacy = root.appending(path: "notes.json")
         try JSONEncoder().encode(values).write(to: legacy)
-        return (try NoteRepository(url: root.appendingPathComponent("notes.sqlite"), legacyURL: legacy), legacy)
+        return (try NoteRepository(url: root.appending(path: "notes.sqlite"), legacyURL: legacy), legacy)
     }
 
     func testReminderLinksOpenOnlyTheCorrectVariantAndRejectMalformedTargets() throws {
@@ -66,7 +66,7 @@ final class NoteRepositoryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
         let note = VoiceNote(audioFilename: "", transcript: "Saved first", status: .transcribed)
         try store.apply([note], enqueueReminders: true)
-        let reopened = try NoteRepository(url: legacy.deletingLastPathComponent().appendingPathComponent("notes.sqlite"), legacyURL: legacy)
+        let reopened = try NoteRepository(url: legacy.deletingLastPathComponent().appending(path: "notes.sqlite"), legacyURL: legacy)
         XCTAssertEqual(try reopened.pendingReminders(), [note])
         XCTAssertEqual(try reopened.acknowledgeReminder(for: note, identifier: "ek-id")?.reminderID, "ek-id")
         XCTAssertTrue(try reopened.pendingReminders().isEmpty)
@@ -158,7 +158,7 @@ final class NoteRepositoryTests: XCTestCase {
         XCTAssertTrue(try store.upsert([edited]))
         XCTAssertFalse(try store.upsert([notes[1]]), "An old remote record must not replace a newer edit")
         XCTAssertEqual(try store.page(search: "needle", archived: false).total, 199)
-        let reopened = try NoteRepository(url: legacy.deletingLastPathComponent().appendingPathComponent("notes.sqlite"), legacyURL: legacy)
+        let reopened = try NoteRepository(url: legacy.deletingLastPathComponent().appending(path: "notes.sqlite"), legacyURL: legacy)
         XCTAssertEqual(try reopened.note(edited.id), edited)
         XCTAssertEqual(try Data(contentsOf: legacy), original)
         XCTAssertTrue(try reopened.remove(edited.id))
@@ -166,10 +166,10 @@ final class NoteRepositoryTests: XCTestCase {
     }
 
     func testMalformedMigrationRollsBackAndCanRetry() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("NoteMigration-\(UUID())")
+        let root = FileManager.default.temporaryDirectory.appending(path: "NoteMigration-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let legacy = root.appendingPathComponent("notes.json")
-        let database = root.appendingPathComponent("notes.sqlite")
+        let legacy = root.appending(path: "notes.json")
+        let database = root.appending(path: "notes.sqlite")
         let note = VoiceNote(audioFilename: "", transcript: "Preserve me", status: .transcribed)
         var corrupt = Data("[".utf8)
         corrupt.append(try JSONEncoder().encode(note))
@@ -288,11 +288,11 @@ final class NoteRepositoryTests: XCTestCase {
     }
 
     func testMeetingMigrationBackfillsExistingRows() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("NoteMigrationV2-\(UUID())")
+        let root = FileManager.default.temporaryDirectory.appending(path: "NoteMigrationV2-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let legacy = root.appendingPathComponent("notes.json")
-        let database = root.appendingPathComponent("notes.sqlite")
+        let legacy = root.appending(path: "notes.json")
+        let database = root.appending(path: "notes.sqlite")
         let note = VoiceNote(
             audioFilename: "m.m4a",
             transcript: "Agreed to review budget Friday.",
@@ -302,7 +302,7 @@ final class NoteRepositoryTests: XCTestCase {
             userNotes: "Bring Q2 numbers"
         )
         let encoded = try JSONEncoder().encode(note)
-        let db = try DatabaseQueue(path: database.path)
+        let db = try DatabaseQueue(path: database.path(percentEncoded: false))
         var migrator = DatabaseMigrator()
         migrator.registerMigration("paged-notes-v1") { db in
             try db.execute(sql: """
@@ -366,11 +366,11 @@ final class NoteRepositoryTests: XCTestCase {
     }
 
     func testFTSMigrationBackfillsV2BlobsAndNormalizesToText() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("NoteMigrationV3-\(UUID())")
+        let root = FileManager.default.temporaryDirectory.appending(path: "NoteMigrationV3-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let legacy = root.appendingPathComponent("notes.json")
-        let database = root.appendingPathComponent("notes.sqlite")
+        let legacy = root.appending(path: "notes.json")
+        let database = root.appending(path: "notes.sqlite")
         let meeting = VoiceNote(
             audioFilename: "v2.m4a",
             transcript: "Quarterly roadmap review",
@@ -391,7 +391,7 @@ final class NoteRepositoryTests: XCTestCase {
             transcript: "before\0needle Café",
             status: .transcribed
         )
-        let db = try DatabaseQueue(path: database.path)
+        let db = try DatabaseQueue(path: database.path(percentEncoded: false))
         var migrator = DatabaseMigrator()
         migrator.registerMigration("paged-notes-v1") { db in
             try db.execute(sql: """
@@ -460,7 +460,7 @@ final class NoteRepositoryTests: XCTestCase {
         XCTAssertEqual(try reopened.page(search: "needle", archived: false).rows, [special])
         XCTAssertEqual(try reopened.page(search: "CAFÉ", archived: false).rows, [special])
 
-        let inspector = try DatabaseQueue(path: database.path)
+        let inspector = try DatabaseQueue(path: database.path(percentEncoded: false))
         try inspector.write { db in
             let types = try String.fetchAll(db, sql: "SELECT typeof(transcript) FROM notes")
             XCTAssertTrue(types.allSatisfy { $0 == "text" })
@@ -502,7 +502,7 @@ final class NoteRepositoryTests: XCTestCase {
         XCTAssertTrue(try store.remove(initial.id))
         XCTAssertTrue(try store.page(search: "Bravo", archived: false).rows.isEmpty)
 
-        let inspector = try DatabaseQueue(path: legacy.deletingLastPathComponent().appendingPathComponent("notes.sqlite").path)
+        let inspector = try DatabaseQueue(path: legacy.deletingLastPathComponent().appending(path: "notes.sqlite").path)
         try inspector.write { db in
             try db.execute(sql: "INSERT INTO notes_fts(notes_fts) VALUES('integrity-check')")
         }
