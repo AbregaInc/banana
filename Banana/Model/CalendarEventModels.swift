@@ -143,7 +143,32 @@ struct MeetingInfo: Identifiable {
 
     var id: String { eventID ?? "\(Int(start.timeIntervalSince1970))-\(title)" }
     var hasPhysicalLocation: Bool {
-        !isVirtual && (coordinate != nil || (address?.isEmpty == false))
+        guard !isVirtual else { return false }
+        if coordinate != nil { return true }
+        guard let address, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return !Self.isDialIn(address)
+    }
+
+    var hasDialInLocation: Bool {
+        coordinate == nil && address.map(Self.isDialIn) == true
+    }
+
+    private static let dialInPattern = try! NSRegularExpression(
+        pattern: #"(?i)^(?:(?:tel(?:ephone)?|phone|call|dial[ -]?in)\s*:?\s*)?(\+?[\p{Nd}(][\p{Nd}()\s.\-–‑]*)(?:\s*(?:x|ext\.?|;ext=|,|#)\s*[\p{Nd},#*]+)?$"#
+    )
+    private static let numericPlacePattern = try! NSRegularExpression(
+        pattern: #"^(?:\d{5}[- ]\d{4}|[+-]?\d{1,2}\.\d+\s*,?\s+[+-]?\d{1,3}\.\d+)$"#
+    )
+
+    static func isDialIn(_ text: String) -> Bool {
+        guard text.utf8.count <= 160, text.contains(where: \.isNumber) else { return false }
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let range = NSRange(value.startIndex..., in: value)
+        guard let match = dialInPattern.firstMatch(in: value, range: range),
+              let number = Range(match.range(at: 1), in: value),
+              numericPlacePattern.firstMatch(in: value, range: range) == nil else { return false }
+        let digits = value[number].reduce(0) { $0 + ($1.isNumber ? 1 : 0) }
+        return digits >= 7 && (digits >= 10 || !value.allSatisfy(\.isNumber))
     }
 }
 

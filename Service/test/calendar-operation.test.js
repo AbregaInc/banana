@@ -174,3 +174,30 @@ test('a lost import acknowledgement reconciles by iCalUID and marker without imp
  const retried=await call(s,a,r);
  assert.equal(retried.status,200);assert.equal(retried.json.id,'imported');assert.equal(writes,1);
 });
+
+test('an old Calendar request behind a successful edit gets a durable conflict before any new dispatch',async()=>{
+ const {runOperationSweep,SWEEP_AFTER}=await import('../src/operation-sweep.js');
+ for(const sweepFirst of [false,true]){
+  const s=setup(),a=await signed(s),refresh=s.google.refresh;
+  const original=request({action:'patch',eventID:'event'});
+  let writes=0;
+  s.google.refresh=async()=>{throw new Error('offline');};
+  assert.equal((await call(s,a,original)).status,502);
+  s.advance(1);
+  s.google.refresh=refresh;
+  s.google.getEvent=async()=>({id:'event',etag:'v1'});
+  s.google.calendarMutation=async(_,r)=>{writes++;return {status:200,body:r.body};};
+  const changed={...original,operationID:id.slice(0,-1)+'2',body:{summary:'Changed'}};
+  assert.equal((await call(s,a,changed)).status,200);
+  if(sweepFirst){
+   s.advance(SWEEP_AFTER+1);
+   assert.equal((await runOperationSweep(s.deps)).settled,1);
+  }
+  const receipt=await call(s,a,original);
+  assert.equal(receipt.status,412);
+  assert.deepEqual(receipt.json.bananaOperation,{id,state:'done'});
+  assert.deepEqual((await call(s,a,original)).json,receipt.json);
+  assert.equal((await call(s,a,changed)).status,200);
+  assert.equal(writes,1);
+ }
+});

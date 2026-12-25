@@ -47,8 +47,8 @@ struct MacEventInspectorView: View {
                         }
                     }
                     if let address = meeting.address, !address.isEmpty,
-                       meeting.hasPhysicalLocation || meeting.joinURL == nil {
-                        infoRow("mappin.and.ellipse") {
+                       meeting.hasPhysicalLocation || meeting.hasDialInLocation || meeting.joinURL == nil {
+                        infoRow(meeting.hasDialInLocation ? "phone" : "mappin.and.ellipse") {
                             VStack(alignment: .leading, spacing: DS.Space.xs) {
                                 Text(address).foregroundStyle(.secondary).textSelection(.enabled)
                                 if meeting.hasPhysicalLocation { DirectionsButton(meeting: meeting) }

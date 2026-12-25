@@ -44,6 +44,30 @@ final class RetryPauseTests: XCTestCase {
         XCTAssertEqual(gate.remaining(at: t.addingTimeInterval(6)), 5, "the streak started over")
     }
 
+    func testQueuePressureOnlyPausesItsOwnProviderAndUnknownLimitsStillPauseBoth() {
+        let now = Date(timeIntervalSince1970: 1000)
+        let local = Data(#"{"error":{"scope":"operation_queue"}}"#.utf8)
+        var gate = ProviderOperationBackoff()
+        gate.record(429, response: local, for: .mail, at: now)
+        XCTAssertEqual(gate.remaining(for: .mail, at: now), 5)
+        XCTAssertNil(gate.remaining(for: .calendar, at: now))
+        XCTAssertTrue(gate.hasRefusal(for: .mail))
+        XCTAssertFalse(gate.hasRefusal(for: .calendar))
+        gate.record(204, response: Data(), for: .calendar, at: now)
+        XCTAssertEqual(gate.remaining(for: .mail, at: now), 5)
+        gate.record(429, response: local, for: .mail, at: now)
+        gate.record(429, response: Data(), for: .calendar, at: now)
+        XCTAssertEqual(gate.remaining(for: .mail, at: now), 10)
+        XCTAssertEqual(gate.remaining(for: .calendar, at: now), 5)
+        gate.record(200, response: Data(), for: .mail, at: now.addingTimeInterval(11))
+        XCTAssertFalse(gate.hasRefusal(for: .mail))
+        gate.record(429, response: local, for: .calendar, at: now.addingTimeInterval(12))
+        XCTAssertNil(gate.remaining(for: .mail, at: now.addingTimeInterval(12)))
+        XCTAssertEqual(gate.remaining(for: .calendar, at: now.addingTimeInterval(12)), 5)
+        gate.record(429, response: Data("{}".utf8), for: .calendar, at: now.addingTimeInterval(18))
+        XCTAssertEqual(gate.remaining(for: .mail, at: now.addingTimeInterval(18)), 5)
+    }
+
     func testAnUnsettledOperationKeepsBackingOffUpToHalfAnHour() {
         let held = PendingChangeResult.held("still running", seconds: 65)
         let waits = (1...12).map { held.retryDelay(streak: $0, jitter: 1) }
