@@ -125,6 +125,7 @@ name = "EMAIL"
 allowed_sender_addresses = ["book@ce.bananatheapp.com"]
 
 [vars]
+DISTRIBUTION_CHANNEL = "production"
 PUBLIC_URL = "https://api.bananatheapp.com"   # where Google sends change notices; https
 WEB_URL = "https://app.bananatheapp.com"
 BOOK_URL = "https://book.bananatheapp.com"    # the booking pages; their host is the only one they answer on
@@ -243,6 +244,9 @@ name = "EMAIL"
 allowed_sender_addresses = ["book@ce.bananatheapp.com"]
 
 [env.beta.vars]
+DISTRIBUTION_CHANNEL = "beta"
+SPACE_HISTORY_BYTES = "2147483648"
+SPACE_RELAY_SNAPSHOTS = "latest"
 PUBLIC_URL = "https://beta-api.bananatheapp.com"
 WEB_URL = "https://beta-app.bananatheapp.com"
 BOOK_URL = "https://beta-book.bananatheapp.com"

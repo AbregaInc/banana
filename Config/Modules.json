@@ -54,13 +54,14 @@
     },
     "email": {
       "condition": "BANANA_MODULE_EMAIL",
+      "privacy": ["NSPrivacyCollectedDataTypeEmailsOrTextMessages"],
       "markers": ["banana-unreleased-modules-built-in", "gmail.googleapis.com",
                   "https://www.googleapis.com/auth/gmail", "https://mail.google.com/"]
     }
   },
   "appStore": {
-    "about": "The optional modules the App Store app may carry. Empty: the App Store app is Plan, the calendar and the Assistant. A module named in BANANA_APP_STORE_MODULES (Config/Base.xcconfig) that is not listed here stops the project from generating, and tools/check-release.sh refuses an App Store archive that carries one. Turning one on is two deliberate edits, this list and that one.",
-    "allowedModules": []
+    "about": "The optional modules the App Store app may carry. Email is the only optional module in the production release. A module named in BANANA_APP_STORE_MODULES (Config/Base.xcconfig) that is not listed here stops the project from generating, and tools/check-release.sh refuses an App Store archive that carries one. Turning one on is two deliberate edits, this list and that one.",
+    "allowedModules": ["email"]
   },
   "features": {
     "about": "Parts of Plan a build carries or leaves out exactly as it does a module, named in BANANA_MODULES by their condition, but nobody switches them on or off: there is no AppModule for them.",

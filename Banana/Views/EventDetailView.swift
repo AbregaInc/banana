@@ -313,7 +313,16 @@ struct EventDetailView: View {
     }
 
     @ViewBuilder private var factRows: some View {
-        if let place = Self.place(meeting.address) {
+        if meeting.hasDialInLocation, let number = meeting.address {
+            row("phone", title: number)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("eventDetail.location")
+                .contextMenu {
+                    Button { UIPasteboard.general.string = number } label: {
+                        Label("Copy number", systemImage: "doc.on.doc")
+                    }
+                }
+        } else if let place = Self.place(meeting.address) {
             Button { directions() } label: {
                 row("mappin", title: place.name, detail: place.rest, opens: true)
             }

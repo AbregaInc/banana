@@ -665,6 +665,7 @@ struct RootView: View {
                     mobileMailSection.environment(\.sectionInFront, tabSelection.wrappedValue == .section(.mail)).measuresLayoutClass().toastHost()
                         .shellPage(bottomBar: bottomBarShell).erasedTab()
                 }
+                .badge(badges.mailInbox)
             }
             #endif
             #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_FOOD

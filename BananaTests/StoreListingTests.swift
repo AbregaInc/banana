@@ -109,7 +109,7 @@ final class StoreListingTests: XCTestCase {
     }
 
     private func appStoreField(_ name: String) throws -> String {
-        try String(contentsOf: Self.tool.appendingPathComponent("metadata/calendar-only/en-US/\(name).txt"), encoding: .utf8)
+        try String(contentsOf: Self.tool.appendingPathComponent("metadata/email-launch/en-US/\(name).txt"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -123,6 +123,7 @@ final class StoreListingTests: XCTestCase {
         let listing = words(try ["name", "subtitle", "keywords", "promotional_text", "description", "whats_new"]
             .map(appStoreField).joined(separator: " "))
         XCTAssertTrue(listing.contains("calendar"))
+        XCTAssertTrue(listing.contains("email"))
         for module in AppModule.allCases where !carried.contains(module) {
             XCTAssertFalse(listing.contains(words(module.rawValue).first ?? module.rawValue), "\(module) is left out of this build")
         }
@@ -138,7 +139,7 @@ final class StoreListingTests: XCTestCase {
     }
 
     private func flavour() throws -> [String: Any] {
-        let data = try Data(contentsOf: Self.tool.appendingPathComponent("flavours/calendar-only.json"))
+        let data = try Data(contentsOf: Self.tool.appendingPathComponent("flavours/email-launch.json"))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 

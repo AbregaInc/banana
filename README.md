@@ -95,7 +95,7 @@ Continue with Google, choose which calendars make you busy, and review which cal
 
 ## Channels and build flags
 
-Production and Beta ship from `main`. See [build settings](Config/Base.xcconfig) and the [release process](docs/release/RELEASE-PROCESS.md).
+Production and Beta ship from `main`. Production features are available to everyone or compiled out. Account trials run on Beta. Google permissions still determine which calendars and mailboxes you can use. See [build settings](Config/Base.xcconfig) and the [release process](docs/release/RELEASE-PROCESS.md).
 
 | Channel | iPhone and iPad | Mac | Service |
 | --- | --- | --- | --- |
