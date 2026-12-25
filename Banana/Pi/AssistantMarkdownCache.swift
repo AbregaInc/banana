@@ -110,24 +110,11 @@ final class AssistantMarkdownCache {
         return parsed
     }
 
-    func renderUncached(_ text: String) -> AttributedString {
-        lock.lock()
-        storedParseCount += 1
-        lock.unlock()
-        return Self.parseUncached(text)
-    }
-
     func handleMemoryPressure() {
         removeAll()
     }
 
     func removeAll() {
         cache.removeAllObjects()
-    }
-
-    func resetMetrics() {
-        lock.lock()
-        storedParseCount = 0
-        lock.unlock()
     }
 }

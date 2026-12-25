@@ -151,10 +151,10 @@ actor AppleRuntimeHost {
     private let databasePath: String
     private var context: JSContext?
     var resources: [String: Int] { ["databases": databases.count, "timers": timers.count, "modelRequests": modelRequests.count] }
-    private var toolHandler: AsyncHandler?
-    private var modelHandler: AsyncHandler?
-    private var modelStatusHandler: ModelStatusHandler?
-    private var eventHandler: EventHandler?
+    private let toolHandler: AsyncHandler?
+    private let modelHandler: AsyncHandler?
+    private let modelStatusHandler: ModelStatusHandler?
+    private let eventHandler: EventHandler?
     private let performanceTracker = HostPerformanceTracker()
     private var performanceTurnActive = false
     private var performanceModelCalls = 0
@@ -197,18 +197,6 @@ actor AppleRuntimeHost {
 
     deinit {
         for timer in timers.values { timer.cancel() }
-    }
-
-    func setHandlers(
-        toolHandler: AsyncHandler? = nil,
-        modelHandler: AsyncHandler? = nil,
-        modelStatusHandler: ModelStatusHandler? = nil,
-        eventHandler: EventHandler? = nil
-    ) {
-        if let toolHandler { self.toolHandler = toolHandler }
-        if let modelHandler { self.modelHandler = modelHandler }
-        if let modelStatusHandler { self.modelStatusHandler = modelStatusHandler }
-        if let eventHandler { self.eventHandler = eventHandler }
     }
 
     func installGlobal(_ name: String, value: Any) throws {
