@@ -332,6 +332,10 @@ try{
   afterHome
  });
  await interactivePost.close();
+ const settleFocus=page=>page.evaluate(async()=>{
+  const transitions=document.activeElement.getAnimations().filter(animation=>animation instanceof CSSTransition);
+  await Promise.allSettled(transitions.map(transition=>transition.finished));
+ });
  const subviewBase=base.replace(/\/$/,'')+'/blog/four-local-models-one-private-assistant/';
  const paperPage=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
  const paperErrors=[];
@@ -340,6 +344,7 @@ try{
  await paperPage.locator('#fig-5 select').first().waitFor();
  await paperPage.locator('#fig-5 select').first().focus();
  await paperPage.keyboard.press('Tab');
+ await settleFocus(paperPage);
  const paneBefore=await paperPage.evaluate(()=>{
   const pane=document.activeElement;
   const style=getComputedStyle(pane);
@@ -367,6 +372,7 @@ try{
  const mainCheck=await playgroundPage.evaluate(()=>({mains:document.querySelectorAll('#main').length,tag:document.getElementById('main')?.tagName,activeId:document.activeElement?.id}));
  await playgroundPage.locator('section button[aria-pressed]').last().focus();
  await playgroundPage.keyboard.press('Tab');
+ await settleFocus(playgroundPage);
  const promptFocus=await playgroundPage.evaluate(()=>{
   const el=document.activeElement;
   const style=getComputedStyle(el);
