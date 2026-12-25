@@ -1,15 +1,27 @@
 # Feature access
 
-Implementation status: production and staging run `20a230c3` with schema 0020.
-Production has no eligibility grants. On 6 November, the existing owner account in staging
-received Calendar Cloud and Email testing access until 13 November, after every registered
-device reported protocol 1. The existing Beta account was reconnected on 6 November: staging
-now has a Calendar server token with list/event scopes and status `ok`. Live Beta Calendar reads now succeed after the Workers transport fix. Gmail consent and
-remaining cross-device acceptance remain outstanding; eligibility alone does not grant Google permissions.
-Primary iOS/iPad and Mac TestFlight build 97 uses `11ec3140`; distribution evidence is recorded in
-[the rollout plan](CLOUD-AND-RELEASE-PLAN.md). Live-provider and device acceptance remain open.
-Deploy service/schema support before the clients. Guarded Calendar reads/writes and Mail
-reads/label operations exist; complete provider migration and cloud Mail remain unfinished.
+## Production
+
+Ship features to all accounts or compile them out. The Stable and App Store app configurations
+include Email and Calendar Cloud. The production service uses one published module set and
+ignores trial grants, denials, expirations and other devices on the account. The client applies
+the compiled feature set to valid session policies, including policies cached before an upgrade.
+Email appears even before connection. Production has no enrollment step.
+
+Current native clients send `X-Banana-Calendar-Transport: cloud` when requesting an account
+summary. Older clients treat the Calendar Cloud entry as an instruction to retire their local
+Google credential after a cloud read. Their summaries omit that instruction. This affects
+transport selection only. Every account has the same service capabilities. The header grants
+no access, has no effect on Beta policy and does not affect Mail. Before deploying, confirm
+older production clients still use direct Calendar and have no prior cloud migration to preserve.
+
+A session remains bound to its service and account. Mailbox operations still require a live
+Google link for that account with Gmail permission. Contact photos require separate Google
+permission and a current connection. Google Workspace policy, user choices and platform
+capabilities can affect individual operations. An invalid or missing policy cannot authorize
+network access. Never issue trial grants to prepare a production reviewer.
+
+## Beta and development
 
 Eligibility belongs to the existing authenticated Banana account. The `feature_access` table
 is environment-local and defaults to no grants. A connected Google identity is sufficient to
@@ -65,7 +77,7 @@ system store shared across builds. Use synthetic records on a test device for wr
 Pi and Dev keep Health writing disabled. Previously installed builds retain their earlier
 behavior until updated.
 
-## Administration
+## Beta administration
 
 Use the account ID from the selected deployment's authenticated account/administrative
 inventory. Keep real account IDs and operational output outside the public repository.
@@ -74,7 +86,7 @@ The tool validates without changing anything unless `--apply` is supplied:
 ```sh
 python3 Service/tools/feature-access.py --environment beta \
   --account '<existing-account-id>' --feature email --access grant \
-  --expires '2026-12-01T00:00:00Z'
+  --expires '<future-UTC-timestamp>'
 ```
 
 Run the same command with `--apply` to execute using the operator's existing Wrangler
@@ -104,11 +116,10 @@ primary app. Signed Dev `11692682` is installed on both phones, iPad and Mac, wi
 verified. Staging Calendar consent is stored; Gmail consent and live-provider acceptance remain open.
 
 Stable and iOS TestFlight share the existing App Store Connect record. TestFlight replaces
-Stable on a device. The Beta service uses separate data. Group membership controls build
-access, while account grants control feature availability.
-Production policy/schema support is deployed; explicit grants and provider validation remain.
+Stable on a device. Beta uses a separate service. TestFlight groups determine access to the
+build and Beta grants determine access to trial features.
 
-Archive checks inspect the primary app identity: Email requires the `testflight` channel and
-a bundle identifier equal to `BananaPrimaryBundleIdentifier`. A nested app cannot authorize
-a Stable archive. Use `AppStore` for public submission. The release tools check the
-channel and upload receipt before changing a draft. These checks do not constitute Apple/Google approval.
+Archive checks require the primary app identity, the production service and only the approved
+module set on Stable and App Store builds. TestFlight checks the Beta service and its own
+module set. A nested app cannot authorize its parent. The release tools check the channel and
+upload receipt before changing a draft. Apple and Google review remain separate.

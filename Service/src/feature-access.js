@@ -4,7 +4,10 @@ export const FITNESS_ACCESS = 'SELECT enabled, expires_at FROM fitness_access WH
 export const ACCOUNT_FEATURES = `SELECT feature, enabled, expires_at FROM feature_access WHERE account_id = ?
   UNION ALL SELECT 'fitness' AS feature, enabled, expires_at FROM fitness_access WHERE account_id = ?`;
 
+const productionFeatures = Object.freeze(['calendarCloud', 'email']);
+
 export async function featureAllowed(deps, account, feature) {
+  if (deps.config?.productionFeatures) return Boolean(account) && productionFeatures.includes(feature);
   if (!account || !FEATURES.includes(feature) || !await providerDevicesReady(deps, account)) return false;
   const row = feature === 'fitness' ? await deps.db.first(FITNESS_ACCESS, account) : await deps.db.first(
     'SELECT enabled, expires_at FROM feature_access WHERE account_id = ? AND feature = ?', account, feature);
@@ -13,6 +16,10 @@ export async function featureAllowed(deps, account, feature) {
 
 export async function featurePolicy(deps, account) {
   const now = deps.now();
+  if (deps.config?.productionFeatures) {
+    const enabled = account ? productionFeatures : [];
+    return { version: 1, issuedAt: now, expiresAt: now + POLICY_TTL, enabled, persistent: enabled };
+  }
   const rows = await deps.db.all(ACCOUNT_FEATURES, account, account);
   const ready = await providerDevicesReady(deps, account);
   const active = rows.filter(r => ready && FEATURES.includes(r.feature) && Number(r.enabled) === 1
@@ -22,6 +29,13 @@ export async function featurePolicy(deps, account) {
     expiresAt: Math.min(now + POLICY_TTL, ...active.filter(r => r.expires_at != null).map(r => Number(r.expires_at))),
     enabled: active.map(r => r.feature).sort(),
     ...(persistent.length > 0 ? { persistent } : {}) };
+}
+
+export async function accountPolicy(deps, account, calendarTransport) {
+  const policy = await featurePolicy(deps, account);
+  if (!deps.config?.productionFeatures || calendarTransport === 'cloud') return policy;
+  const enabled = policy.enabled.filter(name => name !== 'calendarCloud');
+  return { ...policy, enabled, persistent: enabled };
 }
 
 export function googleCapabilities(link) {

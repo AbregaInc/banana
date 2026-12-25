@@ -1,7 +1,4 @@
-"""The App Store app carries no optional module (Workouts, Food, Notes, Podcasts, Email) and says
-nothing about one: the flag is empty, turning a module on is refused unless Modules.json allows it,
-the derived Info.plist drops what a left-out module owns and rewrites the purpose strings that
-described it, and the release check refuses an archive that still carries any of it."""
+"""Production permits Email and keeps other optional capabilities out of release artifacts."""
 import contextlib
 import importlib.util
 import io
@@ -31,19 +28,16 @@ def derived(info, have=frozenset()):
 
 
 class TheFlagTests(unittest.TestCase):
-    def test_the_app_store_flag_names_no_optional_module(self):
-        self.assertEqual(modules.xcconfig("BANANA_APP_STORE_MODULES"), "",
-                         "the App Store app carries no optional module: see Config/Modules.json appStore")
-        self.assertEqual(modules.carried(modules.xcconfig("BANANA_APP_STORE_MODULES")), set())
-
-    def test_email_is_off_in_the_app_store_configuration(self):
-        self.assertRegex((ROOT / "Config/Base.xcconfig").read_text(), r"(?m)^BANANA_LOCAL_EMAIL\[config=AppStore\]\s*=\s*NO\s*$")
+    def test_production_includes_only_the_email_module(self):
+        self.assertEqual(modules.xcconfig("BANANA_APP_STORE_MODULES"), "BANANA_MODULE_EMAIL")
+        self.assertEqual(modules.carried(modules.xcconfig("BANANA_APP_STORE_MODULES")), {"email"})
+        self.assertRegex((ROOT / "Config/Base.xcconfig").read_text(), r"(?m)^BANANA_LOCAL_EMAIL\[config=AppStore\]\s*=\s*YES\s*$")
 
     def test_the_assistant_stays_on_in_the_app_store_configuration(self):
         self.assertRegex((ROOT / "Config/Base.xcconfig").read_text(), r"(?m)^BANANA_LOCAL_AI\[config=AppStore\]\s*=\s*YES\s*$")
 
-    def test_no_module_is_allowed_for_the_app_store(self):
-        self.assertEqual(modules.MAP["appStore"]["allowedModules"], [])
+    def test_only_email_is_allowed_for_the_app_store(self):
+        self.assertEqual(modules.MAP["appStore"]["allowedModules"], ["email"])
 
     def test_a_module_that_is_not_allowed_is_refused(self):
         self.assertEqual(modules.refused_for_app_store(set()), [])
@@ -135,7 +129,23 @@ class ReleaseCheckTests(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 return modules.check(app), output.getvalue()
 
-    def test_an_app_store_archive_that_carries_a_module_is_refused(self):
+    def test_production_email_checks_the_host_marker_and_privacy(self):
+        info = dict(CFBundleIdentifier="org.example.banana", BananaPrimaryBundleIdentifier="org.example.banana",
+                    BananaModules="BANANA_MODULE_EMAIL", BananaServiceHost="api.bananatheapp.com")
+        privacy = (ROOT / modules.PRIVACY_MANIFEST[1]).read_bytes()
+        files = {"banana-local-features.txt": b"AI\nEMAIL\n", "PrivacyInfo.xcprivacy": privacy}
+        for channel in ("stable", "appstore"):
+            info["BananaReleaseChannel"] = channel
+            with self.subTest(channel=channel):
+                self.assertEqual(self.check_app(info, files)[0], 0)
+                for key, bad in (("BananaServiceHost", "beta-api.bananatheapp.com"),
+                                 ("BananaPrimaryBundleIdentifier", ""),
+                                 ("BananaModules", "BANANA_MODULE_EMAIL BANANA_FEATURE_VOICE")):
+                    self.assertEqual(self.check_app({**info, key: bad}, files)[0], 1)
+                self.assertEqual(self.check_app(info, {**files, "banana-local-features.txt": b"AI\n"})[0], 1)
+                self.assertEqual(self.check_app(info, {**files, "PrivacyInfo.xcprivacy": plistlib.dumps({})})[0], 1)
+
+    def test_an_app_store_archive_that_carries_an_unapproved_module_is_refused(self):
         status, output = self.check_app({"BananaModules": "BANANA_MODULE_PODCASTS", "BananaReleaseChannel": "appstore"})
         self.assertEqual(status, 1)
         self.assertIn("podcasts", output)

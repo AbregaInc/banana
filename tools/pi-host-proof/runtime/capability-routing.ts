@@ -627,7 +627,7 @@ function containsRawToolCallMarkup(value: string): boolean {
 }
 
 const MAIL_SOURCE_PATTERN =
-  /\b(?:e-?mails?|mail|mailbox|inbox|sent|starred|drafts|(?:email|mail|gmail|my) draft|attachments?|pdf|csv|gmail|threads?|messages?|conversation with)\b/i;
+  /\b(?:e-?mail(?:s|ed|ing)?|mail|mailbox|inbox|sent|starred|drafts|(?:email|mail|gmail|my) draft|attachments?|pdf|csv|gmail|threads?|messages?|conversation with)\b/i;
 
 const NON_MAIL_DOMAIN_PATTERN =
   /\b(?:calendar|schedule|meet|meets|met|meetings?|events?|agenda|reminders?|tasks?|to-?dos?|weather|forecast|workouts?|exercise|sleep|hrv|recovery|calories|protein|carbs|macros|meals?|podcasts?|episodes?|routines?|notes?)\b/i;
