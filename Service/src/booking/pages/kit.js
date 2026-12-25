@@ -118,9 +118,10 @@ export function kit() {
     const theirs = hz && hz !== z && offset(b.start, hz) !== offset(b.start, z)
       ? " · " + (key(b.start, hz) !== key(b.start, z) ? day(b.start, hz, loc) + " " : "") + time(b.start, hz, loc) + " for " + first : "";
     const ready = !!b.manageUrl, sent = b.invite ? b.invite === "sent" : ready && !o.pending;
-    if (b.status === "cancelled") return '<h2 id="card-t" tabindex="-1">Cancelled</h2><p class="when"><b>' + esc(day(b.start, z, loc) + ", " + range(b.start, b.end, z, loc)) + "</b><br>" +
+    const hid = esc(o.headId || "card-t");
+    if (b.status === "cancelled") return '<h2 id="' + hid + '" tabindex="-1">Cancelled</h2><p class="when"><b>' + esc(day(b.start, z, loc) + ", " + range(b.start, b.end, z, loc)) + "</b><br>" +
       esc(zoneName(z)) + "</p><p>" + esc(type.title || "") + (first ? " with " + esc(host.name) : "") + "</p>";
-    return (o.head || o.sending ? "" : CHECK) + '<h2 id="card-t" tabindex="-1">' + esc(o.head || (o.sending ? "Booking…" : o.moved ? "Moved" : "Booked")) + "</h2>" +
+    return (o.head || o.sending ? "" : CHECK) + '<h2 id="' + hid + '" tabindex="-1">' + esc(o.head || (o.sending ? "Booking…" : o.moved ? "Moved" : "Booked")) + "</h2>" +
       '<p class="when"><b>' + esc(day(b.start, z, loc) + ", " + range(b.start, b.end, z, loc)) + "</b><br>" + esc(zoneName(z) + theirs) + "</p>" +
       "<p>" + esc(type.title || "") + (first ? " with " + esc(host.name) : "") + "</p>" +
       place(p, b.placeDetail, host, !sent) +

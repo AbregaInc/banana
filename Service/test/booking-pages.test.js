@@ -8,7 +8,7 @@ import { jsonData } from "../src/booking/pages/index.js";
 import { ICON, LOGO } from "../src/booking/pages/brand.gen.js";
 import { kit } from "../src/booking/pages/kit.js";
 import { SCRIPTS, HEAD, KIT, SOURCE } from "../src/booking/pages/scripts.gen.js";
-import { codePart, core } from "../src/booking/pages/client.js";
+import { codePart, confirmedPart, core } from "../src/booking/pages/client.js";
 import { sources } from "../src/booking/pages/sources.js";
 import { hashOf } from "../tools/build-book-scripts.mjs";
 import { CSS } from "../src/booking/pages/style.js";
@@ -763,6 +763,7 @@ function makeDayPickerHarness(pageHtml, pageData) {
     },
     localStorage: { getItem() { return null; }, setItem() {} },
     setInterval() {},
+    clearTimeout() {},
     setTimeout(fn) { fn(); if (live.textContent) announcements.push(live.textContent); },
     innerWidth: 1024,
     matchMedia: () => ({ matches: false }),
@@ -849,4 +850,155 @@ test("shared day picker keeps one tabbable day per month, preserves focus, navig
     assert.equal(h.activeElement.getAttribute("aria-pressed"), "true", name);
     assert.equal(h.activeElement.getAttribute("tabindex"), null, name);
   }
+});
+
+test("dialog IDs are scoped, #sheet has persistent #sheet-body and #sheet-live, and confirmed Undone heading is focusable", () => {
+  const b = booking();
+  assert.match(K.card({ booking: b, zone: NY, loc: "en-US", host, type: type(), headId: "mine-t" }), /<h2 id="mine-t" tabindex="-1">Booked<\/h2>/);
+  assert.match(K.card({ booking: { ...b, status: "cancelled" }, zone: NY, loc: "en-US", host, type: type(), headId: "sheet-t" }), /<h2 id="sheet-t" tabindex="-1">Cancelled<\/h2>/);
+
+  for (const name of ["times", "manage"]) {
+    const html = pages[name](SAMPLES[name]).html;
+    assert.match(html, /<dialog id="sheet" aria-labelledby="sheet-t"><p id="sheet-live" class="sr" role="status" aria-live="polite"><\/p><div id="sheet-body"><\/div><\/dialog>/, name);
+    const ids = [...html.replace(/<script[\s\S]*?<\/script>/g, "").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length, `${name} has duplicate ids: ${ids.filter((x, i) => ids.indexOf(x) !== i)}`);
+  }
+
+  const manageHtml = pages.manage(SAMPLES.manage).html;
+  assert.match(manageHtml, /id="mine"[^>]*><h2 id="mine-t" tabindex="-1">Your time<\/h2>/);
+  assert.doesNotMatch(manageHtml.replace(/<script[\s\S]*?<\/script>/g, ""), /id="card-t"/);
+
+  const timesHtml = pages.times(SAMPLES.times).html;
+  assert.match(timesHtml, /<template id="tf">[\s\S]*<h2 id="sheet-t"><\/h2>/);
+
+  const confData = JSON.parse(/<script type="application\/json" id="bk">([\s\S]*?)<\/script>/.exec(pages.confirmed(SAMPLES.confirmed).html)[1]);
+  assert.match(confData.bye, /^<h1 tabindex="-1">Undone<\/h1>/);
+
+  for (const name of ["times", "manage"]) {
+    const src = sources()[name];
+    assert.doesNotMatch(src, /\$\("#card-t"\)/, `${name} should not query #card-t`);
+    assert.doesNotMatch(src, /id="card-t"/, `${name} should not emit id="card-t" in modal`);
+    assert.match(src, /sheet\.querySelector\("#sheet-t"\)/, `${name} scopes heading query to sheet`);
+  }
+
+  const timesSrc = sources().times;
+  const undoSrc = timesSrc.slice(timesSrc.indexOf("const undoLate ="), timesSrc.indexOf("function revert("));
+  assert.match(undoSrc, /focusHead\(\)/);
+  assert.match(undoSrc, /say\(r\.s === 409 \? "Too late to undo" : oops\(r\), true\)/);
+
+  const manageSrc = sources().manage;
+  const moveSrc = manageSrc.slice(manageSrc.indexOf("function moveTo(s)"), manageSrc.indexOf("const tap = moveTo"));
+  assert.match(moveSrc, /shown\(o\);\s*focusHead\(\);/);
+  assert.match(moveSrc, /<p role="alert" id="sheet-t" tabindex="-1">/);
+  assert.match(moveSrc, /pop\([^)]*id="sheet-t" tabindex="-1"[\s\S]*focusHead\(\);/);
+});
+
+test("say() routes announcements to #sheet-live when #sheet is open and #live when closed", async () => {
+  const mk = (attrs = {}) => ({
+    textContent: "",
+    attrs: { ...attrs },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k]; },
+  });
+  const live = mk({ "aria-live": "polite" });
+  const sheetLive = mk({ role: "status", "aria-live": "polite" });
+  const sheet = { open: false, querySelector: (s) => (s === "#sheet-live" ? sheetLive : null) };
+  const doc = {
+    documentElement: { classList: { remove() {} } },
+    querySelector: (s) => (s === "#live" ? live : s === "#sheet" ? sheet : null),
+    querySelectorAll: () => [],
+    addEventListener() {},
+  };
+  let timerFn = null;
+  const sandbox = {
+    document: doc,
+    Intl,
+    setInterval() { return 0; },
+    clearTimeout() {},
+    setTimeout(fn) { timerFn = fn; return 1; },
+    localStorage: { getItem: () => null, setItem() {} },
+    K,
+    D: { z: "UTC", l: "en-US" },
+  };
+  const body = core.toString();
+  const wrapped = "(" + body.slice(0, body.lastIndexOf("}")) + "; return { say }; })";
+  const { say } = vm.runInNewContext(wrapped, sandbox)(K, sandbox.D);
+
+  say("Times in UTC");
+  timerFn();
+  assert.equal(live.textContent, "Times in UTC");
+  assert.equal(sheetLive.textContent, "");
+
+  sheet.open = true;
+  say("Copied");
+  timerFn();
+  assert.equal(sheetLive.textContent, "Copied");
+  assert.equal(sheetLive.attrs.role, "status");
+  assert.equal(sheetLive.attrs["aria-live"], "polite");
+
+  say("Too late to undo", true);
+  timerFn();
+  assert.equal(sheetLive.textContent, "Too late to undo");
+  assert.equal(sheetLive.attrs.role, "alert");
+  assert.equal(sheetLive.attrs["aria-live"], "assertive");
+});
+
+test("confirmedPart focuses h1 Undone after successful undo", async () => {
+  const handlers = [];
+  const main = { innerHTML: "" };
+  const h1 = { focused: false, focus() { this.focused = true; } };
+  const said = [];
+  const sandbox = {
+    D: { b: { manageUrl: "/m/abc.sig" }, bye: '<h1 tabindex="-1">Undone</h1>' },
+    U: { undo: "/b/undo" },
+    H: handlers,
+    $: (s) => (s === "main" ? main : s === "h1" ? h1 : null),
+    setTimeout() {},
+    api: async () => ({ s: 204 }),
+    ok: (r) => r.s === 204,
+    say: (t) => said.push(t),
+  };
+  vm.runInNewContext("(" + confirmedPart.toString() + ")()", sandbox);
+  const btn = { disabled: false };
+  handlers[0](btn, { undo: "" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(main.innerHTML, '<h1 tabindex="-1">Undone</h1>');
+  assert.equal(h1.focused, true);
+  assert.deepEqual(said, ["Undone"]);
+});
+
+test("a booking update preserves the focused Undo control, then restores focus when it expires", () => {
+  const doc = { activeElement: null };
+  function node(name, children = []) {
+    const el = {
+      children,
+      getAttribute: () => name,
+      get firstElementChild() { return children[0] ?? null; },
+      get nextElementSibling() { return this.parent.children[this.parent.children.indexOf(this) + 1] ?? null; },
+      contains: target => target === el || children.some(child => child.contains(target)),
+      querySelector: selector => children.find(child => selector === "." + child.getAttribute("class")),
+      isEqualNode: other => !children.length && name === other.getAttribute("class"),
+      focus() { doc.activeElement = this; },
+      remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); },
+      insertBefore(child, at) {
+        child.remove();
+        children.splice(at ? children.indexOf(at) : children.length, 0, child);
+        child.parent = el;
+      },
+    };
+    for (const child of children) child.parent = el;
+    return el;
+  }
+  const undo = node("btn"), card = node("card", [node("undo", [undo])]);
+  const source = sources().times;
+  const patch = vm.runInNewContext("(" + source.slice(source.indexOf("function patch("), source.indexOf("function shown(")) + ")", { doc });
+  undo.focus();
+  doc.createElement = () => node("root", [node("undo", [node("progress"), node("btn")])]);
+  patch(card, "");
+  assert.equal(card.children[0].children[1], undo);
+  assert.equal(doc.activeElement, undo);
+  const close = node("x");
+  doc.createElement = () => node("root", [close]);
+  patch(card, "");
+  assert.equal(doc.activeElement, close);
 });
