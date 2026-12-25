@@ -17,6 +17,23 @@ final class BottomBarShellUITest: XCTestCase {
         return app
     }
 
+    func testNativeMailTabShowsItsUnreadBadgeWhileSelected() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-preview", "--ui-audit", "--disable-icloud", "--dummy-health", "--store-capture",
+                               "-finishSetupDismissed", "YES", "-onboardingCompleted", "YES", "--modules", "everything",
+                               "--tab", "mail", "--mail-fresh"]
+        app.withoutSpaceSync()
+        app.launch()
+        let tabs = app.tabBars.firstMatch
+        try XCTSkipUnless(tabs.waitForExistence(timeout: 10), "Requires the native vertical tab bar")
+        let mail = tabs.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "Email", "Messages")).firstMatch
+        XCTAssertTrue(mail.waitForExistence(timeout: 5))
+        XCTAssertTrue(mail.isSelected)
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            (mail.value as? String)?.contains { ($0.wholeNumberValue ?? 0) > 0 } == true
+        }, "A selected native Mail tab should expose its positive unread count")
+    }
+
     func testThreadStepsShareTheReadersTopRow() throws {
         let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-open", "q3"])
         let older = app.buttons["mail.thread.older"].firstMatch

@@ -2,6 +2,7 @@ import XCTest
 
 @MainActor
 final class LatestWorkLaneTests: XCTestCase {
+    @MainActor
     private final class Gate {
         private var waiting: [CheckedContinuation<Void, Never>] = []
         func pass() async { await withCheckedContinuation { waiting.append($0) } }

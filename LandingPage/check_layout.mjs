@@ -1,4 +1,5 @@
 import { chromium } from 'playwright-core';
+import axe from 'axe-core';
 import { mkdirSync,writeFileSync } from 'node:fs';
 const base=process.argv[2] || 'http://127.0.0.1:8897';
 const out=new URL(process.argv[3] || '../docs/blog/calendar-renderer/evidence/',import.meta.url);
@@ -8,7 +9,7 @@ const results=[];
 try{
  for(const width of [375,768,1440]){
   const context=await browser.newContext({viewport:{width,height:1000},reducedMotion:'reduce'});
-  for(const path of ['/','/email/','/calendar/','/local-ai/','/compare/','/compare/banana-vs-superhuman/','/compare/banana-vs-sunsama/','/blog/','/blog/optimizing-calendar-rendering-with-ai/','/about','/support','/privacy','/terms']){
+  for(const path of ['/','/email/','/calendar/','/local-ai/','/guides/how-busy-blocks-work/','/compare/','/compare/banana-vs-superhuman/','/compare/banana-vs-sunsama/','/blog/','/blog/optimizing-calendar-rendering-with-ai/','/about','/support','/privacy','/terms']){
    const page=await context.newPage(); const errors=[];
    page.on('pageerror',e=>errors.push(e.message));
    const response=await page.goto(base+path,{waitUntil:'networkidle'});
@@ -18,7 +19,19 @@ try{
     images.forEach(img=>{if(img.loading==='lazy')img.loading='eager'});
     await Promise.allSettled(images.map(img=>img.decode()));
    });
-   const check=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,h1:document.querySelectorAll('h1').length,main:document.querySelectorAll('main').length,images:[...document.images].filter(i=>!i.complete||!i.naturalWidth).map(i=>i.src),navVisible:[...document.querySelectorAll('header nav a')].filter(a=>a.getClientRects().length).map(a=>a.textContent)}));
+   const check=await page.evaluate(()=>{
+    const mainLinks=[...document.querySelectorAll('header.top nav[aria-label="Main"] a')];
+    return {
+     width:innerWidth,
+     scrollWidth:document.documentElement.scrollWidth,
+     h1:document.querySelectorAll('h1').length,
+     main:document.querySelectorAll('main').length,
+     images:[...document.images].filter(i=>!i.complete||!i.naturalWidth).map(i=>i.src),
+     navTotal:mainLinks.length,
+     navVisible:[...document.querySelectorAll('header nav a')].filter(a=>a.getClientRects().length).map(a=>a.textContent),
+     navTargetsMet:mainLinks.every(a=>{const r=a.getBoundingClientRect();return r.width>=24&&r.height>=24;})
+    };
+   });
    const scene=path!=='/'||await page.evaluate(()=>{
     const chrome=document.querySelector('.scene > .app-chrome');
     const email=document.querySelector('.scene > .panel-mail').getBoundingClientRect();
@@ -49,7 +62,7 @@ try{
     return section.querySelector('h2').textContent==='Scheduling built in'&&
      (matchMedia('(max-width:680px)').matches ? copy.bottom<=illustration.top : illustration.right<=copy.left);
    });
-   const passed=response.status()===200&&check.scrollWidth<=width&&check.h1===1&&check.main===1&&!check.images.length&&!errors.length&&scene&&calendarSync&&bookingLayout;
+   const passed=response.status()===200&&check.scrollWidth<=width&&check.h1===1&&check.main===1&&!check.images.length&&!errors.length&&(!check.navTotal||(check.navVisible.length===check.navTotal&&(width>650||check.navTargetsMet)))&&scene&&calendarSync&&bookingLayout;
    results.push({width,path,status:response.status(),passed,...check,errors});
    if(['/blog/','/blog/optimizing-calendar-rendering-with-ai/'].includes(path)&&(width===375||width===1440))await page.screenshot({path:new URL(`blog${path==='/blog/'?'-index':'-article'}-${width}.png`,out).pathname,fullPage:true});
    if(path==='/blog/'){
@@ -221,16 +234,152 @@ try{
   await reducedCarousel.locator('#plan-stop').isHidden()&&
   await reducedCarousel.locator('.plan-slide[data-position="current"]').getAttribute('data-device')==='iPad'});
  await reducedCarousel.close();
+ for(const width of [320,650]){
+  const narrow=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'});
+  for(const path of ['/blog/','/about','/guides/how-busy-blocks-work/','/compare/banana-vs-superhuman/','/support','/privacy','/terms']){
+   const page=await narrow.newPage();
+   const response=await page.goto(base+path,{waitUntil:'networkidle'});
+   await page.evaluate(()=>document.fonts.ready);
+   const navCheck=await page.evaluate(()=>{
+    const links=[...document.querySelectorAll('header.top nav[aria-label="Main"] a')];
+    const visible=links.filter(a=>a.getClientRects().length).map(a=>a.textContent);
+    const targetsMet=links.every(a=>{const r=a.getBoundingClientRect();return r.width>=24&&r.height>=24;});
+    return {scrollWidth:document.documentElement.scrollWidth,width:innerWidth,navTotal:links.length,navVisible:visible,targetsMet};
+   });
+   results.push({case:'editorial-mobile-nav',width,path,passed:response.status()===200&&navCheck.scrollWidth<=width&&navCheck.navTotal>0&&navCheck.navVisible.length===navCheck.navTotal&&navCheck.targetsMet,...navCheck});
+   await page.close();
+  }
+  await narrow.close();
+ }
  const compare=await browser.newPage({viewport:{width:320,height:850},reducedMotion:'reduce'});
  await compare.goto(base+'/compare/');
  const comparisons=await compare.locator('.compare-list a').evaluateAll(links=>links.map(link=>link.href));
  for(const url of comparisons){
   const reply=await compare.goto(url);
-  const fits=await compare.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
-  results.push({case:'comparison-mobile',path:new URL(url).pathname,passed:reply.status()===200&&fits&&
-   await compare.getByRole('heading',{name:'Local AI in Banana'}).isVisible()});
+  const mobile=await compare.evaluate(()=>{
+   const links=[...document.querySelectorAll('header.top nav[aria-label="Main"] a')];
+   return {
+    fits:document.documentElement.scrollWidth<=innerWidth,
+    navTotal:links.length,
+    navVisible:links.filter(a=>a.getClientRects().length).map(a=>a.textContent)
+   };
+  });
+  results.push({case:'comparison-mobile',path:new URL(url).pathname,passed:reply.status()===200&&mobile.fits&&mobile.navTotal>0&&mobile.navVisible.length===mobile.navTotal&&
+   await compare.getByRole('heading',{name:'Local AI in Banana'}).isVisible(),navVisible:mobile.navVisible});
  }
  await compare.close();
+ const interactivePost=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
+ const interactiveResponse=await interactivePost.goto(base+'/blog/four-local-models-one-private-assistant/',{waitUntil:'networkidle'});
+ const tablist=interactivePost.locator('[role="tablist"]');
+ await tablist.waitFor();
+ await interactivePost.addScriptTag({content:axe.source});
+ const axeResult=await interactivePost.evaluate(()=>window.axe.run(document,{runOnly:{type:'rule',values:['color-contrast','aria-prohibited-attr']}}));
+ const meterCheck=await interactivePost.locator('[role="meter"]').evaluateAll(meters=>
+  meters.length===4&&meters.every(meter=>{
+   const min=Number(meter.getAttribute('aria-valuemin'));
+   const max=Number(meter.getAttribute('aria-valuemax'));
+   const now=Number(meter.getAttribute('aria-valuenow'));
+   return min===0&&max>0&&now>=min&&now<=max&&
+    Boolean(meter.getAttribute('aria-valuetext'))&&Boolean(meter.getAttribute('aria-label'));
+  }));
+ const tabs=tablist.locator('[role="tab"]');
+ const tabCount=await tabs.count();
+ const firstTab=tabs.nth(0);
+ const secondTab=tabs.nth(1);
+ const lastTab=tabs.nth(tabCount-1);
+ const panel=interactivePost.locator('[role="tabpanel"]');
+ const panelId=await panel.getAttribute('id');
+ const activeTab=tablist.locator('[role="tab"][aria-selected="true"]');
+ const initialTabsValid=tabCount===6&&
+  await activeTab.count()===1&&
+  await activeTab.getAttribute('tabindex')==='0'&&
+  await tablist.locator('[role="tab"][tabindex="-1"]').count()===5&&
+  await panel.getAttribute('aria-labelledby')===await activeTab.getAttribute('id')&&
+  await tabs.evaluateAll((els,id)=>els.every(el=>el.getAttribute('aria-controls')===id),panelId);
+ await activeTab.focus();
+ await interactivePost.keyboard.press('Home');
+ const afterHome=await firstTab.evaluate(el=>document.activeElement===el)&&
+  await firstTab.getAttribute('aria-selected')==='true'&&
+  await firstTab.getAttribute('tabindex')==='0'&&
+  await panel.getAttribute('aria-labelledby')===await firstTab.getAttribute('id');
+ await interactivePost.keyboard.press('ArrowRight');
+ const afterArrowRight=await secondTab.evaluate(el=>document.activeElement===el)&&
+  await secondTab.getAttribute('aria-selected')==='true'&&
+  await secondTab.getAttribute('tabindex')==='0'&&
+  await firstTab.getAttribute('tabindex')==='-1'&&
+  await panel.getAttribute('aria-labelledby')===await secondTab.getAttribute('id');
+ await interactivePost.keyboard.press('End');
+ const afterEnd=await lastTab.evaluate(el=>document.activeElement===el)&&
+  await lastTab.getAttribute('aria-selected')==='true';
+ await interactivePost.keyboard.press('ArrowRight');
+ const afterWrapRight=await firstTab.evaluate(el=>document.activeElement===el)&&
+  await firstTab.getAttribute('aria-selected')==='true';
+ await interactivePost.keyboard.press('ArrowLeft');
+ const afterWrapLeft=await lastTab.evaluate(el=>document.activeElement===el)&&
+  await lastTab.getAttribute('aria-selected')==='true';
+ results.push({
+  case:'interactive-post-accessibility',
+  path:'/blog/four-local-models-one-private-assistant/',
+  passed:interactiveResponse.status()===200&&axeResult.violations.length===0&&meterCheck&&
+   initialTabsValid&&afterArrowRight&&afterEnd&&afterWrapRight&&afterWrapLeft&&afterHome,
+  axeViolations:axeResult.violations.map(v=>({id:v.id,count:v.nodes.length})),
+  meterCheck,
+  initialTabsValid,
+  afterArrowRight,
+  afterEnd,
+  afterWrapRight,
+  afterWrapLeft,
+  afterHome
+ });
+ await interactivePost.close();
+ const settleFocus=page=>page.evaluate(async()=>{
+  const transitions=document.activeElement.getAnimations().filter(animation=>animation instanceof CSSTransition);
+  await Promise.allSettled(transitions.map(transition=>transition.finished));
+ });
+ const subviewBase=base.replace(/\/$/,'')+'/blog/four-local-models-one-private-assistant/';
+ const paperPage=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
+ const paperErrors=[];
+ paperPage.on('pageerror',e=>paperErrors.push(e.message));
+ const paperResponse=await paperPage.goto(subviewBase+'?view=paper',{waitUntil:'networkidle'});
+ await paperPage.locator('#fig-5 select').first().waitFor();
+ await paperPage.locator('#fig-5 select').first().focus();
+ await paperPage.keyboard.press('Tab');
+ await settleFocus(paperPage);
+ const paneBefore=await paperPage.evaluate(()=>{
+  const pane=document.activeElement;
+  const style=getComputedStyle(pane);
+  return {isPane:pane?.classList.contains('paper-transcript-scroll')??false,role:pane?.getAttribute('role'),label:pane?.getAttribute('aria-label')??'',outlineStyle:style.outlineStyle,outlineWidth:parseFloat(style.outlineWidth)||0,outlineColor:style.outlineColor,scrollTop:pane?.scrollTop??0,scrollHeight:pane?.scrollHeight??0,clientHeight:pane?.clientHeight??0,windowY:window.scrollY};
+ });
+ await paperPage.keyboard.press('ArrowDown');
+ await paperPage.keyboard.press('PageDown');
+ await paperPage.waitForFunction(before=>(document.activeElement?.scrollTop??0)>before,paneBefore.scrollTop,{timeout:2000}).catch(()=>{});
+ const paneAfter=await paperPage.evaluate(()=>({scrollTop:document.activeElement?.scrollTop??0,windowY:window.scrollY}));
+ await paperPage.addScriptTag({content:axe.source});
+ const paperAxe=await paperPage.evaluate(async()=>{
+  const report=await window.axe.run(document,{runOnly:{type:'rule',values:['select-name','scrollable-region-focusable']}});
+  return {violations:report.violations.map(v=>({id:v.id,nodes:v.nodes.length})),selects:document.querySelectorAll('#fig-5 select').length,panes:document.querySelectorAll('#fig-5 .paper-transcript-scroll').length,mains:document.querySelectorAll('#main').length};
+ });
+ results.push({case:'paper-subview-a11y',passed:paperResponse.status()===200&&!paperErrors.length&&paperAxe.violations.length===0&&paperAxe.selects===2&&paperAxe.panes===2&&paperAxe.mains===1&&paneBefore.isPane&&paneBefore.role==='region'&&paneBefore.label.length>0&&paneBefore.outlineStyle!=='none'&&paneBefore.outlineWidth>=2&&paneBefore.outlineColor==='rgb(34, 29, 56)'&&paneBefore.scrollHeight>paneBefore.clientHeight&&paneAfter.scrollTop>paneBefore.scrollTop&&paneAfter.windowY===paneBefore.windowY,violations:paperAxe.violations,paneBefore,paneAfter,errors:paperErrors});
+ await paperPage.close();
+ const playgroundPage=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
+ const playgroundErrors=[];
+ playgroundPage.on('pageerror',e=>playgroundErrors.push(e.message));
+ const playgroundResponse=await playgroundPage.goto(subviewBase+'?view=playground',{waitUntil:'networkidle'});
+ await playgroundPage.locator('#playground-prompt').waitFor();
+ await playgroundPage.keyboard.press('Tab');
+ const skipFocused=await playgroundPage.evaluate(()=>document.activeElement?.classList.contains('skip')??false);
+ await playgroundPage.keyboard.press('Enter');
+ const mainCheck=await playgroundPage.evaluate(()=>({mains:document.querySelectorAll('#main').length,tag:document.getElementById('main')?.tagName,activeId:document.activeElement?.id}));
+ await playgroundPage.locator('section button[aria-pressed]').last().focus();
+ await playgroundPage.keyboard.press('Tab');
+ await settleFocus(playgroundPage);
+ const promptFocus=await playgroundPage.evaluate(()=>{
+  const el=document.activeElement;
+  const style=getComputedStyle(el);
+  return {id:el?.id,outlineStyle:style.outlineStyle,outlineWidth:parseFloat(style.outlineWidth)||0,outlineColor:style.outlineColor};
+ });
+ results.push({case:'playground-subview-a11y',passed:playgroundResponse.status()===200&&!playgroundErrors.length&&skipFocused&&mainCheck.mains===1&&mainCheck.tag==='MAIN'&&mainCheck.activeId==='main'&&promptFocus.id==='playground-prompt'&&promptFocus.outlineStyle!=='none'&&promptFocus.outlineWidth>=2&&promptFocus.outlineColor==='rgb(34, 29, 56)',skipFocused,mainCheck,promptFocus,errors:playgroundErrors});
+ await playgroundPage.close();
  writeFileSync(new URL('layout.json',out),JSON.stringify(results,null,2)+'\n');
  console.log(JSON.stringify({checks:results.length,failures:results.filter(r=>!r.passed)},null,2));
  if(results.some(r=>!r.passed))process.exitCode=1;

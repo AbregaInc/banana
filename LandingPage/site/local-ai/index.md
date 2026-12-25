@@ -2,6 +2,12 @@
 
 Ask about your schedule, check when you’re available, or prepare a reminder. In Email on Mac, turn on overnight drafts and review what Banana writes in the morning.
 
+[![Download on the App Store](https://bananatheapp.com/assets/img/download-on-the-app-store.svg)](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)
+
+[Join TestFlight beta](https://testflight.apple.com/join/47yxmU8U)
+
+iPhone · iPad · Mac
+
 ## Where the model runs
 
 On a compatible Apple silicon Mac, Banana can run a downloaded model on the Mac. On supported devices, it can also use Apple’s on-device model. With Desktop Link, your iPhone or iPad can send requests to the local model on your paired Mac.

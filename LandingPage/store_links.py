@@ -3,7 +3,8 @@
 Empty, the pages offer the direct Mac download and the iPhone and iPad TestFlight beta. Set to
 the App Store page Apple gives the app, the App Store handles new installs and TestFlight remains secondary.
 `build_content.py` writes the marked regions (`<!--store:name-->…<!--/store-->`) of the home and
-support pages and the About page from here; `check_site.py` fails when a page is out of step.
+support pages, the About page, editorial headers, and global footer acquisition links from here;
+`check_site.py` fails when a page is out of step.
 Never set an App Store address before Apple has published the app.
 """
 from __future__ import annotations
@@ -69,6 +70,19 @@ def regions(url: str | None) -> dict[str, str]:
         "end": buttons + f'\n    {beta}\n    <p class="fine">iPhone and iPad: iOS 26.1+. Mac: Apple silicon, macOS 26+. Calendar and Email require a Google account.</p>',
         "get": f'<h2>Getting Banana</h2>\n    <p>Get Banana on the <a href="{url}">App Store</a> for iPhone, iPad and Mac. If you downloaded Banana directly for Mac, check for updates in Settings → About → Updates.</p>\n    <p>To try upcoming features on iPhone and iPad, <a href="{TESTFLIGHT}">join the TestFlight beta</a>.</p>',
     }
+
+
+def editorial_header(url: str | None) -> str:
+    """The editorial page header CTA for the current state."""
+    if url is None:
+        return f'<a class="button" href="{MAC}">Download for Mac</a>'
+    return f'<a class="button" href="{url}">App Store</a>'
+
+
+def footer_links(url: str | None) -> list[tuple[str, str]]:
+    """Acquisition links for the global footer's Banana column."""
+    install = ("App Store", url) if url else ("Download for Mac", MAC)
+    return [install, ("TestFlight", TESTFLIGHT)]
 
 
 def about(url: str | None) -> str:

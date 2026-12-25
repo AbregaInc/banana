@@ -113,6 +113,44 @@ class PublishingTests(unittest.TestCase):
         rendered=MD.render(f'```diagram\nsrc: {src}\ncaption: A diagram\n```\n')
         self.assertIn(f'<a class="diagram-full" href="{src}">Open full size</a>',rendered)
         self.assertIn('.diagram-full',(Path(__file__).parent/'site/editorial.js').read_text())
+
+    def test_diagram_separates_svg_from_enlarge_button(self):
+        from bs4 import BeautifulSoup
+
+        src = '/assets/blog/optimizing-calendar-rendering-with-ai/calendar-viewport.svg'
+        rendered = MD.render(f'```diagram\nsrc: {src}\nalt: Viewport flowchart\ncaption: A diagram\n```\n')
+        soup = BeautifulSoup(rendered, 'html.parser')
+        figure = soup.select_one('figure[data-diagram]')
+        self.assertIsNotNone(figure)
+        frame = figure.select_one('.diagram-frame')
+        self.assertIsNotNone(frame)
+        self.assertIsNotNone(frame.find('svg'))
+        button = figure.select_one('button.diagram-open')
+        self.assertIsNotNone(button)
+        self.assertIsNone(button.find('svg'))
+        visible = button.get_text(' ', strip=True)
+        self.assertEqual(visible, 'Enlarge diagram')
+        self.assertTrue((button.get('aria-label') or '').startswith(visible))
+
+    def test_published_blog_diagrams_separate_svg_from_enlarge_button(self):
+        from bs4 import BeautifulSoup
+
+        site_dir = REPO / 'LandingPage/site/blog'
+        checked = 0
+        for page_path in sorted(site_dir.glob('*/index.html')):
+            soup = BeautifulSoup(page_path.read_text(), 'html.parser')
+            for figure in soup.select('figure[data-diagram]'):
+                frame = figure.select_one('.diagram-frame')
+                button = figure.select_one('button.diagram-open')
+                self.assertIsNotNone(frame, str(page_path))
+                self.assertIsNotNone(frame.find('svg'), str(page_path))
+                self.assertIsNotNone(button, str(page_path))
+                self.assertIsNone(button.find('svg'), str(page_path))
+                visible = button.get_text(' ', strip=True)
+                self.assertEqual(visible, 'Enlarge diagram', str(page_path))
+                self.assertTrue((button.get('aria-label') or '').startswith(visible), str(page_path))
+                checked += 1
+        self.assertGreaterEqual(checked, 6)
     def test_no_duplicate_h1_or_unsized_markdown_image(self):
         for extra in ['\n# Another title\n','\n![image](/assets/img/social.png)\n']:
             with TemporaryDirectory() as temp:
@@ -236,12 +274,89 @@ class StoreSwitchTests(unittest.TestCase):
 
         home = BeautifulSoup((self.SITE / 'index.html').read_text(), 'html.parser')
         email = BeautifulSoup((self.SITE / 'email/index.html').read_text(), 'html.parser')
+        local_ai = BeautifulSoup((self.SITE / 'local-ai/index.html').read_text(), 'html.parser')
         self.assertIsNotNone(home.select_one('#email-feature a[href="/email/"]'))
-        for page in (home, email):
+        for page in (home, email, local_ai):
             links = [link['href'] for link in page.select('.intro .download-actions a')]
             self.assertEqual(links, [store_links.app_store_url() or store_links.MAC])
             self.assertEqual(page.select_one('.intro .download-actions + .beta-link a')['href'], store_links.TESTFLIGHT)
             self.assertIsNone(page.select_one('a[href="/download/mac-beta"]'))
+
+    def test_subpage_headers_local_ai_and_footers_follow_store_switch(self):
+        from bs4 import BeautifulSoup
+        import store_links
+
+        comparison_source = (
+            '+++\n'
+            'title = "Banana vs Sample"\n'
+            'description = "Compare Banana with Sample."\n'
+            'published = 2026-10-27\n'
+            'updated = 2026-10-27\n'
+            'author = "Banana team"\n'
+            'category = "Calendar comparison"\n'
+            'draft = false\n'
+            'competitor = "Sample"\n'
+            'question = "How do they compare?"\n'
+            'summary = "A short summary."\n'
+            'banana_fit = "Fits Banana."\n'
+            'competitor_fit = "Fits Sample."\n'
+            '+++\n'
+            'Comparison body paragraph.\n'
+        )
+        for store_url in (self.URL, None):
+            with self.subTest(store=store_url), TemporaryDirectory() as temp:
+                root = Path(temp)
+                posts = root / 'posts'
+                guides = root / 'guides'
+                compare = root / 'compare'
+                for folder in (posts, guides, compare):
+                    folder.mkdir()
+                (posts / 'note.md').write_text(SOURCE)
+                (guides / 'guide.md').write_text(SOURCE.replace('Engineering', 'Calendar guide'))
+                (compare / 'banana-vs-sample.md').write_text(comparison_source)
+                (compare / 'banana-vs-mail.md').write_text(comparison_source.replace('Calendar comparison', 'Email comparison'))
+                out = root / 'site'
+                build(out, posts, TODAY, store=store_url)
+                subpages = [
+                    'about.html',
+                    'blog/index.html',
+                    'blog/note/index.html',
+                    'guides/index.html',
+                    'guides/guide/index.html',
+                    'compare/index.html',
+                    'compare/banana-vs-sample/index.html',
+                    'compare/banana-vs-mail/index.html',
+                    'calendar/index.html',
+                    'email/index.html',
+                    'local-ai/index.html',
+                ]
+                expected_href = store_url or store_links.MAC
+                expected_label = 'App Store' if store_url else 'Download for Mac'
+                expected_footer = [(expected_label, expected_href), ("TestFlight", store_links.TESTFLIGHT)]
+                self.assertEqual(store_links.footer_links(store_url), expected_footer)
+                for rel in subpages:
+                    soup = BeautifulSoup((out / rel).read_text(), 'html.parser')
+                    cta = soup.select_one('header.top nav a.button')
+                    self.assertIsNotNone(cta, rel)
+                    self.assertEqual(cta['href'], expected_href, rel)
+                    self.assertEqual(cta.get_text(strip=True), expected_label, rel)
+                    header_hrefs = [a['href'] for a in soup.select('header.top a[href]')]
+                    self.assertNotIn('https://app.bananatheapp.com/', header_hrefs, rel)
+                    footer_pairs = [(a.get_text(strip=True), a['href']) for a in soup.select('footer .site-directory a')]
+                    for pair in expected_footer:
+                        self.assertIn(pair, footer_pairs, rel)
+                    if store_url:
+                        self.assertNotIn(store_links.MAC, [href for _, href in footer_pairs], rel)
+                    else:
+                        self.assertFalse(any('apps.apple.com' in href for _, href in footer_pairs), rel)
+                local_ai = BeautifulSoup((out / 'local-ai/index.html').read_text(), 'html.parser')
+                actions = [a['href'] for a in local_ai.select('.intro .download-actions a')]
+                self.assertEqual(actions, [expected_href])
+                if store_url:
+                    self.assertIsNotNone(local_ai.select_one('.intro a.app-store-badge img[alt="Download on the App Store"]'))
+                else:
+                    self.assertIsNone(local_ai.select_one('.intro a.app-store-badge'))
+                self.assertEqual(local_ai.select_one('.intro .beta-link a')['href'], store_links.TESTFLIGHT)
 
     def test_launch_pages_treat_email_as_part_of_the_release(self):
         from bs4 import BeautifulSoup
