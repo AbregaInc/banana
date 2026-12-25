@@ -239,10 +239,8 @@ CALENDAR_PROOF = """<section class="versus-proof"><div><h2>A day in Banana</h2>
 <a href="/assets/img/ipad-plan.webp"><img src="/assets/img/ipad-plan.webp" width="1500" height="1125" loading="lazy" alt="Banana’s iPad week view with appointments, travel time, reminders, and routines."></a></section>"""
 LOCAL_AI_PROOF = """<section class="prose"><h2>Local AI in Banana</h2><p>Banana runs models on a supported device or paired Mac. Ask about your schedule or prepare a reminder. On Mac, the local model can also prepare email replies for review.</p><p><a href="/local-ai/">How local AI works in Banana</a></p></section>"""
 
-def render(title: str, description: str, path: str, body: str, schema: dict, *, article: bool = False, extra_head: str = "", image: tuple[str, str] = DEFAULT_IMAGE, email_download: bool = False, interactive_bundle: dict | None = None) -> str:
-    header_action = '<a class="button" href="/download/mac">Download for Mac</a>'
-    if path.startswith("/compare/") and not email_download:
-        header_action = '<a class="button" href="https://app.bananatheapp.com/">Open web app</a>'
+def render(title: str, description: str, path: str, body: str, schema: dict, *, article: bool = False, extra_head: str = "", image: tuple[str, str] = DEFAULT_IMAGE, store: str | None = None, interactive_bundle: dict | None = None) -> str:
+    header_action = store_links.editorial_header(store)
     template_name = "templates/interactive.html" if interactive_bundle else "templates/editorial.html"
     app_head = ""
     if interactive_bundle:
@@ -336,28 +334,28 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
             image = (post["image"], post["image_alt"])
         graph = {"@context": "https://schema.org", "@graph": [PUBLISHER, byline, {"@type": "BlogPosting" if section == "blog" else "Article", "@id": post["url"] + "#article", "headline": post["title"], "description": post["description"], "url": post["url"], "mainEntityOfPage": post["url"], "datePublished": pub, "dateModified": updated, "author": {"@id": byline["@id"]}, "publisher": {"@id": PUBLISHER["@id"]}, "image": ORIGIN + image[0], "inLanguage": "en", "isPartOf": {"@id": ORIGIN + f"/{section}/#{section}"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i, "name": name, "item": ORIGIN + link} for i, (name, link) in enumerate([("Home", "/"), (section_label, f"/{section}/"), (post["title"], path)], 1)]}]}
         extra = f'<meta property="article:published_time" content="{pub}">\n<meta property="article:modified_time" content="{updated}">'
-        write(f'{section}/{post["slug"]}/index.html', render(post["title"] + " · Banana", post["description"], path, body, graph, article=True, extra_head=extra, image=image, email_download=is_email, interactive_bundle=post.get("interactive_bundle")))
+        write(f'{section}/{post["slug"]}/index.html', render(post["title"] + " · Banana", post["description"], path, body, graph, article=True, extra_head=extra, image=image, store=store, interactive_bundle=post.get("interactive_bundle")))
     body = '<header class="intro"><p class="eyebrow">The Banana blog</p><h1 class="index-title">Building Banana.</h1><p>Engineering notes on the calendar, the app, and the tests behind them. What we built, what we measured, and what still needs work.</p><a href="/blog/feed.xml">Follow along with RSS →</a></header><section class="posts" aria-label="Latest posts">' + ("".join(rows) or '<p>No posts yet. Check back soon.</p>') + '</section>'
-    write("blog/index.html", render("Banana blog · Engineering and product development", "Engineering notes from the Banana team on calendar rendering, performance testing, and building a native daily planning app.", "/blog/", body, {"@context": "https://schema.org", "@type": "Blog", "@id": ORIGIN + "/blog/#blog", "url": ORIGIN + "/blog/", "name": "Banana blog", "publisher": PUBLISHER, "blogPost": [{"@type": "BlogPosting", "url": p["url"], "headline": p["title"]} for p in posts]}))
+    write("blog/index.html", render("Banana blog · Engineering and product development", "Engineering notes from the Banana team on calendar rendering, performance testing, and building a native daily planning app.", "/blog/", body, {"@context": "https://schema.org", "@type": "Blog", "@id": ORIGIN + "/blog/#blog", "url": ORIGIN + "/blog/", "name": "Banana blog", "publisher": PUBLISHER, "blogPost": [{"@type": "BlogPosting", "url": p["url"], "headline": p["title"]} for p in posts]}, store=store))
     guide_index = '<header class="intro"><h1>Calendar guides</h1></header>' + "".join(guide_rows)
-    write("guides/index.html", render("Calendar guides · Banana", "Step-by-step guides to planning across Google calendars with Banana.", "/guides/", guide_index, {"@context": "https://schema.org", "@type": "CollectionPage", "@id": ORIGIN + "/guides/#guides", "url": ORIGIN + "/guides/"}))
+    write("guides/index.html", render("Calendar guides · Banana", "Step-by-step guides to planning across Google calendars with Banana.", "/guides/", guide_index, {"@context": "https://schema.org", "@type": "CollectionPage", "@id": ORIGIN + "/guides/#guides", "url": ORIGIN + "/guides/"}, store=store))
     email_rows = "".join(comparison_rows["Email comparison"])
     calendar_rows = "".join(comparison_rows["Calendar comparison"])
     compare_index = ('<div class="compare-page comparison-groups"><h1>Compare Banana</h1>'
                      '<p>See how Banana compares on calendars, email, and where AI runs. <a href="/local-ai/">Local AI in Banana</a></p>'
                      f'<section id="calendar"><h2>Calendar apps</h2><ul class="compare-list">{calendar_rows}</ul></section>'
                      f'<section id="email"><h2>AI email apps</h2><ul class="compare-list">{email_rows}</ul></section></div>')
-    write("compare/index.html", render("Compare calendar and AI email apps · Banana", "Compare Banana with calendar and AI email apps. See how each handles availability, drafts, and where AI runs.", "/compare/", compare_index, {"@context": "https://schema.org", "@type": "CollectionPage", "@id": ORIGIN + "/compare/#compare", "url": ORIGIN + "/compare/"}))
+    write("compare/index.html", render("Compare calendar and AI email apps · Banana", "Compare Banana with calendar and AI email apps. See how each handles availability, drafts, and where AI runs.", "/compare/", compare_index, {"@context": "https://schema.org", "@type": "CollectionPage", "@id": ORIGIN + "/compare/#compare", "url": ORIGIN + "/compare/"}, store=store))
     calendar = (HERE / "templates/calendar.html").read_text()
     calendar = calendar.replace("$download", store_links.regions(store)["hero"])
-    write("calendar/index.html", render("Google Calendar planner for multiple accounts · Banana", "Plan across Google accounts with Apple Reminders, travel time and private Busy blocks on iPhone, iPad and Mac.", "/calendar/", calendar, {"@context": "https://schema.org", "@type": "WebPage", "url": ORIGIN + "/calendar/", "name": "Banana Calendar", "about": {"@id": ORIGIN + "/#application"}}))
+    write("calendar/index.html", render("Google Calendar planner for multiple accounts · Banana", "Plan across Google accounts with Apple Reminders, travel time and private Busy blocks on iPhone, iPad and Mac.", "/calendar/", calendar, {"@context": "https://schema.org", "@type": "WebPage", "url": ORIGIN + "/calendar/", "name": "Banana Calendar", "about": {"@id": ORIGIN + "/#application"}}, store=store))
     for path, template, title, description in (
         ("/email/", "email.html", "Email with local AI · Banana", "Read, organize, and reply in Banana. Local AI can check your calendars and prepare overnight drafts on your Mac."),
         ("/local-ai/", "local_ai.html", "Local AI for email and calendar · Banana", "See where Banana runs its models, how Desktop Link works, and how to use local AI for Email, Calendar, and reminders."),
     ):
         body = (HERE / "templates" / template).read_text().replace("$comparisons", f'<ul class="compare-list">{email_rows}</ul>').replace("$download", store_links.regions(store)["hero"])
         schema = {"@context": "https://schema.org", "@type": "WebPage", "url": ORIGIN + path, "name": title, "about": {"@id": ORIGIN + "/#application"}}
-        write(path.lstrip("/") + "index.html", render(title, description, path, body, schema, image=EMAIL_IMAGE, email_download=path == "/email/"))
+        write(path.lstrip("/") + "index.html", render(title, description, path, body, schema, image=EMAIL_IMAGE, store=store))
     about_body = (
         '<header class="intro"><h1>About Banana</h1>'
         '<p>Banana brings <a href="/email/">Email</a>, <a href="/calendar/">Google calendars</a>, reminders, routines, and travel time into one app. '
@@ -382,6 +380,7 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
             about_body,
             {"@context": "https://schema.org", "@graph": [PUBLISHER, AUTHOR, {"@type": "AboutPage", "url": ORIGIN + "/about", "name": "About Banana", "about": {"@id": ORIGIN + "/#application"}}]},
             image=EMAIL_IMAGE,
+            store=store,
         ),
     )
     ET.register_namespace("atom", "http://www.w3.org/2005/Atom")
@@ -406,7 +405,7 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
         if matching:
             ET.SubElement(item, f"{{{ns}}}lastmod").text = matching["updated"].isoformat()
     write("sitemap.xml", '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(sitemap, encoding="unicode") + "\n")
-    export_readers(out, ORIGIN)
+    export_readers(out, ORIGIN, store)
     manifest.write_text(json.dumps(sorted(generated), indent=2) + "\n")
     if preview:
         for file in out.rglob("*.html"):
