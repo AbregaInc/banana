@@ -179,7 +179,7 @@ final class WriteBackStatusTests: XCTestCase {
         XCTAssertEqual(errorStatus.featureSummary, "Needs attention")
 
         XCTAssertEqual(resolve(calendarAuthorized: false), .needsAttention)
-        XCTAssertEqual(resolve(hasDegradedSources: true, adoption: .running), .needsAttention)
+        XCTAssertEqual(resolve(adoption: .running, hasDegradedSources: true), .needsAttention)
         XCTAssertEqual(resolve(adoption: .running, destinationCount: 0), .needsAttention)
         XCTAssertEqual(resolve(cleanupPending: true), .cleanupPending)
         XCTAssertEqual(resolve(cleanupPending: true, cleanupRunning: true), .working)
