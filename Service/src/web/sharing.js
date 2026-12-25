@@ -12,6 +12,7 @@ import { parseRecordWindow } from '../space.js';
 import { lzfseDecompress } from '../../public/app/assets/vendor/lzfse.js';
 const MOST_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 const MOST_SNAPSHOT_DECODED = 24 * 1024 * 1024;
+const SHA = /^[0-9a-f]{64}$/;
 import { allowedTypes, allowedViews, feedAccess, calendarKey, normalizePolicy, policyExpired, projectHealthSnapshot, sharedCalendar } from './sharing-policy.js';
 
 const DAY = 86_400_000, HOUR = 3_600_000;
@@ -213,31 +214,36 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
       preferences: { distanceUnit: prefs?.distanceUnit ?? null, ownBundleID: phone?.bundle ?? null }, weekStartWeekday: calendarSettings(smart).weekStartWeekday,
       lastSync: latest?.at ?? null, now: now(), previewBack: preview ? `${home}#sharing/${row.id}` : undefined });
   });
-  async function recordsResponse(c, parameters) {
+  async function loadSharedRecords(c, parameters, { redactSnapshotBlobs = true } = {}) {
     const explicit = Boolean(parameters && typeof parameters === 'object');
     const { row, policy } = c.get('share'), type = explicit ? parameters.type : c.req.query('type'), after = (explicit ? parameters.after : c.req.query('after')) ?? '';
-    if (!allowedTypes(policy).has(type)) return error(c, 'not_shared', 403);
+    if (!allowedTypes(policy).has(type)) return { response: error(c, 'not_shared', 403) };
     const limit = Number(c.req.query('limit') ?? 100), ordered = c.req.query('order') === 'display';
-    if (after.length > 200 || !Number.isInteger(limit) || limit < 1 || limit > 100) return error(c, 'bad_request');
+    if (after.length > 200 || !Number.isInteger(limit) || limit < 1 || limit > 100) return { response: error(c, 'bad_request') };
     const parsed = parseRecordWindow(type, explicit ? parameters : {
       from: c.req.query('from'),
       to: c.req.query('to'),
       fromDay: c.req.query('fromDay'),
       toDay: c.req.query('toDay'),
     });
-    if (parsed.error) return error(c, 'bad_request');
+    if (parsed.error) return { response: error(c, 'bad_request') };
     const result = await spaceFor(row.owner_id).browse(type, after, limit, ordered, parsed.window);
     if (type === 'health.snapshot') result.records = result.records.map(record => ({ ...record,
-      fields: { v: record.fields.v?.$blob ? { $blob: 'shared-health-snapshot', ext: 'json' }
+      fields: { v: record.fields.v?.$blob
+        ? (redactSnapshotBlobs ? { $blob: 'shared-health-snapshot', ext: 'json' } : record.fields.v)
         : projectHealthSnapshot(record.fields.v ?? record.fields, policy) } }));
-    return c.json(result);
+    return { page: result };
+  }
+  const readSharedRecords = (c, parameters) => loadSharedRecords(c, parameters, { redactSnapshotBlobs: false });
+  async function recordsResponse(c, parameters) {
+    const loaded = await loadSharedRecords(c, parameters, { redactSnapshotBlobs: true });
+    return loaded.response ?? c.json(loaded.page);
   }
   app.get('/app/api/shared/:id/records', signedIn, shared, recordsResponse);
   async function calendarResponse(c, parameters) {
     const { row, policy } = c.get('share'), from = Number(parameters?.from ?? c.req.query('from')), to = Number(parameters?.to ?? c.req.query('to'));
     if (!Number.isFinite(from) || !Number.isFinite(to) || from <= 0 || to <= from || to - from > 8 * DAY || Math.abs(from - now()) > 366 * DAY) return error(c, 'bad_request');
     const links = await db.all("SELECT sub, email, refresh_token, scopes, status FROM google_links WHERE account_id = ? AND status <> 'unlinked' ORDER BY created_at, sub", row.owner_id);
-    const fetched = [], unavailable = [];
     async function problem(cal, reason, link, title) {
       const index = policy.calendars.findIndex(c => c.sub === cal.sub && c.id === cal.id) + 1;
       const calendar = cal.access === 'details' && title ? title : `Shared calendar ${index}`;
@@ -245,38 +251,67 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
         : reason === 'unavailable' ? 'Google no longer provides access to this calendar. The owner must restore access or remove it from the share.'
         : 'Google could not read this calendar. Retry later.';
       const calendarRef = await purposeHmac(deps.config.tokenKey, 'shared calendar issue', JSON.stringify(['calendar-issue', row.id, cal.sub, cal.id]));
-      unavailable.push({email:'Shared calendars',calendar,calendarIndex:index,calendarRef,reason,message,
-        ...(c.get('share').preview ? {ownerCalendarID:cal.id,ownerAccount:link?.email??null} : {})});
+      return { email: 'Shared calendars', calendar, calendarIndex: index, calendarRef, reason, message,
+        ...(c.get('share').preview ? { ownerCalendarID: cal.id, ownerAccount: link?.email ?? null } : {}) };
     }
-    const reason = error => error instanceof GoogleRefused ? 'reconnect' : [403,404,410].includes(error?.status) ? 'unavailable' : 'retry';
-    for(const cal of policy.calendars)if(!links.some(link=>link.sub===cal.sub))await problem(cal,'reconnect');
-    for (const link of links) {
+    const reason = error => error instanceof GoogleRefused ? 'reconnect' : [403, 404, 410].includes(error?.status) ? 'unavailable' : 'retry';
+    const missingUnavailable = await Promise.all(
+      policy.calendars.filter(cal => !links.some(link => link.sub === cal.sub)).map(cal => problem(cal, 'reconnect')),
+    );
+    const accountResults = await Promise.all(links.map(async link => {
+      const result = { fetched: [], unavailable: [] };
       const selected = policy.calendars.filter(cal => cal.sub === link.sub);
-      if (!selected.length) continue;
-      if (!link.refresh_token || link.status !== 'ok' || !canRead(link.scopes)) { for(const cal of selected)await problem(cal,'reconnect',link); continue; }
+      if (!selected.length) return result;
+      if (!link.refresh_token || link.status !== 'ok' || !canRead(link.scopes)) {
+        result.unavailable.push(...await Promise.all(selected.map(cal => problem(cal, 'reconnect', link))));
+        return result;
+      }
       try {
         const { accessToken } = await deps.google.refresh(await vault.open(link.sub, link.refresh_token));
         const list = await deps.google.calendarList(accessToken);
         for (let i = 0; i < selected.length; i += 4) {
           const group = await Promise.all(selected.slice(i, i + 4).map(async cal => {
-            const known = list.find(c=>c.id===cal.id);
-            if(known?.deleted){await problem(cal,'unavailable',link,known.summary);return [];}
-            const calendar = known ?? {id:cal.id,summary:'Shared calendar',accessRole:'reader'};
+            const known = list.find(c => c.id === cal.id);
+            if (known?.deleted) return { events: [], issue: await problem(cal, 'unavailable', link, known.summary) };
+            const calendar = known ?? { id: cal.id, summary: 'Shared calendar', accessRole: 'reader' };
             try {
               const { events } = await deps.google.listEvents(accessToken, calendar.id, { timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(),
                 fields: 'items(id,iCalUID,originalStartTime,summary,start,end,status,location,description,htmlLink,transparency,attendees,organizer,attachments,extendedProperties,hangoutLink,conferenceData,eventType,recurrence,recurringEventId),nextPageToken,nextSyncToken' });
-              return events.map(event => ({ event, calendar, sub: link.sub, email: link.email }));
-            } catch(error) { await problem(cal,reason(error),link,known?.summary); return []; }
+              return { events: events.map(event => ({ event, calendar, sub: link.sub, email: link.email })), issue: null };
+            } catch (error) { return { events: [], issue: await problem(cal, reason(error), link, known?.summary) }; }
           }));
-          fetched.push(...group.flat());
+          for (const item of group) {
+            result.fetched.push(...item.events);
+            if (item.issue) result.unavailable.push(item.issue);
+          }
         }
-      } catch (error) { for(const cal of selected)await problem(cal,reason(error),link); }
-    }
+      } catch (error) {
+        result.unavailable.push(...await Promise.all(selected.map(cal => problem(cal, reason(error), link))));
+      }
+      return result;
+    }));
+    const fetched = accountResults.flatMap(r => r.fetched);
+    const unavailable = [...missingUnavailable, ...accountResults.flatMap(r => r.unavailable)].sort((a, b) => a.calendarIndex - b.calendarIndex);
     const settings = await spaceFor(row.owner_id).read('core.smartSettings', 'smart-settings');
-    return c.json({ events: await sharedCalendar(fetched, policy, { secret: await derivedKey(deps.config.tokenKey, 'shared busy id'), shareID: row.id, settings }), unavailable: unavailable.sort((a, b) => a.calendarIndex - b.calendarIndex),
+    return c.json({ events: await sharedCalendar(fetched, policy, { secret: await derivedKey(deps.config.tokenKey, 'shared busy id'), shareID: row.id, settings }), unavailable,
       weekStartWeekday: calendarSettings(settings).weekStartWeekday });
   }
   app.get('/app/api/shared/:id/calendar', signedIn, shared, calendarResponse);
+  async function decodeHealthSnapshot(found, policy) {
+    if (!found || Number(found.size) > MOST_SNAPSHOT_BYTES) return null;
+    try {
+      let bytes = new Uint8Array(await new Response(found.body).arrayBuffer());
+      if (bytes.byteLength > MOST_SNAPSHOT_BYTES) return null;
+      if (new TextDecoder().decode(bytes.subarray(0, 6)) === 'LZFSE1') bytes = lzfseDecompress(bytes.subarray(6), bytes.length * 4, MOST_SNAPSHOT_DECODED);
+      return projectHealthSnapshot(JSON.parse(new TextDecoder().decode(bytes)), policy);
+    } catch { return null; }
+  }
+  async function readHealthSnapshotBlob(c, sha) {
+    const { row, policy } = c.get('share');
+    if (!allowedTypes(policy).has('health.snapshot') || typeof sha !== 'string' || !SHA.test(sha)) return null;
+    const found = await deps.blobs.get(`s/${personalSpace(row.owner_id)}/${sha}`);
+    return decodeHealthSnapshot(found, policy);
+  }
   async function blobResponse(c, parameters) {
     const { row, policy } = c.get('share'), type = parameters?.type ?? c.req.query('type'), id = parameters?.id ?? c.req.query('id'), field = parameters?.field ?? c.req.query('field');
     if (!allowedTypes(policy).has(type)) return error(c, 'not_shared', 403);
@@ -286,17 +321,13 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
     const found = await deps.blobs.get(`s/${personalSpace(row.owner_id)}/${ref.$blob}`);
     if (!found) return error(c, 'not_found', 404);
     if (type === 'health.snapshot') {
-      if (Number(found.size) > MOST_SNAPSHOT_BYTES) return error(c, 'not_found', 404);
-      try {
-        let bytes = new Uint8Array(await new Response(found.body).arrayBuffer());
-        if (new TextDecoder().decode(bytes.subarray(0, 6)) === 'LZFSE1') bytes = lzfseDecompress(bytes.subarray(6), bytes.length * 4, MOST_SNAPSHOT_DECODED);
-        return c.json(projectHealthSnapshot(JSON.parse(new TextDecoder().decode(bytes)), policy));
-      } catch { return error(c, 'not_found', 404); }
+      const projected = await decodeHealthSnapshot(found, policy);
+      return projected ? c.json(projected) : error(c, 'not_found', 404);
     }
     const mime = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', m4a: 'audio/mp4', wav: 'audio/wav', mp3: 'audio/mpeg' }[ref.ext] ?? 'application/octet-stream';
     return new Response(found.body, { headers: { 'content-type': mime, 'content-length': String(found.size), 'cache-control': 'no-store',
       'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } });
   }
   app.get('/app/api/shared/:id/blob', signedIn, shared, blobResponse);
-  sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, body, spaceFor, webOrigin, recordsResponse, blobResponse, calendarResponse, checkedPolicy });
+  sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, body, spaceFor, webOrigin, recordsResponse, readSharedRecords, blobResponse, readHealthSnapshotBlob, calendarResponse, checkedPolicy });
 }
