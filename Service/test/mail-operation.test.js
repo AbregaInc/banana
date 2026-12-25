@@ -60,3 +60,66 @@ test('mail access never authorizes arbitrary provider sends or another linked ac
  assert.equal((await call(s,a,{email:'other@plan.example'})).status,403);
  assert.equal((await call(s,a,{add:['UNREAD'],remove:['UNREAD']})).status,400);
 });
+
+test('old unsent edits release a lost response and later work without overwriting a newer result',async()=>{
+ const {runOperationSweep,SWEEP_AFTER}=await import('../src/operation-sweep.js');
+ const s=setup(),a=await ready(s),refresh=s.google.refresh;
+ const op=n=>({operationID:operationID.slice(0,-1)+n});
+ const writes=[];
+ let labels=['UNREAD'];
+ s.google.mailMessage=async()=>({id:'message',labelIds:labels,historyId:'10'});
+ s.google.mailMutation=async(_,r)=>{
+  writes.push(r.operationID);
+  labels=[...labels.filter(x=>!r.remove.includes(x)),...r.add];
+  if(r.operationID===op(4).operationID)throw new Error('response lost');
+  return {status:200,body:{id:'message',labelIds:labels}};
+ };
+ s.google.refresh=async()=>{throw new Error('offline');};
+ for(const n of [1,2]){assert.equal((await call(s,a,op(n))).status,502);s.advance(1);}
+ await s.db.run('UPDATE provider_operations SET queue=NULL');
+ s.google.refresh=refresh;
+ assert.equal((await call(s,a,{...op(3),add:[],remove:['STARRED']})).status,200);
+ s.advance(1);
+ assert.equal((await call(s,a,{...op(4),add:['IMPORTANT'],remove:[]})).status,502);
+ await s.db.run("UPDATE provider_operations SET state='running' WHERE operation_id=?",op(4).operationID);
+ s.advance(1);
+ assert.equal((await call(s,a,{...op(5),add:[],remove:['UNREAD']})).status,409);
+ const sweep=()=>{s.advance(SWEEP_AFTER+1);return runOperationSweep(s.deps);};
+ assert.equal((await sweep()).settled,1);
+ assert.equal((await sweep()).settled,1);
+ assert.deepEqual(writes,[op(4).operationID]);
+ assert.equal((await sweep()).replayed,1);
+ assert.deepEqual(writes,[op(4).operationID]);
+ assert.equal((await sweep()).replayed,1);
+ for(const n of [1,2]){
+  const reply=await call(s,a,op(n));
+  assert.equal(reply.status,412);
+  assert.deepEqual(reply.json.bananaOperation,{id:op(n).operationID,state:'done'});
+  assert.deepEqual((await call(s,a,op(n))).json,reply.json);
+ }
+ assert.deepEqual(labels,['IMPORTANT']);
+ assert.deepEqual(writes,[op(4).operationID,op(5).operationID]);
+ assert.equal((await s.db.first("SELECT count(*) n FROM provider_operations WHERE state<>'done'")).n,0);
+});
+
+test('a device resuming preparation cannot overwrite an intervening success',async()=>{
+ const s=setup(),a=await ready(s),refresh=s.google.refresh;
+ const started=Promise.withResolvers(),pause=Promise.withResolvers();
+ let reads=0,writes=0;
+ s.google.refresh=async token=>{started.resolve();await pause.promise;return refresh(token);};
+ s.google.mailMessage=async()=>{reads++;return {id:'message',labelIds:['UNREAD'],historyId:'10'};};
+ s.google.mailMutation=async()=>{writes++;return {status:200,body:{}};};
+ const first=call(s,a);
+ await started.promise;
+ s.google.refresh=refresh;
+ s.advance(2);
+ const next=await call(s,a,{operationID:operationID.slice(0,-1)+'2',add:[],remove:['STARRED']});
+ pause.resolve();
+ assert.equal(next.status,200);
+ const stale=await first;
+ assert.equal(stale.status,412);
+ assert.deepEqual(stale.json.bananaOperation,{id:operationID,state:'done'});
+ assert.equal((await call(s,a)).status,412);
+ assert.equal(reads,1);
+ assert.equal(writes,0);
+});
