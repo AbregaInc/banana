@@ -1,16 +1,96 @@
 import Foundation
 
 struct AvailabilityRequest: Equatable {
-    var duration: TimeInterval = 30 * 60
-    var dayStartMinutes = 9 * 60
-    var dayEndMinutes = 18 * 60
-    var dayCount = 5
-    var includeWeekends = false
-    var buffer: TimeInterval = 0
+    var duration: TimeInterval = TimeInterval(AvailabilityPreferences.defaultDurationMinutes * 60)
+    var dayStartMinutes = AvailabilityPreferences.defaultDayStartMinutes
+    var dayEndMinutes = AvailabilityPreferences.defaultDayEndMinutes
+    var dayCount = AvailabilityPreferences.defaultDayCount
+    var includeWeekends = AvailabilityPreferences.defaultIncludeWeekends
+    var buffer: TimeInterval = TimeInterval(AvailabilityPreferences.defaultBufferMinutes * 60)
+}
+
+enum AvailabilityPreferences {
+    enum Key {
+        static let durationMinutes = "availabilityDurationMinutes"
+        static let dayCount = "availabilityDayCount"
+        static let dayStartMinutes = "availabilityDayStartMinutes"
+        static let dayEndMinutes = "availabilityDayEndMinutes"
+        static let includeWeekends = "availabilityIncludeWeekends"
+        static let bufferMinutes = "availabilityBufferMinutes"
+    }
+
+    static let defaultDurationMinutes = 30
+    static let defaultDayCount = 5
+    static let defaultDayStartMinutes = 9 * 60
+    static let defaultDayEndMinutes = 18 * 60
+    static let defaultIncludeWeekends = false
+    static let defaultBufferMinutes = 0
+
+    static let durationOptions = [15, 30, 45, 60, 90]
+    static let dayCountOptions = [3, 5, 10]
+    static let dayStartMinutesOptions = Array(stride(from: 6 * 60, through: 12 * 60, by: 30))
+    static let dayEndMinutesOptions = Array(stride(from: 13 * 60, through: 22 * 60, by: 30))
+    static let bufferOptions = [0, 5, 10, 15]
+    static let minimumWindowMinutes = 15
+
+    static func request(
+        durationMinutes: Int,
+        dayCount: Int,
+        dayStartMinutes: Int,
+        dayEndMinutes: Int,
+        includeWeekends: Bool,
+        bufferMinutes: Int
+    ) -> AvailabilityRequest {
+        var request = AvailabilityRequest()
+        request.duration = TimeInterval(durationMinutes * 60)
+        request.dayCount = dayCount
+        request.dayStartMinutes = dayStartMinutes
+        request.dayEndMinutes = max(dayEndMinutes, dayStartMinutes + minimumWindowMinutes)
+        request.includeWeekends = includeWeekends
+        request.buffer = TimeInterval(bufferMinutes * 60)
+        return request
+    }
+}
+
+enum AvailabilityRelaxation: Equatable {
+    case extendDays(Int)
+    case includeWeekends
+    case clearBuffer
+
+    var title: String {
+        switch self {
+        case .extendDays(let days): "Check next \(days) days"
+        case .includeWeekends: "Include weekends"
+        case .clearBuffer: "Remove meeting gap"
+        }
+    }
+
+    func applying(to request: AvailabilityRequest) -> AvailabilityRequest {
+        var updated = request
+        switch self {
+        case .extendDays(let days): updated.dayCount = days
+        case .includeWeekends: updated.includeWeekends = true
+        case .clearBuffer: updated.buffer = 0
+        }
+        return updated
+    }
 }
 
 enum AvailabilityFinder {
     static let granularity: TimeInterval = 15 * 60
+
+    static func nextRelaxation(for request: AvailabilityRequest) -> AvailabilityRelaxation? {
+        if let maxDays = AvailabilityPreferences.dayCountOptions.max(), request.dayCount < maxDays {
+            return .extendDays(maxDays)
+        }
+        if !request.includeWeekends {
+            return .includeWeekends
+        }
+        if request.buffer > 0 {
+            return .clearBuffer
+        }
+        return nil
+    }
 
     static func days(for request: AvailabilityRequest, now: Date, calendar: Calendar) -> [Date] {
         var result: [Date] = []
