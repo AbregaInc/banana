@@ -1061,7 +1061,12 @@ private struct VoiceCaptureHost: ViewModifier {
     let playerOpen: Bool
 
     func body(content: Content) -> some View {
-        content.sheet(isPresented: Binding(get: { notes.isRecording && !playerOpen }, set: { _ in })) {
+        content.sheet(isPresented: Binding(
+            get: { notes.isCapturePresented && !playerOpen },
+            set: { presented in
+                if !presented { notes.dismissCaptureFailure() }
+            }
+        )) {
             VoiceCaptureView()
         }
     }

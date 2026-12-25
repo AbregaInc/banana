@@ -217,6 +217,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
             dualM4AURL = m4aURL
             dualMeterBox = meterBox
             startedAt = Date()
+            elapsed = 0
             isRecording = true
             startMeter()
             PlaybackDiagnostics.shared.log("voice note: dual meeting recording", filename)
@@ -256,6 +257,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
             }
             recorder = r
             startedAt = Date()
+            elapsed = 0
             isRecording = true
             startMeter()
             PlaybackDiagnostics.shared.log("voice note: recording", filename)
@@ -347,6 +349,71 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         }
         diagnosticSpan = nil
         return result
+    }
+
+    func discard() {
+        #if os(macOS) && BANANA_FEATURE_VOICE
+        if let engine = dualEngine {
+            let micURL = dualMicURL
+            let expectedSysURL = dualSysURL
+            let m4aURL = dualM4AURL
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            dualWriterQueue?.sync {}
+            dualMicFile = nil
+            dualEngine = nil
+            dualWriterQueue = nil
+
+            let writtenSysURL = dualSystemRecorder?.stop()
+            dualSystemRecorder = nil
+            dualSysURL = nil
+            dualMicURL = nil
+            dualM4AURL = nil
+            dualMeterBox = nil
+            meter?.invalidate(); meter = nil
+            isRecording = false
+            level = 0
+            elapsed = 0
+            startedAt = nil
+
+            if let micURL { try? FileManager.default.removeItem(at: micURL) }
+            if let expectedSysURL { try? FileManager.default.removeItem(at: expectedSysURL) }
+            if let writtenSysURL { try? FileManager.default.removeItem(at: writtenSysURL) }
+            if let m4aURL { try? FileManager.default.removeItem(at: m4aURL) }
+            PlaybackDiagnostics.shared.log("voice note: dual discarded")
+            if let diagnosticSpan {
+                DiagnosticJournal.shared.finish(
+                    diagnosticSpan,
+                    status: .cancelled,
+                    reason: "capture_cancelled")
+            }
+            diagnosticSpan = nil
+            return
+        }
+        #endif
+        guard isRecording, let recorder else { return }
+        let url = recorder.url
+        recorder.stop()
+        self.recorder = nil
+        meter?.invalidate(); meter = nil
+        isRecording = false
+        level = 0
+        elapsed = 0
+        startedAt = nil
+        try? FileManager.default.removeItem(at: url)
+
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        #endif
+        PlaybackDiagnostics.shared.log("voice note: discarded")
+        if let diagnosticSpan {
+            DiagnosticJournal.shared.finish(
+                diagnosticSpan,
+                status: .cancelled,
+                reason: "capture_cancelled",
+                attributes: Self.audioRouteAttributes())
+        }
+        diagnosticSpan = nil
     }
 
     private func startMeter() {
