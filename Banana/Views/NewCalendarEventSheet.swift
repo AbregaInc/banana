@@ -306,8 +306,7 @@ struct NewCalendarEventSheet: View {
                                     .accessibilityIdentifier("event.save")
                             }
                         }
-                        .interactiveDismissDisabled(saving || hasUnsavedChanges)
-                        .discardUnsavedChangesDialog(isPresented: $confirmingDiscard) { dismiss() }
+                        .unsavedDraftGuard(hasUnsavedChanges: saving || hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) { dismiss() }
                 }
                 #if os(macOS)
                 .frame(width: 620, height: 680)

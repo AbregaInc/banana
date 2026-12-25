@@ -571,6 +571,7 @@ struct MealDumpView: View {
     @State private var words = ""
     @State private var lookedUp: Set<UUID> = []
     @State private var reading = 0
+    @State private var confirmingDiscard = false
     #if os(iOS)
     @State private var showCamera = false
     @State private var cameraImage: UIImage?
@@ -589,6 +590,14 @@ struct MealDumpView: View {
     private var pieces: [MealTextSplitter.Piece] { MealTextSplitter.split(words) }
     private var dayWords: String {
         Calendar.current.isDateInToday(day) ? "today" : "on \(NutritionDays.title(for: day))"
+    }
+    private var hasUnsavedChanges: Bool {
+        SheetDraftDirtyState.mealDumpHasUnsavedChanges(
+            photoCount: photos.count,
+            notes: Array(notes.values),
+            words: words,
+            readingCount: reading
+        )
     }
 
     var body: some View {
@@ -632,7 +641,9 @@ struct MealDumpView: View {
             .frame(minWidth: 480, idealWidth: 540, minHeight: 520, idealHeight: 640)
             #endif
             .toolbar {
-                SheetCancel { dismiss() }
+                SheetCancel {
+                    if hasUnsavedChanges { confirmingDiscard = true } else { dismiss() }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add", action: add)
                         .sheetConfirm()
@@ -657,6 +668,9 @@ struct MealDumpView: View {
                 addCameraPhoto(data)
             }
             #endif
+        }
+        .unsavedDraftGuard(hasUnsavedChanges: hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) {
+            dismiss()
         }
     }
 

@@ -826,6 +826,8 @@ targets:
       - path: BananaTests/GoogleRecurrenceTruncationTests.swift
       - path: Banana/Model/EventRepeat.swift
       - path: Banana/Model/RoutineEditorValues.swift
+      - path: Banana/Model/SheetDraftGuard.swift
+      - path: Banana/Model/FoodCaptureDraft.swift
       - path: Banana/Model/RedundantDefaults.swift
       - path: Banana/Model/ReachabilityJournal.swift
       - path: Banana/Model/EventPhrase.swift

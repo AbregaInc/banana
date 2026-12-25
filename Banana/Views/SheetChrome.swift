@@ -13,18 +13,18 @@ extension View {
         modifier(SheetSpansSideBar())
     }
 
-    func discardUnsavedChangesDialog(
-        isPresented: Binding<Bool>,
+    func unsavedDraftGuard(
+        hasUnsavedChanges: Bool,
+        isConfirmingDiscard: Binding<Bool>,
         onDiscard: @escaping () -> Void
     ) -> some View {
-        confirmationDialog(
-            "Discard unsaved changes?",
-            isPresented: isPresented,
-            titleVisibility: .visible
-        ) {
-            Button("Discard changes", role: .destructive, action: onDiscard)
-            Button("Keep editing", role: .cancel) {}
-        }
+        interactiveDismissDisabled(hasUnsavedChanges)
+            .confirmationDialog("Discard unsaved edits?", isPresented: isConfirmingDiscard, titleVisibility: .visible) {
+                Button("Discard edits", role: .destructive, action: onDiscard)
+                    .accessibilityIdentifier("sheet.discardEdits")
+                Button("Keep editing", role: .cancel) {}
+                    .accessibilityIdentifier("sheet.keepEditing")
+            }
     }
 }
 

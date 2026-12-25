@@ -172,8 +172,7 @@ struct GoogleCalendarEventView: View {
         .presentationDetents([.large])
         #endif
         .task(id: meeting.eventID) { await load() }
-        .interactiveDismissDisabled(hasUnsavedChanges)
-        .discardUnsavedChangesDialog(isPresented: $confirmingDiscard) { dismiss() }
+        .unsavedDraftGuard(hasUnsavedChanges: hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) { dismiss() }
         .confirmationDialog(
             questionTitle,
             isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
