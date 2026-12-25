@@ -1,6 +1,7 @@
 import { feedLink } from './feed-link.js';
 import { feedGuide, feedReference } from './feed-guide.js';
-import { focusRowConfirm, focusRowTrigger, rowConfirmHTML } from './row-confirm.js';
+import { confirmFallbackSelectors, focusAfterConfirm, focusRowConfirm, focusRowTrigger, rowConfirmHTML } from './row-confirm.js';
+import { captureFocus, cssEscape, isDialogOpen, restoreFocus } from './focus-coordinator.js';
 
 const scopeName = policy => [
   ...Object.entries(policy.sections).filter(([, on]) => on).map(([key]) => ({ personalPlan: 'Routines & reminders', workouts: 'Workouts', health: 'Health trends', nutrition: 'Food', taken: 'Taken', notes: 'Notes', listening: 'Listening' })[key]),
@@ -46,10 +47,7 @@ export function shareFeedControls({ request, escape: esc, notice }) {
     function draw() {
       if (!alive()) return;
       for(const panel of element.querySelectorAll('details[data-feed-panel]'))(state.panels??={})[panel.dataset.feedPanel]=panel.open;
-      const active=element.contains(document.activeElement)?document.activeElement:null;
-      const focus = ['[data-feed-url]', '[data-feed-images]', '[data-feed-export-cancel]', '[data-feed-response]']
-        .find(selector => active?.matches(selector));
-      const selection=active?.tagName==='INPUT'&&active.type==='text'?[active.selectionStart,active.selectionEnd]:null;
+      const focusSnapshot = captureFocus(element);
       const current=saved(),created=preview?state.previewCreated:Boolean(secrets.get(base)),{busy}=state;
       const access=current?.manifest?.access??sharedAccess;
       const feeds=preview?[]:state.feeds;
@@ -98,7 +96,7 @@ export function shareFeedControls({ request, escape: esc, notice }) {
         ${(feeds.length||created&&!preview)?`<details class="feed-manage-panel" data-feed-panel="manage" ${open('manage')}><summary>Manage feeds</summary><div class="feed-managed-list">${feeds.map(f=>{
           const armedRevoke = state.armed?.action === 'revoke-feed' && state.armed.id === f.id;
           const armedDelete = state.armed?.action === 'delete-feed' && state.armed.id === f.id;
-          return `<div class="feed-managed-row"><div><strong>${esc(f.name)}</strong><p>${f.revokedAt!=null?'Revoked':f.expiresOn?'Expires '+esc(f.expiresOn):'Active'} · ${esc(new Date(f.createdAt).toLocaleDateString())}</p></div>${f.revokedAt==null?`<button class="text-button" type="button" data-feed-revoke="${esc(f.id)}" aria-expanded="${armedRevoke?'true':'false'}" ${busy?'disabled':''}>Revoke</button>`:`<button class="text-button" type="button" data-feed-delete="${esc(f.id)}" aria-expanded="${armedDelete?'true':'false'}" ${busy?'disabled':''}>Delete</button>`}${armedRevoke?rowConfirmHTML({id:f.id,action:'revoke-feed',message:`Revoke ${f.name}? Existing feed URLs and tokens will stop working immediately.`,confirmLabel:'Revoke feed',busy,escape:esc}):''}${armedDelete?rowConfirmHTML({id:f.id,action:'delete-feed',message:`Delete ${f.name} from the list? Your Banana data will be kept.`,confirmLabel:'Delete feed',busy,escape:esc}):''}</div>`;
+          return `<div class="feed-managed-row" data-feed-row="${esc(f.id)}"><div><strong>${esc(f.name)}</strong><p>${f.revokedAt!=null?'Revoked':f.expiresOn?'Expires '+esc(f.expiresOn):'Active'} · ${esc(new Date(f.createdAt).toLocaleDateString())}</p></div>${f.revokedAt==null?`<button class="text-button" type="button" data-feed-revoke="${esc(f.id)}" aria-expanded="${armedRevoke?'true':'false'}" ${busy?'disabled':''}>Revoke</button>`:`<button class="text-button" type="button" data-feed-delete="${esc(f.id)}" aria-expanded="${armedDelete?'true':'false'}" ${busy?'disabled':''}>Delete</button>`}${armedRevoke?rowConfirmHTML({id:f.id,action:'revoke-feed',message:`Revoke ${f.name}? Existing feed URLs and tokens will stop working immediately.`,confirmLabel:'Revoke feed',busy,escape:esc}):''}${armedDelete?rowConfirmHTML({id:f.id,action:'delete-feed',message:`Delete ${f.name} from the list? Your Banana data will be kept.`,confirmLabel:'Delete feed',busy,escape:esc}):''}</div>`;
         }).join('')}</div></details>`:''}
       </div>`;
       const apiDetails = element.querySelector('[data-feed-panel="api-details"]');
@@ -111,7 +109,7 @@ export function shareFeedControls({ request, escape: esc, notice }) {
       }
       renderReference();
       apiDetails.addEventListener('toggle', renderReference);
-      if(focus){const control=element.querySelector(focus);control?.focus({preventScroll:true});if(selection&&control)control.setSelectionRange(...selection);}
+      restoreFocus(element, focusSnapshot, { preventScroll: true });
     }
     function cancelExport(message = 'Download cancelled.') {
       if (!state.exportWorker) return;
@@ -228,6 +226,7 @@ export function shareFeedControls({ request, escape: esc, notice }) {
     }
     element.onkeydown = event => {
       if (event.key === 'Escape' && state.armed) {
+        if (isDialogOpen(document)) return;
         event.preventDefault();
         disarm({ restoreFocus: true });
       }
@@ -258,16 +257,24 @@ export function shareFeedControls({ request, escape: esc, notice }) {
         }
         if (button.hasAttribute('data-confirm-accept')) {
           const id = button.dataset.confirmAccept, action = button.dataset.confirmAction;
+          const escapedId = cssEscape(id);
+          const postConfirmSelectors = confirmFallbackSelectors(element, {
+            rowAttr: 'data-feed-row',
+            id,
+            sameRowSelectors: action === 'revoke-feed' ? [`[data-feed-delete="${escapedId}"]`] : [],
+            rowActionSelector: 'button',
+            fallbackSelectors: ['details[data-feed-panel="manage"] summary', '[data-feed-form] button', '[data-feed-copy="url"]', 'details[data-feed-panel="reference"] summary'],
+          });
           state.busy = true; draw();
           if (action === 'delete-feed') {
             await json(`${base}/${id}`, 'DELETE', {});
             state.armed = null;
-            if (epoch === credentialEpoch) { await state.reload?.(); if (alive()) notice('Revoked connection deleted.'); }
+            if (epoch === credentialEpoch) { state.busy = false; await state.reload?.(); if (alive()) { focusAfterConfirm(element, postConfirmSelectors); notice('Revoked connection deleted.'); } }
           } else if (action === 'revoke-feed') {
             await json(`${base}/${id}/revoke`, 'POST', {});
             state.armed = null;
             if (saved()?.id === id) secrets.delete(base);
-            if (epoch === credentialEpoch) { invalidateResponse(); await state.reload?.(); if (alive()) notice('Connection revoked. Existing URLs no longer work.'); }
+            if (epoch === credentialEpoch) { invalidateResponse(); state.busy = false; await state.reload?.(); if (alive()) { focusAfterConfirm(element, postConfirmSelectors); notice('Connection revoked. Existing URLs no longer work.'); } }
           }
           return;
         }
