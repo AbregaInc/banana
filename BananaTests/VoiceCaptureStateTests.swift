@@ -6,7 +6,7 @@ final class VoiceCaptureStateTests: XCTestCase {
 
     override func setUpWithError() throws {
         tempDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("voice-capture-state-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "voice-capture-state-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
     }
 
@@ -43,7 +43,7 @@ final class VoiceCaptureStateTests: XCTestCase {
                     self.startedRequests.append(request)
                     let next = self.startResults.isEmpty ? nil : self.startResults.removeFirst()
                     if let next {
-                        let url = directory.appendingPathComponent(next)
+                        let url = directory.appending(path: next)
                         try? Data("audio".utf8).write(to: url)
                     }
                     return next
@@ -51,7 +51,7 @@ final class VoiceCaptureStateTests: XCTestCase {
                 discardRecorder: { self.discardCount += 1 },
                 deleteAudioFile: { filename in
                     self.deletedFilenames.append(filename)
-                    try? FileManager.default.removeItem(at: directory.appendingPathComponent(filename))
+                    try? FileManager.default.removeItem(at: directory.appending(path: filename))
                 },
                 cancelPendingExcerpt: { self.excerptCancelCount += 1 },
                 notifyWatchStart: { self.watchStartCount += 1 },
@@ -79,8 +79,8 @@ final class VoiceCaptureStateTests: XCTestCase {
         XCTAssertTrue(lifecycle.state.blocksInteractiveDismissal)
         XCTAssertEqual(spy.watchStartCount, 1)
 
-        let fileURL = tempDirectory.appendingPathComponent("temp-note.m4a")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        let fileURL = tempDirectory.appending(path: "temp-note.m4a")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)))
 
         let cancelled = lifecycle.cancel(hooks: hooks)
         XCTAssertTrue(cancelled)
@@ -90,7 +90,7 @@ final class VoiceCaptureStateTests: XCTestCase {
         XCTAssertFalse(lifecycle.state.blocksInteractiveDismissal)
         XCTAssertEqual(spy.discardCount, 1)
         XCTAssertEqual(spy.deletedFilenames, ["temp-note.m4a"])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)))
         XCTAssertEqual(spy.excerptCancelCount, 1)
         XCTAssertEqual(spy.resumeReasons, [.cancelled])
         XCTAssertEqual(spy.watchStopCount, 1)

@@ -226,7 +226,7 @@ final class NotesViewStateTests: XCTestCase {
 
     func testPlaybackAndTypingEliminateRedundantSegmentationAndFileChecksOnLongTranscript() throws {
         let audioURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("notes-view-state-bench-\(UUID().uuidString).m4a")
+            .appending(path: "notes-view-state-bench-\(UUID().uuidString).m4a")
         try Data([0x00, 0x01]).write(to: audioURL)
         defer { try? FileManager.default.removeItem(at: audioURL) }
 
