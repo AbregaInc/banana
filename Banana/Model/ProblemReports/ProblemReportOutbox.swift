@@ -233,7 +233,7 @@ actor ProblemReportOutbox {
     }
 
     func userReport(id: String) -> ProblemReport? {
-        guard let waiting = load(file(id)), waiting.report.kind == .problem else { return nil }
+        guard !finishing.withLock({ $0.contains(id) }), let waiting = load(file(id)), waiting.report.kind == .problem else { return nil }
         return waiting.report
     }
 
@@ -262,6 +262,8 @@ actor ProblemReportOutbox {
 
     @discardableResult
     func discard(id: String) -> Bool {
+        guard finishing.withLock({ $0.insert(id).inserted }) else { return false }
+        defer { finishing.withLock { _ = $0.remove(id) } }
         let url = file(id)
         guard let waiting = load(url), waiting.report.kind == .problem else { return false }
         refused.remove(id)
@@ -285,7 +287,7 @@ actor ProblemReportOutbox {
         var bare = report
         bare.attachments = parts.readyLog.map { [$0] } ?? []
         bare.context[Self.partial] = .flag(true)
-        finishing.withLock { _ = $0.insert(report.id) }
+        guard finishing.withLock({ $0.insert(report.id).inserted }) else { return nil }
         guard write(Waiting(report: bare, device: device, privacyVersion: 2)) else {
             finishing.withLock { _ = $0.remove(report.id) }
             return nil
@@ -375,6 +377,9 @@ actor ProblemReportOutbox {
         var sent = 0
         var automatic = automatic
         while let url = next(persons: persons, automatic: automatic) {
+            let id = Self.id(of: url)
+            guard finishing.withLock({ $0.insert(id).inserted }) else { continue }
+            defer { finishing.withLock { _ = $0.remove(id) } }
             guard let waiting = load(url) else { continue }
             switch await upload(url, waiting, host: host, transport: transport, now: now) {
             case .sent: sent += 1

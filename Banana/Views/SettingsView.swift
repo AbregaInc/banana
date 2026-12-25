@@ -1993,7 +1993,6 @@ private struct PendingProblemReportsView: View {
                                 Task { await retry(report.id) }
                             }
                             .buttonStyle(.bordered)
-                            .disabled(retrying.contains(report.id))
                             .accessibilityIdentifier("settings.unsentReports.retry")
                             Button("Edit") {
                                 Task {
@@ -2010,6 +2009,7 @@ private struct PendingProblemReportsView: View {
                             .buttonStyle(.bordered)
                             .accessibilityIdentifier("settings.unsentReports.delete")
                         }
+                        .disabled(retrying.contains(report.id))
                     }
                     .padding(.vertical, DS.Space.xs)
                 }

@@ -792,6 +792,27 @@ final class ProblemReportTests: XCTestCase {
         XCTAssertEqual(ProblemReportOutbox.Delivery.refused(id: "1").toastMessage, "Server refused the report")
     }
 
+    func testBackgroundDeliveryOwnsReportUntilTransportReturns() async throws {
+        let outbox = ProblemReportOutbox(folder: folder())
+        let report = personsReport
+        await outbox.add(report, device: device)
+        let service = FakeService()
+        service.answers = [204]
+        let sent = await outbox.send(host: "service.test", transport: { request in
+            let retry = await outbox.retry(id: report.id, host: "service.test", transport: { service.take($0) })
+            let editable = await outbox.userReport(id: report.id)
+            let discarded = await outbox.discard(id: report.id)
+            XCTAssertNil(retry)
+            XCTAssertNil(editable)
+            XCTAssertFalse(discarded)
+            return service.take(request)
+        }, automatic: false)?.value
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(service.bodies.count, 1)
+        let pending = await outbox.pendingUserReports()
+        XCTAssertTrue(pending.isEmpty)
+    }
+
     func testRefusedUserReportCanBeInspectedRetriedAndDiscardedInTheSameSession() async throws {
         let outbox = ProblemReportOutbox(folder: folder())
         let service = FakeService()
