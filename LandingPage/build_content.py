@@ -129,8 +129,9 @@ def _render_diagram(fields: dict, slug: str) -> str:
     _, _, width, height = (float(v) for v in box.group(1).split())
     alt = escape(fields.get("alt") or fields["caption"])
     return (
-        f'<figure class="media-figure diagram-figure" data-diagram><button type="button" class="diagram-open" aria-label="Enlarge diagram: {alt}">{svg}</button>'
-        f'<figcaption>{escape(fields["caption"])} · <a class="diagram-full" href="{escape(fields["src"])}">Open full size</a></figcaption></figure>'
+        f'<figure class="media-figure diagram-figure" data-diagram><div class="diagram-frame">{svg}</div>'
+        f'<figcaption>{escape(fields["caption"])} <span class="diagram-actions"><button type="button" class="diagram-open" aria-label="Enlarge diagram: {alt}">Enlarge diagram</button>'
+        f'<a class="diagram-full" href="{escape(fields["src"])}">Open full size</a></span></figcaption></figure>'
         f'<dialog class="diagram-dialog" aria-label="{alt}"><div class="diagram-stage" style="--diagram-aspect:{width / height:.4f}"></div>'
         f'<button type="button" class="diagram-close">Close</button></dialog>\n'
     )
