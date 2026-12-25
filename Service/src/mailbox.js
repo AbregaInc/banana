@@ -7,7 +7,7 @@ import { sha256Hex, hex } from "./crypto.js";
 import { pushTo } from "./push.js";
 import { snoozeAssertions } from "./mail-snooze.js";
 import { buildMailClearPayload, consumeClearedAlerts, planMailAlert } from "./mail-alerts.js";
-import { senderAddress, hasBlockedSenders, matchingSenderPolicy, senderRuleWasApplied, recordSenderRuleApplied, senderPolicy, setSenderPolicy } from "./sender-policy.js";
+import { senderAddress, senderKey, hasBlockedSenders, matchingSenderPolicy, senderRuleWasApplied, recordSenderRuleApplied, senderPolicy, setSenderPolicy } from "./sender-policy.js";
 import { runPool, clampConcurrency, MAX_GOOGLE_CONCURRENCY, DEFAULT_GOOGLE_CONCURRENCY } from "./pool.js";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, DAY = 24 * 60 * MINUTE;
@@ -126,6 +126,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   let urgentFeeds = 0;
   let wipeGeneration = 0;
   const inflight = new Map();
+  const policyInflight = new Map();
   let ready = false;
   const now = () => deps.now();
   let walk = { opened: 0, openMS: 0, reads: 0, readMS: 0, converted: 0, convertMS: 0, waits: 0, stored: 0, empty: 0, errors: {} };
@@ -380,23 +381,67 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     return rows.length > 0;
   }
 
+  async function messagePolicyKeys(message) {
+    const keys = new Set();
+    const from = (message.payload?.headers ?? []).filter((h) => h.name?.toLowerCase() === "from");
+    if (from.length !== 1) return keys;
+    const address = senderAddress(from[0].value);
+    if (!address) return keys;
+    const host = address.slice(address.lastIndexOf("@") + 1);
+    let domain = null;
+    try { domain = new URL(`https://${host}`).hostname.toLowerCase(); } catch {}
+    const [addrKey, domainKey] = await Promise.all([senderKey(address), domain ? senderKey(domain, "domain") : null]);
+    keys.add(addrKey);
+    if (domainKey) keys.add(domainKey);
+    return keys;
+  }
+
   async function enforceSenderPolicy(who, message, { maxWait = 10_000 } = {}) {
-    return policyLock(async () => {
-      if (!who.modify || !hasBlockedSenders(port)) return message;
-      const rule = await matchingSenderPolicy(port, message, who.email);
-      if (!rule) return message;
-      if (message.labelIds.includes("SPAM")) {
-        recordSenderRuleApplied(port, message.id, rule.period);
-        return message;
+    if (!who.modify || !ready || !hasBlockedSenders(port)) return message;
+    const rule = await matchingSenderPolicy(port, message, who.email);
+    if (!rule) return message;
+    if (message.labelIds.includes("SPAM")) {
+      await policyLock(() => { if (ready) recordSenderRuleApplied(port, message.id, rule.period); });
+      return message;
+    }
+    if (!message.labelIds.includes("INBOX")) return message;
+    const keys = await messagePolicyKeys(message);
+    for (;;) {
+      const existing = policyInflight.get(message.id);
+      if (existing) {
+        try {
+          const updated = await existing.promise;
+          return updated ? { ...message, labelIds: updated.labelIds, historyId: updated.historyId } : message;
+        } catch (error) {
+          if (error instanceof Retry && maxWait > existing.maxWait) continue;
+          throw error;
+        }
       }
-      if (!message.labelIds.includes("INBOX") || senderRuleWasApplied(port, message.id, rule.period)) return message;
-      await modify(who, { id: message.id, add: ["SPAM"], remove: ["INBOX"] }, { maxWait });
-      const answer = await gmailJSON(who, { resource: "message", id: message.id, query: q({ format: "minimal" }) }, { maxWait });
-      if (answer.status !== 200 || answer.body?.id !== message.id || !answer.body.labelIds?.includes("SPAM")
-          || answer.body.labelIds.includes("INBOX")) throw new Retry(now() + BACKOFF);
-      recordSenderRuleApplied(port, message.id, rule.period);
-      return { ...message, labelIds: answer.body.labelIds, historyId: answer.body.historyId };
-    });
+      const entry = { maxWait, keys, promise: null };
+      entry.promise = (async () => {
+        try {
+          const check = await policyLock(() => {
+            if (!ready || !hasBlockedSenders(port) || senderRuleWasApplied(port, message.id, rule.period)) return null;
+            return { gen: wipeGeneration };
+          });
+          if (!check) return null;
+          await modify(who, { id: message.id, add: ["SPAM"], remove: ["INBOX"] }, { maxWait });
+          const answer = await gmailJSON(who, { resource: "message", id: message.id, query: q({ format: "minimal" }) }, { maxWait });
+          if (answer.status !== 200 || answer.body?.id !== message.id || !answer.body.labelIds?.includes("SPAM")
+              || answer.body.labelIds.includes("INBOX")) throw new Retry(now() + BACKOFF);
+          await policyLock(() => {
+            if (wipeGeneration !== check.gen || !ready) return;
+            recordSenderRuleApplied(port, message.id, rule.period);
+          });
+          return { labelIds: answer.body.labelIds, historyId: answer.body.historyId };
+        } finally {
+          if (policyInflight.get(message.id) === entry) policyInflight.delete(message.id);
+        }
+      })();
+      policyInflight.set(message.id, entry);
+      const updated = await entry.promise;
+      return updated ? { ...message, labelIds: updated.labelIds, historyId: updated.historyId } : message;
+    }
   }
 
   async function labelCheck(who, options = {}) {
@@ -777,6 +822,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   }
 
   async function content(who, id, attachmentID = null, { background = false, maxWait = background ? 0 : 10_000 } = {}) {
+    const gen = wipeGeneration;
     const key = await contentKey(who.sub, id, attachmentID);
     const state = box.contentState(port, id);
     if (state?.gone) return { status: 404, body: { error: { code: 404, status: "NOT_FOUND", message: "Not Found" } } };
@@ -801,6 +847,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       let inspectedMessage = null;
       if (!attachmentID) {
         const value = await enforceSenderPolicy(who, body, { maxWait: maxWait === 0 ? 1000 : maxWait });
+        if (wipeGeneration !== gen || !ready) throw new Unauthorized();
         const read = box.applyRead(port, value, { floor, now: now() });
         if (read.gone) {
           await flushClearedMailAlerts();
@@ -814,6 +861,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       const sealed = await vault.sealBytes(contentAAD(who.sub, id, attachmentID), bytes);
       const sha = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", sealed)));
       if (!(await blobs.put(key, new Blob([sealed]).stream(), { sha256: sha }))) throw new Error("content store refused");
+      if (wipeGeneration !== gen || !ready) { await blobs.delete(key); throw new Unauthorized(); }
       const published = box.markCached(port, id, sealed.length, now());
       if (!attachmentID) {
         const parts = textParts(body.payload);
@@ -859,7 +907,12 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     async senderPolicy(request) {
       setup();
       if (request.blocked === undefined) return { status: 200, body: senderPolicy(port, request.key) };
-      return policyLock(() => setSenderPolicy(port, request.key, request, now()));
+      const result = await policyLock(() => setSenderPolicy(port, request.key, request, now()));
+      if (request.blocked === false && result.status === 200) {
+        const pending = [...policyInflight.values()].filter((e) => e.keys.has(request.key)).map((e) => e.promise.catch(() => {}));
+        if (pending.length) await Promise.all(pending);
+      }
+      return result;
     },
     run,
     wipe,
