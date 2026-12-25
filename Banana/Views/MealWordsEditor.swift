@@ -11,7 +11,7 @@ struct MealWordsButton: View {
                 if item.trimmedNote.isEmpty {
                     Label("Say what it was", systemImage: "text.bubble")
                 } else {
-                    (Text("\u{201C}\(item.trimmedNote)\u{201D} ") + Text(Image(systemName: "pencil")))
+                    Text("\u{201C}\(item.trimmedNote)\u{201D} \(Image(systemName: "pencil"))")
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
                 }
