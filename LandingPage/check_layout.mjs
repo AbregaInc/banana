@@ -332,6 +332,48 @@ try{
   afterHome
  });
  await interactivePost.close();
+ const subviewBase=base.replace(/\/$/,'')+'/blog/four-local-models-one-private-assistant/';
+ const paperPage=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
+ const paperErrors=[];
+ paperPage.on('pageerror',e=>paperErrors.push(e.message));
+ const paperResponse=await paperPage.goto(subviewBase+'?view=paper',{waitUntil:'networkidle'});
+ await paperPage.locator('#fig-5 select').first().waitFor();
+ await paperPage.locator('#fig-5 select').first().focus();
+ await paperPage.keyboard.press('Tab');
+ const paneBefore=await paperPage.evaluate(()=>{
+  const pane=document.activeElement;
+  const style=getComputedStyle(pane);
+  return {isPane:pane?.classList.contains('paper-transcript-scroll')??false,role:pane?.getAttribute('role'),label:pane?.getAttribute('aria-label')??'',outlineStyle:style.outlineStyle,outlineWidth:parseFloat(style.outlineWidth)||0,outlineColor:style.outlineColor,scrollTop:pane?.scrollTop??0,scrollHeight:pane?.scrollHeight??0,clientHeight:pane?.clientHeight??0,windowY:window.scrollY};
+ });
+ await paperPage.keyboard.press('ArrowDown');
+ await paperPage.keyboard.press('PageDown');
+ await paperPage.waitForFunction(before=>(document.activeElement?.scrollTop??0)>before,paneBefore.scrollTop,{timeout:2000}).catch(()=>{});
+ const paneAfter=await paperPage.evaluate(()=>({scrollTop:document.activeElement?.scrollTop??0,windowY:window.scrollY}));
+ await paperPage.addScriptTag({content:axe.source});
+ const paperAxe=await paperPage.evaluate(async()=>{
+  const report=await window.axe.run(document,{runOnly:{type:'rule',values:['select-name','scrollable-region-focusable']}});
+  return {violations:report.violations.map(v=>({id:v.id,nodes:v.nodes.length})),selects:document.querySelectorAll('#fig-5 select').length,panes:document.querySelectorAll('#fig-5 .paper-transcript-scroll').length,mains:document.querySelectorAll('#main').length};
+ });
+ results.push({case:'paper-subview-a11y',passed:paperResponse.status()===200&&!paperErrors.length&&paperAxe.violations.length===0&&paperAxe.selects===2&&paperAxe.panes===2&&paperAxe.mains===1&&paneBefore.isPane&&paneBefore.role==='region'&&paneBefore.label.length>0&&paneBefore.outlineStyle!=='none'&&paneBefore.outlineWidth>=2&&paneBefore.outlineColor==='rgb(34, 29, 56)'&&paneBefore.scrollHeight>paneBefore.clientHeight&&paneAfter.scrollTop>paneBefore.scrollTop&&paneAfter.windowY===paneBefore.windowY,violations:paperAxe.violations,paneBefore,paneAfter,errors:paperErrors});
+ await paperPage.close();
+ const playgroundPage=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
+ const playgroundErrors=[];
+ playgroundPage.on('pageerror',e=>playgroundErrors.push(e.message));
+ const playgroundResponse=await playgroundPage.goto(subviewBase+'?view=playground',{waitUntil:'networkidle'});
+ await playgroundPage.locator('#playground-prompt').waitFor();
+ await playgroundPage.keyboard.press('Tab');
+ const skipFocused=await playgroundPage.evaluate(()=>document.activeElement?.classList.contains('skip')??false);
+ await playgroundPage.keyboard.press('Enter');
+ const mainCheck=await playgroundPage.evaluate(()=>({mains:document.querySelectorAll('#main').length,tag:document.getElementById('main')?.tagName,activeId:document.activeElement?.id}));
+ await playgroundPage.locator('section button[aria-pressed]').last().focus();
+ await playgroundPage.keyboard.press('Tab');
+ const promptFocus=await playgroundPage.evaluate(()=>{
+  const el=document.activeElement;
+  const style=getComputedStyle(el);
+  return {id:el?.id,outlineStyle:style.outlineStyle,outlineWidth:parseFloat(style.outlineWidth)||0,outlineColor:style.outlineColor};
+ });
+ results.push({case:'playground-subview-a11y',passed:playgroundResponse.status()===200&&!playgroundErrors.length&&skipFocused&&mainCheck.mains===1&&mainCheck.tag==='MAIN'&&mainCheck.activeId==='main'&&promptFocus.id==='playground-prompt'&&promptFocus.outlineStyle!=='none'&&promptFocus.outlineWidth>=2&&promptFocus.outlineColor==='rgb(34, 29, 56)',skipFocused,mainCheck,promptFocus,errors:playgroundErrors});
+ await playgroundPage.close();
  writeFileSync(new URL('layout.json',out),JSON.stringify(results,null,2)+'\n');
  console.log(JSON.stringify({checks:results.length,failures:results.filter(r=>!r.passed)},null,2));
  if(results.some(r=>!r.passed))process.exitCode=1;
