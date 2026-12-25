@@ -551,6 +551,91 @@ test("code requests ignore repeated submission and allow correcting the address 
   assert.deepEqual(sent, ["noor@plan.example", "noor@plan.example", "guest@plan.example"]);
 });
 
+test("verification code boxes forward focus and invalid state and clear aria-invalid on input, resend, and change email", async () => {
+  assert.doesNotMatch(CSS, /(?:^|\})\.bx span\.on\{/);
+  assert.match(CSS, /\.js \.code input:focus\+\.bx span\.on\{border-color:var\(--ink\)\}/);
+  assert.match(CSS, /\.js \.code input:focus-visible\+\.bx span\.on\{outline:3px solid var\(--ink\);outline-offset:2px\}/);
+  assert.match(CSS, /\.js \.code input\[aria-invalid="true"\]\+\.bx span,\.js \.code input\[aria-invalid="true"\]\+\.bx span\.on\{border-color:var\(--red\)\}/);
+
+  const controls = new Map(), handlers = [], events = [];
+  const makeControl = (key) => {
+    const attrs = new Map();
+    return {
+      id: key.slice(1), value: "", disabled: false, textContent: "", hidden: key === "#cstep",
+      addEventListener(event, handler) { this[event] = handler; },
+      focus() { this.focused = true; events.push(`${this.id}:focus:${attrs.get("aria-invalid") ?? ""}`); },
+      setAttribute(name, val) { attrs.set(name, String(val)); },
+      getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+      removeAttribute(name) { attrs.delete(name); },
+    };
+  };
+  const $ = (key) => {
+    if (!controls.has(key)) controls.set(key, makeControl(key));
+    return controls.get(key);
+  };
+  const boxes = Array.from({ length: 6 }, () => {
+    const classes = new Set();
+    return {
+      textContent: "",
+      classList: {
+        toggle(cls, on) { if (on) classes.add(cls); else classes.delete(cls); },
+        contains(cls) { return classes.has(cls); },
+      },
+    };
+  });
+  const doc = { querySelectorAll: (sel) => (sel === ".bx span" ? boxes : []) };
+  const sandbox = {
+    $, doc, H: handlers, D: { email: "noor@plan.example" },
+    U: { code: "/b/code", verify: "/b/code/verify" },
+    window: {}, say() {}, oops: () => "Try again",
+    api: async (url) => (url === "/b/code/verify" ? { s: 400 } : { s: 204 }),
+    ok: (r) => r.s === 204,
+  };
+  vm.runInNewContext("(" + codePart.toString() + ")()", sandbox);
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+  const cd = $("#cd");
+  const cerr = $("#cerr");
+  assert.equal(cd.getAttribute("aria-invalid"), null);
+
+  cd.value = "123456";
+  cd.input();
+  await settled();
+  assert.equal(cd.value, "");
+  assert.equal(cd.getAttribute("aria-invalid"), "true");
+  assert.equal(cerr.textContent, "Wrong code");
+  assert.equal(boxes[0].classList.contains("on"), true);
+  assert.equal(events.at(-1), "cd:focus:true");
+
+  cd.value = "1";
+  cd.input();
+  assert.equal(cd.getAttribute("aria-invalid"), null);
+  assert.equal(cerr.textContent, "");
+  assert.equal(boxes[0].textContent, "1");
+  assert.equal(boxes[1].classList.contains("on"), true);
+
+  cd.value = "123456";
+  cd.input();
+  await settled();
+  assert.equal(cd.getAttribute("aria-invalid"), "true");
+  assert.equal(cerr.textContent, "Wrong code");
+
+  handlers[0]($("#resend"));
+  assert.equal(cd.getAttribute("aria-invalid"), null);
+  assert.equal(cerr.textContent, "");
+  await settled();
+
+  cd.value = "654321";
+  cd.input();
+  await settled();
+  assert.equal(cd.getAttribute("aria-invalid"), "true");
+
+  handlers[0]($("#change-email"));
+  assert.equal(cd.getAttribute("aria-invalid"), null);
+  assert.equal(cerr.textContent, "");
+  assert.equal($("#rq").hidden, false);
+});
+
 test("slot refresh ignores older responses and clears stale busy filters and unavailable messages", async () => {
   const src = sources().times;
   const refresh = src.slice(src.indexOf("function busyBar()"), src.indexOf("const fb ="));
