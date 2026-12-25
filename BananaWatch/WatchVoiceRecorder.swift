@@ -12,6 +12,9 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
     private var startedAt: Date?
     private var resumeLocalAudio = false
     private var diagnosticSpan: DiagnosticSpan?
+    private lazy var recorderDelegate = VoiceRecorderDiagnosticDelegate { [weak self] in
+        self?.diagnosticSpan
+    }
 
     func toggle() {
         if isRecording { stop(); return }
@@ -81,7 +84,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         DiagnosticJournal.shared.checkpoint(
             diagnostic,
             "audio_session_active",
-            attributes: Self.audioRouteAttributes())
+            attributes: VoiceCaptureAudio.audioRouteAttributes())
 
         if WatchAudioPlayer.shared.isPlaying {
             resumeLocalAudio = true
@@ -91,12 +94,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
 
         let recording = WatchSyncManager.voiceNotes.newRecording()
         let url = recording.audio
-        let settings: [String: Any] = [
-            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1,
-            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-        ]
-        guard let r = try? AVAudioRecorder(url: url, settings: settings) else {
+        guard let r = try? AVAudioRecorder(url: url, settings: VoiceCaptureAudio.aacRecorderSettings) else {
             if resumeLocalAudio {
                 WatchAudioPlayer.shared.togglePlayPause()
                 resumeLocalAudio = false
@@ -109,7 +107,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
             diagnosticSpan = nil
             return
         }
-        r.delegate = self
+        r.delegate = recorderDelegate
         guard r.record() else {
             WatchSyncManager.voiceNotes.remove(recording.id)
             if resumeLocalAudio {
@@ -121,7 +119,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
                 diagnostic,
                 status: .failed,
                 reason: "record_returned_false",
-                attributes: Self.audioRouteAttributes())
+                attributes: VoiceCaptureAudio.audioRouteAttributes())
             diagnosticSpan = nil
             return
         }
@@ -145,20 +143,11 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         if resumeLocalAudio { WatchAudioPlayer.shared.togglePlayPause(); resumeLocalAudio = false }
         WatchPhoneRemote.shared.send("noteStop", parent: diagnosticSpan?.context)
 
-        let fileBytes = (try? FileManager.default.attributesOfItem(
-            atPath: url.path(percentEncoded: false))[.size] as? Int) ?? 0
-        let audioFile = try? AVAudioFile(forReading: url)
-        let audioFrames = audioFile?.length ?? 0
-        let sampleRate = audioFile?.processingFormat.sampleRate ?? 0
-        let playableDuration = sampleRate > 0 ? Double(audioFrames) / sampleRate : 0
-        let validAudio = audioFrames > 0 && playableDuration > 0.05 && fileBytes > 0
-        let tooShort = reportedDuration < 0.6 && playableDuration < 0.6
-        let attributes = [
-            "reported_duration_ms": String(Int(reportedDuration * 1_000)),
-            "playable_duration_ms": String(Int(playableDuration * 1_000)),
-            "file_bytes": String(fileBytes),
-            "audio_frames": String(audioFrames),
-        ]
+        let capture = VoiceCaptureResult.inspect(
+            url: url,
+            reportedDuration: reportedDuration)
+        let validAudio = capture.containsPlayableAudio
+        let tooShort = capture.reportedDuration < 0.6 && capture.playableDuration < 0.6
         if let diagnosticSpan {
             DiagnosticJournal.shared.finish(
                 diagnosticSpan,
@@ -166,7 +155,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
                 reason: tooShort
                     ? "capture_too_short"
                     : (validAudio ? "audio_validated" : "audio_validation_failed"),
-                attributes: attributes)
+                attributes: capture.diagnosticAttributes)
             if !validAudio && !tooShort {
                 WatchSyncManager.shared.queueDiagnosticSnapshot(
                     reason: "voice_note_audio_validation_failed")
@@ -185,10 +174,10 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
             "type": VoiceNoteHandoff.type,
             VoiceNoteHandoff.idKey: id,
             "recordedAt": (startedAt ?? Date()).timeIntervalSince1970,
-            "reportedDuration": reportedDuration,
-            "playableDuration": playableDuration,
-            "fileBytes": fileBytes,
-            "audioFrames": Int64(audioFrames),
+            "reportedDuration": capture.reportedDuration,
+            "playableDuration": capture.playableDuration,
+            "fileBytes": capture.fileBytes,
+            "audioFrames": Int64(capture.audioFrames),
             "audioValid": validAudio,
         ]
         if let traceparent { meta["traceparent"] = traceparent }
@@ -199,40 +188,5 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         }
         WatchSyncManager.shared.sendVoiceNote(id: id, audio: url, meta: meta)
         startedAt = nil
-    }
-
-    private static func audioRouteAttributes() -> [String: String] {
-        let route = AVAudioSession.sharedInstance().currentRoute
-        return [
-            "audio_inputs": route.inputs.map(\.portType.rawValue).joined(separator: ","),
-            "audio_outputs": route.outputs.map(\.portType.rawValue).joined(separator: ","),
-        ]
-    }
-}
-
-extension WatchVoiceRecorder: AVAudioRecorderDelegate {
-    nonisolated func audioRecorderDidFinishRecording(
-        _ recorder: AVAudioRecorder,
-        successfully flag: Bool
-    ) {
-        Task { @MainActor in
-            guard let diagnosticSpan else { return }
-            DiagnosticJournal.shared.checkpoint(
-                diagnosticSpan,
-                flag ? "recorder_delegate_finished" : "recorder_delegate_failed")
-        }
-    }
-
-    nonisolated func audioRecorderEncodeErrorDidOccur(
-        _ recorder: AVAudioRecorder,
-        error: Error?
-    ) {
-        Task { @MainActor in
-            guard let diagnosticSpan else { return }
-            DiagnosticJournal.shared.checkpoint(
-                diagnosticSpan,
-                "recorder_encode_error",
-                attributes: ["error": error?.localizedDescription ?? "unknown"])
-        }
     }
 }

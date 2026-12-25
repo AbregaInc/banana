@@ -434,19 +434,17 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
             guard let spanID = userInfo["spanID"] as? String else { return }
             Log.sync.notice("phone: Watch reports a wrong skip in \(id, privacy: .public)")
             Task { @MainActor in self.skipPlans?.recordWatchCorrection(episodeID: id, spanID: spanID) }
-        case "listenProgress":
-            let position = userInfo["position"] as? Double ?? 0
-            let completed = userInfo["completed"] as? Bool ?? false
-            let rawAt = Date(timeIntervalSince1970: userInfo["at"] as? TimeInterval ?? 0)
+        case ListenProgressMessage.type:
+            guard let progress = ListenProgressMessage(userInfo: userInfo) else { return }
             Task { @MainActor in
-                let at = PlaybackSyncClock.received(rawAt)
+                let at = PlaybackSyncClock.received(progress.at)
                 await self.library?.whenLoaded()
                 let makeCurrent = self.library?
-                    .remoteReportShouldTakeCurrent(episodeID: id, at: at) ?? false
-                if !makeCurrent, self.player?.currentEpisode?.id != id {
-                    Log.sync.notice("phone: keeping its own current episode; Watch report for \(id, privacy: .public) is older")
+                    .remoteReportShouldTakeCurrent(episodeID: progress.episodeID, at: at) ?? false
+                if !makeCurrent, self.player?.currentEpisode?.id != progress.episodeID {
+                    Log.sync.notice("phone: keeping its own current episode; Watch report for \(progress.episodeID, privacy: .public) is older")
                 }
-                self.library?.applyRemoteProgress(episodeID: id, position: position, completed: completed,
+                self.library?.applyRemoteProgress(episodeID: progress.episodeID, position: progress.position, completed: progress.completed,
                                                   at: at, makeCurrent: makeCurrent)
             }
         default:
@@ -455,15 +453,12 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func sendListenProgress(episodeID: String, position: Double, duration: Double, completed: Bool) {
-        guard WCSession.default.activationState == .activated else { return }
-        WCSession.default.transferUserInfo([
-            "type": "listenProgress",
-            "episodeID": episodeID,
-            "position": position,
-            "duration": duration,
-            "completed": completed,
-            "at": Date().timeIntervalSince1970,
-        ])
+        ListenProgressMessage(
+            episodeID: episodeID,
+            position: position,
+            duration: duration,
+            completed: completed
+        ).transfer()
     }
 
     nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
