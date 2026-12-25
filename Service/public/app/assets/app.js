@@ -1,5 +1,5 @@
 import { shareFeedControls } from './share-feeds.js';
-import {healthTrend,trendSpans,trendChartHTML} from './health-trends.js';
+import {healthTrend,trendSpans,trendChartHTML,matchBucketPoints} from './health-trends.js';
 import { CalendarWindowCache } from './calendar-window-cache.js';
 import {parseFilters,filterTitle,prepareFilters,dateLabels} from './live-filters.js';
 import { lzfseDecompress } from './vendor/lzfse.js';
@@ -81,6 +81,15 @@ let workoutHistoryError='', healthSnapshot, snapshotPromise, workoutEntries=[], 
 let guestHomeSession=null;
 let healthDay=dayKey(Date.now()), healthMode='week', hiddenMetrics=new Set();
 let trendThrough=stepDay(dayKey(Date.now()),-1),trendDays=90,trendGrouping='day',currentHealthMetric=null;
+let trendWindowsMemo=null,metricRecordCache={snapshot:null,key:'',today:'',records:new Map()},sleepSummaryMemo=null,healthWorkoutsMemo=null;
+function clearHealthCaches(){trendWindowsMemo=null;metricRecordCache={snapshot:null,key:'',today:'',records:new Map()};sleepSummaryMemo=null;healthWorkoutsMemo=null;}
+function activeTrendSpans(){
+  const today=dayKey(Date.now());
+  if(trendWindowsMemo&&trendWindowsMemo.through===trendThrough&&trendWindowsMemo.days===trendDays&&trendWindowsMemo.today===today)return trendWindowsMemo.windows;
+  const windows=trendSpans(trendThrough,trendDays,today);
+  trendWindowsMemo={through:trendThrough,days:trendDays,today,windows};
+  return windows;
+}
 const metricPreferenceKey=()=>JSON.stringify(['banana.health.metrics',account?.email,sharedContext?.id??'own']);
 function loadMetricPreferences(){try{const value=JSON.parse(localStorage.getItem(metricPreferenceKey()));hiddenMetrics=new Set(Array.isArray(value)?value.filter(v=>typeof v==='string'):defaultHiddenMetrics);}catch{hiddenMetrics=new Set(defaultHiddenMetrics);}}
 const viewPreferenceKey=()=>JSON.stringify(['banana.web.view',account?.email,sharedContext?.id??'own']);
@@ -103,16 +112,28 @@ function loadViewPreferences(){
     }
   }catch{}
 }
-const healthWindow=()=>view==='health'?trendSpans(trendThrough,trendDays).current:period(healthDay,healthMode,account?.weekStartWeekday??2);
+const healthWindow=()=>view==='health'?activeTrendSpans().current:period(healthDay,healthMode,account?.weekStartWeekday??2);
 function trendControls(){
-  const windows=trendSpans(trendThrough,trendDays),through=stepDay(windows.current.endDay,-1);
-  return `<div class="health-controls trend-controls"><label>Visible range <select data-trend-range aria-label="Visible range">${[[7,'7 days'],[30,'1 month (30 days)'],[90,'3 months (90 days)'],[365,'1 year (365 days)']].map(([n,label])=>`<option value="${n}" ${trendDays===n?'selected':''}>${label}</option>`).join('')}</select></label><label>Group by <select data-trend-group aria-label="Group by">${[['day','Day'],['week','Week'],['month','Month']].map(([value,label])=>`<option value="${value}" ${trendGrouping===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Through <input type="date" aria-label="Through" data-trend-through value="${through}" max="${stepDay(dayKey(Date.now()),-1)}"></label><button class="text-button" data-trend-step="-1">← Previous range</button><button class="text-button" data-trend-step="1" ${through>=stepDay(dayKey(Date.now()),-1)?'disabled':''}>Next range →</button><button class="text-button" data-trend-latest>Latest</button></div><p class="chart-caption">Solid: ${date(windows.current.start)} – ${date(windows.current.end-1)} · Dashed: ${date(windows.previous.start)} – ${date(windows.previous.end-1)}. Finished days only.</p>`;
+  const windows=activeTrendSpans(),through=stepDay(windows.current.endDay,-1),yesterday=stepDay(dayKey(Date.now()),-1);
+  return `<div class="health-controls trend-controls"><label>Visible range <select data-trend-range aria-label="Visible range">${[[7,'7 days'],[30,'1 month (30 days)'],[90,'3 months (90 days)'],[365,'1 year (365 days)']].map(([n,label])=>`<option value="${n}" ${trendDays===n?'selected':''}>${label}</option>`).join('')}</select></label><label>Group by <select data-trend-group aria-label="Group by">${[['day','Day'],['week','Week'],['month','Month']].map(([value,label])=>`<option value="${value}" ${trendGrouping===value?'selected':''}>${label}</option>`).join('')}</select></label><label>Through <input type="date" aria-label="Through" data-trend-through value="${through}" max="${yesterday}"></label><button class="text-button" data-trend-step="-1">← Previous range</button><button class="text-button" data-trend-step="1" ${through>=yesterday?'disabled':''}>Next range →</button><button class="text-button" data-trend-latest>Latest</button></div><p class="chart-caption">Solid: ${date(windows.current.start)} – ${date(windows.current.end-1)} · Dashed: ${date(windows.previous.start)} – ${date(windows.previous.end-1)}. Finished days only.</p>`;
 }
 function metricRecord(key,data=healthSnapshot){
   const definition=metrics.find(m=>m[0]===key);if(!definition)return null;
-  const [,label,rawUnit]=definition,{unit,factor}=displayMetric(key,rawUnit,account.preferences?.distanceUnit==='miles');
-  const trend=healthTrend(data,key,{through:trendThrough,days:trendDays,group:trendGrouping,factor});
-  return {type:'health.metric',id:key,fields:{key,label,unit,trend,latest:latestReading(data,key,factor)}};
+  const distanceUnit=account.preferences?.distanceUnit,today=dayKey(Date.now());
+  const stateKey=`${trendThrough}|${trendDays}|${trendGrouping}|${distanceUnit}`;
+  if(data===healthSnapshot){
+    if(metricRecordCache.snapshot!==data||metricRecordCache.key!==stateKey||metricRecordCache.today!==today){
+      metricRecordCache={snapshot:data,key:stateKey,today,records:new Map()};
+    }
+    const cached=metricRecordCache.records.get(key);
+    if(cached)return cached;
+  }
+  const [,label,rawUnit]=definition,{unit,factor}=displayMetric(key,rawUnit,distanceUnit==='miles');
+  const windows=activeTrendSpans();
+  const trend=healthTrend(data,key,{through:trendThrough,days:trendDays,group:trendGrouping,factor,today,windows});
+  const record={type:'health.metric',id:key,fields:{key,label,unit,trend,latest:latestReading(data,key,factor)}};
+  if(data===healthSnapshot)metricRecordCache.records.set(key,record);
+  return record;
 }
 function trendComparison(trend,unit){
   if(trend.previous.value==null)return 'No preceding-period data';
@@ -448,15 +469,25 @@ async function health() {
     return `<button class="measure metric-button" ${openAttr(record)}><span class="measure-label">${label} · ${trendDays}-day average</span><span class="measure-value">${metric(trend.current.value)} <small>${unit}${trend.isCumulative?'/day':''}</small></span>${latest&&!trend.isCumulative?`<span class="metric-latest">Latest daily value: ${metric(latest.value,unit)} · ${date(latest.date)}</span>`:''}<span class="trend-comparison">${escape(trendComparison(trend,unit))}</span>${trendChartHTML(trend,label,unit)}<span class="chart-caption">${trendCaption(trend)} · Open trend ↗</span></button>`;
   }).join('');
   let html=periodControls()+chooser+(cards?`<div class="measure-grid">${cards}</div>`:empty('No visible readings for these periods','Try another range or change your metric choices.'));
-  const sleep=nights(data,window);
-  if(!hiddenMetrics.has('nights'))html+=section('Sleep timing & wake-ups',sleep.length?listHTML(sleep.map(n=>({id:String(n.wake),type:'health.night',fields:n})),r=>row(r,'Sleep',`${time(r.fields.bedtime)} – ${time(r.fields.wake)} · ${duration(awakeMinutes(r.fields)*60)} awake`,date(r.fields.wake),duration(r.fields.asleepMinutes*60))):empty('No nights recorded','Detailed nights may cover a shorter history than sleep-duration trends.'));
-  if(!hiddenMetrics.has('variation')){
-    const v=sleepVariation(sleep);
-    html+=section('Sleep consistency',v?`<dl class="detail-data">${stat('Sleep onset spread',duration(v.bedtime*60))}${stat('Wake-time spread',duration(v.wake*60))}${stat('Duration spread',duration(v.duration*60))}</dl><p class="subtle">Across ${v.count} recorded nights in this period.</p>`:'<p class="subtle">Choose a range with at least two recorded nights to compare timing and duration.</p>');
+  const showNights=!hiddenMetrics.has('nights'),showVariation=!hiddenMetrics.has('variation');
+  if(showNights||showVariation){
+    if(!sleepSummaryMemo||sleepSummaryMemo.data!==data||sleepSummaryMemo.window!==window){
+      sleepSummaryMemo={data,window,sleep:nights(data,window),variation:undefined};
+    }
+    const sleep=sleepSummaryMemo.sleep;
+    if(showNights)html+=section('Sleep timing & wake-ups',sleep.length?listHTML(sleep.map(n=>({id:String(n.wake),type:'health.night',fields:n})),r=>row(r,'Sleep',`${time(r.fields.bedtime)} – ${time(r.fields.wake)} · ${duration(awakeMinutes(r.fields)*60)} awake`,date(r.fields.wake),duration(r.fields.asleepMinutes*60))):empty('No nights recorded','Detailed nights may cover a shorter history than sleep-duration trends.'));
+    if(showVariation){
+      if(sleepSummaryMemo.variation===undefined)sleepSummaryMemo.variation=sleepVariation(sleep);
+      const v=sleepSummaryMemo.variation;
+      html+=section('Sleep consistency',v?`<dl class="detail-data">${stat('Sleep onset spread',duration(v.bedtime*60))}${stat('Wake-time spread',duration(v.wake*60))}${stat('Duration spread',duration(v.duration*60))}</dl><p class="subtle">Across ${v.count} recorded nights in this period.</p>`:'<p class="subtle">Choose a range with at least two recorded nights to compare timing and duration.</p>');
+    }
   }
   if(canView('workouts')&&!hiddenMetrics.has('workoutLog')){
-    const rows=(await combinedWorkouts()).filter(r=>inPeriod(fields(r).start,window));
-    if(rows.length)html+=section('Workouts',listHTML(rows,workoutRow));
+    const allWorkouts=await combinedWorkouts();
+    if(!healthWorkoutsMemo||healthWorkoutsMemo.entries!==allWorkouts||healthWorkoutsMemo.window!==window){
+      healthWorkoutsMemo={entries:allWorkouts,window,rows:allWorkouts.filter(r=>inPeriod(fields(r).start,window))};
+    }
+    if(healthWorkoutsMemo.rows.length)html+=section('Workouts',listHTML(healthWorkoutsMemo.rows,workoutRow));
   }
   return html;
 }
@@ -574,7 +605,7 @@ function forgetSavedViews() {
 function signedOut() {
   sharing.clear(); receivedFeeds.clear(); podcastsController.clear();
   hiddenMetrics=new Set();$('#refresh').textContent='Refresh';$('#refresh').removeAttribute('aria-label');
-  generation++;detailGeneration++;account=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;filterStates.clear();clearTimeout(searchTimer);query='';liveFilter=parseFilters('','text');livePredicate=prepareFilters(liveFilter);cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;detailRecords=[];agendas.clear();workoutEntries=[];workoutEntriesMemo=null;currentWorkout=null;recordingWorker?.terminate();recordingWorker=null;
+  generation++;detailGeneration++;account=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;filterStates.clear();clearTimeout(searchTimer);query='';liveFilter=parseFilters('','text');livePredicate=prepareFilters(liveFilter);cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;clearHealthCaches();detailRecords=[];agendas.clear();workoutEntries=[];workoutEntriesMemo=null;currentWorkout=null;recordingWorker?.terminate();recordingWorker=null;
   $('#detail').close();$('#detail-content').replaceChildren();$('#content').replaceChildren();
   showNotice('');const status=$('#content-status');if(status)status.textContent='';const issues=$('#filter-issues');if(issues)issues.replaceChildren();const loginError=$('#login-error');if(loginError)loginError.textContent='';
   $('#workspace').hidden=true;$('#account-controls').hidden=true;$('#login').hidden=false;
@@ -613,7 +644,7 @@ async function refresh({quiet=false,focusFallback=null}={}) {
     if(quiet)next=applyPreferences(await(await request(dataURL('account'))).json());
     if(!account)return;
     account=next;loadMetricPreferences();if(!canView(view)){view="overview";location.hash="overview";}updateAccount();
-    generation++;detailGeneration++;podcastsController.clear();$('#detail').close();$('#detail-content').replaceChildren();cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;agendas.clear();workoutEntries=[];workoutEntriesMemo=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;await render(false,focusFallback?{focusFallback}:{});
+    generation++;detailGeneration++;podcastsController.clear();$('#detail').close();$('#detail-content').replaceChildren();cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;clearHealthCaches();agendas.clear();workoutEntries=[];workoutEntriesMemo=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;await render(false,focusFallback?{focusFallback}:{});
     $('#refresh').textContent='Refresh';$('#refresh').removeAttribute('aria-label');
     if(!quiet)showNotice(account.shared?'The shared view is up to date.':'Up to date. Changes made in Banana appear here after your devices sync.');
   }catch(e){if(!quiet&&account)showNotice(e.message,true);}
@@ -632,7 +663,7 @@ async function showDetail(r) {
     const t=f.trend;
     html=heading(f.label)+trendControls()+`<dl class="detail-data">${stat(t.current.kind,metric(t.current.value,f.unit+(t.isCumulative?'/day':'')))}${stat('Preceding period',metric(t.previous.value,f.unit+(t.isCumulative?'/day':'')))}</dl><p>${escape(trendComparison(t,f.unit))}</p>${trendChartHTML(t,f.label,f.unit)}<p class="subtle">${trendCaption(t)}.</p>`;
     if(f.latest&&!t.isCumulative)html+=section('Latest daily reading',listHTML([{type:'health.reading',id:f.key,fields:{...f.latest,label:f.label,unit:f.unit}}],r=>row(r,f.label,'',date(r.fields.date),metric(r.fields.value,f.unit))));
-    const bucketRows=(buckets,points,previous)=>listHTML(buckets.filter(b=>b.value!=null).map((b,i)=>({id:String(i),type:'health.bucket',fields:{...b,label:f.label,unit:f.unit,points:points.filter(p=>p.date>=b.start&&p.date<b.end),previous}})),r=>row(r,f.label,r.fields.kind,date(r.fields.start)+(trendGrouping==='day'?'':` – ${date(r.fields.end-1)}`),metric(r.fields.value,f.unit)));
+    const bucketRows=(buckets,points,previous)=>listHTML(matchBucketPoints(buckets,points).map(({bucket,points:bucketPoints},i)=>({id:String(i),type:'health.bucket',fields:{...bucket,label:f.label,unit:f.unit,points:bucketPoints,previous}})),r=>row(r,f.label,r.fields.kind,date(r.fields.start)+(trendGrouping==='day'?'':` – ${date(r.fields.end-1)}`),metric(r.fields.value,f.unit)));
     html+=section('Selected period',bucketRows(t.currentBuckets,t.points,false));
     html+=`<details><summary>Preceding-period readings</summary>${bucketRows(t.previousBuckets,t.previousPoints,true)}</details>`;
   }else if(r.type==='health.bucket'){
@@ -749,7 +780,7 @@ async function changeTrend(event){
   if(control.hasAttribute('data-trend-through')){if(!control.value||!control.checkValidity())return;trendThrough=control.value;}
   if(control.hasAttribute('data-trend-step'))trendThrough=stepDay(trendThrough,Number(control.dataset.trendStep)*trendDays);
   if(control.hasAttribute('data-trend-latest'))trendThrough=stepDay(dayKey(Date.now()),-1);
-  trendThrough=stepDay(trendSpans(trendThrough,trendDays).current.endDay,-1);
+  trendThrough=stepDay(activeTrendSpans().current.endDay,-1);
   saveViewPreferences();
   const key=currentHealthMetric,inDialog=Boolean(control.closest('#detail'));
   const attribute=[...control.attributes].find(a=>a.name.startsWith('data-trend-'))?.name;

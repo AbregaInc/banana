@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {healthTrend,trendSpans,trendChartHTML} from '../public/app/assets/health-trends.js';
+import {healthTrend,trendSpans,trendChartHTML,matchBucketPoints} from '../public/app/assets/health-trends.js';
 import {stepDay} from '../public/app/assets/plan-model.js';
 const swift=key=>(+new Date(key+'T00:00:00'))/1000-978307200;
 const data=(key,values)=>({trends:{[key]:values.map(([date,value])=>({date:swift(date),value}))}});
@@ -40,4 +40,92 @@ test('ghost traces use a shared scale, include lone points, and escape labels',(
   assert.match(html,/trend-previous/);assert.match(html,/trend-current/);assert.match(html,/<circle/);
   assert.ok(!html.includes('<script>'));assert.match(html,/&#60;script/);
   const ys=[...html.matchAll(/cy="([\d.]+)"/g)].map(m=>+m[1]);assert.ok(ys[0]>ys[1]);
+});
+test('snapshot index normalizes and sorts each metric series once per snapshot and invalidates on replacement',()=>{
+  let reads=0;
+  const rawDate=swift('2026-10-30');
+  const tracked={value:65};
+  Object.defineProperty(tracked,'date',{enumerable:true,get(){reads++;return rawDate;}});
+  const snapshot={trends:{hrv:[tracked,{date:swift('2026-10-28'),value:55}]}};
+  const first=healthTrend(snapshot,'hrv',{...options,days:7,group:'day'});
+  const second=healthTrend(snapshot,'hrv',{...options,days:30,group:'week'});
+  const third=healthTrend(snapshot,'hrv',{...options,days:90,group:'month'});
+  assert.equal(reads,1);
+  assert.equal(first.current.value,60);
+  assert.equal(second.current.value,60);
+  assert.equal(third.current.value,60);
+  snapshot.trends.hrv=[{date:swift('2026-10-30'),value:80}];
+  assert.equal(healthTrend(snapshot,'hrv',{...options,days:7,group:'day'}).current.value,80);
+});
+test('unit factor conversion never mutates cached raw snapshot points',()=>{
+  const snapshot=data('bodyMassKg',[['2026-10-29',70],['2026-10-31',80]]);
+  const imperial=healthTrend(snapshot,'bodyMassKg',{...options,days:7,factor:2.2046226});
+  const metricResult=healthTrend(snapshot,'bodyMassKg',{...options,days:7,factor:1});
+  assert.equal(imperial.current.value,(70*2.2046226+80*2.2046226)/2);
+  assert.equal(metricResult.current.value,75);
+  assert.deepEqual(metricResult.points.map(p=>p.value),[70,80]);
+  assert.deepEqual(snapshot.trends.bodyMassKg.map(p=>p.value),[70,80]);
+});
+test('shared trendSpans windows and day/week/month groupings preserve exact bucket boundaries and multi-sample day counts',()=>{
+  const windowsA=trendSpans('2026-11-02',90,'2026-11-03');
+  const windowsB=trendSpans('2026-11-02',90,'2026-11-03');
+  assert.equal(windowsA,windowsB);
+  const series={trends:{
+    steps:[
+      {date:swift('2026-08-10')+3600,value:1200},
+      {date:swift('2026-08-10')+7200,value:800},
+      {date:swift('2026-09-15'),value:4000},
+      {date:swift('2026-11-01')+3600,value:3000},
+      {date:swift('2026-11-01')+10800,value:2000},
+    ],
+    hrv:[
+      {date:swift('2026-08-10')+3600,value:50},
+      {date:swift('2026-08-10')+7200,value:70},
+      {date:swift('2026-11-01')+3600,value:40},
+      {date:swift('2026-11-01')+10800,value:80},
+    ],
+  }};
+  for(const key of ['steps','hrv']){
+    const day=healthTrend(series,key,{...options,group:'day',windows:windowsA});
+    const week=healthTrend(series,key,{...options,group:'week',windows:windowsA});
+    const month=healthTrend(series,key,{...options,group:'month',windows:windowsA});
+    assert.equal(day.windows,windowsA);
+    assert.deepEqual(day.current,week.current);
+    assert.deepEqual(day.current,month.current);
+    assert.deepEqual(day.previous,week.previous);
+    assert.deepEqual(day.points,month.points);
+  }
+  const hrvDay=healthTrend(series,'hrv',{...options,group:'day',windows:windowsA});
+  assert.equal(hrvDay.current.recorded,2);
+  assert.equal(hrvDay.current.denominator,4);
+  assert.equal(hrvDay.current.value,60);
+  const stepsDay=healthTrend(series,'steps',{...options,group:'day',windows:windowsA});
+  assert.equal(stepsDay.current.recorded,3);
+  assert.equal(stepsDay.currentBuckets.find(b=>b.startDay==='2026-08-09').value,null);
+  assert.equal(stepsDay.currentBuckets.find(b=>b.startDay==='2026-08-10').value,2000);
+  assert.equal(stepsDay.currentBuckets.find(b=>b.startDay==='2026-08-11').value,0);
+});
+test('matchBucketPoints matches naive filter across day, week, and month buckets including zero and multi-reading buckets',()=>{
+  const series={trends:{
+    steps:[
+      {date:swift('2026-10-20'),value:500},
+      {date:swift('2026-10-29')+3600,value:100},
+      {date:swift('2026-10-29')+7200,value:200},
+      {date:swift('2026-11-01'),value:300},
+    ],
+    hrv:[
+      {date:swift('2026-10-20'),value:45},
+      {date:swift('2026-10-29')+3600,value:50},
+      {date:swift('2026-10-29')+7200,value:70},
+      {date:swift('2026-11-01'),value:60},
+    ],
+  }};
+  const naive=(buckets,points)=>buckets.filter(b=>b.value!=null).map(bucket=>({bucket,points:points.filter(p=>p.date>=bucket.start&&p.date<bucket.end)}));
+  for(const key of ['steps','hrv']){
+    for(const group of ['day','week','month']){
+      const t=healthTrend(series,key,{...options,days:30,group});
+      assert.deepEqual(matchBucketPoints(t.currentBuckets,t.points),naive(t.currentBuckets,t.points));
+      assert.deepEqual(matchBucketPoints(t.previousBuckets,t.previousPoints),naive(t.previousBuckets,t.previousPoints));
+    }
+  }
 });
