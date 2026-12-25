@@ -42,7 +42,7 @@ All four trained local models spotted the conflict, proposed a free hour, kept t
 
 We evaluated every stock model alongside its post-trained counterpart inside a single job, making three fresh passes through all 720 held-out tasks (`PA-720`) with matching base revisions, prompts, and serving settings. We also scored 160 paraphrased out-of-distribution tasks (`OOD-160`), 100 indirect prompt injections, 40 benign controls, 80 live White Circle policy audits, and general retention benchmarks (`BFCL`, `IFEval`, `MMLU-Pro`).
 
-Three-pass mean task success across 720 held-out tasks, stock vs. post-trained, against the Mistral Large 4 API baseline (80.3%). · [Open full size](https://bananatheapp.com/assets/blog/four-local-models-one-private-assistant/four-tier-results.svg)
+Three-pass mean task success across 720 held-out tasks, stock vs. post-trained, against the Mistral Large 4 API baseline (80.3%). [Open full size](https://bananatheapp.com/assets/blog/four-local-models-one-private-assistant/four-tier-results.svg)
 
 | Model | Stock mean /720 | Tuned mean /720 | Audited tuned | OOD-160 strict | Blind jury win vs. API |
 | --- | --- | --- | --- | --- | --- |
@@ -89,7 +89,7 @@ Replaying all 17,280 saved responses from `PA-720` turned up a subtler bug: mode
 
 Extra scheduling practice on Qwen 3.5 (4B) (`1,996` grounded examples) cut unsupported calendar promises in mail drafts from 21 to 0 and lifted optional-weekday agenda checks from 23 to 58 of 64. Looking closer revealed why: the model passed optional-weekday tasks by omitting the weekday on 59 of 64 replies. When we explicitly asked which day of the week an appointment fell on, it got **51 of 64 wrong**—scoring 13/64, worse than stock Qwen at 20/64.
 
-Top: same 1,392-example continuation lifted Gemma cleanly but cost Ministral 9 OOD points. Bottom: returning the computed weekday from the calendar tool lifted Qwen from 11 to 62 of 64 with zero weight changes. · [Open full size](https://bananatheapp.com/assets/blog/four-local-models-one-private-assistant/meeting-and-weekday.svg)
+Top: same 1,392-example continuation lifted Gemma cleanly but cost Ministral 9 OOD points. Bottom: returning the computed weekday from the calendar tool lifted Qwen from 11 to 62 of 64 with zero weight changes. [Open full size](https://bananatheapp.com/assets/blog/four-local-models-one-private-assistant/meeting-and-weekday.svg)
 
 Instead of spending more epochs teaching a 4B model the Gregorian calendar, we changed the calendar tool itself: whenever the tool returned an event with a local timestamp and offset, it computed the weekday and included it in the record. On a fresh 128-question agenda benchmark (64 explicit weekday questions, 64 optional):
 

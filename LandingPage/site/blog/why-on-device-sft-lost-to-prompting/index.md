@@ -64,7 +64,7 @@ Lower training loss (`0.64` vs `0.82`) overfit LoRA to the flat structure of syn
 
 Then the mailbox owner judged 21 pairs blindly inside a local A/B tool. **The base model won 11 to 2** (`3` equal, `3` both bad, `2` bad prompt intent, `p = 0.022`). Even on the 5 pairs where the automated judge preferred LoRA, the owner picked Base 4 times. We stopped rating there.
 
-Share of decided head-to-head drafts (ties listed at right). Training on rough notes reversed LoRA's voice lead and lost 11 to 2 to the base model in blind owner ratings. · [Open full size](https://bananatheapp.com/assets/blog/why-on-device-sft-lost-to-prompting/why-sft-flipped.svg)
+Share of decided head-to-head drafts (ties listed at right). Training on rough notes reversed LoRA's voice lead and lost 11 to 2 to the base model in blind owner ratings. [Open full size](https://bananatheapp.com/assets/blog/why-on-device-sft-lost-to-prompting/why-sft-flipped.svg)
 
 ## Fixing the prompt beat fine-tuning
 
@@ -74,7 +74,7 @@ Instead of training another adapter, we fixed those rules directly in code. We a
 
 Judged head-to-head against the prior base run by `gpt-6.2-astra`, the updated prompt passed both the older base model and the note-trained LoRA. Guided drafts rose from 55 of 70 (78.6%) to **63 of 70 (90.0%, `p = 0.0072`)**, all succeeding on the first attempt. Rejections fell from 11 to **4** (compared with 16 for LoRA). Drafts judged ready to send without edits jumped from 28.6% to **41.4%** across all 70 guided threads (`p = 0.010`), and from 35.2% to **51.9%** on the 54 matched pairs (`p = 0.0018`). On voice, the updated prompt beat the prior base model **17 to 6** (`31` ties, `p = 0.0347`), hitting greetings and sign-offs on 57 of 63 drafts (100% outside direct-recipient threads where the owner omits them).
 
-Guided drafts written across four rounds of 70 emails, with reply rejections and hard errors out of 100 shown below. · [Open full size](https://bananatheapp.com/assets/blog/why-on-device-sft-lost-to-prompting/drafts-and-errors.svg)
+Guided drafts written across four rounds of 70 emails, with reply rejections and hard errors out of 100 shown below. [Open full size](https://bananatheapp.com/assets/blog/why-on-device-sft-lost-to-prompting/drafts-and-errors.svg)
 
 | Round | Drafted (of 70) | Rejections | Errors (of 100) | No-note drafts (of 30) | Busy cal safe |
 | --- | --- | --- | --- | --- | --- |
@@ -92,7 +92,7 @@ Every fix in that last round works on a user's very first email. It costs zero t
 
 A voice profile in the prompt is easier to keep honest than fine-tuned weights. Before Banana checks whether a draft invented a date, price, or promise, it strips the voice profile and all three past replies out of the prompt. Facts from last year's mail cannot authorize a new promise today. You cannot strip habits baked into LoRA weights the same way.
 
-Banana strips past sent mail out before running fact checks so style examples cannot authorize new facts. · [Open full size](https://bananatheapp.com/assets/blog/why-on-device-sft-lost-to-prompting/voice-guard-boundary.svg)
+Banana strips past sent mail out before running fact checks so style examples cannot authorize new facts. [Open full size](https://bananatheapp.com/assets/blog/why-on-device-sft-lost-to-prompting/voice-guard-boundary.svg)
 
 In `main`, the prompt-based voice profile runs on by default and on-device LoRA training stays off (`sftTrainingEnabled = false`). Feedback logs and any stored adapters are isolated per email account with owner-only file permissions, excluded from backups, blocked immediately on disconnect and deleted 24 hours later, and erased on the spot if you delete your Banana account. Trainer errors write symbolic codes only, never raw mail text.
 

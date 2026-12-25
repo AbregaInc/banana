@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import sys
+from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -149,12 +150,35 @@ def check() -> list[str]:
         elif store_links.render(html, app_store) != html:
             faults.append(f"{name} doesn't match store.json; run build_content.py")
 
+    expected_header = store_links.editorial_header(app_store)
+    expected_footer = [f'<li><a href="{escape(url)}">{label}</a></li>' for label, url in store_links.footer_links(app_store)]
+    expected_hero = store_links.regions(app_store)["hero"]
+
     pages = {}
     for file in sorted(SITE.rglob("*.html")):
         name = str(file.relative_to(SITE))
+        html = (SITE / name).read_text(encoding="utf-8")
         page = Page()
-        page.feed((SITE / name).read_text(encoding="utf-8"))
+        page.feed(html)
         pages[name] = page
+        if name != "404.html":
+            directory = re.search(r"<!--directory-->(.*?)<!--/directory-->", html, re.S)
+            if not directory:
+                faults.append(f"{name}: missing footer directory")
+            else:
+                for item in expected_footer:
+                    if item not in directory.group(1):
+                        faults.append(f"{name}: footer doesn't match store.json ({item})")
+                if app_store is None and "apps.apple.com" in directory.group(1):
+                    faults.append(f"{name}: footer links to App Store while store.json is empty")
+        if name == "about.html" or name.startswith(("blog/", "calendar/", "compare/", "email/", "guides/", "local-ai/")):
+            top = re.search(r'<header class="top shell">(.*?)</header>', html, re.S)
+            if not top or expected_header not in top.group(1):
+                faults.append(f"{name}: header CTA doesn't match store.json; run build_content.py")
+            if name.startswith("compare/") and top and "https://app.bananatheapp.com/" in top.group(1):
+                faults.append(f"{name}: comparison header links to the web companion")
+        if name in ("calendar/index.html", "email/index.html", "local-ai/index.html") and expected_hero not in html:
+            faults.append(f"{name}: intro download block doesn't match store.json; run build_content.py")
         for ref in page.refs:
             target = local(ref)
             if target is None:
