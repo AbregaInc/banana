@@ -475,4 +475,101 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertFalse(handle.frame.intersects(expand.frame))
         snap("docked-from-large-text")
     }
+
+    func testNewMessageFromListCanDiscardFromFooterAndMoreMenu() {
+        launchShell()
+        if !isPad { app.buttons["mail.conversation.back"].tap() }
+
+        let openNewMessage = {
+            if self.isPad {
+                self.element("mail.more").tap()
+                let new = self.app.buttons["New message"].firstMatch
+                XCTAssertTrue(new.waitForExistence(timeout: 5))
+                new.tap()
+            } else {
+                let compose = self.element(MailID.compose)
+                XCTAssertTrue(compose.waitForExistence(timeout: 5))
+                compose.tap()
+            }
+            XCTAssertTrue(self.element(MailID.composerBody).waitForExistence(timeout: 5))
+        }
+
+        openNewMessage()
+        type("Draft to discard from footer")
+        let discard = element(MailID.discard)
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        XCTAssertTrue(discard.isHittable)
+        discard.tap()
+        XCTAssertTrue(waitGone(element(MailID.composerBody), timeout: 5))
+        XCTAssertTrue(waitForToast(containing: "Draft discarded"), "discarding a non-empty draft offers Undo\n\(app.debugDescription)")
+        snap("new-message-discarded-footer")
+
+        openNewMessage()
+        type("Draft to discard from more menu")
+        element("mail.more").tap()
+        let menuDiscard = app.buttons[MailID.discardDraft].firstMatch
+        XCTAssertTrue(menuDiscard.waitForExistence(timeout: 5) || app.buttons["Discard draft"].firstMatch.waitForExistence(timeout: 2),
+                      "More menu exposes Discard draft on the mail list\n\(app.debugDescription)")
+        (menuDiscard.exists ? menuDiscard : app.buttons["Discard draft"].firstMatch).tap()
+        XCTAssertTrue(waitGone(element(MailID.composerBody), timeout: 5))
+        XCTAssertTrue(waitForToast(containing: "Draft discarded"), "menu discard offers Undo\n\(app.debugDescription)")
+        snap("new-message-discarded-more")
+    }
+
+    func testEmptyReplyKeepsSendDisabledWhileOptionsAndSendLaterWork() {
+        launchShell()
+        _ = openReply()
+        let send = element(MailID.send)
+        let options = element(MailID.send + ".options")
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        XCTAssertFalse(send.isEnabled, "empty reply keeps primary Send disabled")
+        XCTAssertTrue(options.isEnabled, "trailing send options chevron stays enabled when ready")
+        XCTAssertTrue(options.isHittable)
+        XCTAssertFalse(send.frame.intersects(options.frame))
+
+        let initialLabel = send.label
+        let targetLabel = initialLabel == "Send and archive" ? "Send" : "Send and archive"
+        options.tap()
+        let choice = app.buttons.matching(NSPredicate(format: "label == %@", targetLabel)).firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 5))
+        choice.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { send.label == targetLabel })
+        XCTAssertFalse(send.isEnabled, "switching default reply action keeps empty Send disabled")
+
+        options.tap()
+        let later = element(MailID.composerSendLater)
+        XCTAssertTrue(later.waitForExistence(timeout: 5))
+        later.tap()
+        XCTAssertTrue(element(MailID.timePicker).waitForExistence(timeout: 5), "Send later opens before typing a body\n\(app.debugDescription)")
+        snap("empty-reply-send-options")
+    }
+
+    func testFooterControlsDoNotOverlapAtLargeText() {
+        launchShell(booking: true, largeText: true)
+        _ = openReply()
+        let discard = element(MailID.discard)
+        let insert = element(MailID.composerSchedulingLink)
+        let send = element(MailID.send)
+        let options = element(MailID.send + ".options")
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        XCTAssertTrue(insert.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        XCTAssertTrue(discard.isHittable)
+        XCTAssertTrue(insert.isHittable)
+        XCTAssertTrue(options.isHittable)
+        let window = app.windows.firstMatch.frame
+        let controls = [discard, insert, send, options]
+        for control in controls {
+            XCTAssertTrue(window.contains(control.frame), "control \(control.identifier) \(control.frame) must stay inside \(window)")
+        }
+        for i in controls.indices {
+            for j in controls.indices where j > i {
+                XCTAssertFalse(controls[i].frame.intersects(controls[j].frame),
+                               "\(controls[i].identifier) \(controls[i].frame) must not overlap \(controls[j].identifier) \(controls[j].frame)")
+            }
+        }
+        snap("composer-footer-large-text")
+    }
 }
