@@ -8,7 +8,7 @@ import { jsonData } from "../src/booking/pages/index.js";
 import { ICON, LOGO } from "../src/booking/pages/brand.gen.js";
 import { kit } from "../src/booking/pages/kit.js";
 import { SCRIPTS, HEAD, KIT, SOURCE } from "../src/booking/pages/scripts.gen.js";
-import { codePart } from "../src/booking/pages/client.js";
+import { codePart, core } from "../src/booking/pages/client.js";
 import { sources } from "../src/booking/pages/sources.js";
 import { hashOf } from "../tools/build-book-scripts.mjs";
 import { CSS } from "../src/booking/pages/style.js";
@@ -320,7 +320,7 @@ test("a time across the guest's midnight, the month grid and links", () => {
   assert.ok(!nov.includes('aria-pressed="true"'), "the picked day is in October");
   assert.equal(K.cal(ds, ds[0].k, "en-US", "2031-03"), nov, "a month past the end shows the last month");
   assert.equal(K.cal(ds, ds[0].k, "en-US", "2030-01"), us, "a month before the start shows the first");
-  assert.equal(K.cal(ds, null, "en-US"), us.replace(' aria-pressed="true"', ' aria-pressed="false" tabindex="-1"'), "no day picked: the first month, nothing pressed");
+  assert.equal(K.cal(ds, null, "en-US"), us.replace(' aria-pressed="true"', ' aria-pressed="false"'), "no day picked: the first month, nothing pressed, first enabled day tabbable");
 
   assert.equal(K.href("//evil.example/x"), "#");
   assert.equal(K.href("javascript:alert(1)"), "#");
@@ -666,4 +666,187 @@ test("slot refresh ignores older responses and clears stale busy filters and una
   pending[3]({ s: 200, j: { slots: [] } });
   await Promise.resolve();
   assert.equal(empty.textContent, "No times open");
+});
+
+function parseCal(html) {
+  const headingMatch = /<h3>([^<]*)<\/h3>/.exec(html);
+  const heading = headingMatch ? { textContent: headingMatch[1] } : null;
+  const buttons = [];
+  for (const m of html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)) {
+    const raw = m[1], attrs = new Map();
+    for (const a of raw.matchAll(/([a-z-]+)(?:="([^"]*)")?/g)) attrs.set(a[1], a[2] ?? "");
+    const btn = {
+      tagName: "BUTTON",
+      attrs,
+      dataset: {},
+      disabled: attrs.has("disabled"),
+      getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; },
+      setAttribute(name, value) { this.attrs.set(name, String(value)); },
+      removeAttribute(name) { this.attrs.delete(name); },
+      closest(sel) { return sel.includes("button") ? this : null; },
+    };
+    if (attrs.has("data-k")) btn.dataset.k = attrs.get("data-k");
+    if (attrs.has("data-m")) btn.dataset.m = attrs.get("data-m");
+    buttons.push(btn);
+  }
+  return { heading, buttons };
+}
+
+function makeDayPickerHarness(pageHtml, pageData) {
+  let activeElement = null;
+  const listeners = {};
+  const live = { textContent: "" };
+  const dayHeading = { textContent: "", scrollIntoView() {} };
+  const grid = { innerHTML: "", style: { setProperty() {} } };
+  let calRenders = 0;
+  let calState = parseCal(/<div class="cal" id="cal"[^>]*>([\s\S]*?)<\/div><\/div><\/div>/.exec(pageHtml)?.[1] || "");
+  const attachFocus = (state) => {
+    for (const b of state.buttons) b.focus = () => { activeElement = b; };
+  };
+  attachFocus(calState);
+  const matches = (btn, selector) => {
+    if (selector.includes(".mn") && btn.getAttribute("class") !== "mn") return false;
+    if (selector.includes(".d") && btn.getAttribute("class") !== "d") return false;
+    if (selector.includes(":not(:disabled)") && btn.disabled) return false;
+    if (selector.includes(':not([tabindex="-1"])') && btn.getAttribute("tabindex") === "-1") return false;
+    const labelMatch = /\[aria-label="([^"]+)"\]/.exec(selector);
+    if (labelMatch && btn.getAttribute("aria-label") !== labelMatch[1]) return false;
+    const keyMatch = /\[data-k="([^"]+)"\]/.exec(selector);
+    if (keyMatch && btn.dataset.k !== keyMatch[1]) return false;
+    if (selector.includes("[aria-pressed=true]") && btn.getAttribute("aria-pressed") !== "true") return false;
+    return true;
+  };
+  const calEl = {
+    get innerHTML() { return this._html || ""; },
+    set innerHTML(v) {
+      this._html = v;
+      calRenders++;
+      calState = parseCal(v);
+      attachFocus(calState);
+      if (activeElement && !calState.buttons.includes(activeElement)) activeElement = null;
+    },
+    querySelector(sel) {
+      if (sel === "h3") return calState.heading;
+      return calState.buttons.find((b) => matches(b, sel)) || null;
+    },
+    querySelectorAll(sel) {
+      return calState.buttons.filter((b) => matches(b, sel));
+    },
+  };
+  const doc = {
+    documentElement: { classList: { remove() {} } },
+    querySelector(sel) {
+      if (sel === "#cal") return calEl;
+      if (sel === "#grid") return grid;
+      if (sel === "#day") return dayHeading;
+      if (sel === "#live") return live;
+      if (sel === ".d[aria-pressed=true]") return calEl.querySelector(sel);
+      return null;
+    },
+    querySelectorAll() { return []; },
+    addEventListener(type, fn) { listeners[type] = fn; },
+    get activeElement() { return activeElement; },
+  };
+  const announcements = [];
+  const sandbox = {
+    document: doc,
+    Intl: {
+      DateTimeFormat: function (...args) {
+        const fmt = new Intl.DateTimeFormat(...args);
+        return {
+          resolvedOptions: () => ({ timeZone: pageData.z, locale: pageData.l }),
+          format: (...a) => fmt.format(...a),
+          formatToParts: (...a) => fmt.formatToParts(...a),
+          formatRangeToParts: (...a) => fmt.formatRangeToParts(...a),
+        };
+      },
+    },
+    localStorage: { getItem() { return null; }, setItem() {} },
+    setInterval() {},
+    setTimeout(fn) { fn(); if (live.textContent) announcements.push(live.textContent); },
+    innerWidth: 1024,
+    matchMedia: () => ({ matches: false }),
+    K,
+    D: pageData,
+  };
+  vm.runInNewContext("(" + core.toString() + ")(K, D)", sandbox);
+  return {
+    calEl,
+    grid,
+    dayHeading,
+    live,
+    announcements,
+    get activeElement() { return activeElement; },
+    get calRenders() { return calRenders; },
+    click(btn) { listeners.click({ target: btn }); },
+    keydown(btn, key) {
+      activeElement = btn;
+      let prevented = false;
+      listeners.keydown({ key, target: btn, preventDefault() { prevented = true; } });
+      return prevented;
+    },
+  };
+}
+
+test("shared day picker keeps one tabbable day per month, preserves focus, navigates from focused day, and announces month changes", () => {
+  const threeMonths = nineToFive(Date.UTC(2030, 9, 21), 55);
+  const ds = K.days(threeMonths.map((s) => Date.parse(s.start)), NY);
+  const oct = parseCal(K.cal(ds, "2030-10-21", "en-US", "2030-10"));
+  const octTabbable = oct.buttons.filter((b) => b.dataset.k && !b.disabled && b.getAttribute("tabindex") !== "-1");
+  assert.deepEqual(octTabbable.map((b) => [b.dataset.k, b.getAttribute("aria-pressed")]), [["2030-10-21", "true"]]);
+
+  const nov = parseCal(K.cal(ds, "2030-10-21", "en-US", "2030-11"));
+  const novTabbable = nov.buttons.filter((b) => b.dataset.k && !b.disabled && b.getAttribute("tabindex") !== "-1");
+  assert.deepEqual(novTabbable.map((b) => [b.dataset.k, b.getAttribute("aria-pressed")]), [["2030-11-01", "false"]]);
+  assert.equal(nov.buttons.filter((b) => b.getAttribute("aria-pressed") === "true").length, 0);
+
+  const views = [
+    ["times", pages.times({ ...SAMPLES.times, slots: threeMonths, zone: NY })],
+    ["manage", pages.manage({ ...SAMPLES.manage, slots: threeMonths, booking: booking(threeMonths[0]), zone: NY })],
+  ];
+  for (const [name, rendered] of views) {
+    const data = JSON.parse(/<script type="application\/json" id="bk">([\s\S]*?)<\/script>/.exec(rendered.html)[1]);
+    const h = makeDayPickerHarness(rendered.html, data);
+
+    const nextBtn = h.calEl.querySelector('.mn[aria-label="Next month"]:not(:disabled)');
+    h.click(nextBtn);
+    assert.equal(h.calEl.querySelector("h3").textContent, "November 2030", name);
+    assert.equal(h.live.textContent, "November 2030", name);
+    assert.equal(h.activeElement.getAttribute("aria-label"), "Next month", name);
+
+    const novTab = h.calEl.querySelectorAll('.d:not(:disabled):not([tabindex="-1"])');
+    assert.deepEqual(novTab.map((b) => [b.dataset.k, b.getAttribute("aria-pressed")]), [["2030-11-01", "false"]], name);
+
+    const rendersBeforeArrow = h.calRenders;
+    assert.equal(h.keydown(novTab[0], "ArrowRight"), true, name);
+    assert.equal(h.calRenders, rendersBeforeArrow, `${name}: intra-month arrow updates in place`);
+    assert.equal(h.activeElement.dataset.k, "2030-11-04", name);
+    assert.equal(h.activeElement.getAttribute("aria-pressed"), "true", name);
+    assert.equal(h.activeElement.getAttribute("tabindex"), null, name);
+    assert.equal(h.calEl.querySelector('.d[data-k="2030-11-01"]').getAttribute("tabindex"), "-1", name);
+    assert.equal(h.dayHeading.textContent, K.dayName("2030-11-04", undefined), name);
+
+    const nov6 = h.calEl.querySelector('.d[data-k="2030-11-06"]');
+    h.click(nov6);
+    assert.equal(h.calRenders, rendersBeforeArrow, `${name}: clicking day in current month updates in place`);
+    assert.equal(h.activeElement, nov6, `${name}: focus stays on activated day button`);
+    assert.equal(nov6.getAttribute("aria-pressed"), "true", name);
+    assert.equal(nov6.getAttribute("tabindex"), null, name);
+    assert.equal(h.calEl.querySelector('.d[data-k="2030-11-04"]').getAttribute("aria-pressed"), "false", name);
+    assert.equal(h.calEl.querySelector('.d[data-k="2030-11-04"]').getAttribute("tabindex"), "-1", name);
+    assert.match(h.grid.innerHTML, /class="t"/, name);
+
+    const prevBtn = h.calEl.querySelector('.mn[aria-label="Previous month"]:not(:disabled)');
+    h.click(prevBtn);
+    assert.equal(h.calEl.querySelector("h3").textContent, "October 2030", name);
+    assert.equal(h.live.textContent, "October 2030", name);
+    assert.equal(h.activeElement.dataset.k, "2030-10-21", `${name}: boundary month click focuses tabbable day`);
+
+    const oct31 = h.calEl.querySelector('.d[data-k="2030-10-31"]');
+    assert.equal(h.keydown(oct31, "ArrowRight"), true, name);
+    assert.equal(h.calEl.querySelector("h3").textContent, "November 2030", name);
+    assert.equal(h.activeElement.dataset.k, "2030-11-01", `${name}: cross-month arrow restores focus`);
+    assert.equal(h.activeElement.getAttribute("aria-pressed"), "true", name);
+    assert.equal(h.activeElement.getAttribute("tabindex"), null, name);
+  }
 });
