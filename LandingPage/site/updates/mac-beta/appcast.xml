@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.12 (256)</title>
-      <description>Workouts, Sleep, Trends and Food now appear only on accounts in the private Body trial.</description>
+      <title>Banana Beta 1.1.0 (258)</title>
+      <description>If a change hits a cloud storage limit, Banana keeps it queued and retries it while other items continue to sync.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.12-256/Banana.dmg" length="422647362" type="application/octet-stream" sparkle:version="256" sparkle:shortVersionString="1.0.12" sparkle:edSignature="XC++zzyA3egTnJ+RUEM7Vf0UrWSPeDXHzXjLcHyuEX3ClJIv0+q/i/6lDERSh3gz0nReMGyr2woS7mRDvTtBBg==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-258/Banana.dmg" length="422694199" type="application/octet-stream" sparkle:version="258" sparkle:shortVersionString="1.1.0" sparkle:edSignature="1XmXQKUpX79/Y2mUaw2O+G1/+mcfqsLSJfFN+vARmsGdrO6qm08mqhyBlQrLGNNTS9i00ObmX7cde8/7v2faDQ==" />
     </item>
   </channel>
 </rss>
