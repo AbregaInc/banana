@@ -24,6 +24,7 @@ struct ProblemReportDraft: Identifiable {
     var note = ""
     var includeScreenshot = true
     var includePage = true
+    var replacingReportID: String? = nil
 }
 
 #if os(iOS)
@@ -125,6 +126,21 @@ final class ProblemReportCenter: ObservableObject {
         preparing = nil
     }
 
+    func reopen(_ report: ProblemReport) {
+        guard presented == nil else { return }
+        let preparation = ProblemReportPreparation.start(
+            screenshot: nil,
+            log: { await ProblemReporter.scrubbedLog() },
+            page: nil)
+        let draft = ProblemReportDraft(page: report.page, screenshot: nil, pageContext: nil,
+                                       preparation: preparation, note: report.note ?? "",
+                                       includeScreenshot: false, includePage: false,
+                                       replacingReportID: report.id)
+        preparing = preparation
+        present(draft)
+        if presented == nil { abandon() }
+    }
+
     @discardableResult
     func send(_ draft: ProblemReportDraft) -> Bool {
         let began = DispatchTime.now().uptimeNanoseconds
@@ -137,16 +153,15 @@ final class ProblemReportCenter: ObservableObject {
         let saved = DispatchTime.now().uptimeNanoseconds
         if let delivery {
             dismiss()
+            if let replacingID = draft.replacingReportID {
+                Task { await ProblemReporter.shared.discard(id: replacingID) }
+            }
             ToastCenter.shared.notify("Sending report…")
             let preparation = draft.preparation
             Task { @MainActor in
                 let result = await delivery.value
                 preparation.cancel()
-                switch result {
-                case .sent: ToastCenter.shared.notify("Report sent")
-                case .queued: ToastCenter.shared.notify("Report saved, it will send when you're online")
-                case .refused: ToastCenter.shared.notify("Report not sent")
-                }
+                await self.present(delivery: result)
             }
         } else {
             preparing = draft.preparation
@@ -155,6 +170,23 @@ final class ProblemReportCenter: ObservableObject {
         PlaybackDiagnostics.shared.log("📝 report send",
             "page=\(draft.page) saved=\(delivery != nil) save=\(Self.milliseconds(saved - began))ms total=\(Self.milliseconds(done - began))ms")
         return delivery != nil
+    }
+
+    func present(delivery result: ProblemReportOutbox.Delivery) async {
+        switch result {
+        case .sent, .queued:
+            ToastCenter.shared.notify(result.toastMessage)
+        case .refused(let id):
+            await ToastCenter.shared.offerRetry(result.toastMessage) {
+                await self.retryReport(id: id)
+            }
+        }
+    }
+
+    func retryReport(id: String) async {
+        ToastCenter.shared.notify("Sending report…")
+        guard let result = await ProblemReporter.shared.retry(id: id) else { return }
+        await present(delivery: result)
     }
 
     func dismiss() {
