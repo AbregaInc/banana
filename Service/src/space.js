@@ -1,5 +1,6 @@
 
 import { prepareBudget, advanceBudget, blobFits, spaceLimits } from "./space-budget.js";
+import { prepareSnapshotBudget, snapshotBudget, snapshotUsage } from "./space-snapshots.js";
 const DEFAULT_LIMITS = spaceLimits();
 export const UPLOAD_LEASE = 15 * 60 * 1000;
 
@@ -57,6 +58,7 @@ function ready(port) {
     for (const sql of SCHEMA) port.exec(sql);
     port.exec("CREATE INDEX IF NOT EXISTS blobs_age ON blobs(at,sha)");
     prepareBudget(port);
+    prepareSnapshotBudget(port);
   });
   prepared.add(port);
 }
@@ -208,6 +210,14 @@ function epochOf(port) {
 const tooFar = (clock, most) => clock !== null && Number(clock.slice(0, 13)) > most;
 
 
+function capacityBands(history, snapshots, limits) {
+  const band = n => n >= 1 ? 100 : n >= 0.9 ? 90 : n >= 0.75 ? 75 : 0;
+  return {
+    history: band(Math.max(history.edits / limits.historyCount, history.edit_bytes / limits.historyBytes)),
+    snapshots: band(snapshots?.fraction() ?? 0),
+  };
+}
+
 export function sync(port, { device, platform, since = 0, changes = [], now, space, pageRecords = PAGE_RECORDS, pageBytes = PAGE_BYTES, limits = DEFAULT_LIMITS }) {
   ready(port);
   return port.transaction(() => {
@@ -229,6 +239,8 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     const wantedKeys = new Map();
     const wantedBlobs = new Set();
     let hasLatestKeep = false;
+    const snapshots = snapshotBudget(port, limits.snapshots, changes, startHead);
+    const initialBands = budget && capacityBands(budget, snapshots, limits);
     for (const raw of changes) {
       const checked = check(raw, platform, consents);
       const key = { type: typeof raw?.type === "string" ? raw.type : null, id: typeof raw?.id === "string" ? raw.id : null };
@@ -249,12 +261,16 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     const recordMap = new Map();
     for (const batch of jsonBatches(wantedKeys.values())) {
       const rows = port.exec(
-        `SELECT r.type, r.id, r.fields, r.clocks, r.deleted
+        `SELECT r.type, r.id, r.fields, r.clocks, r.deleted, r.seq
          FROM json_each(?) j
          JOIN records r ON r.type = json_extract(j.value, '$[0]') AND r.id = json_extract(j.value, '$[1]')`,
         batch,
       );
-      for (const row of rows) recordMap.set(`${row.type}\0${row.id}`, parseRecord(row));
+      for (const row of rows) {
+        const recordKey = `${row.type}\0${row.id}`;
+        snapshots?.observe(recordKey, row);
+        recordMap.set(recordKey, parseRecord(row));
+      }
     }
 
     const candidateLatestShas = new Set();
@@ -312,22 +328,31 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
       if (bytes(fieldsText) > MOST_FIELD_BYTES) { rejected.push({ ...key, reason: "too_large" }); continue; }
       const d = delta(before, after);
       if (d) {
-        const previous = d.before === null ? null : canonical(d.before);
-        const current = canonical(d.after);
-        const cost = 32 + bytes(key.type) + bytes(key.id) + bytes(String(device)) + bytes(previous ?? "") + bytes(current);
         const beforeVisible = Boolean(before && visible(before));
         const afterVisible = visible(after);
         const removing = beforeVisible && !afterVisible && !Object.keys(change.set).length;
-        if (!removing && !budgetReady) {
-          rejected.push({ ...key, reason: "budget_initializing" });
-          continue;
+        const clocksText = canonical(after.clocks);
+        if (snapshots?.includes(key.type)) {
+          if (!snapshots.accept(recordKey, key.type, key.id, fieldsText, clocksText, removing)) {
+            rejected.push({ ...key, reason: "storage_limit", budget: "snapshot" });
+            continue;
+          }
+        } else {
+          if (!removing && !budgetReady) {
+            rejected.push({ ...key, reason: "budget_initializing" });
+            continue;
+          }
+          const previous = d.before === null ? null : canonical(d.before);
+          const current = canonical(d.after);
+          const cost = 32 + bytes(key.type) + bytes(key.id) + bytes(String(device)) + bytes(previous ?? "") + bytes(current);
+          if (!removing && (budget.edits >= limits.historyCount || budget.edit_bytes + cost > limits.historyBytes)) {
+            rejected.push({ ...key, reason: "storage_limit" });
+            continue;
+          }
+          budget.edits++;
+          budget.edit_bytes += cost;
+          pendingHistory.push([head + 1, key.type, key.id, String(device), now, previous, current]);
         }
-        if (!removing && (budget.edits >= limits.historyCount || budget.edit_bytes + cost > limits.historyBytes)) {
-          rejected.push({ ...key, reason: "storage_limit" });
-          continue;
-        }
-        budget.edits++;
-        budget.edit_bytes += cost;
         head++;
         if (beforeVisible !== afterVisible) countDeltas.set(key.type, (countDeltas.get(key.type) ?? 0) + (afterVisible ? 1 : -1));
         if (WEB_STATUS_TYPES.has(key.type)) {
@@ -336,8 +361,7 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
           if (beforeContent !== afterContent) webRevisionUpdates.set(key.type, head);
         }
         recordMap.set(recordKey, after);
-        pendingRecords.set(recordKey, [key.type, key.id, fieldsText, canonical(after.clocks), after.deleted, head]);
-        pendingHistory.push([head, key.type, key.id, String(device), now, previous, current]);
+        pendingRecords.set(recordKey, [key.type, key.id, fieldsText, clocksText, after.deleted, head]);
         for (const sha of refsIn(d.after.fields, new Set())) {
           pendingBlobRefs.push([sha, key.type, key.id, head]);
           if (candidateLatestShas.has(sha)) {
@@ -452,7 +476,15 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     }
     const page = count === 0 ? [] : port.exec(
       "SELECT type, id, fields, clocks, deleted, seq FROM records WHERE seq > ? AND seq <= ? ORDER BY seq", from, last);
+    const pressure = [];
+    if (initialBands && head !== startHead) {
+      const bands = capacityBands(budget, snapshots, limits);
+      for (const [pool, percent] of Object.entries(bands)) {
+        if (percent > initialBands[pool]) pressure.push({ pool, percent });
+      }
+    }
     return {
+      ...(pressure.length ? { pressure } : {}),
       answer: {
         now, epoch, head, next: last, more: count < sizes.length, applied,
         changes: page.map((r) => ({ type: r.type, id: r.id, ...parseRecord(r), seq: Number(r.seq) })),
@@ -677,7 +709,7 @@ export function usage(port) {
   for (const r of port.exec("SELECT type, COUNT(*) AS count, SUM(LENGTH(fields) + LENGTH(clocks)) AS chars FROM records GROUP BY type")) records[r.type] = { count: n(r.count), chars: n(r.chars) };
   const history = {};
   for (const r of port.exec("SELECT type, COUNT(*) AS count, SUM(LENGTH(after) + COALESCE(LENGTH(before), 0)) AS chars FROM history GROUP BY type")) history[r.type] = { count: n(r.count), chars: n(r.chars) };
-  return { blobs, unnamed, records, history,
+  return { blobs, unnamed, records, history, snapshots: snapshotUsage(port),
     trash: { waiting: n(port.exec("SELECT COUNT(*) AS c FROM trash")[0]?.c), moved: n(port.exec("SELECT COUNT(*) AS c FROM trashed")[0]?.c) } };
 }
 
@@ -889,7 +921,7 @@ export function webBlob(port, type, id, field) {
 export function wipe(port, { space, now }) {
   ready(port);
   port.transaction(() => {
-    for (const table of ["records", "history", "blob_uploads", "blobs", "blob_refs", "consent", "trash", "trashed", "recycled_files", "meta"]) port.exec(`DELETE FROM ${table}`);
+    for (const table of ["records", "snapshot_usage", "history", "blob_uploads", "blobs", "blob_refs", "consent", "trash", "trashed", "recycled_files", "meta"]) port.exec(`DELETE FROM ${table}`);
     setMeta(port, "space", space);
     setMeta(port, "wiping", String(now));
     setMeta(port, "epoch", newEpoch());
