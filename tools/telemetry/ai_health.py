@@ -11,6 +11,7 @@ OUTPUT = ROOT / "private/research/beta-ai-health"
 OPERATIONS = """
 load inference model queue tool turn overnightDraft overnightPass mailReply mailComposer
 dictationLoad dictationStop dictationCapture dictationFinalWait dictationSlot dictationRecognize
+dictationInsert dictationRetryInsert dictationPlace
 dictationRefine dictationReady dictationInstall dictationSetup dictationFallback dictationRecovery speechStart speechPlayback
 voiceDelivery assistantSubmit meetingSummary meetingAnswer transcription structuredGeneration
 """.split()

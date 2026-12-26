@@ -116,6 +116,7 @@ final class PerformanceTelemetry {
         case overnightDraft, overnightPass, mailReply, mailComposer
         case dictationSetup, dictationFallback, dictationLoad, dictationStop, dictationCapture, dictationFinalWait, dictationSlot
         case dictationRecognize, dictationRefine, dictationReady, dictationInstall, dictationRecovery
+        case dictationInsert, dictationRetryInsert, dictationPlace
         case speechStart, speechPlayback, voiceDelivery, assistantSubmit
         case meetingSummary, meetingAnswer, transcription, structuredGeneration
     }
@@ -140,6 +141,10 @@ final class PerformanceTelemetry {
 
         var fields: [String: String]? {
             var fields = ["operation": operation.rawValue, "outcome": outcome]
+            if operation == .dictationInsert || operation == .dictationRetryInsert || operation == .dictationPlace {
+                guard source == .inApp,
+                      ["success", "failure", "empty", "reviewRequired", "unavailable", "cancelled"].contains(outcome) else { return nil }
+            }
             if operation == .mailComposer {
                 guard ["applied", "suggested", "dismissed", "overnightDismissed",
                        "overnightDraftShown", "overnightQuestionsShown", "overnightNoteShown", "overnightNoReplyShown",
@@ -157,7 +162,8 @@ final class PerformanceTelemetry {
                 case "memoryDeferred": guard operation == .overnightPass || operation == .mailReply else { return nil }
                 case "noActivity", "partial": guard operation == .overnightPass else { return nil }
                 case "accepted", "blocked": guard operation == .assistantSubmit else { return nil }
-                case "reviewRequired": guard operation == .assistantSubmit || operation == .voiceDelivery else { return nil }
+                case "reviewRequired": guard operation == .assistantSubmit || operation == .voiceDelivery
+                        || operation == .dictationInsert || operation == .dictationRetryInsert || operation == .dictationPlace else { return nil }
                 case "denied": guard operation == .dictationReady else { return nil }
                 case "abstained": guard operation == .meetingAnswer else { return nil }
                 default: return nil

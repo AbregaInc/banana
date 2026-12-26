@@ -59,6 +59,7 @@ final class KeyboardDictation: NSObject {
 
     @objc private func cancelPrewarm() {
         prewarm?.cancel()
+        correctionTracker.cancel()
     }
 
     @objc private func unload() {
@@ -98,11 +99,19 @@ final class KeyboardDictation: NSObject {
         field.reloadInputViews()
     }
 
+    private func canTrack(_ input: UIView & UITextInput) -> Bool {
+        DictationInsertion.canTrack(input, current: field, active: UIApplication.shared.applicationState == .active)
+    }
+
     @objc private func changed(_ notification: Notification) {
-        guard let input = notification.object as? (UIView & UITextInput),
-              input === field,
+        guard let input = notification.object as? (UIView & UITextInput), input === field,
+              correctionTracker.isTracking else { return }
+        guard canTrack(input),
               let all = input.textRange(from: input.beginningOfDocument, to: input.endOfDocument),
-              let fullText = input.text(in: all) else { return }
+              let fullText = input.text(in: all) else {
+            correctionTracker.cancel()
+            return
+        }
         correctionTracker.textDidChange(to: fullText)
     }
 
@@ -127,17 +136,16 @@ final class KeyboardDictation: NSObject {
     }
 
     private func dictate() {
-        guard let field, let insertion = DictationInsertion(field) else { return }
+        guard let field, canTrack(field), let insertion = DictationInsertion(field) else { return }
         correctionTracker.cancel()
         let contextHints = extractContextHints(from: field)
-        voice.start(hints: contextHints) { [weak self, weak field] text in
-            guard let self, let field, field.isFirstResponder else { throw VoiceFailure.changed }
-            try insertion.apply(text, to: field)
-            if let all = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument),
-               let updated = field.text(in: all) {
-                self.correctionTracker.recordInsertion(updated)
-            }
-            return nil
+        voice.startInserting(hints: contextHints) { [weak self, weak field] text, placement in
+            guard let self, let field, field === self.field, field.isFirstResponder,
+                  UIApplication.shared.applicationState == .active else { throw VoiceFailure.interrupted }
+            let target = placement == .original ? insertion : try insertion.atCursor(in: field)
+            let updated = try target.apply(text, to: field)
+            guard self.canTrack(field) else { return }
+            self.correctionTracker.recordInsertion(updated)
         }
     }
 

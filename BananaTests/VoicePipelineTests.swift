@@ -470,6 +470,9 @@ final class VoicePipelineTests: XCTestCase {
     }
 
     func testDeliveryTargetAssessmentClassifiesRolesAndSettableFlag() {
+        for writable in [true, false] {
+            XCTAssertEqual(DeliveryTargetAssessment.classify(role: "AXSecureTextField", valueSettable: writable), .protected)
+        }
         XCTAssertEqual(
             DeliveryTargetAssessment.classify(role: "AXTextField", valueSettable: false),
             .editable(role: "AXTextField")
@@ -520,10 +523,10 @@ final class VoicePipelineTests: XCTestCase {
             caretLocation: 5,
             caretLength: 0
         )
-        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: afterInserted), .confirmed)
-        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: afterCaretMoved), .confirmed)
-        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: afterCountChanged), .confirmed)
-        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: beforeText), .notLanded)
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: afterInserted, insertion: " world"), .confirmed)
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: afterCaretMoved, insertion: " world"), .unverified)
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: afterCountChanged, insertion: " world"), .unverified)
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: beforeText, insertion: " world"), .notLanded)
 
         let noCaretBefore = PasteVerificationSnapshot(
             role: "AXTextField",
@@ -532,7 +535,7 @@ final class VoicePipelineTests: XCTestCase {
             caretLocation: nil,
             caretLength: nil
         )
-        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: noCaretBefore, after: noCaretBefore), .unknown)
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: noCaretBefore, after: noCaretBefore, insertion: "X"), .unverified)
 
         let webBefore = PasteVerificationSnapshot(
             role: "AXWebArea",
@@ -541,7 +544,45 @@ final class VoicePipelineTests: XCTestCase {
             caretLocation: 1,
             caretLength: 0
         )
-        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: webBefore, after: webBefore), .unknown)
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: webBefore, after: webBefore, insertion: "X"), .notLanded)
+        let moved = PasteVerificationSnapshot(role: "AXWebArea", value: "page", characterCount: 4, caretLocation: 2, caretLength: 0)
+        let edited = PasteVerificationSnapshot(role: "AXWebArea", value: "pXage", characterCount: 5, caretLocation: 2, caretLength: 0)
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: webBefore, after: moved, insertion: "X"), .unverified)
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: webBefore, after: edited, insertion: "X"), .confirmed)
+    }
+
+    func testPasteVerificationRequiresTheIntendedEditRatherThanCursorMovement() {
+        func field(_ text: String?, _ position: Int, _ length: Int = 0, count: Int? = nil) -> PasteVerificationSnapshot {
+            PasteVerificationSnapshot(role: "AXTextArea", value: text, characterCount: count ?? text?.utf16.count,
+                                      caretLocation: position, caretLength: length)
+        }
+        func result(_ old: PasteVerificationSnapshot, _ new: PasteVerificationSnapshot?, _ text: String) -> PasteVerificationVerdict {
+            PasteVerificationPolicy.evaluate(before: old, after: new, insertion: text)
+        }
+        let old = field("hello", 5)
+        XCTAssertEqual(result(old, field("hello", 0), " world"), .unverified)
+        XCTAssertEqual(result(old, field("hello", 0, count: 11), " world"), .unverified)
+        XCTAssertEqual(result(old, field("hello there", 11), " world"), .unverified)
+        XCTAssertEqual(result(old, field("hello w", 7), " world"), .unverified)
+        XCTAssertEqual(result(old, field(" worldhello", 6), " world"), .unverified)
+        XCTAssertEqual(result(old, nil, " world"), .unverified)
+        XCTAssertEqual(result(field("🌿 fold", 3, 4), field("🌿 note", 7), "note"), .confirmed)
+        XCTAssertEqual(result(field("🌿 fold", 1), field("🌿 note", 7), "note"), .unverified)
+        XCTAssertEqual(result(field("abc", 1, 1), field("abc", 2), "b"), .confirmed)
+        XCTAssertEqual(result(field("abc", 1, 1), field("abc", 2), "d"), .unverified)
+        XCTAssertEqual(result(field("abc", 1, .max), field("abc", 2), "d"), .unverified)
+        XCTAssertEqual(result(field(nil, 2, count: 3), field(nil, 4, count: 5), "hi"), .consistentSizeAndSelection)
+        XCTAssertEqual(result(field(nil, 2, count: 3), field(nil, 0, count: 5), "hi"), .unverified)
+        XCTAssertEqual(result(field(nil, 2, count: .max), field(nil, 4, count: 5), "hi"), .unverified)
+        let large = PasteVerificationPolicy.maxReadableCharacters + 1
+        let whole = field(nil, 0, large, count: large)
+        XCTAssertEqual(result(whole, field("dog", 3), "cat"), .unverified)
+        XCTAssertEqual(result(whole, field("cat", 3), "cat"), .consistentSizeAndSelection)
+        let middle = field(nil, 2, large - 3, count: large)
+        XCTAssertEqual(result(middle, field("🌿ok!", 4), "ok"), .consistentSizeAndSelection)
+        XCTAssertEqual(result(middle, field("🌿no!", 4), "ok"), .unverified)
+        XCTAssertEqual(result(middle, field("ok🌿!", 4), "ok"), .unverified)
+        XCTAssertEqual(result(middle, field("🌿ok", 4, count: 5), "ok"), .unverified)
     }
 
     func testAudioEngineRetirementDrainWaitsForScheduledReleases() async {

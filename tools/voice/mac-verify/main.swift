@@ -19,6 +19,11 @@ enum VoiceMacVerify {
     }
 
     static func run() async throws {
+        try await verifyDeliveryTarget()
+        if CommandLine.arguments.contains("--delivery-only") {
+            try await verifyRealAppKitLazyPasteboard()
+            return
+        }
         try await verifyRealSileroVad()
         try await verifyRealDtlnaecEchoAttenuation()
         try await verifyRealAppKitLazyPasteboard()
@@ -158,9 +163,171 @@ enum VoiceMacVerify {
     }
 
     @MainActor
+    static func verifyDeliveryTarget() async throws {
+        typealias Controller = MacPasteTransactionController
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let original = AXUIElementCreateApplication(pid)
+        let other = AXUIElementCreateSystemWide()
+        func probe(
+            element: AXUIElement? = nil, process: pid_t? = nil, value: String = "Café", location: Int? = 0,
+            length: Int = 0, role: String = "AXTextArea",
+            assessment: DeliveryTargetAssessment = .editable(role: "AXTextArea")
+        ) -> Controller.FocusedTargetProbe {
+            let target = element ?? original
+            let snapshot = Controller.FocusedTargetSnapshot(
+                pid: process ?? pid, element: target, value: value, precedingCharacter: nil, followingCharacter: nil
+            )
+            let verification = PasteVerificationSnapshot(role: role, value: value, characterCount: value.utf16.count,
+                                                          caretLocation: location, caretLength: length)
+            return Controller.FocusedTargetProbe(assessment: assessment, snapshot: snapshot,
+                                                 verificationBefore: verification, element: target, pid: process ?? pid, role: role)
+        }
+        let before = probe()
+        let blocked = [
+            probe(element: other), probe(process: pid + 1), probe(process: 0), probe(value: "Other"),
+            probe(value: "Cafe\u{301}"), probe(location: 1), probe(assessment: .protected)
+        ]
+        let secure = probe(assessment: .protected)
+        let ambiguous = [
+            secure, probe(location: nil), probe(location: -1), probe(location: 3, length: 2),
+            probe(location: Int.max, length: 1), probe(assessment: .unknown(reason: "process_changed")),
+            probe(location: nil, role: "AXCustom", assessment: .editable(role: "AXCustom"))
+        ]
+        guard !before.allowsDictation(secureInput: true),
+              !ambiguous.contains(where: { $0.allowsDictation(secureInput: false) || $0.matches($0) }),
+              probe(assessment: .unknown(reason: "accessibility_not_trusted")).allowsDictation(secureInput: false),
+              probe(value: "🎤", location: 2).allowsDictation(secureInput: false) else {
+            throw VerifyFailure("Protected or ambiguous destinations were permitted")
+        }
+        guard before.matches(probe()), !blocked.contains(where: before.matches), !secure.matches(secure) else {
+            throw VerifyFailure("Destination identity failed")
+        }
+        let originalText = probe(value: "hello", location: 5).verificationBefore
+        let receipt = PasteOutcome.restored(receiptCount: 1, changeCount: 1)
+        for wrong in [probe(value: "hello", location: 0), probe(value: "hello there", location: 11)] {
+            let verdict = PasteVerificationPolicy.evaluate(before: originalText, after: wrong.verificationBefore, insertion: " world")
+            guard verdict == .unverified, !receipt.delivered(verdict),
+                  !PasteOutcome.abandonedConflict(receiptCount: 1).delivered(verdict) else {
+                throw VerifyFailure("Clipboard access with a conflicting edit consumed the retry")
+            }
+        }
+        let edited = probe(value: "hello world", location: 11)
+        guard receipt.delivered(PasteVerificationPolicy.evaluate(
+            before: originalText, after: edited.verificationBefore, insertion: " world"
+        )) else { throw VerifyFailure("A verified edit was lost") }
+        let web = "AXWebArea"
+        let custom = DeliveryTargetAssessment.classify(role: web, valueSettable: true)
+        let customBefore = probe(value: "hello", location: 5, role: web, assessment: custom)
+        let refusedEdit = probe(value: "hello", location: 0, role: web, assessment: custom)
+        let customVerdict = PasteVerificationPolicy.evaluate(before: customBefore.verificationBefore,
+                                                             after: refusedEdit.verificationBefore, insertion: " world")
+        guard customBefore.allowsDictation(secureInput: false), customVerdict == .unverified,
+              !receipt.delivered(customVerdict) else { throw VerifyFailure("Editable custom roles bypassed verification") }
+        let largeSelection = PasteVerificationPolicy.maxReadableCharacters + 1
+        let whole = PasteVerificationSnapshot(role: web, value: nil, characterCount: largeSelection,
+                                              caretLocation: 0, caretLength: largeSelection)
+        let changed = probe(value: "dog", location: 3, role: web, assessment: custom)
+        let correct = probe(value: "cat", location: 3, role: web, assessment: custom)
+        guard !receipt.delivered(PasteVerificationPolicy.evaluate(before: whole, after: changed.verificationBefore, insertion: "cat")),
+              receipt.delivered(PasteVerificationPolicy.evaluate(before: whole, after: correct.verificationBefore, insertion: "cat"))
+        else { throw VerifyFailure("Newly readable text was ignored") }
+        print("CHECKED_INSERTION_OK contradicted=4 delivered=2")
+        let pasteboard = NSPasteboard(name: .init("banana.voice.target.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setString("Previous", forType: .string)
+        let prior = pasteboard.changeCount
+        var attempts = 0
+        let controller = Controller(pasteboard: pasteboard) {
+            attempts += 1
+            _ = pasteboard.string(forType: .string)
+            return true
+        }
+        for current in blocked {
+            let outcome = await controller.paste("Should not appear") { before.matches(current) }
+            guard outcome == .changedTarget, attempts == 0, pasteboard.changeCount == prior else {
+                throw VerifyFailure("Blocked destination touched the clipboard")
+            }
+        }
+        let cancelled = Task {
+            await controller.paste("Cancelled") {
+                try? await Task.sleep(for: .seconds(1))
+                return true
+            }
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        cancelled.cancel()
+        guard await cancelled.value == .changedTarget, attempts == 0, pasteboard.changeCount == prior else {
+            throw VerifyFailure("Cancelled paste was delivered")
+        }
+        let conflict = await controller.paste("Should not replace the copy") {
+            pasteboard.clearContents()
+            pasteboard.setString("New copy", forType: .string)
+            return true
+        }
+        guard conflict == .changedTarget, attempts == 0, pasteboard.string(forType: .string) == "New copy" else {
+            throw VerifyFailure("Clipboard changed during authorization")
+        }
+        let failed = Controller(pasteboard: pasteboard) {
+            pasteboard.clearContents()
+            pasteboard.setString("Another copy", forType: .string)
+            return false
+        }
+        let failedOutcome = await failed.paste("Not delivered") { true }
+        guard failedOutcome == .changedTarget, pasteboard.string(forType: .string) == "Another copy",
+              !PasteOutcome.abandonedConflict(receiptCount: 1).delivered(.consistentSizeAndSelection),
+              !PasteOutcome.abandonedConflict(receiptCount: 0).delivered(.confirmed),
+              !PasteOutcome.restored(receiptCount: 0, changeCount: 1).delivered(.confirmed),
+              !PasteOutcome.restored(receiptCount: 0, changeCount: 1).delivered(.consistentSizeAndSelection),
+              !PasteOutcome.restored(receiptCount: 1, changeCount: 1).delivered(.notLanded),
+              PasteOutcome.restored(receiptCount: 1, changeCount: 1).delivered(.consistentSizeAndSelection),
+              PasteOutcome.abandonedConflict(receiptCount: 1).delivered(.confirmed) else {
+            throw VerifyFailure("Unconfirmed delivery consumed a retry or overwrote the clipboard")
+        }
+        var destination = before
+        let normal = Task { await controller.paste("Normal", quietPeriod: 0.15, maxWait: 1) { true } }
+        let limit = ContinuousClock.now.advanced(by: .seconds(1))
+        while attempts == 0 && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+        let queued = Task { await controller.paste("Wrong destination") { before.matches(destination) } }
+        try await Task.sleep(for: .milliseconds(20))
+        destination = probe(element: other)
+        let delivered = await normal.value
+        let refused = await queued.value
+        guard case .restored = delivered, refused == .changedTarget, attempts == 1,
+              pasteboard.string(forType: .string) == "Another copy" else {
+            throw VerifyFailure("A queued paste used an earlier permission")
+        }
+        for tag in ["ConcealedType", "TransientType", "AutoGeneratedType"] {
+            pasteboard.clearContents()
+            let item = NSPasteboardItem()
+            let marker = NSPasteboard.PasteboardType("org.nspasteboard." + tag)
+            item.setData(Data(), forType: marker)
+            item.setString("Protected", forType: .string)
+            guard pasteboard.writeObjects([item]) else { throw VerifyFailure("Protected fixture failed") }
+            let count = pasteboard.changeCount
+            guard await controller.paste("Refused") == .changedTarget, pasteboard.changeCount == count,
+                  pasteboard.types?.contains(marker) == true, pasteboard.string(forType: .string) == "Protected",
+                  attempts == 1 else { throw VerifyFailure("Protected clipboard was replaced") }
+        }
+        pasteboard.clearContents()
+        let payload = Data(repeating: 1, count: Controller.maxSnapshotBytes / 2 + 1)
+        let pair = ["a", "b"].map { identifier in
+            let item = NSPasteboardItem()
+            item.setData(payload, forType: .init("example.plan." + identifier))
+            return item
+        }
+        guard pasteboard.writeObjects(pair) else { throw VerifyFailure("Large fixture failed") }
+        let count = pasteboard.changeCount
+        guard await controller.paste("Refused") == .changedTarget, pasteboard.changeCount == count,
+              attempts == 1 else { throw VerifyFailure("Large clipboard was replaced") }
+        print("TARGET_CHECK_OK rejected=\(blocked.count) cancellation=true conflict=true queued=true")
+    }
+
+    @MainActor
     static func verifyRealAppKitLazyPasteboard() async throws {
         let pboardName = NSPasteboard.Name("banana.voice.verify.\(UUID().uuidString)")
         let pasteboard = NSPasteboard(name: pboardName)
+        defer { pasteboard.releaseGlobally() }
         pasteboard.clearContents()
         pasteboard.setString("prior-user-clipboard", forType: .string)
 
@@ -179,7 +346,7 @@ enum VoiceMacVerify {
             quietPeriod: 0.1,
             maxWait: 0.3
         )
-        guard case .restored(let concealmentReceipts) = concealmentOutcome,
+        guard case .restored(let concealmentReceipts, _) = concealmentOutcome,
               concealmentReceipts == 0,
               pasteboard.string(forType: .string) == "prior-user-clipboard" else {
             throw VerifyFailure("Expected .restored(receipts: 0), got \(concealmentOutcome)")
@@ -200,7 +367,7 @@ enum VoiceMacVerify {
         let startedAt = Date()
         let outcome = await controller.paste("Dictated KestrelDB note", quietPeriod: 0.1, maxWait: 1.2)
         let elapsed = Date().timeIntervalSince(startedAt)
-        guard case .restored(let textReceipts) = outcome,
+        guard case .restored(let textReceipts, _) = outcome,
               textReceipts == 1,
               elapsed < 0.8 else {
             throw VerifyFailure("Expected .restored(receipts: 1) before maxWait, got \(outcome) in \(elapsed)s")
@@ -218,7 +385,8 @@ enum VoiceMacVerify {
             return true
         }
         let conflictOutcome = await conflictController.paste("Dictated text", quietPeriod: 0.1, maxWait: 0.5)
-        guard conflictOutcome == .abandonedConflict,
+        guard conflictOutcome == .abandonedConflict(receiptCount: 0),
+              !conflictOutcome.delivered(.confirmed),
               pasteboard.string(forType: .string) == "newer-user-copy" else {
             throw VerifyFailure("Conflict guard failed: outcome=\(conflictOutcome) text=\(pasteboard.string(forType: .string) ?? "nil")")
         }

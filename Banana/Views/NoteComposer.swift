@@ -55,7 +55,7 @@ struct NoteComposer: View {
                     }
                     .accessibilityIdentifier("notes.composer")
                 #if os(macOS) && BANANA_FEATURE_VOICE
-                VoiceControls(voice: voice, start: startDictation)
+                VoiceControls(voice: voice, start: startDictation, appendToDraft: true)
                 #endif
             }
             .padding(DS.Space.l)
@@ -78,6 +78,10 @@ struct NoteComposer: View {
             }
             .onAppear { focused = true }
             #if os(macOS) && BANANA_FEATURE_VOICE
+            .onChange(of: target) {
+                correctionTracker.cancel()
+                voice.cancel()
+            }
             .onDisappear {
                 correctionTracker.cancel()
                 voice.cancel()
@@ -111,20 +115,15 @@ struct NoteComposer: View {
 
     #if os(macOS) && BANANA_FEATURE_VOICE
     private func startDictation() {
+        correctionTracker.cancel()
         var hints = context?.attendees ?? []
         var parts = [text]
         if let eventTitle = context?.eventTitle { parts.append(eventTitle) }
         if let episodeTitle = context?.episodeTitle { parts.append(episodeTitle) }
         if let podcastTitle = context?.podcastTitle { parts.append(podcastTitle) }
         hints.append(contentsOf: VoiceVocabulary.extractContextHints(from: parts.joined(separator: "\n")))
-        voice.start(conversation: false, hints: hints) { spoken in
-            let cleaned = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !cleaned.isEmpty {
-                let updated = trimmed.isEmpty ? cleaned : "\(trimmed) \(cleaned)"
-                text = updated
-                correctionTracker.recordInsertion(updated)
-            }
-            return nil
+        voice.startAppending(hints: hints, read: { text }, write: { text = $0 }) { updated in
+            correctionTracker.recordInsertion(updated)
         }
     }
     #endif

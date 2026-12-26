@@ -144,6 +144,19 @@ final class VoiceBenchmarkTests: XCTestCase {
     }
 }
 
+@MainActor
+private final class ControlledInsertionView: UITextView {
+    var replaceWithOtherText = false
+    var simulatesFocus = false
+    var simulatesComposition = false
+    override var isFirstResponder: Bool { simulatesFocus }
+    override var markedTextRange: UITextRange? { simulatesComposition ? selectedTextRange : super.markedTextRange }
+
+    override func insertText(_ text: String) {
+        if replaceWithOtherText { super.insertText(" today") }
+    }
+}
+
 final class VoiceTests: XCTestCase {
     func testVoicePin() throws {
         let assets = try DictationAssets.load(bundle: Bundle(for: Self.self))
@@ -325,6 +338,411 @@ final class VoiceTests: XCTestCase {
     }
 
     @MainActor
+    private func keyboardSession(_ record: @escaping @MainActor () throws -> String) -> VoiceSession {
+        let session = VoiceSession()
+        session.environment = VoiceEnvironment(
+            status: { .ready },
+            install: { _ in XCTFail("Unexpected download") },
+            prepare: { _ in },
+            requestPermission: { true },
+            canRecord: { true },
+            record: { [weak session] _ in
+                session?.finish()
+                return try record()
+            },
+            makeSpeaker: { MockVoiceSpeechPlayer() }
+        )
+        return session
+    }
+
+    @MainActor
+    func testDictationWaitsForExplicitAppendToAnEditedNoteAndReportsTheVerifiedEdit() async throws {
+        var note = "Plan"
+        var accepted: [String] = []
+        let session = keyboardSession {
+            note = "  Plan\n"
+            return " Next steps "
+        }
+        defer { session.cancel() }
+        var samples: [PerformanceTelemetry.Measurement] = []
+        session.reportInsertion = { samples.append($0) }
+        session.startAppending(hints: [], read: { note }, write: { note = $0 }) { accepted.append($0) }
+        try await waitUntil { session.phase == .awaitingInsertion(.moved) }
+        XCTAssertTrue(accepted.isEmpty)
+        XCTAssertEqual(note, "  Plan\n")
+        session.insertAtCursor()
+        session.insertAtCursor()
+        XCTAssertEqual(note, "  Plan\nNext steps")
+        XCTAssertEqual(accepted, [note])
+        XCTAssertEqual(samples.map(\.operation), [.dictationInsert, .dictationPlace])
+        XCTAssertEqual(samples.map(\.outcome), ["reviewRequired", "success"])
+        XCTAssertTrue(samples.allSatisfy { $0.fields != nil && $0.source == .inApp })
+    }
+
+    @MainActor
+    func testDictatedNoteRejectionWaitsForAConfirmedWriteBeforeLearning() async throws {
+        var note = "List"
+        var seen: [String] = []
+        var canEdit = false
+        let session = keyboardSession { "Today" }
+        defer { session.cancel() }
+        var samples: [PerformanceTelemetry.Measurement] = []
+        session.reportInsertion = { samples.append($0) }
+        session.startAppending(hints: [], read: { note }, write: { if canEdit { note = $0 } }) { seen.append($0) }
+        try await waitUntil { session.phase == .awaitingInsertion(.rejected) }
+        XCTAssertTrue(seen.isEmpty)
+        canEdit = true
+        session.insertAtCursor()
+        XCTAssertEqual(note, "List Today")
+        XCTAssertEqual(seen, [note])
+        XCTAssertEqual(samples.map(\.outcome), ["failure", "success"])
+    }
+
+    @MainActor
+    func testAChangedCaretKeepsRecognizedWordsForExplicitPlacementWithoutRerecording() async throws {
+        let editor = UITextView()
+        editor.text = "Meet later"
+        editor.selectedRange = NSRange(location: 4, length: 0)
+        let insertion = try XCTUnwrap(DictationInsertion(editor))
+        var recordings = 0
+        let session = keyboardSession {
+            recordings += 1
+            editor.selectedRange = NSRange(location: 10, length: 0)
+            return recordings == 1 ? "Noor" : "Second recording"
+        }
+        defer { session.cancel() }
+        var outcomes: [PerformanceTelemetry.Measurement] = []
+        session.reportInsertion = { outcomes.append($0) }
+        session.startInserting(hints: []) { text, placement in
+            let target = placement == .original ? insertion : try insertion.atCursor(in: editor)
+            try target.apply(text, to: editor)
+        }
+        try await waitUntil { session.phase == .awaitingInsertion(.moved) }
+        XCTAssertEqual(editor.text, "Meet later")
+        XCTAssertNil(session.lastRecoveryID)
+        session.insertAtCursor()
+        session.insertAtCursor()
+        XCTAssertEqual(recordings, 1)
+        XCTAssertEqual(editor.text, "Meet later Noor")
+        XCTAssertEqual(session.phase, .idle)
+        XCTAssertEqual(outcomes.map(\.operation), [.dictationInsert, .dictationPlace])
+        XCTAssertEqual(outcomes.map(\.outcome), ["reviewRequired", "success"])
+        XCTAssertTrue(outcomes.allSatisfy { $0.source == .inApp && $0.fields != nil && ($0.durationMs ?? -1) >= 0 })
+    }
+
+    @MainActor
+    func testPendingWordsNeverReplaceANewSelectionAndUseTheCurrentSpacing() async throws {
+        let editor = UITextView()
+        editor.text = "Old"
+        let original = try XCTUnwrap(DictationInsertion(editor))
+        let session = keyboardSession {
+            editor.text = "Plan later"
+            editor.selectedRange = NSRange(location: 0, length: 4)
+            return "this"
+        }
+        defer { session.cancel() }
+        session.startInserting(hints: []) { text, placement in
+            let target = placement == .original ? original : try original.atCursor(in: editor)
+            try target.apply(text, to: editor)
+        }
+        try await waitUntil { session.phase == .awaitingInsertion(.moved) }
+        session.insertAtCursor()
+        XCTAssertEqual(editor.text, "Plan later")
+        XCTAssertEqual(session.phase, .awaitingInsertion(.selection))
+        editor.selectedRange = NSRange(location: 4, length: 0)
+        session.insertAtCursor()
+        XCTAssertEqual(editor.text, "Plan this later")
+        XCTAssertEqual(session.phase, .idle)
+    }
+
+    @MainActor
+    func testPendingWordsCannotOutliveCancellationBackgroundingOrReplacement() async throws {
+        for action in ["cancel", "background", "replace"] {
+            let session = keyboardSession { "Words" }
+            defer { session.cancel() }
+            var placements = 0
+            session.startInserting(hints: []) { _, placement in
+                if placement == .original { throw VoiceFailure.changed }
+                placements += 1
+            }
+            try await waitUntil { session.phase == .awaitingInsertion(.moved) }
+            switch action {
+            case "cancel": session.cancel()
+            case "background":
+                NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+                try await waitUntil { session.phase == .failed(VoiceFailure.interrupted.localizedDescription) }
+            default:
+                session.start { _ in nil }
+                try await waitUntil { session.phase == .idle }
+            }
+            session.insertAtCursor()
+            XCTAssertEqual(placements, 0, action)
+        }
+    }
+
+    @MainActor
+    func testPlacementCannotFollowTheEditorIntoSensitiveOrDisabledState() throws {
+        let editor = UITextField()
+        editor.text = "Original"
+        let insertion = try XCTUnwrap(DictationInsertion(editor))
+        editor.isSecureTextEntry = true
+        XCTAssertThrowsError(try insertion.atCursor(in: editor))
+        editor.isSecureTextEntry = false
+        editor.isEnabled = false
+        XCTAssertThrowsError(try insertion.atCursor(in: editor))
+        XCTAssertThrowsError(try insertion.apply("Words", to: editor))
+        XCTAssertEqual(editor.text, "Original")
+    }
+
+    @MainActor
+    func testKeyboardDeliveryOutcomesSeparateRecognizedInsertedAndUnverifiedEdits() async throws {
+        for result in ["success", "unavailable", "failure", "empty"] {
+            let session = keyboardSession { result == "empty" ? "" : "Words" }
+            defer { session.cancel() }
+            var observations: [PerformanceTelemetry.Measurement] = []
+            var edits = 0
+            session.reportInsertion = { observations.append($0) }
+            session.startInserting(hints: []) { _, _ in
+                edits += 1
+                if result == "unavailable" { throw VoiceSession.UnverifiedEdit() }
+                if result == "failure" { throw VoiceFailure.interrupted }
+            }
+            try await waitUntil { !observations.isEmpty && !VoiceSession.inUse }
+            if result == "unavailable" { XCTAssertEqual(session.phase, .checkInsertion) }
+            session.insertAtCursor()
+            XCTAssertEqual(observations.map(\.outcome), [result])
+            XCTAssertEqual(observations.map(\.operation), [.dictationInsert])
+            XCTAssertEqual(edits, result == "empty" ? 0 : 1)
+        }
+    }
+
+    @MainActor
+    func testNonKeyboardFailureNeverOffersToRepeatAnAction() async throws {
+        let session = keyboardSession { "Create a reminder" }
+        defer { session.cancel() }
+        var attempts = 0
+        session.reportInsertion = { _ in XCTFail("Non-keyboard delivery") }
+        session.start { _ in
+            attempts += 1
+            throw VoiceFailure.changed
+        }
+        try await waitUntil { session.phase == .failed(VoiceFailure.changed.localizedDescription) }
+        session.insertAtCursor()
+        XCTAssertEqual(attempts, 1)
+    }
+
+    @MainActor
+    func testUnconfirmedNativeInsertCannotReportSuccessOrReplayAnUnexpectedChange() throws {
+        let view = ControlledInsertionView()
+        view.text = "Plan"
+        view.selectedRange = NSRange(location: 4, length: 0)
+        let original = try XCTUnwrap(DictationInsertion(view))
+        XCTAssertThrowsError(try original.apply("later", to: view)) { error in
+            XCTAssertTrue(error is VoiceSession.RejectedEdit)
+        }
+        XCTAssertEqual(view.text, "Plan")
+        view.replaceWithOtherText = true
+        XCTAssertThrowsError(try original.apply("later", to: view)) { error in
+            XCTAssertTrue(error is VoiceSession.UnverifiedEdit)
+        }
+        XCTAssertEqual(view.text, "Plan today")
+    }
+
+    @MainActor
+    func testIdenticalReplacementNeedsEvidenceOfAnEdit() async throws {
+        let view = ControlledInsertionView()
+        view.text = "Plan"
+        view.selectedRange = NSRange(location: 0, length: 4)
+        let original = try XCTUnwrap(DictationInsertion(view))
+        let session = keyboardSession { "Plan" }
+        defer { session.cancel() }
+        var results: [String] = []
+        session.reportInsertion = { results.append($0.outcome) }
+        session.startInserting(hints: []) { text, placement in
+            let target = placement == .original ? original : try original.atCursor(in: view)
+            try target.apply(text, to: view)
+        }
+        try await waitUntil { session.phase == .awaitingInsertion(.rejected) }
+        view.selectedRange = NSRange(location: 4, length: 0)
+        session.insertAtCursor()
+        XCTAssertEqual(session.phase, .awaitingInsertion(.rejected))
+        XCTAssertEqual(results, ["failure", "failure"])
+        XCTAssertEqual(view.text, "Plan")
+        let accepting = UITextView()
+        accepting.text = "Plan"
+        accepting.selectedRange = NSRange(location: 0, length: 4)
+        let replacement = try XCTUnwrap(DictationInsertion(accepting))
+        XCTAssertEqual(try replacement.apply("Plan", to: accepting), "Plan")
+        XCTAssertEqual(accepting.selectedRange, NSRange(location: 4, length: 0))
+    }
+
+    @MainActor
+    func testCorrectionsRequireTheSameFocusedEligibleFieldUntilTheEnd() async throws {
+        let tracker = InAppDictationCorrectionTracker()
+        XCTAssertFalse(tracker.isTracking)
+        tracker.recordInsertion("First", window: 0)
+        try await waitUntil { !tracker.isTracking }
+        tracker.recordInsertion("Second", window: 0)
+        tracker.recordInsertion("Plan")
+        await Task.yield()
+        XCTAssertTrue(tracker.isTracking)
+        tracker.cancel()
+        XCTAssertFalse(tracker.isTracking)
+        let view = ControlledInsertionView()
+        XCTAssertFalse(DictationInsertion.canTrack(view, current: view, active: true))
+        view.simulatesFocus = true
+        XCTAssertTrue(DictationInsertion.canTrack(view, current: view, active: true))
+        XCTAssertFalse(DictationInsertion.canTrack(view, current: UITextView(), active: true))
+        XCTAssertFalse(DictationInsertion.canTrack(view, current: view, active: false))
+        view.simulatesComposition = true
+        XCTAssertFalse(DictationInsertion.canTrack(view, current: view, active: true))
+        view.simulatesComposition = false
+        view.isSecureTextEntry = true
+        XCTAssertFalse(DictationInsertion.canTrack(view, current: view, active: true))
+        view.isSecureTextEntry = false
+        view.isEditable = false
+        XCTAssertFalse(DictationInsertion.canTrack(view, current: view, active: true))
+    }
+
+    @MainActor
+    func testInterruptedKeyboardRecoveryKeepsTheRecordingWithoutOfferingAnInertRetry() async throws {
+        for action in ["place", "automatic", "interrupt", "cancel", "transcribing", "unverified", "deleted", "clear", "taken", "missing", "missingBeforeRetry"] {
+            let root = FileManager.default.temporaryDirectory.appending(path: "voice-recovery-\(UUID())")
+            defer { try? FileManager.default.removeItem(at: root) }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let wavURL = root.appending(path: "utterance.wav")
+            try writeVoiceTestWAV(to: wavURL, durationSeconds: 0.8)
+            let store = DictationRecoveryStore(directory: root.appending(path: "store")) { _, _ in
+                if action == "transcribing" { try await Task.sleep(for: .seconds(2)) }
+                return "Check my calendar"
+            }
+            let saved = try XCTUnwrap(store.save(wavURL: wavURL, failureMessage: "failed", hints: []))
+            let session = keyboardSession { throw VoiceFailure.recording }
+            defer { session.cancel() }
+            session.recoveryStore = store
+            var placed = 0
+            var originalAttempts = 0
+            var measured: [PerformanceTelemetry.Measurement] = []
+            session.reportInsertion = { measured.append($0) }
+            session.startInserting(hints: []) { _, placement in
+                if placement == .original {
+                    originalAttempts += 1
+                    if action == "automatic" { return }
+                    throw VoiceFailure.changed
+                }
+                if action == "unverified" { throw VoiceSession.UnverifiedEdit() }
+                placed += 1
+            }
+            try await waitUntil { session.phase == .failed(VoiceFailure.recording.localizedDescription) }
+            session.restoreLastRecovery(saved.id)
+            if action == "missingBeforeRetry" {
+                try FileManager.default.removeItem(at: store.audioURL(for: saved))
+                session.retryLastFailure()
+                try await waitUntil { session.phase == .failed(VoiceFailure.empty.localizedDescription) }
+                XCTAssertNil(session.lastRecoveryID)
+                XCTAssertNil(store.record(for: saved.id))
+                XCTAssertEqual(originalAttempts, 0)
+                continue
+            }
+            session.retryLastFailure()
+            if action == "automatic" {
+                try await waitUntil { session.phase == .idle }
+                XCTAssertEqual(originalAttempts, 1)
+                XCTAssertNil(store.record(for: saved.id))
+                XCTAssertEqual(measured.map(\.operation), [.dictationInsert, .dictationRetryInsert])
+                XCTAssertEqual(measured.map(\.outcome), ["failure", "success"])
+                continue
+            }
+            let expected: VoiceSession.Phase = action == "transcribing" ? .transcribing : .awaitingInsertion(.moved)
+            try await waitUntil { session.phase == expected }
+            XCTAssertNotNil(store.record(for: saved.id))
+            session.retryLastFailure()
+            XCTAssertEqual(session.phase, expected)
+            switch action {
+            case "place", "unverified": session.insertAtCursor()
+            case "cancel": session.cancel()
+            case "deleted": store.discard(saved.id)
+            case "clear": store.clearAll()
+            case "taken":
+                XCTAssertTrue(store.beginRetry(saved.id))
+                session.insertAtCursor()
+                XCTAssertTrue(store.retryGuard.isRetrying(saved.id))
+                store.endRetry(saved.id)
+            case "missing":
+                try FileManager.default.removeItem(at: store.audioURL(for: saved))
+                session.insertAtCursor()
+            default:
+                NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+                try await waitUntil { session.phase == .failed(VoiceFailure.interrupted.localizedDescription) }
+            }
+            try await waitUntil { !store.retryGuard.isRetrying(saved.id) }
+            XCTAssertNil(session.lastRecoveryID)
+            session.retryLastFailure()
+            session.insertAtCursor()
+            XCTAssertEqual(placed, action == "place" ? 1 : 0)
+            if action == "place" {
+                XCTAssertEqual(measured.map(\.operation), [.dictationInsert, .dictationRetryInsert, .dictationPlace])
+                XCTAssertEqual(measured.map(\.outcome), ["failure", "reviewRequired", "success"])
+                XCTAssertTrue(measured.allSatisfy { $0.fields != nil && $0.source == .inApp })
+            }
+            XCTAssertEqual(originalAttempts, action == "transcribing" ? 0 : 1)
+            XCTAssertEqual(store.record(for: saved.id) == nil, ["place", "deleted", "clear", "missing"].contains(action))
+        }
+    }
+
+    @MainActor
+    func testStopKeepsMicrophoneFeedbackUntilRecordingReturns() async throws {
+        let session = VoiceSession()
+        defer { session.cancel() }
+        var states: [VoiceSession.Phase] = []
+        session.environment = VoiceEnvironment(
+            status: { .ready }, install: { _ in }, prepare: { _ in }, requestPermission: { true },
+            canRecord: { true }, record: { [weak session] _ in
+                let current = try XCTUnwrap(session)
+                states.append(current.phase)
+                current.finish()
+                states.append(current.phase)
+                current.finish()
+                try await Task.sleep(for: .milliseconds(30))
+                states.append(current.phase)
+                return "Words"
+            }, makeSpeaker: { MockVoiceSpeechPlayer() }
+        )
+        var reports: [PerformanceTelemetry.Measurement] = []
+        session.reportInsertion = { reports.append($0) }
+        session.startInserting(hints: []) { _, _ in }
+        try await waitUntil { session.phase == .idle && !reports.isEmpty }
+        XCTAssertEqual(states, [.listening(0), .stopping, .stopping])
+        XCTAssertEqual(reports.map(\.outcome), ["success"])
+        XCTAssertGreaterThanOrEqual(reports.first?.durationMs ?? 0, 30)
+    }
+
+    @MainActor
+    func testChangedUTF16SelectionDoesNotMatchACanonicallyEqualEditor() throws {
+        let view = UITextView()
+        view.text = "Café"
+        view.selectedRange = NSRange(location: 0, length: 0)
+        let original = try XCTUnwrap(DictationInsertion(view))
+        view.text = "Cafe\u{301}"
+        view.selectedRange = NSRange(location: 0, length: 0)
+        XCTAssertThrowsError(try original.apply("New", to: view))
+        XCTAssertEqual(view.text, "Café")
+    }
+
+    @MainActor
+    func testEqualEditorsAreDifferentInsertionTargets() throws {
+        let editor = UITextView()
+        let other = UITextView()
+        for view in [editor, other] {
+            view.text = "Meet later"
+            view.selectedRange = NSRange(location: 4, length: 0)
+        }
+        let snapshot = try XCTUnwrap(DictationInsertion(editor))
+        XCTAssertThrowsError(try snapshot.apply("Noor", to: other))
+        XCTAssertEqual(other.text, "Meet later")
+    }
+
+    @MainActor
     func testNoInsertionIntoChangedOrSensitiveFields() throws {
         let field = UITextField()
         field.text = "Draft"
@@ -380,6 +798,40 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(recordings, 1)
         XCTAssertEqual(speaker.finishCount, 0)
         XCTAssertNil(session.lastRecoveryID)
+    }
+
+    @MainActor
+    func testSavedVoiceRequestCannotResubmitAfterTheReplyFails() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-accepted-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let wavURL = root.appending(path: "utterance.wav")
+        try writeVoiceTestWAV(to: wavURL, durationSeconds: 0.8)
+        let store = DictationRecoveryStore(directory: root.appending(path: "store")) { _, _ in "Find tomorrow’s meetings" }
+        let saved = try XCTUnwrap(store.save(wavURL: wavURL, failureMessage: "failed", hints: []))
+        let session = VoiceSession()
+        defer { session.cancel() }
+        session.recoveryStore = store
+        session.environment = VoiceEnvironment(
+            status: { .ready }, install: { _ in }, prepare: { _ in }, requestPermission: { true },
+            canRecord: { true }, record: { _ in throw VoiceFailure.recording }, makeSpeaker: { MockVoiceSpeechPlayer() }
+        )
+        var submitted: [String] = []
+        session.start(conversation: true) { question, _ in
+            submitted.append(question)
+            throw VoiceFailure.answer
+        }
+        try await waitUntil { session.phase == .failed(VoiceFailure.recording.localizedDescription) }
+        session.restoreLastRecovery(saved.id)
+        session.retryLastFailure()
+        try await waitUntil { session.phase == .failed(VoiceFailure.answer.localizedDescription) }
+        XCTAssertNil(session.lastRecoveryID)
+        session.retryLastFailure()
+        XCTAssertEqual(session.phase, .failed(VoiceFailure.answer.localizedDescription))
+        XCTAssertEqual(submitted, ["Find tomorrow’s meetings"])
+        XCTAssertFalse(store.retryGuard.isRetrying(saved.id))
+        XCTAssertNotNil(store.record(for: saved.id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.audioURL(for: saved).path))
     }
 
     @MainActor

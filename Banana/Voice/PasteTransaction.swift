@@ -88,6 +88,7 @@ enum DeliveryTargetAssessment: Equatable, Sendable {
     case editable(role: String)
     case notEditable(role: String)
     case unknown(reason: String)
+    case protected
 
     var isCertainlyNotEditable: Bool {
         if case .notEditable = self { return true }
@@ -103,10 +104,11 @@ enum DeliveryTargetAssessment: Equatable, Sendable {
     ]
 
     private static let editableRoles: Set<String> = [
-        "AXTextField", "AXTextArea", "AXComboBox", "AXSecureTextField",
+        "AXTextField", "AXTextArea", "AXComboBox",
     ]
 
     static func classify(role: String, valueSettable: Bool) -> DeliveryTargetAssessment {
+        if role == "AXSecureTextField" { return .protected }
         if editableRoles.contains(role) || valueSettable {
             return .editable(role: role)
         }
@@ -128,44 +130,41 @@ struct PasteVerificationSnapshot: Equatable, Sendable {
 enum PasteVerificationVerdict: Equatable, Sendable {
     case confirmed
     case notLanded
-    case unknown
+    case unverified
+    case consistentSizeAndSelection
 }
 
 enum PasteVerificationPolicy {
     static let maxReadableCharacters = 60_000
-    private static let verifiableTextRoles: Set<String> = [
-        "AXTextField", "AXTextArea", "AXComboBox",
-    ]
 
-    static func isVerifiableTextRole(_ role: String) -> Bool {
-        verifiableTextRoles.contains(role)
-    }
-
-    static func evaluate(before: PasteVerificationSnapshot?, after: PasteVerificationSnapshot?) -> PasteVerificationVerdict {
-        guard let before, let after,
-              before.role == after.role,
-              isVerifiableTextRole(before.role) else {
-            return .unknown
+    static func evaluate(before: PasteVerificationSnapshot?, after: PasteVerificationSnapshot?,
+                         insertion: String) -> PasteVerificationVerdict {
+        guard let before, let after, before.role == after.role, !before.role.isEmpty,
+              before.role != "AXSecureTextField", !insertion.isEmpty,
+              let start = before.caretLocation, let length = before.caretLength,
+              start >= 0, length >= 0, let count = before.value?.utf16.count ?? before.characterCount,
+              start <= count, length <= count - start else { return .unverified }
+        let sameSelection = start == after.caretLocation && length == after.caretLength
+        if let original = before.value {
+            guard let actual = after.value,
+                  let range = Range(NSRange(location: start, length: length), in: original) else { return .unverified }
+            let expected = original.replacingCharacters(in: range, with: insertion)
+            if actual.utf16.elementsEqual(original.utf16) {
+                if sameSelection { return .notLanded }
+                guard length > 0, after.caretLength == 0, after.caretLocation == start + length else { return .unverified }
+            }
+            return expected.utf16.elementsEqual(actual.utf16) ? .confirmed : .unverified
         }
-        if let prev = before.value, let cur = after.value, prev != cur {
-            return .confirmed
+        let inserted = insertion.utf16.count
+        guard let newCount = after.characterCount, inserted <= Int.max - (count - length) else { return .unverified }
+        if newCount == count && sameSelection && after.value == nil { return .notLanded }
+        guard newCount == count - length + inserted, newCount != count,
+              after.caretLength == 0, after.caretLocation == start + inserted else { return .unverified }
+        if let actual = after.value {
+            guard actual.utf16.count == newCount,
+                  actual.utf16.dropFirst(start).prefix(inserted).elementsEqual(insertion.utf16) else { return .unverified }
         }
-        if let prevCount = before.characterCount, let curCount = after.characterCount, prevCount != curCount {
-            return .confirmed
-        }
-        if let prevLoc = before.caretLocation, let curLoc = after.caretLocation,
-           prevLoc != curLoc || before.caretLength != after.caretLength {
-            return .confirmed
-        }
-        let caretUnchanged = before.caretLocation != nil
-            && before.caretLocation == after.caretLocation
-            && before.caretLength == after.caretLength
-        guard caretUnchanged else {
-            return .unknown
-        }
-        let valueUnchanged = before.value != nil && before.value == after.value
-        let countUnchanged = before.characterCount != nil && before.characterCount == after.characterCount
-        return (valueUnchanged || countUnchanged) ? .notLanded : .unknown
+        return .consistentSizeAndSelection
     }
 }
 
@@ -230,9 +229,19 @@ enum PasteKeyCodeResolver {
 }
 
 enum PasteOutcome: Equatable, Sendable {
-    case restored(receiptCount: Int)
-    case abandonedConflict
-    case failedChord
+    case restored(receiptCount: Int, changeCount: Int)
+    case abandonedConflict(receiptCount: Int)
+    case failedChord(changeCount: Int)
+    case changedTarget
+
+    func delivered(_ verdict: PasteVerificationVerdict) -> Bool {
+        switch self {
+        case .restored(let receipts, _):
+            return receipts > 0 && (verdict == .confirmed || verdict == .consistentSizeAndSelection)
+        case .abandonedConflict(let receipts): return receipts > 0 && verdict == .confirmed
+        case .failedChord, .changedTarget: return false
+        }
+    }
 }
 
 @MainActor
@@ -259,6 +268,33 @@ final class MacPasteTransactionController {
         let element: AXUIElement?
         let pid: pid_t
         let role: String?
+
+        func allowsDictation(secureInput: Bool) -> Bool {
+            guard !secureInput else { return false }
+            switch assessment {
+            case .protected: return false
+            case .unknown(let reason): return reason == "accessibility_not_trusted"
+            case .notEditable: return true
+            case .editable(let expectedRole):
+                guard role == expectedRole, let before = verificationBefore, before.role == expectedRole,
+                      let start = before.caretLocation, let length = before.caretLength,
+                      start >= 0, length >= 0, length <= Int.max - start else { return false }
+                guard let limit = before.value?.utf16.count ?? before.characterCount else { return false }
+                return start + length <= limit
+            }
+        }
+
+        func matches(_ current: Self) -> Bool {
+            guard allowsDictation(secureInput: false), assessment == current.assessment,
+                  pid > 0, pid == current.pid, let role, role == current.role, role != "AXSecureTextField",
+                  let element, let active = current.element, CFEqual(element, active),
+                  verificationBefore == current.verificationBefore else { return false }
+            switch (snapshot?.value, current.snapshot?.value) {
+            case (.none, .none): return true
+            case (.some(let previous), .some(let updated)): return previous.utf16.elementsEqual(updated.utf16)
+            default: return false
+            }
+        }
     }
 
     private final class SendableAXElement: @unchecked Sendable {
@@ -281,8 +317,7 @@ final class MacPasteTransactionController {
 
         func pasteboard(_ sender: NSPasteboard, provideDataForType type: NSPasteboard.PasteboardType) {
             if type == .string {
-                sender.setString(text, forType: .string)
-                state.recordTextReceipt(at: Date())
+                if sender.setString(text, forType: .string) { state.recordTextReceipt(at: Date()) }
             } else if type == MacPasteTransactionController.transientType
                 || type == MacPasteTransactionController.concealedType
                 || type == MacPasteTransactionController.autoGeneratedType {
@@ -307,28 +342,36 @@ final class MacPasteTransactionController {
     func paste(
         _ text: String,
         quietPeriod: TimeInterval = 0.25,
-        maxWait: TimeInterval = 1.8
+        maxWait: TimeInterval = 1.8,
+        permitted: @escaping @MainActor () async -> Bool = { true }
     ) async -> PasteOutcome {
-        while let previous = inFlightTask {
-            await previous.value
-        }
-
-        var outcome: PasteOutcome = .failedChord
+        let previous = inFlightTask
+        var outcome: PasteOutcome = .changedTarget
         let task = Task { @MainActor in
-            outcome = await self.performPaste(text, quietPeriod: quietPeriod, maxWait: maxWait)
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            let changeCount = self.pasteboard.changeCount
+            guard let snapshot = self.captureSnapshot(), await permitted(), !Task.isCancelled,
+                  changeCount == self.pasteboard.changeCount else { return }
+            outcome = await self.performPaste(text, snapshot: snapshot, quietPeriod: quietPeriod, maxWait: maxWait)
         }
         inFlightTask = task
-        await task.value
-        inFlightTask = nil
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if inFlightTask == task { inFlightTask = nil }
         return outcome
     }
 
     private func performPaste(
         _ text: String,
+        snapshot: PasteboardSnapshot,
         quietPeriod: TimeInterval,
         maxWait: TimeInterval
     ) async -> PasteOutcome {
-        let snapshot = captureSnapshot()
+        guard !Task.isCancelled else { return .changedTarget }
         let initialStateDate = Date()
 
         let owner = LazyPromiseOwner(text: text, ownedChangeCount: 0, stagedAt: initialStateDate)
@@ -344,9 +387,9 @@ final class MacPasteTransactionController {
 
         let chordSent = injectChord()
         guard chordSent else {
-            restore(snapshot: snapshot, expectedChangeCount: ownedCount)
+            let restored = restore(snapshot: snapshot, expectedChangeCount: ownedCount)
             withExtendedLifetime(owner) {}
-            return .failedChord
+            return restored ? .failedChord(changeCount: pasteboard.changeCount) : .changedTarget
         }
 
         while true {
@@ -358,15 +401,21 @@ final class MacPasteTransactionController {
             )
             switch decision {
             case .wait:
-                try? await Task.sleep(for: .milliseconds(25))
+                if Task.isCancelled {
+                    await Task { try? await Task.sleep(for: .milliseconds(25)) }.value
+                } else {
+                    try? await Task.sleep(for: .milliseconds(25))
+                }
             case .restore:
                 let receipts = owner.state.receiptCount
                 let didRestore = restore(snapshot: snapshot, expectedChangeCount: ownedCount)
                 withExtendedLifetime(owner) {}
-                return didRestore ? .restored(receiptCount: receipts) : .abandonedConflict
+                return didRestore
+                    ? .restored(receiptCount: receipts, changeCount: pasteboard.changeCount)
+                    : .abandonedConflict(receiptCount: receipts)
             case .abandonRestore:
                 withExtendedLifetime(owner) {}
-                return .abandonedConflict
+                return .abandonedConflict(receiptCount: owner.state.receiptCount)
             }
         }
     }
@@ -378,21 +427,29 @@ final class MacPasteTransactionController {
         }.value
     }
 
+    static var secureInput: Bool { IsSecureEventInputEnabled() }
+
+    static func remainsFocused(_ target: FocusedTargetProbe) async -> Bool {
+        guard !Task.isCancelled, !secureInput, target.assessment != .protected,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid else { return false }
+        let current = await probeFocusedTargetAsync()
+        return !Task.isCancelled && !secureInput && target.matches(current)
+            && NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+    }
+
     static func verifyPasteAsync(
         element: AXUIElement,
         role: String,
         before: PasteVerificationSnapshot,
+        insertion: String,
         settleDuration: Duration = .milliseconds(120)
     ) async -> PasteVerificationVerdict {
-        guard PasteVerificationPolicy.isVerifiableTextRole(role) else {
-            return .unknown
-        }
         try? await Task.sleep(for: settleDuration)
-        guard !Task.isCancelled else { return .unknown }
+        guard !Task.isCancelled else { return .unverified }
         let box = SendableAXElement(element)
         return await Task.detached(priority: .userInitiated) {
             let after = Self.readVerificationSnapshot(from: box.element, expectedRole: role)
-            return PasteVerificationPolicy.evaluate(before: before, after: after)
+            return PasteVerificationPolicy.evaluate(before: before, after: after, insertion: insertion)
         }.value
     }
 
@@ -430,8 +487,11 @@ final class MacPasteTransactionController {
         let axElement = unsafeBitCast(focusedRef, to: AXUIElement.self)
         AXUIElementSetMessagingTimeout(axElement, AccessibilityMessagingTimeout.probeSeconds)
 
-        var pid: pid_t = fallbackPID
-        AXUIElementGetPid(axElement, &pid)
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(axElement, &pid) == .success, pid > 0, pid == fallbackPID else {
+            return FocusedTargetProbe(assessment: .unknown(reason: "process_changed"), snapshot: nil,
+                                      verificationBefore: nil, element: nil, pid: 0, role: nil)
+        }
 
         var roleRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(axElement, kAXRoleAttribute as CFString, &roleRef) == .success,
@@ -455,7 +515,7 @@ final class MacPasteTransactionController {
 
         guard isNonSecureElement(axElement) else {
             return FocusedTargetProbe(
-                assessment: assessment,
+                assessment: .protected,
                 snapshot: nil,
                 verificationBefore: nil,
                 element: axElement,
@@ -497,15 +557,19 @@ final class MacPasteTransactionController {
                 followingCharacter: following
             )
         }
-        let verification = PasteVerificationPolicy.isVerifiableTextRole(role)
-            ? PasteVerificationSnapshot(
-                role: role,
-                value: value,
-                characterCount: charCount ?? value?.count,
-                caretLocation: selectedRange?.location,
-                caretLength: selectedRange?.length
-            )
-            : nil
+        let verification = PasteVerificationSnapshot(
+            role: role,
+            value: value,
+            characterCount: charCount ?? value?.utf16.count,
+            caretLocation: selectedRange?.location,
+            caretLength: selectedRange?.length
+        )
+        var finalFocus: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &finalFocus) == .success,
+              let finalFocus, CFGetTypeID(finalFocus) == AXUIElementGetTypeID(), CFEqual(finalFocus, axElement) else {
+            return FocusedTargetProbe(assessment: .unknown(reason: "focus_changed"), snapshot: nil,
+                                      verificationBefore: nil, element: nil, pid: 0, role: nil)
+        }
         return FocusedTargetProbe(
             assessment: assessment,
             snapshot: snapshot,
@@ -528,7 +592,7 @@ final class MacPasteTransactionController {
         return PasteVerificationSnapshot(
             role: role,
             value: value,
-            characterCount: charCount ?? value?.count,
+            characterCount: charCount ?? value?.utf16.count,
             caretLocation: range?.location,
             caretLength: range?.length
         )
@@ -551,7 +615,8 @@ final class MacPasteTransactionController {
             return nil
         }
         var cfRange = CFRange(location: 0, length: 0)
-        guard AXValueGetValue(unsafeBitCast(axRange, to: AXValue.self), .cfRange, &cfRange) else {
+        guard AXValueGetValue(unsafeBitCast(axRange, to: AXValue.self), .cfRange, &cfRange),
+              cfRange.location >= 0, cfRange.length >= 0, cfRange.length <= Int.max - cfRange.location else {
             return nil
         }
         return cfRange
@@ -585,36 +650,35 @@ final class MacPasteTransactionController {
     nonisolated static func isNonSecureElement(_ element: AXUIElement) -> Bool {
         AXUIElementSetMessagingTimeout(element, AccessibilityMessagingTimeout.probeSeconds)
         var roleRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success,
-           let role = roleRef as? String,
-           role == "AXSecureTextField" {
-            return false
-        }
+        guard !IsSecureEventInputEnabled(),
+              AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success,
+              let role = roleRef as? String, role != "AXSecureTextField" else { return false }
         var subroleRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef) == .success,
-           let subrole = subroleRef as? String,
-           subrole == (kAXSecureTextFieldSubrole as String) {
-            return false
+        switch AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef) {
+        case .attributeUnsupported, .noValue: return true
+        case .success:
+            guard let subrole = subroleRef as? String else { return false }
+            return subrole != (kAXSecureTextFieldSubrole as String)
+        default: return false
         }
-        return true
     }
 
-    private func captureSnapshot() -> PasteboardSnapshot {
-        guard let existingItems = pasteboard.pasteboardItems, !existingItems.isEmpty else {
-            return PasteboardSnapshot(items: [])
+    private func captureSnapshot() -> PasteboardSnapshot? {
+        guard let existingItems = pasteboard.pasteboardItems else { return nil }
+        let protectedTypes = [Self.transientType, Self.concealedType, Self.autoGeneratedType]
+        guard existingItems.allSatisfy({ !$0.types.isEmpty && $0.types.allSatisfy { !protectedTypes.contains($0) } }) else {
+            return nil
         }
-        let encodedItems: [[(NSPasteboard.PasteboardType, Data)]] = existingItems.compactMap { item in
-            let entries: [(NSPasteboard.PasteboardType, Data)] = item.types.compactMap { type in
-                guard type != Self.transientType,
-                      type != Self.concealedType,
-                      type != Self.autoGeneratedType,
-                      let data = item.data(forType: type),
-                      data.count <= Self.maxSnapshotBytes else {
-                    return nil
-                }
-                return (type, data)
+        var remaining = Self.maxSnapshotBytes
+        var encodedItems: [[(NSPasteboard.PasteboardType, Data)]] = []
+        for item in existingItems {
+            var entries: [(NSPasteboard.PasteboardType, Data)] = []
+            for type in item.types {
+                guard let data = item.data(forType: type), data.count <= remaining else { return nil }
+                remaining -= data.count
+                entries.append((type, data))
             }
-            return entries.isEmpty ? nil : entries
+            encodedItems.append(entries)
         }
         return PasteboardSnapshot(items: encodedItems)
     }

@@ -324,7 +324,7 @@ final class SystemDictationController: ObservableObject {
         let generation = sessionTaskGeneration
         sessionTask = Task { @MainActor [weak self] in
             defer { recovery.endRetry(id) }
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             defer {
                 if self.sessionTaskGeneration == generation {
                     self.sessionTask = nil
@@ -332,12 +332,16 @@ final class SystemDictationController: ObservableObject {
             }
             let targetProbe = await MacPasteTransactionController.probeFocusedTargetAsync()
             guard !Task.isCancelled else { return }
+            guard targetProbe.allowsDictation(secureInput: MacPasteTransactionController.secureInput) else {
+                self.hudLifecycle.showRecoverableFailure(message: "Choose a non-private text field", recoveryID: id)
+                return
+            }
             do {
                 let text = try await PerformanceTelemetry.shared.measure(.dictationRecovery, source: .system) {
                     try await recovery.transcribe(id)
                 }
                 guard !Task.isCancelled else { return }
-                let delivered = await self.deliverText(text, targetProbe: targetProbe)
+                let delivered = try await self.deliverText(text, targetProbe: targetProbe)
                 if delivered {
                     recovery.discard(id)
                 } else if !Task.isCancelled {
@@ -417,14 +421,15 @@ final class SystemDictationController: ObservableObject {
             defer {
                 if self.sessionTaskGeneration == generation {
                     self.sessionTask = nil
+                    self.duckingController.restore()
                 }
-                self.duckingController.restore()
             }
             await self.runCapturePipeline()
         }
     }
 
     private func runCapturePipeline() async {
+        guard !Task.isCancelled else { return }
         let timing = DictationTiming(source: .system)
         defer { timing.finish() }
         do {
@@ -438,14 +443,18 @@ final class SystemDictationController: ObservableObject {
                 await ParakeetVocabularyBooster.shared.prefetchInBackground()
             }
 
-            if case .missing(let bytes) = try await DictationModel.shared.status() {
+            let status = try await DictationModel.shared.status()
+            try Task.checkCancellation()
+            if case .missing(let bytes) = status {
                 hotKeyController?.resetSessionState()
                 timing.recording("unavailable")
                 hudLifecycle.handleMissingModel(bytes: bytes)
                 return
             }
 
-            guard await AVAudioApplication.requestRecordPermission() else {
+            let permitted = await AVAudioApplication.requestRecordPermission()
+            try Task.checkCancellation()
+            guard permitted else {
                 hotKeyController?.resetSessionState()
                 timing.recording("denied")
                 showTransientPhase(.needsMicrophone, dismissAfterSeconds: 6)
@@ -453,6 +462,13 @@ final class SystemDictationController: ObservableObject {
             }
 
             let targetProbe = await MacPasteTransactionController.probeFocusedTargetAsync()
+            try Task.checkCancellation()
+            guard targetProbe.allowsDictation(secureInput: MacPasteTransactionController.secureInput) else {
+                hotKeyController?.resetSessionState()
+                timing.recording("unavailable")
+                showTransientPhase(.failed("Choose a non-private text field", retry: nil), dismissAfterSeconds: 5)
+                return
+            }
             let hints = VoiceVocabulary.shared.effectiveTerms(
                 hints: targetProbe.snapshot.map { VoiceVocabulary.extractContextHints(from: $0.value) } ?? []
             )
@@ -467,8 +483,11 @@ final class SystemDictationController: ObservableObject {
             let preferredMic = MacAudioDeviceManager.preferredInputDeviceIDForCapture()
             let capture = VoiceCapture()
             try await capture.start(conversation: false, preferredInputDeviceID: preferredMic)
+            if Task.isCancelled {
+                await capture.cancel()
+                throw CancellationError()
+            }
             timing.recording()
-            try Task.checkCancellation()
 
             hudLifecycle.showPersistent(.listening(seconds: 0, handsFree: activeHandsFree))
 
@@ -514,11 +533,6 @@ final class SystemDictationController: ObservableObject {
                 timing.stopped(stoppedAt)
                 try Task.checkCancellation()
 
-                duckingController.restore()
-                playCue(named: "Pop")
-                hudLifecycle.updatePhase(.transcribing)
-                hud.repositionIfVisible()
-
                 finish = try await capture.finishDetailed()
             } catch {
                 live.cancel()
@@ -526,6 +540,11 @@ final class SystemDictationController: ObservableObject {
                 throw error
             }
             defer { try? FileManager.default.removeItem(at: finish.wavURL) }
+            try Task.checkCancellation()
+            duckingController.restore()
+            playCue(named: "Pop")
+            hudLifecycle.updatePhase(.transcribing)
+            hud.repositionIfVisible()
 
             do {
                 let rawTranscript: String
@@ -551,7 +570,7 @@ final class SystemDictationController: ObservableObject {
                     dismissHUD()
                     return
                 }
-                guard await deliverText(trimmed, targetProbe: targetProbe) else { throw VoiceFailure.changed }
+                guard try await deliverText(trimmed, targetProbe: targetProbe) else { throw VoiceFailure.changed }
             } catch {
                 if !Task.isCancelled {
                     let saved = DictationRecoveryStore.shared.save(
@@ -563,22 +582,25 @@ final class SystemDictationController: ObservableObject {
                         hints: hints
                     )
                     hudLifecycle.showRecoverableFailure(message: error.localizedDescription, recoveryID: saved?.id)
-                } else {
-                    dismissHUD()
                 }
             }
-        } catch is CancellationError {
-            dismissHUD()
         } catch {
+            guard !Task.isCancelled else { return }
             hotKeyController?.resetSessionState()
             showTransientPhase(.failed(error.localizedDescription, retry: nil), dismissAfterSeconds: 4)
         }
     }
 
+    private struct UnverifiedPaste: LocalizedError {
+        var errorDescription: String? { "Check the text before retrying." }
+    }
+
     private func deliverText(
         _ rawText: String,
         targetProbe: MacPasteTransactionController.FocusedTargetProbe
-    ) async -> Bool {
+    ) async throws -> Bool {
+        guard !Task.isCancelled,
+              targetProbe.allowsDictation(secureInput: MacPasteTransactionController.secureInput) else { return false }
         let initialSnapshot = targetProbe.snapshot
         let formatted = DictationBoundarySpacing.format(
             insertion: rawText,
@@ -588,15 +610,17 @@ final class SystemDictationController: ObservableObject {
 
         refreshAccessibilityStatus()
         guard accessibilityGranted else {
+            guard targetProbe.assessment == .unknown(reason: "accessibility_not_trusted") else { return false }
             NSPasteboard.general.clearContents()
             let copied = NSPasteboard.general.setString(formatted, forType: .string)
             showTransientPhase(.needsAccessibility(copiedToClipboard: copied), dismissAfterSeconds: 6)
             return copied
         }
 
-        let liveProbe = await MacPasteTransactionController.probeFocusedTargetAsync()
-        guard !Task.isCancelled else { return false }
-        if liveProbe.assessment.isCertainlyNotEditable {
+        if targetProbe.assessment.isCertainlyNotEditable {
+            let priorCopy = NSPasteboard.general.changeCount
+            guard await MacPasteTransactionController.remainsFocused(targetProbe),
+                  NSPasteboard.general.changeCount == priorCopy else { return false }
             NSPasteboard.general.clearContents()
             let copied = NSPasteboard.general.setString(formatted, forType: .string)
             guard copied else { return false }
@@ -604,42 +628,46 @@ final class SystemDictationController: ObservableObject {
             return copied
         }
 
-        let deliveryText: String
-        if let liveSnapshot = liveProbe.snapshot {
-            deliveryText = DictationBoundarySpacing.format(
-                insertion: rawText,
-                precedingCharacter: liveSnapshot.precedingCharacter,
-                followingCharacter: liveSnapshot.followingCharacter
-            ) ?? rawText
-        } else {
-            deliveryText = formatted
+        guard case .editable = targetProbe.assessment else { return false }
+        let outcome = await MacPasteTransactionController.shared.paste(formatted) {
+            await MacPasteTransactionController.remainsFocused(targetProbe)
         }
-
-        let outcome = await MacPasteTransactionController.shared.paste(deliveryText)
         switch outcome {
+        case .changedTarget:
+            return false
         case .restored, .abandonedConflict:
-            if let element = liveProbe.element,
-               let role = liveProbe.role,
-               let before = liveProbe.verificationBefore {
-                let verdict = await MacPasteTransactionController.verifyPasteAsync(
+            guard !Task.isCancelled else { return false }
+            var verdict: PasteVerificationVerdict = .unverified
+            if let element = targetProbe.element,
+               let role = targetProbe.role,
+               let before = targetProbe.verificationBefore {
+                verdict = await MacPasteTransactionController.verifyPasteAsync(
                     element: element,
                     role: role,
-                    before: before
+                    before: before,
+                    insertion: formatted
                 )
+                guard !Task.isCancelled else { return false }
+                if verdict == .unverified { throw UnverifiedPaste() }
                 if verdict == .notLanded {
+                    guard case .restored(_, let priorCopy) = outcome,
+                          await MacPasteTransactionController.remainsFocused(targetProbe),
+                          NSPasteboard.general.changeCount == priorCopy else { return false }
                     NSPasteboard.general.clearContents()
-                    let copied = NSPasteboard.general.setString(deliveryText, forType: .string)
+                    let copied = NSPasteboard.general.setString(formatted, forType: .string)
                     guard copied else { return false }
                     showTransientPhase(.failed("Couldn't insert \u{00B7} Copied", retry: nil), dismissAfterSeconds: 6)
                     return copied
                 }
             }
+            guard outcome.delivered(verdict) else { return false }
             dismissHUD()
-            if let element = liveProbe.element ?? initialSnapshot?.element,
-               liveProbe.pid > 0,
+            if let element = targetProbe.element,
+               targetProbe.pid > 0,
                let updatedBaseline = await SystemDictationCorrectionWatcher.readValueAsync(from: element) {
+                guard !Task.isCancelled else { return true }
                 correctionWatcher.watch(
-                    targetPID: liveProbe.pid,
+                    targetPID: targetProbe.pid,
                     element: element,
                     baselineValue: updatedBaseline
                 ) { [weak self] suggestion in
@@ -647,9 +675,11 @@ final class SystemDictationController: ObservableObject {
                 }
             }
             return true
-        case .failedChord:
+        case .failedChord(let priorCopy):
+            guard await MacPasteTransactionController.remainsFocused(targetProbe),
+                  NSPasteboard.general.changeCount == priorCopy else { return false }
             NSPasteboard.general.clearContents()
-            let copied = NSPasteboard.general.setString(deliveryText, forType: .string)
+            let copied = NSPasteboard.general.setString(formatted, forType: .string)
             guard copied else { return false }
             showTransientPhase(.failed("Copied to clipboard", retry: nil), dismissAfterSeconds: 4)
             return copied

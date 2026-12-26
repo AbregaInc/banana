@@ -74,19 +74,19 @@ nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}nav button{font-s
 <script>
 const data=__DATA__
 const el=id=>document.getElementById(id)
-const names={load:'Model load',queue:'Queue',inference:'Local inference',model:'Model call',tool:'Tool call',turn:'Full turn',assistantSubmit:'Submission',overnightPass:'Overnight pass',overnightDraft:'Overnight mail',mailReply:'Reply generation',mailComposer:'Composer',dictationLoad:'Load and warmup',dictationReady:'Microphone ready',dictationInstall:'Download',dictationSetup:'Setup to ready',dictationFallback:'WAV retry',dictationStop:'Stop to text',dictationCapture:'Finish capture',dictationFinalWait:'Final result wait',dictationSlot:'Decoder queue',dictationRecognize:'Recognition',dictationRefine:'Vocabulary',dictationRecovery:'Recovery',speechStart:'First speech',speechPlayback:'Playback',voiceDelivery:'Voice delivery',transcription:'Transcription',meetingSummary:'Meeting summary',meetingAnswer:'Meeting question',structuredGeneration:'Structured generation'}
+const names={load:'Model load',queue:'Queue',inference:'Local inference',model:'Model call',tool:'Tool call',turn:'Full turn',assistantSubmit:'Submission',overnightPass:'Overnight pass',overnightDraft:'Overnight mail',mailReply:'Reply generation',mailComposer:'Composer',dictationLoad:'Load and warmup',dictationReady:'Microphone ready',dictationInstall:'Download',dictationSetup:'Setup to ready',dictationFallback:'WAV retry',dictationStop:'Stop to text',dictationInsert:'Stop tap to edit',dictationRetryInsert:'Retry to edit',dictationPlace:'Manual placement',dictationCapture:'Finish capture',dictationFinalWait:'Final result wait',dictationSlot:'Decoder queue',dictationRecognize:'Recognition',dictationRefine:'Vocabulary',dictationRecovery:'Recovery',speechStart:'First speech',speechPlayback:'Playback',voiceDelivery:'Voice delivery',transcription:'Transcription',meetingSummary:'Meeting summary',meetingAnswer:'Meeting question',structuredGeneration:'Structured generation'}
 const groups={
  Assistant:['turn','assistantSubmit','load','queue','inference','model','tool','structuredGeneration'],
  Mail:['overnightPass','overnightDraft','mailReply','mailComposer'],
- Dictation:['dictationStop','dictationReady','dictationSetup','dictationInstall','dictationFallback','dictationLoad','dictationCapture','dictationFinalWait','dictationSlot','dictationRecognize','dictationRefine','dictationRecovery'],
+ Dictation:['dictationStop','dictationInsert','dictationRetryInsert','dictationPlace','dictationReady','dictationSetup','dictationInstall','dictationFallback','dictationLoad','dictationCapture','dictationFinalWait','dictationSlot','dictationRecognize','dictationRefine','dictationRecovery'],
  Speech:['speechStart','speechPlayback','voiceDelivery'],
  Meetings:['transcription','meetingSummary','meetingAnswer']
 }
 const notes={
  Assistant:'An accepted submission means the app accepted the request. Full turns measure the assistant’s busy interval. Buffered replies have no observed first-token time.',
  Mail:'An overnight draft counts a saved draft. Reply generation counts candidate outputs, including retries. Views count each display of a draft. Questions and notes count separately. A memory deferral leaves the message eligible for another attempt.',
- Dictation:'Stop to text starts when capture detects the stop. Preparation and partial recognition can overlap recording. The component times cannot be added together.',
- Speech:'First speech starts when the player is asked to speak and ends when the synthesizer starts its first utterance. Playback includes the spoken duration.',
+ Dictation:'Stop to text starts at capture shutdown. Stop tap to edit and Retry to edit each end at the first verified edit or failed attempt. A moved cursor or changed draft can require manual placement. These are separate counts and cannot be linked to individual transcripts.',
+ Speech:'First speech ends when the synthesizer starts. Playback includes the spoken duration. Voice delivery excludes tagged editor attempts. Older reports can mix editor and conversation results.',
  Meetings:'A completed transcription or summary says nothing about its accuracy. A grounded answer can also abstain.'
 }
 const labels={mac:'Mac',iphone:'iPhone',ipad:'iPad',direct:'Direct',dev:'Development',testflight:'TestFlight',appstore:'App Store',other:'Unreported or other',lt8:'Under 8 GiB',overnightPresented:'Overnight result shown',manualPresented:'Manual result shown',memoryDeferred:'Deferred for memory',needsOwner:'Needs owner',skipped:'Model skipped',abstained:'Model abstained',noRecipient:'No recipient',drafted:'Drafted',failure:'Failed',noActivity:'No activity',ruleAbstained:'Rule abstained',ruleSkipped:'Rule skipped',noReply:'No reply',inApp:'In app'}
@@ -141,7 +141,7 @@ function distribution(){
 el('detail').onchange=distribution
 function render(){
  updateMore()
- subset=data.rows.filter(r=>filters.every(k=>!el(k).value||el(k).value===r[k]))
+ subset=data.rows.filter(r=>!(r.stage==='voiceDelivery'&&r.source==='inApp')&&filters.every(k=>!el(k).value||el(k).value===r[k]))
  const stages=groups[selected],section=subset.filter(r=>stages.includes(r.stage))
  for(const button of el('workloads').children)button.setAttribute('aria-pressed',String(button.textContent===selected))
  el('stage-title').textContent=selected+' operations'
@@ -177,7 +177,7 @@ function render(){
   const headers={
    Assistant:[['load','failure','Load failures'],['inference','success','Successful inferences'],['turn','success','Completed turns']],
    Mail:[['overnightDraft','drafted','Saved overnight'],['mailComposer','overnightDraftShown','Overnight draft views'],['overnightDraft','memoryDeferred','Memory deferrals']],
-   Dictation:[['dictationStop','success','Successful dictations'],['dictationStop','empty','Empty results'],['dictationLoad','failure','Load failures']],
+   Dictation:[['dictationStop','success','Transcripts'],['dictationInsert','success','Edits on Stop'],['dictationInsert','reviewRequired','Moved at Stop'],['dictationRetryInsert','success','Edits on Retry'],['dictationPlace','success','Manual edits'],['dictationLoad','failure','Load failures']],
    Speech:[['speechStart','success','Speech starts'],['speechPlayback','interrupted','Interruptions'],['voiceDelivery','failure','Delivery failures']],
    Meetings:[['transcription','success','Transcriptions'],['meetingSummary','success','Summaries'],['meetingAnswer','abstained','Abstentions']]
   }

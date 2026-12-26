@@ -83,6 +83,6 @@ PY
 
 swift package --package-path "$BUILD_DIR" resolve
 tools/agents/xcode-lock.sh swift build --package-path "$BUILD_DIR" -c release -j 5
-BIN="$(swift build --package-path "$BUILD_DIR" -c release --show-bin-path)/VoiceMacVerify"
-"$BIN"
+BIN="$(tools/agents/xcode-lock.sh -l build -- swift build --package-path "$BUILD_DIR" -c release --show-bin-path)/VoiceMacVerify"
+"$BIN" "$@"
 rm -rf "$BUILD_DIR"

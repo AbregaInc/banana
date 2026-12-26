@@ -100,10 +100,15 @@ final class DictationTiming {
 @MainActor
 final class VoiceSession: ObservableObject {
     struct ReviewRequired: Error {}
+    struct UnverifiedEdit: Error {}
+    struct RejectedEdit: Error {}
+    enum Placement { case original, cursor }
+    enum InsertionIssue { case moved, selection, rejected }
 
     enum Phase: Equatable {
         case idle, preparing, offer(Int64), downloading(Int64, Int64), optimizing, installed
-        case listening(Int), transcribing, waiting, speaking, denied, failed(String)
+        case listening(Int), stopping, transcribing, waiting, speaking, denied, failed(String)
+        case awaitingInsertion(InsertionIssue), checkInsertion
     }
 
     typealias Delivery = @MainActor (String) async throws -> String?
@@ -117,6 +122,13 @@ final class VoiceSession: ObservableObject {
     private var conversation = false
     private var activeHints: [String] = []
     private var activeDelivery: StreamDelivery?
+    private var pendingInsertion: (@MainActor () throws -> Void)?
+    private var recoveryObservation: AnyCancellable?
+    private var insertionAttempt: (PerformanceTelemetry.Feature, ContinuousClock.Instant)?
+    private var keyboardInsertion = false
+    var reportInsertion: @MainActor (PerformanceTelemetry.Measurement) -> Void = {
+        PerformanceTelemetry.shared.features([$0])
+    }
     private var installGeneration = 0
     private var startAfterInstall = false
     private static weak var owner: VoiceSession?
@@ -152,7 +164,7 @@ final class VoiceSession: ObservableObject {
                    })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                guard let self, Self.owner === self else { return }
+                guard let self, Self.owner === self || self.pendingInsertion != nil else { return }
                 self.cancel()
                 self.phase = .failed(VoiceFailure.interrupted.localizedDescription)
             }.store(in: &observers)
@@ -160,16 +172,28 @@ final class VoiceSession: ObservableObject {
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                guard let self, Self.owner === self else { return }
+                    guard let self, Self.owner === self || self.pendingInsertion != nil else { return }
                 self.cancel()
                 self.phase = .failed(VoiceFailure.interrupted.localizedDescription)
             }.store(in: &observers)
         #endif
     }
 
+    private func clearInsertion() {
+        guard keyboardInsertion else { return }
+        keyboardInsertion = false
+        recoveryObservation = nil
+        pendingInsertion = nil
+        activeDelivery = nil
+        activeHints = []
+        lastRecoveryID = nil
+    }
+
     func cancel() {
         task?.cancel()
         task = nil
+        endInsertion("cancelled")
+        clearInsertion()
         startAfterInstall = false
         installGeneration &+= 1
         speech?.stop()
@@ -188,6 +212,137 @@ final class VoiceSession: ObservableObject {
     func start(conversation: Bool = false, hints: [String] = [], deliver: @escaping Delivery) {
         start(conversation: conversation, hints: hints, onInterrupt: nil) { question, _ in
             try await deliver(question)
+        }
+    }
+
+    func startAppending(hints: [String], read: @escaping @MainActor () -> String,
+                        write: @escaping @MainActor (String) -> Void, inserted: @escaping @MainActor (String) -> Void) {
+        let original = read()
+        startInserting(hints: hints) { spoken, placement in
+            let current = read()
+            guard placement == .cursor || original.utf16.elementsEqual(current.utf16) else { throw VoiceFailure.changed }
+            let words = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !words.isEmpty else { throw VoiceFailure.empty }
+            let separator = current.last.map { $0.isWhitespace ? "" : " " } ?? ""
+            let updated = current + separator + words
+            write(updated)
+            let actual = read()
+            guard updated.utf16.elementsEqual(actual.utf16) else {
+                if actual.utf16.elementsEqual(current.utf16) { throw RejectedEdit() }
+                throw UnverifiedEdit()
+            }
+            inserted(updated)
+        }
+    }
+
+    func startInserting(hints: [String], insert: @escaping @MainActor (String, Placement) throws -> Void) {
+        start(hints: hints) { [weak self] text in
+            guard let self, !Task.isCancelled else { throw CancellationError() }
+            do {
+                try insert(text, .original)
+                try Task.checkCancellation()
+                self.endInsertion("success")
+                self.clearInsertion()
+            } catch VoiceFailure.changed {
+                try Task.checkCancellation()
+                self.pendingInsertion = { try insert(text, .cursor) }
+                self.endInsertion("reviewRequired")
+                throw VoiceFailure.changed
+            } catch is RejectedEdit {
+                try Task.checkCancellation()
+                self.pendingInsertion = { try insert(text, .cursor) }
+                self.endInsertion("failure")
+                throw RejectedEdit()
+            } catch is UnverifiedEdit {
+                try Task.checkCancellation()
+                self.endInsertion("unavailable")
+                self.clearInsertion()
+                throw UnverifiedEdit()
+            }
+            return nil
+        }
+        keyboardInsertion = true
+    }
+
+    private func endInsertion(_ outcome: String) {
+        guard let (operation, start) = insertionAttempt else { return }
+        insertionAttempt = nil
+        reportInsertion(.init(operation, outcome: outcome, durationMs: LiveDictation.milliseconds(since: start), source: .inApp))
+    }
+
+    private func observeRecovery() {
+        guard keyboardInsertion, let id = lastRecoveryID else { return }
+        guard recoveryStore.record(for: id) != nil else {
+            clearInsertion()
+            phase = .failed(VoiceFailure.empty.localizedDescription)
+            return
+        }
+        recoveryObservation = recoveryStore.$failedDictations
+            .filter { !$0.contains { $0.id == id } }
+            .sink { [weak self] _ in
+                guard let self, self.lastRecoveryID == id else { return }
+                self.clearInsertion()
+                self.phase = .idle
+            }
+    }
+
+    func insertAtCursor() {
+        guard case .awaitingInsertion = phase, let insert = pendingInsertion else { return }
+        pendingInsertion = nil
+        let started = ContinuousClock.now
+        var outcome = "failure"
+        var measured: Int?
+        defer {
+            let elapsed = measured ?? LiveDictation.milliseconds(since: started)
+            reportInsertion(.init(.dictationPlace, outcome: outcome, durationMs: elapsed, source: .inApp))
+        }
+        let recovery = recoveryStore
+        let id = lastRecoveryID
+        if let id {
+            guard let item = recovery.record(for: id), recovery.beginRetry(id) else {
+                clearInsertion()
+                phase = .failed(VoiceFailure.interrupted.localizedDescription)
+                return
+            }
+            guard FileManager.default.fileExists(atPath: recovery.audioURL(for: item).path(percentEncoded: false)) else {
+                clearInsertion()
+                recovery.discard(id)
+                recovery.endRetry(id)
+                phase = .failed(VoiceFailure.empty.localizedDescription)
+                return
+            }
+        }
+        defer { if let id { recovery.endRetry(id) } }
+        do {
+            do {
+                defer { measured = LiveDictation.milliseconds(since: started) }
+                try insert()
+            }
+            guard case .awaitingInsertion = phase else {
+                outcome = "cancelled"
+                return
+            }
+            outcome = "success"
+            clearInsertion()
+            if let id { recovery.discard(id) }
+            phase = .idle
+        } catch VoiceFailure.changed {
+            guard case .awaitingInsertion = phase else { return }
+            pendingInsertion = insert
+            phase = .awaitingInsertion(.selection)
+            outcome = "reviewRequired"
+        } catch is RejectedEdit {
+            guard case .awaitingInsertion = phase else { return }
+            pendingInsertion = insert
+            phase = .awaitingInsertion(.rejected)
+        } catch is UnverifiedEdit {
+            guard case .awaitingInsertion = phase else { return }
+            clearInsertion()
+            phase = .checkInsertion
+            outcome = "unavailable"
+        } catch {
+            guard case .awaitingInsertion = phase else { return }
+            cancel()
         }
     }
 
@@ -279,16 +434,27 @@ final class VoiceSession: ObservableObject {
         }
     }
 
-    func finish() { finishRequested = true }
+    func finish() {
+        guard !finishRequested else { return }
+        if keyboardInsertion { insertionAttempt = (.dictationInsert, .now) }
+        finishRequested = true
+        if case .listening = phase { phase = .stopping }
+    }
 
     func restoreLastRecovery(_ id: UUID) {
         lastRecoveryID = id
     }
 
     func retryLastFailure() {
-        guard let recoveryID = lastRecoveryID,
-              !recoveryStore.retryGuard.isRetrying(recoveryID),
-              let deliver = activeDelivery else { return }
+        guard case .failed = phase, let recoveryID = lastRecoveryID else { return }
+        guard let deliver = activeDelivery, recoveryStore.record(for: recoveryID) != nil else {
+            clearInsertion()
+            lastRecoveryID = nil
+            return
+        }
+        guard !recoveryStore.retryGuard.isRetrying(recoveryID) else { return }
+        if keyboardInsertion { insertionAttempt = (.dictationRetryInsert, .now) }
+        recoveryObservation = nil
         let hints = activeHints
         run {
             try Task.checkCancellation()
@@ -305,6 +471,8 @@ final class VoiceSession: ObservableObject {
                     try await recovery.transcribe(recoveryID)
                 }
                 try Task.checkCancellation()
+                guard recovery.record(for: recoveryID) != nil else { throw VoiceFailure.empty }
+                if self.conversation { self.lastRecoveryID = nil }
                 try await self.deliverAndSpeak(text, delivery: deliver) {
                     recovery.discard(recoveryID)
                     self.lastRecoveryID = nil
@@ -335,6 +503,7 @@ final class VoiceSession: ObservableObject {
                 try await work()
             } catch {
                 guard !Task.isCancelled else { return }
+                endInsertion((error as? VoiceFailure) == .empty ? "empty" : "failure")
                 if error is ReviewRequired {
                     cancel()
                     return
@@ -342,7 +511,18 @@ final class VoiceSession: ObservableObject {
                 release()
                 partialTranscript = ""
                 healthWarning = nil
-                phase = (error as? VoiceFailure) == .permission ? .denied : .failed(error.localizedDescription)
+                if let id = lastRecoveryID, recoveryStore.record(for: id) == nil {
+                    clearInsertion()
+                    lastRecoveryID = nil
+                }
+                if pendingInsertion != nil {
+                    phase = .awaitingInsertion(error is RejectedEdit ? .rejected : .moved)
+                } else if error is UnverifiedEdit {
+                    phase = .checkInsertion
+                } else {
+                    phase = (error as? VoiceFailure) == .permission ? .denied : .failed(error.localizedDescription)
+                }
+                observeRecovery()
             }
         }
     }
@@ -354,6 +534,7 @@ final class VoiceSession: ObservableObject {
         defer { if !Task.isCancelled { release() } }
         repeat {
             finishRequested = false
+            insertionAttempt = nil
             partialTranscript = ""
             phase = .preparing
             let text = try await record(hints: hints)
@@ -372,6 +553,8 @@ final class VoiceSession: ObservableObject {
     ) async throws {
         phase = .waiting
 
+        let edit = keyboardInsertion
+        let deliverySource: PerformanceTelemetry.Source? = edit ? .inApp : nil
         let speaker = environment.makeSpeaker()
         speech = speaker
         var receiving = true
@@ -403,11 +586,11 @@ final class VoiceSession: ObservableObject {
                 for sentence in ready { speaker.enqueue(sentence) }
             }
             receiving = false
-            PerformanceTelemetry.shared.timed(.voiceDelivery, since: started, outcome: Task.isCancelled ? "cancelled" : "success")
+            PerformanceTelemetry.shared.timed(.voiceDelivery, since: started, outcome: Task.isCancelled ? "cancelled" : "success", source: deliverySource)
         } catch is ReviewRequired {
             receiving = false
             if !Task.isCancelled { onDelivered?() }
-            PerformanceTelemetry.shared.timed(.voiceDelivery, since: started, outcome: Task.isCancelled ? "cancelled" : "reviewRequired")
+            PerformanceTelemetry.shared.timed(.voiceDelivery, since: started, outcome: Task.isCancelled ? "cancelled" : "reviewRequired", source: deliverySource)
             if speech === speaker { speaker.stop() }
             throw ReviewRequired()
         } catch {
@@ -415,11 +598,12 @@ final class VoiceSession: ObservableObject {
             if speech !== speaker, !Task.isCancelled,
                (error as? VoiceFailure) == .answer || error is CancellationError {
                 playback = "interrupted"
-                PerformanceTelemetry.shared.timed(.voiceDelivery, since: started, outcome: playback)
+                PerformanceTelemetry.shared.timed(.voiceDelivery, since: started, outcome: playback, source: deliverySource)
                 return
             }
             if speech === speaker { speaker.stop() }
-            PerformanceTelemetry.shared.timed(.voiceDelivery, since: started, outcome: Task.isCancelled || error is CancellationError ? "cancelled" : "failure")
+            let outcome = edit && pendingInsertion != nil ? "reviewRequired" : "failure"
+            PerformanceTelemetry.shared.timed(.voiceDelivery, since: started, outcome: Task.isCancelled || error is CancellationError ? "cancelled" : outcome, source: deliverySource)
             throw error
         }
         try Task.checkCancellation()
@@ -494,6 +678,7 @@ final class VoiceSession: ObservableObject {
         guard environment.canRecord() else { throw VoiceFailure.interrupted }
         if let record = environment.record {
             timing.recording()
+            phase = .listening(0)
             return try await record(hints)
         }
         let sessionStartedAt = Date()
@@ -558,7 +743,7 @@ final class VoiceSession: ObservableObject {
                 try await Task.sleep(for: .milliseconds(100))
                 let (seconds, decision, warning) = try await capture.reading(conversation: conversation)
                 try Task.checkCancellation()
-                if phase != .listening(seconds) { phase = .listening(seconds) }
+                if !finishRequested, phase != .listening(seconds) { phase = .listening(seconds) }
                 if healthWarning != warning { healthWarning = warning }
                 live.observe(
                     seconds: seconds,
@@ -573,8 +758,9 @@ final class VoiceSession: ObservableObject {
             stoppedAt = .now
             timing.stopped(stoppedAt)
             try Task.checkCancellation()
-            phase = .transcribing
+            phase = .stopping
             finish = try await capture.finishDetailed()
+            if !Task.isCancelled { phase = .transcribing }
         } catch {
             live.cancel()
             await capture.cancel()

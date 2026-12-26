@@ -15,10 +15,16 @@ enum AssistantSubmission: Equatable {
     }
 }
 
-struct AssistantVoiceContext: Equatable {
+struct AssistantVoiceContext: Hashable {
     let owner: String?
     let conversation: String?
     let scope: String
+
+    func dictation(_ transcript: String, current: Self, original: String, composer: String, appendConfirmed: Bool = false) -> String? {
+        let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard current == self, appendConfirmed || original.utf16.elementsEqual(composer.utf16), !text.isEmpty else { return nil }
+        return composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : "\(composer) \(text)"
+    }
 
     func review(_ transcript: String, current: Self, composer: String) -> String? {
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)

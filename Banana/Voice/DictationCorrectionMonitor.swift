@@ -217,12 +217,26 @@ final class InAppDictationCorrectionTracker {
     private var baselineText: String?
     private var trackingDeadline: Date?
     private var debounceTask: Task<Void, Never>?
+    private var expiration: Task<Void, Never>?
 
-    func recordInsertion(_ fullTextAfterInsertion: String) {
-        debounceTask?.cancel()
-        debounceTask = nil
+    var isTracking: Bool {
+        guard let deadline = trackingDeadline else { return false }
+        guard Date() <= deadline else {
+            cancel()
+            return false
+        }
+        return baselineText != nil
+    }
+
+    func recordInsertion(_ fullTextAfterInsertion: String, window: TimeInterval = 30) {
+        cancel()
         baselineText = fullTextAfterInsertion
-        trackingDeadline = Date().addingTimeInterval(30)
+        trackingDeadline = Date().addingTimeInterval(window)
+        expiration = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(window))
+            guard !Task.isCancelled else { return }
+            self?.cancel()
+        }
     }
 
     func textDidChange(to currentText: String) {
@@ -256,6 +270,8 @@ final class InAppDictationCorrectionTracker {
     }
 
     func cancel() {
+        expiration?.cancel()
+        expiration = nil
         debounceTask?.cancel()
         debounceTask = nil
         baselineText = nil

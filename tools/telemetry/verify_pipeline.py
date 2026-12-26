@@ -68,8 +68,14 @@ def check(binary, platform, channel):
     assert by_stage['mailComposer', 'overnightQuestionsShown'] == 2
     assert by_stage['mailComposer', 'overnightDraftShown'] == 2
     assert by_stage['voiceDelivery', 'reviewRequired'] == 2
+    assert by_stage['voiceDelivery', 'failure'] == 2
+    assert all(row['source'] == 'inApp' for row in rows if row['stage'] == 'voiceDelivery' and row['outcome'] == 'failure')
     assert by_stage['assistantSubmit', 'reviewRequired'] == 2
     assert by_stage['dictationStop', 'reviewRequired'] == 0
+    for stage in ('dictationInsert', 'dictationRetryInsert', 'dictationPlace'):
+        assert by_stage[stage, 'success'] == 2 and by_stage[stage, 'reviewRequired'] == 2
+        assert sum(row['slow'] for row in rows if row['stage'] == stage) == 2
+        assert all(row['source'] == 'inApp' for row in rows if row['stage'] == stage)
     print(f"{platform} {channel} passed with {len(records)} groups and {sum(by_stage.values())} events")
 
 
