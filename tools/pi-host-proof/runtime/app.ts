@@ -42,6 +42,7 @@ import {
   upgradeConversationPeer,
 } from './peer-inference.ts';
 import { createBananaPolicyExtension } from './policy-extension.ts';
+import { needsSpokenReview } from './spoken-review.ts';
 import { createBananaToolSearchExtension, resolveDeferredToolSet, TOOL_SEARCH_TOOL_NAME } from './tool-search-extension.ts';
 import type { NativeToolInvoker, WorkspaceAction } from './types.ts';
 import { WorkspaceDoc, updateWorkspace, workspaceExtension, workspaceRequestText } from './workspace.ts';
@@ -965,7 +966,7 @@ async function publish() {
   }
 }
 
-async function command(operation: string, payload: Record<string, any>) {
+async function command(operation: string, payload: Record<string, any>, cancelled?: () => boolean) {
   if (operation === 'activate') return open(payload);
   if (operation === 'deactivate') {
     unsubscribe?.detach();
@@ -1060,7 +1061,9 @@ async function command(operation: string, payload: Record<string, any>) {
   } else if (operation === 'moreConversations') {
     conversationLimit += 50;
   } else {
-    const conversation = await harness.conversation(selected!, context);
+    const current = harness;
+    const viewing = selected!;
+    const conversation = await current.conversation(viewing, context);
     if (!conversation) throw new Error('Conversation not found');
     if (operation === 'setPeer') {
       const usePeer = payload.usePeer === true;
@@ -1093,9 +1096,23 @@ async function command(operation: string, payload: Record<string, any>) {
       }
       lastError = undefined;
       const spoken = payload.spoken === true;
-      const usesPeer = await conversationPeerAllowed(harness, selected!, peer, context);
+      const checkSelection = () => {
+        const mismatch = (spoken || payload.conversationId !== undefined) && payload.conversationId !== String(viewing);
+        if (current !== harness || viewing !== selected || mismatch || (spoken && cancelled?.())) {
+          throw new Error('The conversation changed. Try again.');
+        }
+      };
+      checkSelection();
+      if (spoken) {
+        const page = await conversation.entries({ order: 'descending' }, 100, undefined, context);
+        checkSelection();
+        if (needsSpokenReview(page.items, page.next !== undefined)) return { reviewRequired: true };
+      }
+      const usesPeer = await conversationPeerAllowed(current, viewing, peer, context);
+      checkSelection();
       const chosen = peer && !usesPeer ? appleAgent : agent;
       await conversation.configure({ instructions: currentInstructions({ spoken }), model: chosen.model, thinkingLevel: chosen.thinkingLevel }, context);
+      checkSelection();
       const submission = await conversation.submit({ type: 'input', content: payload.text.trim(), requestId: payload.requestId, whenBusy: 'reject' }, context);
       void submission.wait(context).then(
         () => publish(),
@@ -1114,9 +1131,9 @@ async function command(operation: string, payload: Record<string, any>) {
   return {};
 }
 
-globalThis.bananaAgentCommand = (operation: string, raw: string, done: (value: string, ok: boolean) => void) => {
+globalThis.bananaAgentCommand = (operation: string, raw: string, done: (value: string, ok: boolean) => void, cancelled?: () => boolean) => {
   Promise.resolve()
-    .then(() => command(operation, JSON.parse(raw) as Record<string, any>))
+    .then(() => command(operation, JSON.parse(raw) as Record<string, any>, cancelled))
     .then(
       (value) => done(JSON.stringify(value), true),
       (error: unknown) => done(error instanceof Error ? error.message : String(error), false),

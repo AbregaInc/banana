@@ -6,6 +6,47 @@ final class MailOvernightDraftWindowTests: XCTestCase {
         XCTAssertEqual(tally.line(account: "mail", model: "local"), "mail: rule skipped 1 · model abstained 2 · no recipient 1 · local")
     }
 
+    func testDeclinesAreVisibleWithoutClaimingAnOwnerQuestionOrAWrite() throws {
+        let start = at(5, 22)
+        let quiet = MailOvernightRunSummary(finishedAt: at(5, 23), drafted: 0, notNeeded: 2, needsOwner: 0,
+                                            failed: 0, errors: [], nightStart: start)
+        let old = try JSONDecoder().decode(MailOvernightRunSummary.self, from: JSONEncoder().encode(quiet))
+        XCTAssertNil(old.skipped)
+        XCTAssertNil(old.statusText)
+        var decline = quiet
+        decline.notNeeded = 0
+        decline.skipped = 1
+        XCTAssertTrue(decline.hasActivity)
+        XCTAssertEqual(decline.statusText, "Overnight drafting: 1 skipped")
+        let next = decline.accumulating(decline).accumulating(old)
+        XCTAssertEqual(next.skipped, 2)
+        XCTAssertEqual(next.notNeeded, 2)
+        XCTAssertEqual(next.needsOwner, 0)
+        XCTAssertEqual(next.statusText, "Overnight drafting: 2 skipped")
+        XCTAssertEqual(try JSONDecoder().decode(MailOvernightRunSummary.self, from: JSONEncoder().encode(next)), next)
+        var later = quiet
+        later.nightStart = at(6, 22)
+        XCTAssertEqual(later.accumulating(next), later)
+        XCTAssertFalse(decline.preservesDismissal(of: nil))
+        XCTAssertTrue(decline.preservesDismissal(of: next))
+        XCTAssertTrue(quiet.preservesDismissal(of: next))
+        XCTAssertFalse(later.preservesDismissal(of: next))
+        var actionable = decline
+        actionable.drafted = 1
+        XCTAssertFalse(actionable.preservesDismissal(of: next))
+        var failed = decline
+        failed.errors = ["Couldn’t list mail"]
+        XCTAssertFalse(failed.preservesDismissal(of: next))
+        XCTAssertEqual(failed.statusText, "Overnight drafting failed · Couldn’t list mail")
+        var paused = decline
+        paused.memoryDeferred = true
+        XCTAssertFalse(paused.preservesDismissal(of: next))
+        XCTAssertEqual(paused.statusText, "Overnight drafting: paused for memory · 1 skipped")
+        let counts = MailOvernightTally(notNeeded: 4, ruleSkipped: 3, ruleAbstained: 5, abstained: 2, noRecipient: 1)
+        XCTAssertEqual(counts.noReply, 7)
+        XCTAssertEqual(counts.skipped, 8)
+    }
+
     private var calendar: Calendar {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "America/New_York")!

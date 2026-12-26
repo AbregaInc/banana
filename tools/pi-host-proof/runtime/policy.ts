@@ -263,8 +263,9 @@ export interface PolicyEvalContext {
 }
 
 export function followsMailProposal(previousTools: ReadonlyArray<string>): boolean {
-  const lastRead = previousTools.findLastIndex(name => MAIL_READ_TOOLS.has(name));
-  return lastRead >= 0 && previousTools.slice(lastRead + 1).some(name => WRITE_DRAFT_TOOLS.has(name));
+  const consultedMail = previousTools.some(name =>
+    MAIL_READ_TOOLS.has(name) || name === 'prepare_mail_reply' || name === 'prepare_mail_triage');
+  return consultedMail && previousTools.some(name => WRITE_DRAFT_TOOLS.has(name));
 }
 
 function canonicalize(value: unknown): unknown {

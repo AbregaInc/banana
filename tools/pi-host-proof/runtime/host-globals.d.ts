@@ -29,7 +29,7 @@ declare function nativeLifecycleSnapshot(json: string): string;
 declare function nativeReadWake(): string;
 declare function nativePublishWake(json: string): string;
 
-declare var bananaAgentCommand: ((operation: string, raw: string, done: (value: string, ok: boolean) => void) => void) | undefined;
+declare var bananaAgentCommand: ((operation: string, raw: string, done: (value: string, ok: boolean) => void, cancelled?: () => boolean) => void) | undefined;
 declare var bananaMailReply: ((raw: string, done: (result: string) => void) => void) | undefined;
 declare var runPiSmoke: (() => Promise<unknown>) | undefined;
 declare var piSetForeground: ((active: boolean, done: (error: string, ok: boolean) => void) => void) | undefined;

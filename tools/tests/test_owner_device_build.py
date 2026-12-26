@@ -70,6 +70,24 @@ class OwnerDeviceConfigurationTests(unittest.TestCase):
             self.assertNotIn("OWNER", json.dumps(self.project["targets"]["Banana"]["settings"]["configs"].get(name, {})))
 
 
+class BetaExtensionConfigurationTests(unittest.TestCase):
+    def test_direct_beta_leaves_out_the_widget_while_testflight_and_stable_embed_it(self):
+        targets = yaml.safe_load((ROOT / "project.yml").read_text())["targets"]
+        beta = targets["BananaBeta"]
+        settings = beta["settings"]["configs"]
+        excluded = settings["Release"]["EXCLUDED_SOURCE_FILE_NAMES"].split()
+        self.assertIn("$(inherited)", excluded)
+        self.assertIn("BananaWidgetExtension.appex", excluded)
+        self.assertNotIn("BananaWatch.app", excluded)
+        for target, config in (("BananaBeta", "TestFlight"), ("Banana", "AppStore")):
+            values = targets[target]["settings"]["configs"][config]
+            self.assertNotIn("BananaWidgetExtension.appex", values.get("EXCLUDED_SOURCE_FILE_NAMES", ""))
+            self.assertIn("BananaWidgetExtension", [d.get("target") for d in targets[target]["dependencies"]])
+        dependencies = {d["target"]: d for d in beta["dependencies"] if "target" in d}
+        self.assertTrue(dependencies["BananaWidgetExtension"]["embed"])
+        self.assertTrue(dependencies["BananaWatch"]["embed"])
+
+
 class OwnerDeviceCheckTests(unittest.TestCase):
     def test_owner_build_with_or_without_mail_passes(self):
         for carried in (WITH_MAIL, WITHOUT_MAIL):

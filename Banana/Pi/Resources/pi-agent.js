@@ -24733,8 +24733,8 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     }
   }
   function followsMailProposal(previousTools) {
-    const lastRead = previousTools.findLastIndex((name) => MAIL_READ_TOOLS.has(name));
-    return lastRead >= 0 && previousTools.slice(lastRead + 1).some((name) => WRITE_DRAFT_TOOLS.has(name));
+    const consultedMail = previousTools.some((name) => MAIL_READ_TOOLS.has(name) || name === "prepare_mail_reply" || name === "prepare_mail_triage");
+    return consultedMail && previousTools.some((name) => WRITE_DRAFT_TOOLS.has(name));
   }
   function canonicalize(value2) {
     if (Array.isArray(value2)) return value2.map(canonicalize);
@@ -32091,6 +32091,43 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
     }
   }
 
+  // tools/pi-host-proof/runtime/user-turn.ts
+  async function* turnPages(load) {
+    let cursor;
+    const seen = /* @__PURE__ */ new Set();
+    for (; ; ) {
+      const page2 = await load(cursor);
+      const reset = page2.items.findIndex((entry2) => entry2.kind === "pi.reset");
+      if (reset >= 0) {
+        yield page2.items.slice(0, reset);
+        return;
+      }
+      yield page2.items;
+      if (page2.next === void 0) return;
+      const key = JSON.stringify(page2.next);
+      if (seen.has(key)) throw new Error("Unable to verify conversation history.");
+      seen.add(key);
+      cursor = page2.next;
+    }
+  }
+  async function latestUserRequest(load) {
+    for await (const items of turnPages(load)) {
+      for (const entry2 of items) {
+        const text2 = userTurnText(entry2);
+        if (text2 !== void 0) return text2;
+      }
+    }
+    return "";
+  }
+  function userTurnText(entry2) {
+    if (entry2.kind !== "pi.user") return void 0;
+    if (entry2.data && typeof entry2.data === "object" && "syncEntryId" in entry2.data) return "";
+    const user = entry2.model?.findLast((message) => message.role === "user");
+    if (!user) return "";
+    if (typeof user.content === "string") return user.content;
+    return user.content.filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
+  }
+
   // tools/pi-host-proof/runtime/policy-extension.ts
   var ToolApprovalSignal = defineSignal({
     name: "banana.tool-approval",
@@ -32104,10 +32141,6 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
       { open: false }
     )
   });
-  function userMessageText(content) {
-    if (typeof content === "string") return content;
-    return content.filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
-  }
   async function readActiveTurnPolicyContext(api, ctx) {
     let latestUserText;
     const previousTools = [];
@@ -32119,10 +32152,15 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
       previousWrites
     });
     let hasUntrustedReadInTurn = false;
-    let cursor = void 0;
-    for (let pageIndex = 0; pageIndex < 4; pageIndex++) {
-      const page2 = await api.entries({ order: "descending" }, 25, cursor, ctx);
-      for (const entry2 of page2.items) {
+    for await (const entries2 of turnPages((cursor) => api.entries({ order: "descending" }, 25, cursor, ctx))) {
+      for (const entry2 of entries2) {
+        const request2 = userTurnText(entry2);
+        if (request2 !== void 0) {
+          if (latestUserText !== void 0) return context();
+          latestUserText = request2;
+          continue;
+        }
+        if (entry2.kind === "pi.compaction") continue;
         const messages = entry2.model;
         if (!messages?.length) continue;
         for (let i = messages.length - 1; i >= 0; i--) {
@@ -32140,14 +32178,9 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
                 previousWrites.add(canonicalToolKey(part.name, part.arguments));
               }
             }
-          } else if (message.role === "user") {
-            if (latestUserText !== void 0) return context();
-            latestUserText = userMessageText(message.content);
           }
         }
       }
-      if (page2.next === void 0) break;
-      cursor = page2.next;
     }
     return context();
   }
@@ -32197,6 +32230,26 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
         })
       ]
     });
+  }
+
+  // tools/pi-host-proof/runtime/spoken-review.ts
+  function needsSpokenReview(newestFirst, truncated2) {
+    const tools = [];
+    let unresolved = truncated2;
+    for (const entry2 of newestFirst) {
+      const data = entry2.data;
+      if (data && typeof data === "object" && "syncEntryId" in data) return true;
+      if (entry2.kind === "pi.reset") return true;
+      if (entry2.kind === "pi.user") return !entry2.model?.some((message) => message.role === "user") || followsMailProposal(tools);
+      if (entry2.kind === "pi.system") continue;
+      unresolved = true;
+      if (entry2.kind === "pi.compaction") continue;
+      for (const message of entry2.model ?? []) {
+        if (message.role !== "toolResult" || !message.toolName) continue;
+        tools.push(message.toolName);
+      }
+    }
+    return unresolved;
   }
 
   // .build/pi-upstream-e5b8f276/packages/codemode/src/declarations.ts
@@ -32559,9 +32612,7 @@ ${loaded.map((name) => {
     if (remembered !== void 0) return remembered;
     const conversation = await harness2.conversation(api.conversationId, ctx);
     if (!conversation) return "";
-    const view2 = await conversation.context(ctx);
-    const user = [...view2.messages].reverse().find((message) => message.role === "user");
-    const text2 = typeof user?.content === "string" ? user.content : (user?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join("\n");
+    const text2 = await latestUserRequest((cursor) => conversation.entries({ order: "descending" }, 25, cursor, ctx));
     return api.memo("workspace-request-text", text2, ctx);
   }
   var weekdayEnum = typebox_exports.String({ enum: ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] });
@@ -33671,7 +33722,7 @@ ${personalContextPrompt}
       publishing = false;
     }
   }
-  async function command2(operation, payload) {
+  async function command2(operation, payload, cancelled) {
     if (operation === "activate") return open(payload);
     if (operation === "deactivate") {
       unsubscribe?.detach();
@@ -33766,7 +33817,9 @@ ${personalContextPrompt}
     } else if (operation === "moreConversations") {
       conversationLimit += 50;
     } else {
-      const conversation = await harness.conversation(selected, BACKGROUND_CONTEXT);
+      const current = harness;
+      const viewing = selected;
+      const conversation = await current.conversation(viewing, BACKGROUND_CONTEXT);
       if (!conversation) throw new Error("Conversation not found");
       if (operation === "setPeer") {
         const usePeer = payload.usePeer === true;
@@ -33799,9 +33852,23 @@ ${personalContextPrompt}
         }
         lastError = void 0;
         const spoken = payload.spoken === true;
-        const usesPeer = await conversationPeerAllowed(harness, selected, peer, BACKGROUND_CONTEXT);
+        const checkSelection = () => {
+          const mismatch = (spoken || payload.conversationId !== void 0) && payload.conversationId !== String(viewing);
+          if (current !== harness || viewing !== selected || mismatch || spoken && cancelled?.()) {
+            throw new Error("The conversation changed. Try again.");
+          }
+        };
+        checkSelection();
+        if (spoken) {
+          const page2 = await conversation.entries({ order: "descending" }, 100, void 0, BACKGROUND_CONTEXT);
+          checkSelection();
+          if (needsSpokenReview(page2.items, page2.next !== void 0)) return { reviewRequired: true };
+        }
+        const usesPeer = await conversationPeerAllowed(current, viewing, peer, BACKGROUND_CONTEXT);
+        checkSelection();
         const chosen = peer && !usesPeer ? appleAgent : agent;
         await conversation.configure({ instructions: currentInstructions({ spoken }), model: chosen.model, thinkingLevel: chosen.thinkingLevel }, BACKGROUND_CONTEXT);
+        checkSelection();
         const submission2 = await conversation.submit({ type: "input", content: payload.text.trim(), requestId: payload.requestId, whenBusy: "reject" }, BACKGROUND_CONTEXT);
         void submission2.wait(BACKGROUND_CONTEXT).then(
           () => publish2(),
@@ -33819,8 +33886,8 @@ ${personalContextPrompt}
     await publish2();
     return {};
   }
-  globalThis.bananaAgentCommand = (operation, raw, done) => {
-    Promise.resolve().then(() => command2(operation, JSON.parse(raw))).then(
+  globalThis.bananaAgentCommand = (operation, raw, done, cancelled) => {
+    Promise.resolve().then(() => command2(operation, JSON.parse(raw), cancelled)).then(
       (value2) => done(JSON.stringify(value2), true),
       (error) => done(error instanceof Error ? error.message : String(error), false)
     );

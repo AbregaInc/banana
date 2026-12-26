@@ -424,6 +424,7 @@ targets:
       configs:
         Release:
           BANANA_LOCAL_EMAIL: YES
+          EXCLUDED_SOURCE_FILE_NAMES: "$(inherited) BananaWidgetExtension.appex"
           BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
           SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
           OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
@@ -567,6 +568,12 @@ targets:
       - path: Banana/Model/HealthAuthorization.swift
       - path: Banana/Pi/AssistantNutrition.swift
       - path: Banana/Pi/AssistantFailure.swift
+      - path: Banana/Pi/AssistantSubmission.swift
+      - path: Banana/Pi/AssistantNotePayload.swift
+      - path: Banana/Pi/Resources/pi-agent.js
+        buildPhase: resources
+      - path: Banana/Pi/Resources/pi-bootstrap.js
+        buildPhase: resources
       - path: Banana/Pi/AppleFoundationModel.swift
       - path: Banana/Pi/AppleRuntimeHost.swift
       - path: Banana/Pi/MeetingIntelligence.swift

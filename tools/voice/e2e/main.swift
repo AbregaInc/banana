@@ -207,21 +207,7 @@ enum VoiceE2EMain {
                         }
                     }
                     resultObj = [
-                        "notes": rows.rows.map { note -> [String: Any] in
-                            var dict: [String: Any] = [
-                                "id": note.id.uuidString,
-                                "kind": note.kind.rawValue,
-                                "text": String((note.transcript ?? "").prefix(280)),
-                                "truncated": (note.transcript ?? "").count > 280,
-                                "createdAt": note.createdAt.ISO8601Format(),
-                                "hasTimedTranscript": !(note.timedWords?.isEmpty ?? true),
-                                "speakerCount": Set(note.timedWords?.compactMap(\.speaker) ?? []).count,
-                                "hasSummary": note.summary != nil,
-                            ]
-                            if let title = note.context?.eventTitle { dict["eventTitle"] = title }
-                            if let eid = note.context?.eventID { dict["eventId"] = eid }
-                            return dict
-                        },
+                        "notes": rows.rows.map { AssistantNotePayload.summary($0) },
                         "totalCount": rows.total,
                         "returnedCount": rows.rows.count,
                         "hasMore": false,
@@ -231,21 +217,9 @@ enum VoiceE2EMain {
                     guard let id = UUID(uuidString: rawID), let found = try repo.note(id) else {
                         throw AssistantFailure(message: "Note not found")
                     }
-                    let turns = found.speakerTurns()
-                    var dict: [String: Any] = [
-                        "id": found.id.uuidString,
-                        "kind": found.kind.rawValue,
-                        "createdAt": found.createdAt.ISO8601Format(),
-                        "text": String((found.transcript ?? "").prefix(2400)),
-                        "truncated": (found.transcript ?? "").count > 2400,
-                        "turns": turns.map { [$0.second, $0.speaker, $0.text] as [Any] },
-                        "totalTurns": turns.count,
-                        "turnOffset": 0,
-                        "hasMoreTurns": false,
-                    ]
-                    if let title = found.context?.eventTitle { dict["eventTitle"] = title }
-                    if let notes = found.userNotes { dict["userNotes"] = notes }
-                    resultObj = dict
+                    resultObj = AssistantNotePayload.detail(
+                        found, offset: max(0, args["offset"] as? Int ?? 0), limit: min(60, max(1, args["limit"] as? Int ?? 40))
+                    )
                 case "read_podcast_transcript":
                     resultObj = [
                         "found": true,
@@ -369,6 +343,23 @@ enum VoiceE2EMain {
             return ""
         }
 
+        func submitSpeech(_ text: String) async throws {
+            guard let selected = state.latestState?["selected"] as? String, !selected.isEmpty else {
+                throw AssistantFailure(message: "No active conversation for speech")
+            }
+            let request: [String: Any] = [
+                "conversationId": selected,
+                "text": text,
+                "requestId": UUID().uuidString,
+                "spoken": true
+            ]
+            let payload = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+            let raw = try await host.request("send", payload: payload)
+            guard try AssistantSubmission.spokenReceipt(raw) == .accepted else {
+                throw AssistantFailure(message: "Voice request needs review. Nothing sent.")
+            }
+        }
+
         func askVoiceTurn(
             id: String,
             wavName: String,
@@ -382,16 +373,7 @@ enum VoiceE2EMain {
             state.toolCalls = []
             state.writeAttempted = false
 
-            let reqID = UUID().uuidString
-            let sendPayload = String(
-                decoding: try JSONSerialization.data(withJSONObject: [
-                    "text": corrected + hint,
-                    "requestId": reqID,
-                    "spoken": true,
-                ]),
-                as: UTF8.self
-            )
-            _ = try await host.request("send", payload: sendPayload)
+            try await submitSpeech(corrected + hint)
             let replyText = try await waitUntilIdle(afterMessageCount: priorCount)
 
             var chunker = SpokenChunker()
@@ -454,12 +436,19 @@ enum VoiceE2EMain {
             },
         ]
 
+        let previous = state.latestState?["selected"] as? String
         _ = try await host.request("new")
-        for _ in 0..<40 where (state.latestState?["busy"] as? Bool) == true {
+        for _ in 0..<40 {
+            _ = try await host.request("refresh")
+            if let selected = state.latestState?["selected"] as? String, selected != previous,
+               state.latestState?["busy"] as? Bool == false { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        let abortReq = String(decoding: try JSONSerialization.data(withJSONObject: ["text": "Summarize all my meetings in full detail.", "requestId": UUID().uuidString, "spoken": true]), as: UTF8.self)
-        _ = try await host.request("send", payload: abortReq)
+        guard let selected = state.latestState?["selected"] as? String, selected != previous,
+              state.latestState?["busy"] as? Bool == false else {
+            throw AssistantFailure(message: "The interruption check needs a new conversation")
+        }
+        try await submitSpeech("Summarize all my meetings in full detail.")
         try await Task.sleep(for: .milliseconds(250))
         _ = try? await host.request("stop")
         for _ in 0..<100 where (state.latestState?["busy"] as? Bool) == true {

@@ -36,7 +36,7 @@ enum AssistantFixtureTools {
                     .contains { $0.localizedCaseInsensitiveContains(query) }
             }
             value = [
-                "notes": matching.map { AssistantCapabilities.noteSummaryPayload($0) },
+                "notes": matching.map { AssistantNotePayload.summary($0) },
                 "totalCount": matching.count,
                 "returnedCount": matching.count,
                 "hasMore": false,
@@ -45,7 +45,7 @@ enum AssistantFixtureTools {
             if let note = notes.first(where: { $0.id.uuidString == args["id"] as? String }) {
                 let offset = max(0, args["offset"] as? Int ?? 0)
                 let limit = min(60, max(1, args["limit"] as? Int ?? 40))
-                value = AssistantCapabilities.noteDetailPayload(note, offset: offset, limit: limit)
+                value = AssistantNotePayload.detail(note, offset: offset, limit: limit)
             } else {
                 value = ""
             }

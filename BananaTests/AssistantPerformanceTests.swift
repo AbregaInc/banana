@@ -3,6 +3,55 @@ import Foundation
 import XCTest
 
 final class AssistantPerformanceTests: XCTestCase {
+    func testOnlyTypedInputCanRetryAndAnInterruptionCannotDiscardNewerWork() throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: directory) }
+        let pending = directory.appending(path: "pending-input.json")
+        let typed = AssistantPendingInput(conversation: "chat", text: "Hello", requestId: "original", spoken: nil)
+        let voice = AssistantPendingInput(conversation: "chat", text: "Stop", requestId: "voice", spoken: true)
+        try JSONEncoder().encode(voice).write(to: pending)
+        let alert = try XCTUnwrap(AssistantPendingInput.load(at: pending).interruption)
+        XCTAssertEqual(alert.conversation, "chat")
+        XCTAssertTrue(files.fileExists(atPath: pending.path(percentEncoded: false)))
+        for replacement in [typed,
+                            AssistantPendingInput(conversation: "other", text: "Stop", requestId: "voice", spoken: true),
+                            AssistantPendingInput(conversation: "chat", text: "Stop", requestId: "newer", spoken: true)] {
+            try JSONEncoder().encode(replacement).write(to: pending)
+            try alert.discard(at: pending)
+            XCTAssertEqual(try AssistantPendingInput.load(at: pending), replacement)
+        }
+        XCTAssertNil(typed.interruption)
+        try JSONEncoder().encode(voice).write(to: pending)
+        try alert.discard(at: pending)
+        try alert.discard(at: pending)
+        XCTAssertTrue(try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).isEmpty)
+    }
+
+    func testSpokenSubmissionRequiresAnExplicitReceipt() throws {
+        XCTAssertEqual(try AssistantSubmission.spokenReceipt(#"{"reviewRequired":true}"#), .review)
+        XCTAssertEqual(try AssistantSubmission.spokenReceipt(#"{"submissionId":"1"}"#), .accepted)
+        for receipt in ["{}", "null", "not JSON", #"{"submissionId":""}"#, #"{"reviewRequired":false}"#,
+                        #"{"reviewRequired":true,"submissionId":"1"}"#] {
+            XCTAssertThrowsError(try AssistantSubmission.spokenReceipt(receipt))
+        }
+    }
+
+    func testSpokenReviewStagesOnlyAnUnsentTranscriptInAnUnchangedConversation() {
+        let context = AssistantVoiceContext(owner: "active", conversation: "chat", scope: "scope")
+        let spoken = "  Read it again.\n\n"
+        XCTAssertEqual(context.review(spoken, current: context, composer: ""), "Read it again.")
+        XCTAssertNil(context.review(spoken, current: context, composer: "A newer draft"))
+        XCTAssertNil(context.review(" \n", current: context, composer: ""))
+        for changed in [AssistantVoiceContext(owner: "another", conversation: "chat", scope: "scope"),
+                        AssistantVoiceContext(owner: "active", conversation: "other", scope: "scope"),
+                        AssistantVoiceContext(owner: "active", conversation: "chat", scope: ""),
+                        AssistantVoiceContext(owner: "active", conversation: nil, scope: "scope")] {
+            XCTAssertNil(context.review(spoken, current: changed, composer: ""))
+        }
+    }
+
     func testMarkdownCachePreservesFormattingAndFiltersUnsafeLinks() {
         let cache = AssistantMarkdownCache(countLimit: 16, totalCostLimit: 4096, observeMemoryPressure: false)
         let sample = "Check **today's plan** at [Docs](https://example.org/notes), email [Noor](mailto:noor@plan.example), and ignore [bad](javascript:alert(1)) or [shortcut](shortcuts://run-shortcut?name=x)."

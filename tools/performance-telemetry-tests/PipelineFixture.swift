@@ -23,7 +23,10 @@ import Foundation
             case .dictationReady: return [.init(kind, outcome: "denied", durationMs: 12)]
             case .dictationSetup: return [.init(kind, outcome: "success", durationMs: 83_000, source: .prepare)]
             case .meetingAnswer: return [.init(kind, outcome: "abstained", durationMs: 340)]
-            case .assistantSubmit: return [.init(kind, outcome: "accepted", durationMs: 250, source: .local)]
+            case .assistantSubmit: return [.init(kind, outcome: "accepted", durationMs: 250, source: .local),
+                                           .init(kind, outcome: "reviewRequired", durationMs: 32, source: .local)]
+            case .voiceDelivery: return [.init(kind, outcome: "success", durationMs: 87),
+                                         .init(kind, outcome: "reviewRequired", durationMs: 45)]
             default: return [.init(kind, outcome: "success", durationMs: 87)]
             }
         }
@@ -34,6 +37,7 @@ import Foundation
         collector.features(samples)
         collector.features(samples)
         collector.feature(.mailComposer, outcome: "PRIVATE_MARKER")
+        collector.feature(.dictationStop, outcome: "reviewRequired", durationMs: 35)
         collector.feature(.dictationCapture, outcome: "success", durationMs: -1)
         precondition(collector.waiting().first?.summaries.count == samples.count)
         collector.send()

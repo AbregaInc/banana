@@ -157,6 +157,7 @@ final class PerformanceTelemetry {
                 case "memoryDeferred": guard operation == .overnightPass || operation == .mailReply else { return nil }
                 case "noActivity", "partial": guard operation == .overnightPass else { return nil }
                 case "accepted", "blocked": guard operation == .assistantSubmit else { return nil }
+                case "reviewRequired": guard operation == .assistantSubmit || operation == .voiceDelivery else { return nil }
                 case "denied": guard operation == .dictationReady else { return nil }
                 case "abstained": guard operation == .meetingAnswer else { return nil }
                 default: return nil

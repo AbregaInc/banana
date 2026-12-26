@@ -59,6 +59,8 @@ class HealthTests(unittest.TestCase):
         self.assertFalse(completed("mailReply", "failure"))
         self.assertFalse(completed("overnightPass", "memoryDeferred"))
         self.assertFalse(completed("assistantSubmit", "blocked"))
+        self.assertFalse(completed("assistantSubmit", "reviewRequired"))
+        self.assertFalse(completed("voiceDelivery", "reviewRequired"))
 
     def test_composer_views_keep_drafts_separate(self):
         for kind in ("Draft", "Note", "Questions", "NoReply"):

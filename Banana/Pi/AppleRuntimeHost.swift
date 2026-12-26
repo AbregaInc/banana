@@ -1,6 +1,7 @@
 #if BANANA_AI
 import Foundation
 import JavaScriptCore
+import os
 import Security
 import SQLite3
 import FoundationModels
@@ -564,6 +565,17 @@ actor AppleRuntimeHost {
     }
 
     func request(_ operation: String, payload: String = "{}") async throws -> String {
+        guard operation == "send" else { return try await invokeCommand(operation, payload: payload) }
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await invokeCommand(operation, payload: payload, cancelled: { cancelled.withLock { $0 } })
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
+    }
+
+    private func invokeCommand(_ operation: String, payload: String, cancelled: (@convention(block) () -> Bool)? = nil) async throws -> String {
         guard !ended, let context, let function = context.objectForKeyedSubscript("bananaAgentCommand"), !function.isUndefined else {
             throw DatabaseFailure(code: 0, message: "The assistant runtime is unavailable")
         }
@@ -579,7 +591,11 @@ actor AppleRuntimeHost {
                     host.commandReplies.removeValue(forKey: id)?(outcome)
                 }
             }
-            function.call(withArguments: [operation, payload, reply])
+            if let cancelled {
+                function.call(withArguments: [operation, payload, reply, cancelled])
+            } else {
+                function.call(withArguments: [operation, payload, reply])
+            }
         }
     }
 
