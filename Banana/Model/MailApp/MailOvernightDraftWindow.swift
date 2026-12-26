@@ -62,6 +62,9 @@ struct MailOvernightTally: Equatable, Codable, Sendable {
     var abstained = 0
     var noRecipient = 0
 
+    var noReply: Int { notNeeded + ruleSkipped }
+    var skipped: Int { ruleAbstained + abstained + noRecipient }
+
     func line(account: String, model: String) -> String? {
         let parts = [(drafted, "drafted"), (notNeeded, "no reply needed"),
                      (ruleSkipped, "rule skipped"), (ruleAbstained, "rule abstained"),
@@ -81,6 +84,7 @@ struct MailOvernightRunSummary: Equatable, Codable, Sendable {
     var errors: [String]
     var nightStart: Date? = nil
     var memoryDeferred: Bool? = nil
+    var skipped: Int? = nil
 
     func accumulating(_ previous: Self?) -> Self {
         guard let previous, let nightStart, nightStart == previous.nightStart else { return self }
@@ -88,11 +92,21 @@ struct MailOvernightRunSummary: Equatable, Codable, Sendable {
         result.drafted += previous.drafted
         result.notNeeded += previous.notNeeded
         result.needsOwner += previous.needsOwner
+        if let count = previous.skipped { result.skipped = (result.skipped ?? 0) + count }
         return result
     }
 
     var hasActivity: Bool {
-        memoryDeferred == true || drafted > 0 || notNeeded > 0 || needsOwner > 0 || failed > 0 || !errors.isEmpty
+        hasNewResult || notNeeded > 0 || (skipped ?? 0) > 0
+    }
+
+    func preservesDismissal(of previous: Self?) -> Bool {
+        guard let nightStart, nightStart == previous?.nightStart else { return false }
+        return !hasNewResult
+    }
+
+    private var hasNewResult: Bool {
+        memoryDeferred == true || drafted > 0 || needsOwner > 0 || hasFailures
     }
 
     var hasFailures: Bool {
@@ -108,8 +122,9 @@ struct MailOvernightRunSummary: Equatable, Codable, Sendable {
         if parts.isEmpty, let firstError = errors.first, !firstError.isEmpty {
             return "Overnight drafting failed · \(firstError)"
         }
+        if let skipped, skipped > 0 { parts.append("\(skipped) skipped") }
         guard !parts.isEmpty else { return nil }
-        let prefix = hasFailures ? "Overnight drafting: " : "Overnight drafts: "
+        let prefix = hasFailures || (drafted == 0 && needsOwner == 0) ? "Overnight drafting: " : "Overnight drafts: "
         return prefix + parts.joined(separator: " · ")
     }
 }

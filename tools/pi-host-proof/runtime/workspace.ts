@@ -16,6 +16,7 @@ import { getCurrentSystemMessage } from '@earendil-works/pi-ai/utils/transcript'
 import { Type, type TProperties } from 'typebox';
 import type { NativeToolInvoker, WorkspaceAction } from './types.ts';
 import { brief } from './workspace-brief.ts';
+import { latestUserRequest } from './user-turn.ts';
 
 export { brief };
 
@@ -166,15 +167,7 @@ export async function workspaceRequestText(
   if (remembered !== undefined) return remembered;
   const conversation = await harness.conversation(api.conversationId, ctx);
   if (!conversation) return '';
-  const view = await conversation.context(ctx);
-  const user = [...view.messages].reverse().find((message) => message.role === 'user');
-  const text =
-    typeof user?.content === 'string'
-      ? user.content
-      : (user?.content ?? [])
-          .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
-          .map((part) => part.text)
-          .join('\n');
+  const text = await latestUserRequest((cursor) => conversation.entries({ order: 'descending' }, 25, cursor, ctx));
   return api.memo('workspace-request-text', text, ctx);
 }
 

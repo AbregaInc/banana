@@ -513,6 +513,29 @@ import CoreText
         XCTAssertEqual(afterRetries.count, 1)
     }
 
+    func testOvernightPassDistinguishesUnansweredOwnerDecisionsFromClosedMail() async throws {
+        let rig = try await overnightRig()
+        try await rig.receive("open", "Would you prefer a morning or afternoon session?", minute: 1)
+        try await rig.receive("resolved", "Thanks, we are all set.", minute: 2)
+        try await rig.receive("request", "Please send your passport number.", minute: 3)
+        await rig.pass(minute: 5, model: { request in
+            let text = (request["messages"] as? [[String: String]])?.last?["text"] ?? ""
+            let action = text.contains("afternoon") ? "decision" : "skip"
+            let data = try JSONSerialization.data(withJSONObject: ["action": action, "quote": ""])
+            let content = [["type": "text", "text": String(decoding: data, as: UTF8.self)]]
+            return String(decoding: try JSONSerialization.data(withJSONObject: ["content": content]), as: UTF8.self)
+        })
+        let summary = try XCTUnwrap(rig.lastSummary)
+        XCTAssertEqual(summary.notNeeded, 1)
+        XCTAssertEqual(summary.skipped, 2)
+        XCTAssertEqual(summary.statusText, "Overnight drafting: 2 skipped")
+        XCTAssertEqual(summary.needsOwner, 0)
+        XCTAssertEqual(summary.drafted, 0)
+        XCTAssertEqual(rig.replies, 0)
+        let drafts = try await rig.drafts()
+        XCTAssertTrue(drafts.isEmpty)
+    }
+
     func testOvernightPassReturnsRunSummaryWithTalliesAndFailures() async throws {
         let rig = try await overnightRig()
         let question = "Can you confirm the room is Oak?"

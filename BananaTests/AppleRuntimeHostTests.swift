@@ -137,6 +137,42 @@ final class AppleRuntimeHostTests: XCTestCase {
     }
 
     @MainActor
+    func testSendCanCheckCancellationBeforeSubmissionWithoutEndingTheHost() async throws {
+        let started = OSAllocatedUnfairLock(initialState: false)
+        let bootstrap = try writeScript("bootstrap.js", body: "")
+        let script = try writeScript("agent.js", body: """
+            globalThis.bananaAgentCommand = (operation, raw, done, cancelled) => {
+                if (operation !== "send") { done("active", true); return; }
+                if (cancelled()) { done("initially cancelled", true); return; }
+                started();
+                let attempts = 0;
+                const resume = () => {
+                    if (cancelled()) { done("cancelled before submission", true); return; }
+                    if (++attempts > 200) { done("timed out", true); return; }
+                    nativeSetTimeout(resume, 10);
+                };
+                resume();
+            };
+        """)
+        let notify: @convention(block) () -> Void = { started.withLock { $0 = true } }
+        let host = AppleRuntimeHost(databasePath: databasePath) { _, _ in }
+        try await host.installGlobal("started", value: notify)
+        try await host.load(bootstrap: bootstrap, script: script)
+        let request = Task { try await host.request("send") }
+        for _ in 0..<100 {
+            if started.withLock({ $0 }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(started.withLock { $0 })
+        request.cancel()
+        let result = try await request.value
+        XCTAssertEqual(result, "cancelled before submission")
+        let status = try await host.request("refresh")
+        XCTAssertEqual(status, "active")
+        await host.stop()
+    }
+
+    @MainActor
     func testCallbackFunctionExecutesOffMainAndSupportsCancellation() async throws {
         let callbackOffMain = OSAllocatedUnfairLock(initialState: false)
         let bootstrap = try writeScript("bootstrap.js", body: "")

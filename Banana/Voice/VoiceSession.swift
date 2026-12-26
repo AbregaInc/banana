@@ -99,6 +99,8 @@ final class DictationTiming {
 
 @MainActor
 final class VoiceSession: ObservableObject {
+    struct ReviewRequired: Error {}
+
     enum Phase: Equatable {
         case idle, preparing, offer(Int64), downloading(Int64, Int64), optimizing, installed
         case listening(Int), transcribing, waiting, speaking, denied, failed(String)
@@ -333,6 +335,10 @@ final class VoiceSession: ObservableObject {
                 try await work()
             } catch {
                 guard !Task.isCancelled else { return }
+                if error is ReviewRequired {
+                    cancel()
+                    return
+                }
                 release()
                 partialTranscript = ""
                 healthWarning = nil
@@ -398,6 +404,12 @@ final class VoiceSession: ObservableObject {
             }
             receiving = false
             PerformanceTelemetry.shared.timed(.voiceDelivery, since: started, outcome: Task.isCancelled ? "cancelled" : "success")
+        } catch is ReviewRequired {
+            receiving = false
+            if !Task.isCancelled { onDelivered?() }
+            PerformanceTelemetry.shared.timed(.voiceDelivery, since: started, outcome: Task.isCancelled ? "cancelled" : "reviewRequired")
+            if speech === speaker { speaker.stop() }
+            throw ReviewRequired()
         } catch {
             receiving = false
             if speech !== speaker, !Task.isCancelled,

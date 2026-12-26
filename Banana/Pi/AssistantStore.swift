@@ -128,6 +128,7 @@ final class AssistantStore: ObservableObject {
         #endif
     }
     @Published var error: String?
+    @Published private(set) var interruptedVoice: AssistantPendingInput.Interruption?
     @Published private(set) var savedNotes: [String: [SavedNote]] = [:]
     var isDiagnostic: Bool { diagnostic }
     #if DEBUG
@@ -205,7 +206,6 @@ final class AssistantStore: ObservableObject {
     #endif
     private var offlineURL: URL { directory.appending(path: "offline-requests.json") }
     #endif
-    private struct PendingInput: Codable { var conversation: String; var text: String; var requestId: String; var spoken: Bool? }
     @Published private(set) var historyOwner: String?
     private let historyFiles: AssistantHistoryFiles
     private var historyGeneration: UInt64 = 0
@@ -900,13 +900,17 @@ final class AssistantStore: ObservableObject {
         return try await host.request(operation, payload: json)
     }
 
-    func send(_ text: String, spoken: Bool = false) async -> Bool {
-        await send(text, requestID: UUID().uuidString, spoken: spoken)
+    func send(_ text: String, requestID: String = UUID().uuidString) async -> Bool {
+        await submit(text, requestID: requestID, spoken: false) == .accepted
     }
 
-    private func send(_ text: String, requestID: String, spoken: Bool = false) async -> Bool {
+    func sendSpoken(_ text: String) async -> AssistantSubmission {
+        await submit(text, requestID: UUID().uuidString, spoken: true)
+    }
+
+    private func submit(_ text: String, requestID: String, spoken: Bool) async -> AssistantSubmission {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
+        guard !trimmed.isEmpty else { return .blocked }
         let started = ContinuousClock.now
         var outcome = "blocked"
         defer {
@@ -914,46 +918,65 @@ final class AssistantStore: ObservableObject {
                 PerformanceTelemetry.shared.timed(.assistantSubmit, since: started, outcome: Task.isCancelled ? "cancelled" : outcome)
             }
         }
-        guard active, available, !sending, !busy, !changingConversation, let selected else {
+        guard active, available, !sending, !retryingInput, !busy, !changingConversation, let selected else {
             outcome = available ? "blocked" : "unavailable"
-            return false
+            return .blocked
         }
         let generation = historyGeneration
         sending = true; error = nil
         #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-        lastSentPromptText = trimmed
-        lastSentUsedPeer = selectionUsesPeer
+        lastSentPromptText = spoken ? nil : trimmed
+        lastSentUsedPeer = !spoken && selectionUsesPeer
         failedPeerPrompt = nil
         #endif
         defer { if historyGeneration == generation { sending = false; refreshHostIfIdle() } }
         do {
             if FileManager.default.fileExists(atPath: pendingURL.path(percentEncoded: false)) {
-                try await retryPendingInput()
-                return false
+                if !spoken { try await retryPendingInput() }
+                return .blocked
             }
-            let input = PendingInput(conversation: selected, text: trimmed, requestId: requestID, spoken: spoken ? true : nil)
+            if spoken {
+                try Task.checkCancellation()
+                let raw = try await call("send", ["conversationId": selected, "text": trimmed, "requestId": requestID, "spoken": true])
+                try Task.checkCancellation()
+                guard historyGeneration == generation, self.selected == selected else { throw CancellationError() }
+                let receipt = try AssistantSubmission.spokenReceipt(raw)
+                outcome = receipt == .review ? "reviewRequired" : "accepted"
+                return receipt
+            }
+            let input = AssistantPendingInput(conversation: selected, text: trimmed, requestId: requestID, spoken: nil)
             try JSONEncoder().encode(input).write(to: pendingURL, options: .atomic)
             try await retryPendingInput()
             outcome = historyGeneration == generation ? "accepted" : "cancelled"
-            return historyGeneration == generation
+            return historyGeneration == generation ? .accepted : .blocked
         } catch {
             outcome = error is CancellationError ? "cancelled" : "failure"
-            if historyGeneration == generation { self.error = Self.message(error) }
-            return false
+            if historyGeneration == generation, !Task.isCancelled, !(error is CancellationError) { self.error = Self.message(error) }
+            return .blocked
         }
     }
 
+    func discardInterruptedVoice(_ pending: AssistantPendingInput.Interruption) {
+        guard interruptedVoice == pending else { return }
+        interruptedVoice = nil
+        do { try pending.discard(at: pendingURL) }
+        catch { self.error = Self.message(error) }
+        refreshHostIfIdle()
+    }
+
     private func retryPendingInput() async throws {
-        guard active, !retryingInput, FileManager.default.fileExists(atPath: pendingURL.path(percentEncoded: false)) else { return }
+        guard active, !retryingInput, interruptedVoice == nil, FileManager.default.fileExists(atPath: pendingURL.path(percentEncoded: false)) else { return }
         retryingInput = true
         let url = pendingURL, generation = historyGeneration
         defer { if historyGeneration == generation { retryingInput = false; refreshHostIfIdle() } }
-        let input = try JSONDecoder().decode(PendingInput.self, from: Data(contentsOf: url))
+        let input = try AssistantPendingInput.load(at: url)
+        if let interrupted = input.interruption {
+            interruptedVoice = interrupted
+            return
+        }
         _ = try await call("select", ["id": input.conversation])
         guard historyGeneration == generation else { throw CancellationError() }
-        var sendPayload: [String: Any] = ["text": input.text, "requestId": input.requestId]
-        if input.spoken == true { sendPayload["spoken"] = true }
-        _ = try await call("send", sendPayload)
+        _ = try await call("send", ["conversationId": input.conversation, "text": input.text, "requestId": input.requestId])
         guard historyGeneration == generation else { throw CancellationError() }
         try FileManager.default.removeItem(at: url)
     }
@@ -1005,7 +1028,7 @@ final class AssistantStore: ObservableObject {
     }
 
     private func changeConversation(_ operation: String, _ payload: [String: Any] = [:]) async -> Bool {
-        guard !changingConversation, !sending, !busy else { return false }
+        guard !changingConversation, !sending, !retryingInput, !busy else { return false }
         let generation = historyGeneration
         changingConversation = true
         error = nil
@@ -1026,7 +1049,7 @@ final class AssistantStore: ObservableObject {
     }
 
     func select(_ id: String) async {
-        guard !changingConversation else { return }
+        guard !changingConversation, !retryingInput, !sending else { return }
         AssistantStreamingState.shared.clear()
         await perform("select", ["id": id])
     }
@@ -1060,6 +1083,7 @@ final class AssistantStore: ObservableObject {
     }
     private func resetRuntime() {
         historyGeneration &+= 1
+        interruptedVoice = nil
         syncMirror.removeAll()
         pendingCloudImports.removeAll()
         pendingCloudRemovals.removeAll()
@@ -1349,13 +1373,14 @@ final class AssistantStore: ObservableObject {
         let generation = historyGeneration
         AssistantStreamingState.shared.clear()
         await perform("deleteConversation", ["id": id])
-        if generation == historyGeneration, error == nil { UserDefaults.standard.removeObject(forKey: draftKey) }
-        #if os(iOS)
         if generation == historyGeneration, error == nil {
+            UserDefaults.standard.removeObject(forKey: draftKey)
+            #if os(iOS)
             offline.forget(conversation: id)
             saveOfflineLedger()
+            #endif
+            if let pending = interruptedVoice, pending.conversation == id { discardInterruptedVoice(pending) }
         }
-        #endif
         if !diagnostic {
             await postTurnSync()
         }

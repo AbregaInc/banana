@@ -67,6 +67,9 @@ def check(binary, platform, channel):
     assert by_stage['overnightDraft', 'memoryDeferred'] == 2
     assert by_stage['mailComposer', 'overnightQuestionsShown'] == 2
     assert by_stage['mailComposer', 'overnightDraftShown'] == 2
+    assert by_stage['voiceDelivery', 'reviewRequired'] == 2
+    assert by_stage['assistantSubmit', 'reviewRequired'] == 2
+    assert by_stage['dictationStop', 'reviewRequired'] == 0
     print(f"{platform} {channel} passed with {len(records)} groups and {sum(by_stage.values())} events")
 
 

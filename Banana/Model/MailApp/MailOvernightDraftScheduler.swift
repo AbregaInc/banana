@@ -43,7 +43,7 @@ final class MailOvernightDraftScheduler: ObservableObject {
     func recordRunSummary(_ summary: MailOvernightRunSummary?) {
         guard let pass = summary, pass.hasActivity else { return }
         let summary = pass.accumulating(lastRunSummary)
-        let preserveDismissal = isRunSummaryDismissed && pass.statusText == nil
+        let preserveDismissal = isRunSummaryDismissed && pass.preservesDismissal(of: lastRunSummary)
         lastRunSummary = summary
         isRunSummaryDismissed = preserveDismissal
         if let data = try? JSONEncoder().encode(summary) {

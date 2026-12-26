@@ -353,6 +353,36 @@ final class VoiceTests: XCTestCase {
     }
 
     @MainActor
+    func testReviewingAnUnsentQuestionEndsListeningWithoutSpeakingOrOpeningAnotherTurn() async throws {
+        let session = VoiceSession()
+        var recordings = 0
+        var questions: [String] = []
+        let speaker = MockVoiceSpeechPlayer()
+        session.environment = VoiceEnvironment(
+            status: { .ready },
+            install: { _ in },
+            prepare: { _ in },
+            requestPermission: { true },
+            canRecord: { true },
+            record: { _ in
+                recordings += 1
+                guard recordings == 1 else { throw VoiceFailure.recording }
+                return "Read it again"
+            },
+            makeSpeaker: { speaker }
+        )
+        session.start(conversation: true) { question, _ in
+            questions.append(question)
+            throw VoiceSession.ReviewRequired()
+        }
+        try await waitUntil { !questions.isEmpty && session.phase == .idle }
+        XCTAssertEqual(questions, ["Read it again"])
+        XCTAssertEqual(recordings, 1)
+        XCTAssertEqual(speaker.finishCount, 0)
+        XCTAssertNil(session.lastRecoveryID)
+    }
+
+    @MainActor
     func testVoiceSessionRetryLastFailureRetainsRecoveryWhenDeliveryThrows() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "voice-retry-retain-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -391,6 +421,56 @@ final class VoiceTests: XCTestCase {
         XCTAssertNotNil(store.record(for: saved.id))
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.audioURL(for: saved).path))
         session.cancel()
+    }
+
+    @MainActor
+    func testVoiceSessionRetryLastFailureDiscardsRecoveredRecordingAfterReviewIsStaged() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-retry-review-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let wavURL = root.appending(path: "utterance.wav")
+        try writeVoiceTestWAV(to: wavURL, durationSeconds: 0.8)
+
+        let store = DictationRecoveryStore(directory: root.appending(path: "store")) { _, _ in
+            "Check my calendar"
+        }
+        let saved = try XCTUnwrap(store.save(wavURL: wavURL, failureMessage: "transcribe failed", hints: []))
+
+        let speaker = MockVoiceSpeechPlayer()
+        var recordings = 0
+        var staged: [String] = []
+        let session = VoiceSession()
+        session.recoveryStore = store
+        session.environment = VoiceEnvironment(
+            status: { .ready },
+            install: { _ in },
+            prepare: { _ in },
+            requestPermission: { true },
+            canRecord: { true },
+            record: { _ in
+                recordings += 1
+                throw VoiceFailure.recording
+            },
+            makeSpeaker: { speaker }
+        )
+
+        session.start(conversation: true) { question, _ in
+            staged.append(question)
+            throw VoiceSession.ReviewRequired()
+        }
+        try await waitUntil { session.phase == .failed(VoiceFailure.recording.localizedDescription) }
+
+        session.restoreLastRecovery(saved.id)
+        session.retryLastFailure()
+        try await waitUntil { !staged.isEmpty && session.phase == .idle }
+
+        XCTAssertEqual(staged, ["Check my calendar"])
+        XCTAssertEqual(recordings, 1)
+        XCTAssertEqual(speaker.finishCount, 0)
+        XCTAssertFalse(store.retryGuard.isRetrying(saved.id))
+        XCTAssertNil(session.lastRecoveryID)
+        XCTAssertNil(store.record(for: saved.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.audioURL(for: saved).path(percentEncoded: false)))
     }
 
     @MainActor
@@ -684,6 +764,30 @@ final class VoiceAgentFoundationTests: XCTestCase {
     }
 
     #if BANANA_AI && BANANA_MODULE_NOTES
+    func testAssistantNoteTimestampsUseLocalClockAndPreserveTheInstant() throws {
+        for (zoneID, utc, expected) in [
+            ("America/New_York", "2026-12-26T06:15:02Z", "2026-12-26T01:15:02-05:00"),
+            ("America/New_York", "2026-06-30T02:40:00Z", "2026-06-29T22:40:00-04:00"),
+            ("America/New_York", "2026-11-01T05:30:00Z", "2026-11-01T01:30:00-04:00"),
+            ("America/New_York", "2026-11-01T06:30:00Z", "2026-11-01T01:30:00-05:00"),
+            ("Asia/Kathmandu", "2026-12-31T20:30:00Z", "2027-01-01T02:15:00+05:45")
+        ] {
+            let zone = try XCTUnwrap(TimeZone(identifier: zoneID))
+            let date = try Date(utc, strategy: .iso8601)
+            let note = VoiceNote(createdAt: date, audioFilename: "meeting.m4a", transcript: "Review", kind: .meeting,
+                                 context: VoiceNote.Context(eventTitle: "Planning", eventStart: date))
+            let summary = AssistantNotePayload.summary(note, timeZone: zone)
+            let detail = AssistantNotePayload.detail(note, timeZone: zone)
+            for payload in [summary, detail] {
+                for key in ["createdAt", "eventStart"] {
+                    let encoded = try XCTUnwrap(payload[key] as? String)
+                    XCTAssertEqual(encoded, expected)
+                    XCTAssertEqual(try Date(encoded, strategy: .iso8601), date)
+                }
+            }
+        }
+    }
+
     @MainActor
     func testMeetingIntelligenceSchemaGateAndSummaryParsing() async throws {
         let note = VoiceNote(

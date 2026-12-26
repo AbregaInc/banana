@@ -37,6 +37,7 @@ struct MailOvernightPass {
         let key = Self.progressKey
         var totalDrafted = 0
         var totalNotNeeded = 0
+        var totalSkipped = 0
         var totalNeedsOwner = 0
         var errors: [String] = []
         var memoryDeferred = false
@@ -59,7 +60,8 @@ struct MailOvernightPass {
             defer {
                 if let line = tally.line(account: account, model: writer.modelId ?? writer.provider) { log(line) }
                 totalDrafted += tally.drafted
-                totalNotNeeded += tally.notNeeded + tally.ruleSkipped + tally.ruleAbstained + tally.abstained + tally.noRecipient
+                totalNotNeeded += tally.noReply
+                totalSkipped += tally.skipped
                 totalNeedsOwner += tally.needsOwner
             }
             let page: (conversations: [MailConversation], next: MailOrderKey?)
@@ -133,7 +135,8 @@ struct MailOvernightPass {
             notNeeded: totalNotNeeded,
             needsOwner: totalNeedsOwner,
             failed: unresolved,
-            errors: errors, nightStart: night.start, memoryDeferred: memoryDeferred
+            errors: errors, nightStart: night.start, memoryDeferred: memoryDeferred,
+            skipped: totalSkipped > 0 ? totalSkipped : nil
         )
         return summary.hasActivity ? summary : nil
     }

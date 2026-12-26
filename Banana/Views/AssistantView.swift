@@ -114,6 +114,11 @@ struct AssistantView: View {
         .sheet(item: $selectedSlot) { slot in
             NewCalendarEventSheet(availableStart: slot.start, availableMinutes: slot.duration)
         }
+        .alert("Voice request interrupted", isPresented: interruptedVoiceAlert) {
+            Button("Discard Pending Request", role: .cancel) {}
+        } message: {
+            Text("Check the conversation before trying again. Banana won’t resend this request.")
+        }
         .alert("Assistant", isPresented: Binding(get: { assistant.error != nil }, set: { if !$0 { assistant.error = nil } })) {
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             if assistant.failedPeerPrompt != nil {
@@ -509,7 +514,7 @@ struct AssistantView: View {
             eventContext: $eventContext,
             noteContext: $noteContext,
             conversationBackground: conversationBackground,
-            composerScope: composerScope,
+            composerScope: { composerScope },
             send: send,
             offlineChooser: offlineChooser
         )
@@ -925,6 +930,13 @@ struct AssistantView: View {
         #endif
     }
 
+    private var interruptedVoiceAlert: Binding<Bool> {
+        let pending = assistant.interruptedVoice
+        return Binding(get: { pending != nil }, set: { presented in
+            if !presented, let pending { assistant.discardInterruptedVoice(pending) }
+        })
+    }
+
     private var composerScope: String {
         let eventPart = eventContext.map {
             let title = String(reflecting: $0.title)
@@ -1012,7 +1024,7 @@ private struct AssistantComposerView: View {
     @Binding var eventContext: MeetingInfo?
     @Binding var noteContext: (id: UUID, header: String)?
     let conversationBackground: Color
-    let composerScope: String
+    let composerScope: () -> String
     let send: () -> Void
     let offlineChooser: ((AssistantOfflineChoice) -> Void)?
 
@@ -1183,7 +1195,7 @@ struct SavedNoteRow: View {
 private struct SpokenAssistantInput: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
-    let scope: String
+    let scope: () -> String
     let send: () -> Void
     var choose: ((AssistantOfflineChoice) -> Void)? = nil
     @StateObject private var voice = VoiceSession()
@@ -1193,6 +1205,7 @@ private struct SpokenAssistantInput: View {
     #endif
     @ObservedObject private var assistant = AssistantStore.shared
     @State private var confirming = false
+    @State private var focusReview = false
 
     var body: some View {
         Group {
@@ -1219,6 +1232,13 @@ private struct SpokenAssistantInput: View {
                     },
                     dictate: macDictationTrigger
                 )
+                .onAppear {
+                    guard focusReview else { return }
+                    focusReview = false
+                    guard !text.isEmpty else { return }
+                    focused.wrappedValue = true
+                    AccessibilityNotification.Announcement("Review your message. Nothing sent.").post()
+                }
                 .alert("Talk to Banana?", isPresented: $confirming) {
                     Button("Start") {
                         AssistantVoiceConsent.markConfirmed()
@@ -1237,7 +1257,7 @@ private struct SpokenAssistantInput: View {
             dictation.cancel()
             #endif
         }
-        .onChange(of: scope) {
+        .onChange(of: scope()) {
             voice.cancel()
             #if os(macOS)
             correctionTracker.cancel()
@@ -1296,7 +1316,8 @@ private struct SpokenAssistantInput: View {
     private func conversationHints() -> [String] {
         var parts: [String] = []
         if !text.isEmpty { parts.append(text) }
-        if !scope.isEmpty { parts.append(scope) }
+        let context = scope()
+        if !context.isEmpty { parts.append(context) }
         for message in assistant.messages.suffix(2) where !message.text.isEmpty {
             parts.append(message.text)
         }
@@ -1320,18 +1341,28 @@ private struct SpokenAssistantInput: View {
 
     private func start() {
         let owner = assistant.historyOwner, selection = assistant.selected
+        let origin = AssistantVoiceContext(owner: owner, conversation: selection, scope: scope())
         voice.start(
             conversation: true,
             hints: conversationHints(),
             onInterrupt: { Task { await assistant.stop() } }
         ) { question, pushDelta in
-            guard owner == assistant.historyOwner, selection == assistant.selected, text.isEmpty else {
+            guard owner == assistant.historyOwner, selection == assistant.selected, scope() == origin.scope, text.isEmpty else {
                 throw VoiceFailure.changed
             }
-            let prompt = question + scope
+            let prompt = question.trimmingCharacters(in: .whitespacesAndNewlines) + origin.scope
             let previous = assistant.messages.last(where: { $0.role == "user" })?.id
-            guard await assistant.send(prompt, spoken: true) else { throw VoiceFailure.answer }
+            let previousWorkspace = assistant.workspace
+            let receipt = await assistant.sendSpoken(prompt)
             try Task.checkCancellation()
+            if receipt == .review {
+                let current = AssistantVoiceContext(owner: assistant.historyOwner, conversation: assistant.selected, scope: scope())
+                guard let transcript = origin.review(question, current: current, composer: text) else { throw VoiceFailure.changed }
+                text = transcript
+                focusReview = true
+                throw VoiceSession.ReviewRequired()
+            }
+            guard receipt == .accepted else { throw VoiceFailure.answer }
             var preview = SpokenPreview()
             let streamObserver = AssistantStreamingState.shared.$text
                 .receive(on: DispatchQueue.main)
@@ -1348,11 +1379,15 @@ private struct SpokenAssistantInput: View {
                 }
                 if busy { continue }
                 guard let index = assistant.messages.lastIndex(where: { $0.role == "user" }),
-                      assistant.messages[index].id != previous, assistant.messages[index].text == prompt,
-                      let response = assistant.messages.dropFirst(index + 1).last(where: {
-                          $0.role == "assistant" || $0.agenda != nil || $0.card != nil
-                      })
-                else { throw VoiceFailure.answer }
+                      assistant.messages[index].id != previous, assistant.messages[index].text == prompt else {
+                    throw VoiceFailure.answer
+                }
+                if assistant.workspace?.hasNewProposal(for: prompt, since: previousWorkspace) == true {
+                    return preview.remaining("There’s a proposal to review.")
+                }
+                guard let response = assistant.messages.dropFirst(index + 1).last(where: {
+                    $0.role == "assistant" || $0.agenda != nil || $0.card != nil
+                }) else { throw VoiceFailure.answer }
                 if let agenda = response.agenda {
                     return preview.remaining(AssistantAgendaReply.description(agenda, locale: .current))
                 }

@@ -67,10 +67,12 @@ cp \
   "$ROOT/Banana/Model/TranscriptModels.swift" \
   "$ROOT/Banana/Voice/SpeakerAttribution.swift" \
   "$ROOT/Banana/Model/VoiceNote.swift" \
+  "$ROOT/Banana/Pi/AssistantNotePayload.swift" \
   "$ROOT/Banana/Model/NoteRepository.swift" \
   "$ROOT/Banana/Voice/VoiceVocabulary.swift" \
   "$ROOT/Banana/Voice/SpokenReply.swift" \
   "$ROOT/Banana/Pi/AssistantFailure.swift" \
+  "$ROOT/Banana/Pi/AssistantSubmission.swift" \
   "$ROOT/Banana/Pi/AppleFoundationModel.swift" \
   "$ROOT/Banana/Pi/AppleRuntimeHost.swift" \
   "$ROOT/tools/voice/e2e/Support.swift" \

@@ -1,5 +1,6 @@
 import type { Context } from '@earendil-works/chord/context';
-import type { Message, ToolResultMessage } from '@earendil-works/pi-ai';
+import type { ToolResultMessage } from '@earendil-works/pi-ai';
+import { turnPages, userTurnText } from './user-turn.ts';
 import {
   defineExtension,
   defineSignal,
@@ -42,14 +43,6 @@ export interface BananaPolicyExtensionOptions {
   readonly approvalSignal?: typeof ToolApprovalSignal;
 }
 
-function userMessageText(content: Message['content']): string {
-  if (typeof content === 'string') return content;
-  return content
-    .filter((part): part is { type: 'text'; text: string } => part.type === 'text' && typeof part.text === 'string')
-    .map((part) => part.text)
-    .join('\n');
-}
-
 async function readActiveTurnPolicyContext(api: HookApi, ctx: Context): Promise<PolicyEvalContext> {
   let latestUserText: string | undefined;
   const previousTools: string[] = [];
@@ -60,11 +53,15 @@ async function readActiveTurnPolicyContext(api: HookApi, ctx: Context): Promise<
     priorMailProposal: followsMailProposal(previousTools), previousWrites,
   });
   let hasUntrustedReadInTurn = false;
-  let cursor = undefined;
-
-  for (let pageIndex = 0; pageIndex < 4; pageIndex++) {
-    const page = await api.entries({ order: 'descending' }, 25, cursor, ctx);
-    for (const entry of page.items) {
+  for await (const entries of turnPages((cursor) => api.entries({ order: 'descending' }, 25, cursor, ctx))) {
+    for (const entry of entries) {
+      const request = userTurnText(entry);
+      if (request !== undefined) {
+        if (latestUserText !== undefined) return context();
+        latestUserText = request;
+        continue;
+      }
+      if (entry.kind === 'pi.compaction') continue;
       const messages = entry.model;
       if (!messages?.length) continue;
       for (let i = messages.length - 1; i >= 0; i--) {
@@ -82,14 +79,9 @@ async function readActiveTurnPolicyContext(api: HookApi, ctx: Context): Promise<
               previousWrites.add(canonicalToolKey(part.name, part.arguments));
             }
           }
-        } else if (message.role === 'user') {
-          if (latestUserText !== undefined) return context();
-          latestUserText = userMessageText(message.content);
         }
       }
     }
-    if (page.next === undefined) break;
-    cursor = page.next;
   }
 
   return context();

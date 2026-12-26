@@ -89,6 +89,15 @@ struct AssistantWorkspaceState: Decodable {
         if let actions, !actions.isEmpty { return actions }
         return action.map { [$0] } ?? []
     }
+
+    func hasNewProposal(for prompt: String, since previous: Self?) -> Bool {
+        guard revision > (previous?.revision ?? 0), !prompt.isEmpty else { return false }
+        let existing = Set(previous?.allActions.map(\.id) ?? [])
+        return allActions.contains { action in
+            action.sourceRequest == prompt && !action.id.isEmpty && !existing.contains(action.id)
+                && action.kind != .search && action.kind != .navigation
+        }
+    }
 }
 
 @MainActor
