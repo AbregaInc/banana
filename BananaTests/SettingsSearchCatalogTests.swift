@@ -58,6 +58,19 @@ final class SettingsSearchCatalogTests: XCTestCase {
         XCTAssertTrue(SettingsGroup.devices.pages(in: visible).isEmpty)
     }
 
+    func testActivityRowsShareOneUnlabelledListInNavigationOrder() {
+        XCTAssertEqual(SettingsGroup.allCases.compactMap(\.heading), ["Devices", "General"])
+        XCTAssertNil(SettingsGroup.activities.heading)
+        let plan: [SettingsPage] = [.calendar, .booking, .travel, .wake]
+        let optional: [SettingsPage] = [.mail, .workouts, .food, .podcasts]
+        XCTAssertEqual(SettingsGroup.activities.pages, plan + optional)
+        for mask in 0..<(1 << optional.count) {
+            let enabled = optional.indices.filter { mask & (1 << $0) != 0 }.map { optional[$0] }
+            let shown = Set(plan + enabled + [.accounts, .about])
+            XCTAssertEqual(SettingsGroup.activities.pages(in: shown), plan + enabled)
+        }
+    }
+
     func testTravelSearchTargetsLocationsWithoutEnablingOtherFeatures() {
         var context = iosContext()
         context.moduleNames = ["Workouts and sleep"]

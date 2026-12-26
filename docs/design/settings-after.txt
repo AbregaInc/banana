@@ -26,6 +26,7 @@ iPhone, iPad, Mac, Apple Watch, widgets and web
     • An exact page name opens that page. Control results target the relevant row or section where available.
     • A disabled Wake plan leads to its switch. Searching never changes a preference or asks for a permission.
     • Split layouts keep the current detail while filtering. Mac brings the sidebar back for a search.
+  • Calendar through Podcasts form one list in main navigation order. Hidden modules leave no gaps.
   • Compact rows use stable names. Connection problems, active choices and pending permissions take priority.
   • Split layouts use the same page names and order, with the current values in the detail pane.
 
@@ -57,103 +58,100 @@ iPhone, iPad, Mac, Apple Watch, widgets and web
     • Workouts and sleep also governs Trends. Workouts and Food require Body access.
     • Notes has a module switch without a separate Settings page.
 
-  • Planning
-    • Calendar
-      • Planner
-        • Week starts on → Monday by default, Saturday or Sunday
-        • Mac → Show morning briefing on Mac (default on)
-      • Calendar visibility → select a control, then a calendar grouped by account
-        • Visibility → show or hide, plus Show private Busy entries for shared calendars
-        • Blocks my time and Notifications → per-calendar choices disabled when hidden
-        • Refresh calendars, loading or connection errors
-      • All-day events → personal, shared and subscribed calendars, birthdays, restore hidden items
-      • Calendar colors → Automatic or a per-calendar override in Banana
-      • Calendar lists keep account context. Identical names within a group add the calendar ID.
-      • Event reminders → independent Banana alerts at start or 5, 10, 15 or 30 minutes before
-        • Initially 5 minutes before and at start. Separate from provider alerts on a new event.
-      • Busy blocks → Google connection and writable calendar required
-        • Task details calendar → hide task titles everywhere or select one writable calendar
-        • Busy blocks → turn on, or confirm turn-off and removal across calendars
-          • On → Calendars receiving busy blocks, grouped by owner account and shared calendars
-          • On → Rebuild busy blocks with confirmation, Reserve time for tasks (default on)
-          • Off → remove remaining Banana busy copies, cleanup progress and retry information
-        • Conditional actions → take over or skip older blocks, review held removals
-        • Read/write status and error details
-      • Mac → Next meeting in the menu bar (default on), Control–Command–J to join
-      • Mac → Second time zone while traveling (default on), Home time zone, use current zone when different
-    • Booking
-      • Your link → claim a suggested or typed name, retry, copy or share
-      • Types → enable a type, open its editor or add a new type
-        • Title and Bookable
-        • Length → preset or custom minutes
-        • Hours → days, from and to, add or remove windows
-        • Places → one or more, with the last selected place locked on
-          • Google Meet
-          • Zoom → Zoom link
-          • Phone → I call them or They call me, with Your number for incoming calls
-          • In person → Address
-          • Other link → Link
-        • Notice, book ahead, gap before, gap after, bookings per day, Hours follow where I am
-        • Existing type → valid edits update immediately, Delete type available when another exists
-        • New type → Save, discard or keep editing
-    • Travel
-      • Locations → available independently of alarm, calendar and commute settings
-        • Home → search for an address, choose current location, replace or clear with confirmation
-        • Work → add, change or clear the work address using the same choices as Home
-        • Default starting point → Home or Work when both exist. Older settings start at Home.
-          • Only one address saved → use it. No saved address → no saved starting point.
-          • A trip arrival or lodging takes precedence. Subsequent legs can use the previous stop or a return home.
-          • This also centers nearby place searches. Wake calculations and return-home rules still use Home.
-      • Directions
-        • Usually by → Drive by default, Transit or Walk
-        • Directions app → Ask the first time by default, Apple Maps or Google Maps
-        • Walk short trips → on by default. The footer shows the configured threshold when enabled.
-      • Saved places → remembered event locations, transport override, edit, forget with Undo
-      • Block travel time → on by default. Requires Busy blocks under Calendar.
-      • Learn from my trips where supported → off by default, iPhone access and learned-trip summary
-    • Wake & bedtime
-      • Plan my wake and bedtime → off by default. When on, reveals the following
-        • Connect Google Calendar if needed or review This week
-        • Sleep → Sleep target (8 hours), Wake before meeting (60 minutes), Time to fall asleep (30 minutes)
-        • Wake window → earliest routine wake (5:30 AM), default wake without meetings (6:30 AM)
-        • Days without meetings → Usual time by default, No alarm or Later by 15–240 minutes
-        • Bedtime reminder → on by default. Wind-down nudge 30 minutes before, also on by default.
-        • Recovery with eligible Body access and workout support → Adapt to sleep & recovery (default on)
-        • Account for travel time → off by default. Requires Home for travel-adjusted wake times.
-          • Leave-by alerts → on by default, available with travel and Home when Commute nudges are off
-        • Commute nudges → off by default. When on, replaces leave-by alerts.
-          • Heads-up → 0–30 minutes, default 5 minutes
-        • Calendar visibility → same choices used throughout Banana, available with calendar access
-      • Travel settings → links to Travel even when Wake is off
-      • Routine editor → global changes persist immediately, including when the routine edit is canceled.
-
-  • Features
-    • Mail when included and eligible
-      • Email accounts → connect, check mail, add Google account, history status
-      • New mail notifications (default on)
-      • Mac with AI → Prepare reply drafts overnight, then per-account switches for multiple accounts
-        • Last run status and dismiss action
-      • WhatsApp when eligible → opens the same connection controls as Accounts & calendars
-    • Podcasts
-      • Record where I listen (default off), Skip ads automatically (default on)
-      • Podcast transcripts → local fallback per device, Apple by default or Parakeet
-        • Label who’s speaking when supported, with download size when needed
-      • Auto-sleep at night
-        • Fade-out after → 15, 30, 45, 60 or 90 minutes, default 45
-        • Auto-start at bedtime → default on
-          • Bedtime after → 8, 9, 10 or 11 PM, default 9 PM
-    • Workouts
-      • Distance → miles or kilometers, initially based on locale
-      • Pool length → 25 yards by default, 25 meters, 33⅓ meters or 50 meters
-      • Apple Health
-        • iPhone → import status, workout count, connect or update access, open iOS Settings
-          • Workout cleanup → remove duplicate Banana copies, correct selected pool swims, review other apps
-        • iPad and Mac → phone status and synced count, access and cleanup stay on iPhone
-    • Food
-      • Meal photos → Find meal photos automatically (default off)
-        • Starting from → date
-        • Ask about new meal photos (default on), phone notifications
-        • Photo access, device scan status and system settings when needed
+  • Calendar
+    • Planner
+      • Week starts on → Monday by default, Saturday or Sunday
+      • Mac → Show morning briefing on Mac (default on)
+    • Calendar visibility → select a control, then a calendar grouped by account
+      • Visibility → show or hide, plus Show private Busy entries for shared calendars
+      • Blocks my time and Notifications → per-calendar choices disabled when hidden
+      • Refresh calendars, loading or connection errors
+    • All-day events → personal, shared and subscribed calendars, birthdays, restore hidden items
+    • Calendar colors → Automatic or a per-calendar override in Banana
+    • Calendar lists keep account context. Identical names within a group add the calendar ID.
+    • Event reminders → independent Banana alerts at start or 5, 10, 15 or 30 minutes before
+      • Initially 5 minutes before and at start. Separate from provider alerts on a new event.
+    • Busy blocks → Google connection and writable calendar required
+      • Task details calendar → hide task titles everywhere or select one writable calendar
+      • Busy blocks → turn on, or confirm turn-off and removal across calendars
+        • On → Calendars receiving busy blocks, grouped by owner account and shared calendars
+        • On → Rebuild busy blocks with confirmation, Reserve time for tasks (default on)
+        • Off → remove remaining Banana busy copies, cleanup progress and retry information
+      • Conditional actions → take over or skip older blocks, review held removals
+      • Read/write status and error details
+    • Mac → Next meeting in the menu bar (default on), Control–Command–J to join
+    • Mac → Second time zone while traveling (default on), Home time zone, use current zone when different
+  • Booking
+    • Your link → claim a suggested or typed name, retry, copy or share
+    • Types → enable a type, open its editor or add a new type
+      • Title and Bookable
+      • Length → preset or custom minutes
+      • Hours → days, from and to, add or remove windows
+      • Places → one or more, with the last selected place locked on
+        • Google Meet
+        • Zoom → Zoom link
+        • Phone → I call them or They call me, with Your number for incoming calls
+        • In person → Address
+        • Other link → Link
+      • Notice, book ahead, gap before, gap after, bookings per day, Hours follow where I am
+      • Existing type → valid edits update immediately, Delete type available when another exists
+      • New type → Save, discard or keep editing
+  • Travel
+    • Locations → available independently of alarm, calendar and commute settings
+      • Home → search for an address, choose current location, replace or clear with confirmation
+      • Work → add, change or clear the work address using the same choices as Home
+      • Default starting point → Home or Work when both exist. Older settings start at Home.
+        • Only one address saved → use it. No saved address → no saved starting point.
+        • A trip arrival or lodging takes precedence. Subsequent legs can use the previous stop or a return home.
+        • This also centers nearby place searches. Wake calculations and return-home rules still use Home.
+    • Directions
+      • Usually by → Drive by default, Transit or Walk
+      • Directions app → Ask the first time by default, Apple Maps or Google Maps
+      • Walk short trips → on by default. The footer shows the configured threshold when enabled.
+    • Saved places → remembered event locations, transport override, edit, forget with Undo
+    • Block travel time → on by default. Requires Busy blocks under Calendar.
+    • Learn from my trips where supported → off by default, iPhone access and learned-trip summary
+  • Wake & bedtime
+    • Plan my wake and bedtime → off by default. When on, reveals the following
+      • Connect Google Calendar if needed or review This week
+      • Sleep → Sleep target (8 hours), Wake before meeting (60 minutes), Time to fall asleep (30 minutes)
+      • Wake window → earliest routine wake (5:30 AM), default wake without meetings (6:30 AM)
+      • Days without meetings → Usual time by default, No alarm or Later by 15–240 minutes
+      • Bedtime reminder → on by default. Wind-down nudge 30 minutes before, also on by default.
+      • Recovery with eligible Body access and workout support → Adapt to sleep & recovery (default on)
+      • Account for travel time → off by default. Requires Home for travel-adjusted wake times.
+        • Leave-by alerts → on by default, available with travel and Home when Commute nudges are off
+      • Commute nudges → off by default. When on, replaces leave-by alerts.
+        • Heads-up → 0–30 minutes, default 5 minutes
+      • Calendar visibility → same choices used throughout Banana, available with calendar access
+    • Travel settings → links to Travel even when Wake is off
+    • Routine editor → global changes persist immediately, including when the routine edit is canceled.
+  • Mail when included and eligible
+    • Email accounts → connect, check mail, add Google account, history status
+    • New mail notifications (default on)
+    • Mac with AI → Prepare reply drafts overnight, then per-account switches for multiple accounts
+      • Last run status and dismiss action
+    • WhatsApp when eligible → opens the same connection controls as Accounts & calendars
+  • Workouts
+    • Distance → miles or kilometers, initially based on locale
+    • Pool length → 25 yards by default, 25 meters, 33⅓ meters or 50 meters
+    • Apple Health
+      • iPhone → import status, workout count, connect or update access, open iOS Settings
+        • Workout cleanup → remove duplicate Banana copies, correct selected pool swims, review other apps
+      • iPad and Mac → phone status and synced count, access and cleanup stay on iPhone
+  • Food
+    • Meal photos → Find meal photos automatically (default off)
+      • Starting from → date
+      • Ask about new meal photos (default on), phone notifications
+      • Photo access, device scan status and system settings when needed
+  • Podcasts
+    • Record where I listen (default off), Skip ads automatically (default on)
+    • Podcast transcripts → local fallback per device, Apple by default or Parakeet
+      • Label who’s speaking when supported, with download size when needed
+    • Auto-sleep at night
+      • Fade-out after → 15, 30, 45, 60 or 90 minutes, default 45
+      • Auto-start at bedtime → default on
+        • Bedtime after → 8, 9, 10 or 11 PM, default 9 PM
 
   • Devices
     • Desktop Link in supported AI builds

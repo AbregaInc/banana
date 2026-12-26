@@ -68,15 +68,13 @@ enum SettingsPage: String, CaseIterable, Hashable, Sendable {
 }
 
 enum SettingsGroup: String, CaseIterable, Identifiable, Sendable {
-    case essentials, planning, features, devices, general
+    case essentials, activities, devices, general
 
     var id: Self { self }
 
     var heading: String? {
         switch self {
-        case .essentials: nil
-        case .planning: "Planning"
-        case .features: "Features"
+        case .essentials, .activities: nil
         case .devices: "Devices"
         case .general: "General"
         }
@@ -85,8 +83,7 @@ enum SettingsGroup: String, CaseIterable, Identifiable, Sendable {
     var pages: [SettingsPage] {
         switch self {
         case .essentials: [.accounts, .modules]
-        case .planning: [.calendar, .booking, .travel, .wake]
-        case .features: [.mail, .podcasts, .workouts, .food]
+        case .activities: [.calendar, .booking, .travel, .wake, .mail, .workouts, .food, .podcasts]
         case .devices: [.desktopLink, .watch]
         case .general: [.appIcon, .dictation, .permissions, .about]
         }
