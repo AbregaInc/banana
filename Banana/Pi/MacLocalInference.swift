@@ -360,6 +360,7 @@ final class MacLocalInference: ObservableObject {
         }
         let alive = process?.isRunning == true
         if alive && stopping {
+            guard stoppedForMemory else { return "the previous model worker is still stopping" }
             let detail = lastMemoryStopDetail ?? "stopping after a memory pause"
             logThrottledDenial(detail, sample: { currentMemory() }, weightBytes: nil, modelId: config.modelId)
             return detail
@@ -380,6 +381,33 @@ final class MacLocalInference: ObservableObject {
 
     func memoryAllows(_ config: Configuration) -> Bool {
         memoryDenialDetail(config) == nil
+    }
+
+    private func retiringWorker(for modelID: String) -> Process? {
+        guard stopping, !stoppedForMemory, configuration?.modelId == modelID,
+              let process, process.isRunning else { return nil }
+        return process
+    }
+
+    func canEnqueueGeneration(_ config: Configuration) -> Bool {
+        retiringWorker(for: config.modelId) != nil || memoryAllows(config)
+    }
+
+    private func waitForRetiringWorker(for modelID: String) async throws {
+        guard let child = retiringWorker(for: modelID) else { return }
+        let generation = stopGeneration
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while child.isRunning {
+            guard ContinuousClock.now < deadline else {
+                throw AssistantFailure(message: "The previous model worker is still stopping. Try again.")
+            }
+            try await Task.sleep(for: .milliseconds(25))
+            guard generation == stopGeneration, configuration?.modelId == modelID else {
+                if stoppedForMemory { throw MemoryUnavailable(detail: lastMemoryStopDetail) }
+                throw CancellationError()
+            }
+        }
+        try Task.checkCancellation()
     }
 
     func memoryUnavailableMessage(_ config: Configuration, remote: Bool = false) -> String? {
@@ -655,7 +683,7 @@ final class MacLocalInference: ObservableObject {
             clearConfiguration()
             return
         }
-        if activeGenerations == 0 && process?.isRunning == true {
+        if activeGenerations == 0 && !stopping && process?.isRunning == true {
             scheduleIdleUnload()
         }
     }
@@ -894,6 +922,9 @@ final class MacLocalInference: ObservableObject {
             throw error
         }
         defer { releaseGenerationSlot() }
+        if let modelID = input["modelId"] as? String {
+            try await waitForRetiringWorker(for: modelID)
+        }
         if process?.isRunning != true || !ready {
             let name = (configuration ?? resolvedConfiguration())?.name ?? "local model"
             onStatus?("Loading \(name) on your Mac…")
