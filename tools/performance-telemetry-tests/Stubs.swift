@@ -3,8 +3,8 @@ import Foundation
 @MainActor enum Telemetry {
     static let shared = State()
     final class State { var enabled = false; var performanceEnabled = true }
-    static let platform = "mac"
-    static let channel = "dev"
+    static var platform = "mac"
+    static var channel = "dev"
     static let version = "1.0 (1)"
 }
 @MainActor enum AppSupport { static var isPiVerification = false; static var isPiUITest = false }

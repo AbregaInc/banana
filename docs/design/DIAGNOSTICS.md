@@ -108,12 +108,18 @@ Run the read-only Beta query with an inclusive start date and an exclusive end d
 ```sh
 python3 -B tools/telemetry/ai_health.py --start 2026-12-01 --end 2026-12-08
 python3 -B -m unittest discover -s tools/telemetry -p test_ai_health.py
+python3 -B tools/telemetry/verify_pipeline.py
 ```
 
 Open the generated index under `private/research/beta-ai-health/`. Its distributions are
 count-weighted bucket ranges for completed stage observations. Report counts describe stored rows,
 and cannot determine installs, active people or population coverage. An empty filter can reflect
 older clients, a disabled setting, a pending upload or no activity. No lookup selects user content.
+
+The offline pipeline check runs the Swift collector on a Mac with simulated iPhone, iPad and Mac
+distribution settings. It passes the serialized batches through the service validator and the report
+query in a temporary SQLite database. It checks consent, counts, stage names and timing buckets.
+It sends nothing to Beta. Verify live collection separately after an enabled client has been used.
 
 Performance rows have no automatic expiry. The cleanup job excludes kind=performance; the existing
 90-day expiry still applies to other diagnostics. App Store Connect
