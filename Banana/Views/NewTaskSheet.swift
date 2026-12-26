@@ -12,8 +12,7 @@ struct NewTaskSheet: View {
     @State private var hasTime = true
     @State private var day: Date
     @State private var time: Date
-    @AppStorage("taskAuthoringDurationMinutes")
-    private var durationMinutes = TaskDurationStore.defaultMinutes
+    @State private var duration = TaskDurationDraft(defaultMinutes: TaskDurationStore.defaultMinutes)
     @State private var notes = ""
     @State private var priority = 0
     @State private var recurrence: CalendarItemRecurrence = .never
@@ -110,7 +109,7 @@ struct NewTaskSheet: View {
         return schedulingConflicts(
             in: occurrences,
             from: due,
-            to: due.addingTimeInterval(TimeInterval(durationMinutes * 60))
+            to: due.addingTimeInterval(TimeInterval(duration.minutes * 60))
         ).filter { $0.id != editingOccurrenceID }
     }
 
@@ -241,7 +240,7 @@ struct NewTaskSheet: View {
             }
             if hasTime {
                 TimeField("Time", selection: $time)
-                Picker(smart.settings.reserveTaskTime ? "Block time" : "Takes", selection: $durationMinutes) {
+                Picker(smart.settings.reserveTaskTime ? "Block time" : "Takes", selection: $duration.minutes) {
                     ForEach(TaskDurationStore.options, id: \.self) { minutes in
                         Text("\(minutes) min").tag(minutes)
                     }
@@ -301,7 +300,7 @@ struct NewTaskSheet: View {
                    let own = Calendar.current.date(bySettingHour: usual / 60, minute: usual % 60, second: 0, of: draft.due) {
                     time = own
                 }
-                durationMinutes = TaskDurationStore.shared.minutes(for: reminderID)
+                duration.minutes = TaskDurationStore.shared.minutes(for: reminderID)
                 listID = lists.first(where: { $0.id == draft.listID })?.id
                     ?? lists.first(where: \.isDefault)?.id
                     ?? lists.first?.id
@@ -323,29 +322,31 @@ struct NewTaskSheet: View {
         saving = true
         Task {
             do {
-                if let reminderID {
-                    try await occurrences.updateTask(
-                        reminderID: reminderID,
-                        title: cleanTitle,
-                        due: due,
-                        hasTime: hasTime,
-                        durationMinutes: durationMinutes,
-                        listID: listID,
-                        notes: notes,
-                        priority: priority,
-                        recurrence: recurrence
-                    )
-                } else {
-                    try await occurrences.createTask(
-                        title: cleanTitle,
-                        due: due,
-                        hasTime: hasTime,
-                        durationMinutes: durationMinutes,
-                        listID: listID,
-                        notes: notes,
-                        priority: priority,
-                        recurrence: recurrence
-                    )
+                try await duration.save(isNew: reminderID == nil, hasTime: hasTime) { durationMinutes in
+                    if let reminderID {
+                        try await occurrences.updateTask(
+                            reminderID: reminderID,
+                            title: cleanTitle,
+                            due: due,
+                            hasTime: hasTime,
+                            durationMinutes: durationMinutes,
+                            listID: listID,
+                            notes: notes,
+                            priority: priority,
+                            recurrence: recurrence
+                        )
+                    } else {
+                        try await occurrences.createTask(
+                            title: cleanTitle,
+                            due: due,
+                            hasTime: hasTime,
+                            durationMinutes: durationMinutes,
+                            listID: listID,
+                            notes: notes,
+                            priority: priority,
+                            recurrence: recurrence
+                        )
+                    }
                 }
                 if let listID { lastListID = listID }
                 saveAnchor()

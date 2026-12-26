@@ -17,6 +17,17 @@ enum TaskCalendarChoice {
         return names
     }
 
+    static func groupedLabels(_ calendars: [(id: String, title: String, sourceTitle: String)],
+                              identity: (String) -> String) -> [String: String] {
+        let groups = Dictionary(grouping: calendars, by: { $0.sourceTitle })
+        var result: [String: String] = [:]
+        for group in groups.values {
+            let distinct = labels(group.map { ($0.id, $0.title, "") }, identity: identity)
+            result.merge(distinct, uniquingKeysWith: { existing, _ in existing })
+        }
+        return result
+    }
+
     static func label(title: String, sourceTitle: String) -> String {
         if title.isEmpty { return sourceTitle }
         if sourceTitle.isEmpty || sourceTitle == title { return title }

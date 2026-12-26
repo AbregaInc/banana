@@ -270,10 +270,12 @@ struct DictationSettings: View {
                         Text(device.name).tag(device.uid)
                     }
                 }
+                .id("voice.microphone")
                 Toggle("Avoid Bluetooth headset mic", isOn: $avoidBluetoothMic)
                 Toggle("Mute audio while dictating", isOn: $duckAudio)
                 #if BANANA_MODULE_NOTES
                 Toggle("Detect meetings", isOn: $meetingDetectionEnabled)
+                    .id("voice.meetings")
                 Toggle("Capture meeting audio", isOn: $meetingSystemAudioEnabled)
                 #endif
                 #endif
@@ -357,49 +359,52 @@ struct DictationSettings: View {
                     }
                     .accessibilityIdentifier("voice.vocab.learned")
                 }
-                DisclosureGroup("Shortcuts & aliases (\(vocabulary.shortcuts.count + vocabulary.aliases.count))") {
+            }
+            .id("voice.vocabulary")
+
+            Section("Spoken shortcuts") {
+                TextField("Spoken phrase", text: $newShortcutPhrase)
+                TextField("Expansion", text: $newShortcutExpansion)
+                    .onSubmit(addShortcut)
+                Button("Add shortcut", action: addShortcut)
+                    .disabled(!canAddShortcut)
+                ForEach(vocabulary.shortcuts) { shortcut in
                     HStack {
-                        TextField("Spoken phrase", text: $newShortcutPhrase)
-                        TextField("Expansion", text: $newShortcutExpansion)
-                            .onSubmit(addShortcut)
-                        Button("Add", action: addShortcut)
-                            .disabled(newShortcutPhrase.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 || newShortcutExpansion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    ForEach(vocabulary.shortcuts) { shortcut in
-                        HStack {
-                            Text("\(shortcut.phrase) \u{2192} \(shortcut.expansion)")
-                                .lineLimit(1)
-                            Spacer()
-                            Button("Remove \(shortcut.phrase)", systemImage: "minus.circle.fill") {
-                                vocabulary.removeShortcut(shortcut.phrase)
-                            }
-                            .labelStyle(.iconOnly)
-                            .foregroundStyle(.secondary)
-                            .buttonStyle(.borderless)
+                        Text("\(shortcut.phrase) \u{2192} \(shortcut.expansion)")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Remove \(shortcut.phrase)", systemImage: "minus.circle.fill") {
+                            vocabulary.removeShortcut(shortcut.phrase)
                         }
-                    }
-                    HStack {
-                        TextField("Heard as", text: $newAliasObserved)
-                        TextField("Replace with", text: $newAliasTarget)
-                            .onSubmit(addAlias)
-                        Button("Add", action: addAlias)
-                            .disabled(newAliasObserved.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 || newAliasTarget.trimmingCharacters(in: .whitespacesAndNewlines).count < 2)
-                    }
-                    ForEach(vocabulary.aliases) { alias in
-                        HStack {
-                            Text("\(alias.observed) \u{2192} \(alias.target)")
-                                .lineLimit(1)
-                            Spacer()
-                            Button("Remove \(alias.observed)", systemImage: "minus.circle.fill") {
-                                vocabulary.removeAlias(alias.observed)
-                            }
-                            .labelStyle(.iconOnly)
-                            .foregroundStyle(.secondary)
-                            .buttonStyle(.borderless)
-                        }
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.borderless)
                     }
                 }
             }
+            .id("voice.shortcuts")
+
+            Section("Corrections") {
+                TextField("Heard as", text: $newAliasObserved)
+                TextField("Replace with", text: $newAliasTarget)
+                    .onSubmit(addAlias)
+                Button("Add correction", action: addAlias)
+                    .disabled(!canAddAlias)
+                ForEach(vocabulary.aliases) { alias in
+                    HStack {
+                        Text("\(alias.observed) \u{2192} \(alias.target)")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Remove \(alias.observed)", systemImage: "minus.circle.fill") {
+                            vocabulary.removeAlias(alias.observed)
+                        }
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+            .id("voice.corrections")
         }
     }
 
@@ -410,13 +415,23 @@ struct DictationSettings: View {
         newTerm = ""
     }
 
+    private var canAddShortcut: Bool {
+        VoiceVocabulary.canAddShortcut(phrase: newShortcutPhrase, expansion: newShortcutExpansion)
+    }
+
+    private var canAddAlias: Bool {
+        VoiceVocabulary.canAddAlias(observed: newAliasObserved, target: newAliasTarget)
+    }
+
     private func addShortcut() {
+        guard canAddShortcut else { return }
         vocabulary.addShortcut(phrase: newShortcutPhrase, expansion: newShortcutExpansion)
         newShortcutPhrase = ""
         newShortcutExpansion = ""
     }
 
     private func addAlias() {
+        guard canAddAlias else { return }
         vocabulary.addAlias(observed: newAliasObserved, target: newAliasTarget)
         newAliasObserved = ""
         newAliasTarget = ""

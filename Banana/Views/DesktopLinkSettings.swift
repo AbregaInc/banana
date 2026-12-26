@@ -41,7 +41,7 @@ struct DesktopLinkSettings: View {
     var body: some View {
         Form {
             #if os(macOS)
-            LocalModelSettingsSection()
+            LocalModelSettingsSection().id("desktop.model")
             Section("This Mac") {
                 Toggle("Share this Mac", isOn: Binding(
                     get: { link.hostingEnabled },

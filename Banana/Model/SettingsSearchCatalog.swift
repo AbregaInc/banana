@@ -1,7 +1,7 @@
 import Foundation
 
 enum SettingsPage: String, CaseIterable, Hashable, Sendable {
-    case accounts, modules, calendar, booking, travel, wake, podcasts, workouts, food, mail, appIcon, watch, permissions, desktopLink, about
+    case accounts, modules, calendar, booking, travel, wake, podcasts, workouts, food, mail, appIcon, watch, dictation, permissions, desktopLink, about
 
     var module: AppModule? {
         switch self {
@@ -34,6 +34,7 @@ enum SettingsPage: String, CaseIterable, Hashable, Sendable {
         case .mail: "Mail"
         case .appIcon: isMac ? "Dock icon" : "App icon"
         case .watch: "Apple Watch"
+        case .dictation: "Dictation"
         case .permissions: "Permissions"
         case .desktopLink: "Desktop Link"
         case .about: "About"
@@ -58,6 +59,7 @@ enum SettingsPage: String, CaseIterable, Hashable, Sendable {
         case .mail: "envelope.fill"
         case .appIcon: "app"
         case .watch: "applewatch"
+        case .dictation: "waveform"
         case .permissions: "hand.raised.fill"
         case .desktopLink: "desktopcomputer"
         case .about: "info.circle.fill"
@@ -65,30 +67,72 @@ enum SettingsPage: String, CaseIterable, Hashable, Sendable {
     }
 }
 
+enum SettingsGroup: String, CaseIterable, Identifiable, Sendable {
+    case essentials, activities, devices, general
+
+    var id: Self { self }
+
+    var heading: String? {
+        switch self {
+        case .essentials, .activities: nil
+        case .devices: "Devices"
+        case .general: "General"
+        }
+    }
+
+    var pages: [SettingsPage] {
+        switch self {
+        case .essentials: [.accounts, .modules]
+        case .activities: [.calendar, .booking, .travel, .wake, .mail, .workouts, .food, .podcasts]
+        case .devices: [.desktopLink, .watch]
+        case .general: [.appIcon, .dictation, .permissions, .about]
+        }
+    }
+
+    func pages(in visible: Set<SettingsPage>) -> [SettingsPage] {
+        pages.filter(visible.contains)
+    }
+}
+
+struct SettingsSearchResult: Identifiable, Equatable, Sendable {
+    let page: SettingsPage
+    let matches: [String]
+    let anchor: String?
+    var id: SettingsPage { page }
+    var preview: String {
+        let visible = matches.prefix(2).joined(separator: " · ")
+        let remaining = matches.count - 2
+        return remaining > 0 ? visible + " +\(remaining)" : visible
+    }
+}
+
 struct SettingsSearchEntry: Identifiable, Equatable, Sendable {
     let title: String
     let page: SettingsPage
     let keywords: [String]
-    var requiresWhatsApp = false
+    var anchor: String? = nil
 
     var id: String { "\(page.rawValue):\(title)" }
 
-    static func normalizedTokens(_ text: String) -> [String] {
-        text
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+    static func normalized(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .replacingOccurrences(of: "’", with: "'")
             .split(whereSeparator: \.isWhitespace)
-            .map(String.init)
+            .joined(separator: " ")
     }
 
-    func matches(_ query: String, isMac: Bool = SettingsSearchCatalog.BuildFlags.current.isMac) -> Bool {
-        let queryTokens = Self.normalizedTokens(query)
-        guard !queryTokens.isEmpty else { return false }
-        let fields = ([title, page.title(isMac: isMac)] + keywords).map {
-            $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+    func rank(query: String, tokens: [Substring], pageTitle: String) -> Int? {
+        let label = Self.normalized(title)
+        if label == query { return 0 }
+        if label.hasPrefix(query + " ") { return 1 }
+        let words = Self.normalized(keywords.joined(separator: " "))
+        let fields = label + " " + words
+        if tokens.allSatisfy({ fields.contains($0) }) {
+            if (" " + fields + " ").contains(" " + query + " ") { return 2 }
+            if label.hasPrefix(query) { return 3 }
+            return 4
         }
-        return queryTokens.allSatisfy { token in
-            fields.contains { $0.contains(token) }
-        }
+        return tokens.allSatisfy { fields.contains($0) || pageTitle.contains($0) } ? 5 : nil
     }
 }
 
@@ -174,130 +218,224 @@ enum SettingsSearchCatalog {
         var canSyncHealth: Bool = false
         var canSyncDevice: Bool = false
         var speakerLabellingAvailable: Bool = true
+        var isPhone = false
+        var enabledWake = false
+        var recoveryAvailable = false
+        var hasBothLocations = false
+        var moduleNames: [String] = []
+        var permissionNames: [String] = []
+        var hasUnsentReports = false
+        var supportsMeetingCapture = false
+        var supportsSystemDictation = false
+
+        func includes(_ page: SettingsPage) -> Bool {
+            guard shownPages.contains(page) else { return false }
+            switch page {
+            case .dictation: return build.hasVoice
+            case .mail: return build.hasMail
+            case .desktopLink: return build.hasDesktopLink
+            default: return true
+            }
+        }
     }
 
     static func entries(for context: Context) -> [SettingsSearchEntry] {
         var list: [SettingsSearchEntry] = []
 
         if context.build.hasVoice {
-            list.append(.init(title: "Offline dictation", page: .permissions, keywords: ["voice", "microphone", "speech", "dictation", "shortcut", "vocabulary"]))
+            list.append(.init(title: "Offline dictation", page: .dictation, keywords: ["voice", "speech", "model", "download"]))
+            list.append(.init(title: "Personal vocabulary", page: .dictation, keywords: ["words", "term", "names"], anchor: "voice.vocabulary"))
+            list.append(.init(title: "Spoken shortcuts", page: .dictation, keywords: ["expansion", "phrase"], anchor: "voice.shortcuts"))
+            list.append(.init(title: "Corrections", page: .dictation, keywords: ["replace", "heard as", "aliases", "alias"], anchor: "voice.corrections"))
+            if context.build.isMac {
+                list.append(.init(title: "Microphone", page: .dictation, keywords: ["input", "bluetooth", "headset", "mute audio"], anchor: "voice.microphone"))
+                if context.supportsSystemDictation {
+                    list.append(.init(title: "System-wide dictation", page: .dictation, keywords: ["keyboard shortcut", "accessibility"]))
+                }
+                if context.supportsMeetingCapture {
+                    list.append(.init(title: "Capture meeting audio", page: .dictation, keywords: ["detect meetings", "record"], anchor: "voice.meetings"))
+                }
+            }
         }
 
         if context.build.hasTripLearning {
-            list.append(.init(title: "Learn from my trips", page: .travel, keywords: ["learn", "visits", "motion", "real times", "pace"]))
+            list.append(.init(title: "Learn from my trips", page: .travel, keywords: ["learn", "visits", "motion", "real times", "pace"], anchor: "travel.learning"))
         }
 
         if context.build.hasDesktopLink {
             list.append(.init(title: "Desktop Link", page: .desktopLink, keywords: ["assistant", "mac", "model", "pair", "QR", "Tailscale"]))
             if context.build.isMac {
-                list.append(.init(title: "Local model", page: .desktopLink, keywords: ["local", "model", "AI", "download", "Gemma", "Nemotron", "Qwen", "assistant"]))
+                list.append(.init(title: "Local model", page: .desktopLink, keywords: ["local", "model", "AI", "download", "Gemma", "Nemotron", "Qwen", "assistant"], anchor: "desktop.model"))
             }
         }
 
         if context.build.hasMail {
-            list.append(.init(title: "Mail notifications", page: .mail, keywords: ["mail", "email", "notifications", "alerts", "banners", "push"]))
+            list.append(.init(title: "Email accounts", page: .mail, keywords: ["gmail", "connect", "check mail", "add account"]))
+            list.append(.init(title: "New mail notifications", page: .mail, keywords: ["mail", "email", "notifications", "alerts", "banners", "push"], anchor: "mail.notifications"))
             if context.build.isMac && context.build.hasAI {
-                list.append(.init(title: "Prepare reply drafts overnight", page: .mail, keywords: ["mail", "email", "draft", "drafts", "reply", "overnight", "ai", "automatic"]))
+                list.append(.init(title: "Prepare reply drafts overnight", page: .mail, keywords: ["mail", "email", "draft", "drafts", "reply", "overnight", "ai", "automatic"], anchor: "mail.overnight"))
             }
         }
 
-        if context.build.hasWhatsApp {
-            list.append(.init(title: "WhatsApp", page: .mail, keywords: ["whatsapp", "messages", "chat", "link", "connect", "qr"], requiresWhatsApp: true))
+        if context.build.hasWhatsApp && context.whatsAppAvailable {
+            list.append(.init(title: "WhatsApp", page: .accounts, keywords: ["messages", "chat", "linked device", "connect", "QR", "encrypted cloud sync"], anchor: "accounts.whatsapp"))
         }
 
         list.append(contentsOf: [
             .init(title: SettingsPage.appIcon.title(isMac: context.build.isMac), page: .appIcon, keywords: ["app icon", "logo", "appearance", "eyes", "gaze", "dock"]),
-            .init(title: "Modules", page: .modules, keywords: ["modules", "features", "tabs", "hide", "show", "turn off", "food", "workouts", "podcasts", "notes"]),
+            .init(title: "Modules", page: .modules, keywords: ["modules", "features", "tabs", "hide", "show", "turn off"]),
             .init(title: "Record where I listen", page: .podcasts, keywords: ["location", "gps", "route", "privacy"]),
             .init(title: "Skip ads automatically", page: .podcasts, keywords: ["ads", "advert", "sponsor", "promo", "intro", "skip"]),
-            .init(title: "Local fallback", page: .podcasts, keywords: ["transcript engine", "transcription", "parakeet", "speech", "on-device"]),
+            .init(title: "Local fallback", page: .podcasts, keywords: ["transcript engine", "transcription", "parakeet", "speech", "on-device"], anchor: "podcasts.transcripts"),
         ])
 
         if context.speakerLabellingAvailable {
-            list.append(.init(title: "Label who\u{2019}s speaking", page: .podcasts, keywords: ["who's speaking", "speaker", "speakers", "diarization", "transcript", "labeling", "labelling"]))
+            list.append(.init(title: "Label who\u{2019}s speaking", page: .podcasts, keywords: ["who's speaking", "speaker", "speakers", "diarization", "transcript", "labeling", "labelling"], anchor: "podcasts.transcripts"))
         }
 
         list.append(contentsOf: [
-            .init(title: "Auto-sleep at night", page: .podcasts, keywords: ["bedtime", "fade", "sleep timer"]),
-            .init(title: "Units", page: .workouts, keywords: ["metric", "imperial", "miles", "kilometers", "distance"]),
-            .init(title: "Pool length", page: .workouts, keywords: ["swim", "yards", "meters", "laps", "pool"]),
-            .init(title: "Workout cleanup", page: .workouts, keywords: ["duplicates", "duplicate", "health", "swim", "25 yards"]),
-            .init(title: "Apple Health", page: .workouts, keywords: ["workouts", "fitness", "import", "health"]),
-            .init(title: "Find meal photos automatically", page: .food, keywords: ["photos", "meals", "library", "nutrition", "food"]),
+            .init(title: "Fade-out after", page: .podcasts, keywords: ["minutes", "sleep timer", "duration"], anchor: "podcasts.sleep"),
+            .init(title: "Auto-sleep at night", page: .podcasts, keywords: ["bedtime", "fade", "sleep timer"], anchor: "podcasts.sleep"),
+            .init(title: "Distance", page: .workouts, keywords: ["units", "metric", "imperial", "miles", "kilometers", "distance"]),
+            .init(title: "Pool length", page: .workouts, keywords: ["swim", "yards", "meters", "laps", "pool"], anchor: "workouts.pool"),
+            .init(title: "Apple Health", page: .workouts, keywords: ["workouts", "fitness", "import", "health"], anchor: "workouts.health"),
+            .init(title: "Find meal photos automatically", page: .food, keywords: ["photos", "meals", "library", "nutrition", "food", "starting from", "date"]),
             .init(title: "Ask about new meal photos", page: .food, keywords: ["photos", "meals", "notifications", "alerts", "ask", "food"]),
-            .init(title: "Booking link", page: .booking, keywords: ["booking", "book", "link", "calendly", "schedule", "handle", "share"]),
-            .init(title: "Booking types", page: .booking, keywords: ["meeting", "length", "hours", "zoom", "meet", "phone", "in person", "notice", "buffer"]),
-            .init(title: "Directions app", page: .calendar, keywords: ["maps", "google maps", "apple maps", "navigation"]),
-            .init(title: "Event reminders", page: .calendar, keywords: ["notifications", "alerts", "starting soon"]),
+            .init(title: "Booking link", page: .booking, keywords: ["booking", "book", "link", "calendly", "schedule", "handle", "share", "copy"]),
+            .init(title: "Booking types", page: .booking, keywords: ["meeting", "length", "hours", "zoom", "meet", "phone", "in person", "notice", "buffer", "gap", "bookable", "book ahead", "places", "time zone"], anchor: "booking.types"),
+            .init(title: "Directions app", page: .travel, keywords: ["maps", "google maps", "apple maps", "navigation"], anchor: "travel.directions"),
+            .init(title: "Event reminders", page: .calendar, keywords: ["notifications", "alerts", "starting soon"], anchor: "calendar.reminders"),
             .init(title: "Google Calendar", page: .accounts, keywords: ["connect", "oauth", "gmail", "account", "sign in", "reconnect"]),
-            .init(title: "Calendar visibility", page: .accounts, keywords: ["toggle", "enable", "disable", "exclude", "shared", "wife", "husband", "notifications", "mute", "notify"]),
-            .init(title: "All-day events", page: .accounts, keywords: ["all day", "all-day", "calendar", "events", "busy", "coverage"]),
-            .init(title: "Calendar colors", page: .accounts, keywords: ["color", "colors", "colour", "colours", "palette", "tint", "calendar"]),
-            .init(title: "Banana account", page: .accounts, keywords: ["account", "delete account", "instant updates", "push", "sync"]),
+            .init(title: "Calendar visibility", page: .calendar, keywords: ["accounts", "toggle", "enable", "disable", "exclude", "shared", "private busy", "blocks my time", "notifications", "mute", "notify"], anchor: "calendar.visibility"),
+            .init(title: "All-day events", page: .calendar, keywords: ["accounts", "all day", "all-day", "calendar", "events", "busy", "coverage"], anchor: "calendar.allDay"),
+            .init(title: "Calendar colors", page: .calendar, keywords: ["accounts", "color", "colors", "colour", "colours", "palette", "tint", "calendar"], anchor: "calendar.colors"),
+            .init(title: "Banana account", page: .accounts, keywords: ["account", "sign in", "instant updates", "push", "sync"], anchor: "accounts.banana"),
         ])
 
+        if context.isPhone && !context.build.isMac {
+            list.append(.init(title: "Workout cleanup", page: .workouts, keywords: ["duplicates", "health", "swim", "25 yards"], anchor: "workouts.health"))
+            list.append(.init(title: "Send downloads to Apple Watch", page: .watch, keywords: ["transfer", "audio", "episodes"], anchor: "watch.transfer"))
+        } else {
+            list.append(.init(title: "Request transfer from iPhone", page: .watch, keywords: ["send downloads", "apple watch", "sync", "audio", "episodes"], anchor: "watch.transfer"))
+        }
+        if context.hasUnsentReports {
+            list.append(.init(title: "Unsent Reports", page: .about, keywords: ["retry", "problem", "feedback"], anchor: "about.diagnostics"))
+        }
         if context.canSyncHealth {
-            list.append(.init(title: "Sync Health", page: .accounts, keywords: ["health", "sync", "apple health", "consent", "account", "banana"]))
+            list.append(.init(title: "Sync Health", page: .accounts, keywords: ["health", "sync", "apple health", "consent", "account", "banana"], anchor: "accounts.banana"))
         }
 
         if context.canSyncDevice {
-            list.append(.init(title: "Sync this device", page: .accounts, keywords: ["sync", "device", "space", "account", "banana"]))
+            list.append(.init(title: "Sync this device", page: .accounts, keywords: ["sync", "device", "space", "account", "banana"], anchor: "accounts.banana"))
         }
 
         if context.isBananaAccountSignedIn {
-            list.append(.init(title: "Sign out", page: .accounts, keywords: ["sign out", "logout", "log out", "account", "banana"]))
+            list.append(.init(title: "Delete account", page: .accounts, keywords: ["remove account", "close account"], anchor: "accounts.banana"))
+            list.append(.init(title: "Sign out", page: .accounts, keywords: ["sign out", "logout", "log out", "account", "banana"], anchor: "accounts.banana"))
         }
 
         list.append(contentsOf: [
-            .init(title: "Calendar diagnostics", page: .accounts, keywords: ["accounts", "google", "excluded", "permission", "troubleshoot", "calendars"]),
-            .init(title: "Task details calendar", page: .calendar, keywords: ["task titles", "private", "write-back"]),
-            .init(title: "Busy blocks", page: .calendar, keywords: ["busy", "write-back", "blocks", "availability", "free"]),
-            .init(title: "Calendars receiving busy blocks", page: .calendar, keywords: ["shared calendar", "family", "spam", "exclude", "busy blocks"]),
-            .init(title: "Reserve time for tasks", page: .calendar, keywords: ["reminders", "tasks", "blockers", "reserve", "busy"]),
-            .init(title: "Week starts on", page: .calendar, keywords: ["week start", "monday", "sunday", "saturday", "first day"]),
+            .init(title: "Calendar diagnostics", page: .accounts, keywords: ["accounts", "google", "excluded", "permission", "troubleshoot", "calendars"], anchor: "accounts.diagnostics"),
+            .init(title: "Task details calendar", page: .calendar, keywords: ["task titles", "private", "write-back"], anchor: "calendar.busy"),
+            .init(title: "Busy blocks", page: .calendar, keywords: ["busy", "write-back", "blocks", "availability", "free"], anchor: "calendar.busy"),
+            .init(title: "Calendars receiving busy blocks", page: .calendar, keywords: ["shared calendar", "family", "spam", "exclude", "busy blocks"], anchor: "calendar.busy"),
+            .init(title: "Reserve time for tasks", page: .calendar, keywords: ["reminders", "tasks", "blockers", "reserve", "busy"], anchor: "calendar.busy"),
+            .init(title: "Week starts on", page: .calendar, keywords: ["week start", "monday", "sunday", "saturday", "first day"], anchor: "calendar.week"),
         ])
 
         if context.build.isMac {
             list.append(contentsOf: [
-                .init(title: "Show morning briefing on Mac", page: .calendar, keywords: ["morning briefing", "mac", "wake", "recap"]),
-                .init(title: "Next meeting in the menu bar", page: .calendar, keywords: ["menu bar", "menubar", "mac", "next meeting", "join", "shortcut"]),
-                .init(title: "Second time zone while traveling", page: .calendar, keywords: ["travel", "traveling", "travelling", "time zone", "timezone", "home time zone", "trip", "clock"]),
+                .init(title: "Show morning briefing on Mac", page: .calendar, keywords: ["morning briefing", "mac", "wake", "recap"], anchor: "calendar.briefing"),
+                .init(title: "Next meeting in the menu bar", page: .calendar, keywords: ["menu bar", "menubar", "mac", "next meeting", "join", "shortcut"], anchor: "calendar.menu"),
+                .init(title: "Second time zone while traveling", page: .calendar, keywords: ["travel", "traveling", "travelling", "time zone", "timezone", "home time zone", "trip", "clock"], anchor: "calendar.zone"),
             ])
         }
 
+        if context.hasBothLocations {
+            list.append(.init(title: "Default starting point", page: .travel, keywords: ["origin", "leave from", "start", "home", "work"], anchor: "travel.start"))
+        }
+        let wakeControls: [(String, [String], String)] = [
+            ("Sleep target", ["hours", "fall asleep", "wake before meeting", "prep"], "sleep"),
+            ("Adapt to sleep & recovery", ["rest", "adaptive"], "recovery"),
+            ("Account for travel time", ["leave-by alerts", "leave by", "meeting"], "travel"),
+            ("Commute nudges", ["travel", "heads-up", "commute alerts", "buffer"], "commute"),
+            ("Wake window", ["earliest", "default wake", "no meetings"], "window"),
+            ("Days without meetings", ["off days", "sleep in", "weekend", "no alarm", "later"], "daysOff"),
+            ("Bedtime reminder", ["wind down", "wind-down nudge"], "bedtime")
+        ]
+        for (title, keywords, anchor) in wakeControls {
+            if anchor == "recovery" && !context.recoveryAvailable { continue }
+            list.append(.init(title: title, page: .wake, keywords: keywords, anchor: context.enabledWake ? "wake." + anchor : "wake.enabled"))
+        }
         list.append(contentsOf: [
             .init(title: "Plan my wake and bedtime", page: .wake, keywords: ["wake", "alarm", "bedtime", "sleep", "morning", "smart schedule"]),
-            .init(title: "Block travel time", page: .travel, keywords: ["travel", "commute", "busy", "calendar"]),
-            .init(title: "Usually by", page: .travel, keywords: ["transit", "drive", "walk", "mode", "subway", "car"]),
-            .init(title: "Walk short trips", page: .travel, keywords: ["walk", "walking", "distance", "nearby"]),
-            .init(title: "Places", page: .travel, keywords: ["gym", "place", "where", "location", "address", "chelsea"]),
-            .init(title: "Home", page: .travel, keywords: ["home", "address", "location", "commute"]),
-            .init(title: "Watch audio quality", page: .watch, keywords: ["watch", "bitrate", "sync", "quality", "re-sync"]),
-            .init(title: "Permissions", page: .permissions, keywords: ["location", "notifications", "reminders", "health", "music", "alarms", "allow"]),
+            .init(title: "Block travel time", page: .travel, keywords: ["travel", "commute", "busy", "calendar"], anchor: "travel.block"),
+            .init(title: "Usually by", page: .travel, keywords: ["transit", "drive", "walk", "mode", "subway", "car"], anchor: "travel.mode"),
+            .init(title: "Walk short trips", page: .travel, keywords: ["walk", "walking", "distance", "nearby"], anchor: "travel.walk"),
+            .init(title: "Saved places", page: .travel, keywords: ["remembered", "place", "location", "address"], anchor: "travel.places"),
+            .init(title: "Work", page: .travel, keywords: ["office", "work address", "workplace", "location", "commute"], anchor: "travel.work"),
+            .init(title: "Home", page: .travel, keywords: ["home", "address", "location", "commute"], anchor: "travel.home"),
+            .init(title: "Audio quality", page: .watch, keywords: ["watch", "bitrate", "sync", "quality", "re-sync"]),
+            .init(title: "Permissions", page: .permissions, keywords: ["allow", "access", "privacy"]),
             .init(title: "Versions", page: .about, keywords: ["version", "build", "watch build"]),
         ])
 
         if context.build.isMac && context.build.isDirectMac {
-            list.append(.init(title: "Updates", page: .about, keywords: ["update", "updates", "automatic", "download", "install", "check for updates", "sparkle"]))
+            list.append(.init(title: "Updates", page: .about, keywords: ["update", "updates", "automatic", "download", "install", "check for updates", "sparkle"], anchor: "about.updates"))
         }
 
         if context.canShareUsage {
-            list.append(.init(title: "Share usage", page: .about, keywords: ["telemetry", "analytics", "diagnostics", "usage", "privacy", "data"]))
+            list.append(.init(title: "Share usage", page: .about, keywords: ["telemetry", "analytics", "diagnostics", "usage", "privacy", "data"], anchor: "about.privacy"))
         }
 
         list.append(contentsOf: [
-            .init(title: "Privacy Policy", page: .about, keywords: ["privacy", "policy", "data", "legal"]),
-            .init(title: "Terms", page: .about, keywords: ["terms", "service", "legal", "tos", "agreement"]),
-            .init(title: "Diagnostics", page: .about, keywords: ["playback log", "diagnostics", "debug", "stall", "log"]),
-            .init(title: "Credits", page: .about, keywords: ["licenses", "licences", "attribution", "open source"]),
+            .init(title: "Privacy Policy", page: .about, keywords: ["privacy", "policy", "data", "legal"], anchor: "about.privacy"),
+            .init(title: "Terms", page: .about, keywords: ["terms", "service", "legal", "tos", "agreement"], anchor: "about.privacy"),
+            .init(title: "Diagnostics", page: .about, keywords: ["playback log", "diagnostics", "debug", "stall", "log"], anchor: "about.diagnostics"),
+            .init(title: "Credits", page: .about, keywords: ["licenses", "licences", "attribution", "open source"], anchor: "about.credits"),
         ])
 
-        return list.filter {
-            context.shownPages.contains($0.page) && (!$0.requiresWhatsApp || context.whatsAppAvailable)
+        for name in context.moduleNames {
+            list.append(.init(title: name, page: .modules, keywords: ["show", "hide", "turn off"], anchor: "module." + name))
         }
+        for name in context.permissionNames {
+            list.append(.init(title: name, page: .permissions, keywords: ["allow", "access"], anchor: "permission." + name))
+        }
+        return list.filter { context.includes($0.page) }
     }
 
     static func results(for query: String, in context: Context) -> [SettingsSearchEntry] {
-        entries(for: context).filter { $0.matches(query, isMac: context.build.isMac) }
+        let normalized = SettingsSearchEntry.normalized(query)
+        let tokens = normalized.split(separator: " ")
+        guard !tokens.isEmpty else { return [] }
+        let pageTitles = Dictionary(uniqueKeysWithValues: context.shownPages.map {
+            ($0, SettingsSearchEntry.normalized($0.title(isMac: context.build.isMac)))
+        })
+        let hits = entries(for: context).compactMap { entry -> (SettingsSearchEntry, Int)? in
+            guard let title = pageTitles[entry.page],
+                  let rank = entry.rank(query: normalized, tokens: tokens, pageTitle: title) else { return nil }
+            return (entry, rank)
+        }
+        return hits.sorted { $0.1 < $1.1 }.map(\.0)
+    }
+
+    static func destinations(for query: String, in context: Context) -> [SettingsSearchResult] {
+        let normalized = SettingsSearchEntry.normalized(query)
+        guard !normalized.isEmpty else { return [] }
+        let hits = results(for: query, in: context)
+        let groups = Dictionary(grouping: hits, by: \.page)
+        var ordered: [SettingsPage] = []
+        for page in SettingsGroup.allCases.flatMap(\.pages) where context.includes(page) {
+            let name = SettingsSearchEntry.normalized(page.title(isMac: context.build.isMac))
+            if name == normalized { ordered.append(page) }
+        }
+        for hit in hits where !ordered.contains(hit.page) { ordered.append(hit.page) }
+        return ordered.map { page in
+            let name = page.title(isMac: context.build.isMac)
+            let isPage = SettingsSearchEntry.normalized(name).contains(normalized)
+            let items = groups[page] ?? []
+            let labels = isPage ? [] : items.map(\.title).filter { $0 != name }
+            return SettingsSearchResult(page: page, matches: labels, anchor: isPage ? nil : items.first?.anchor)
+        }
     }
 }

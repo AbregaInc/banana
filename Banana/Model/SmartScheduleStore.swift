@@ -32,6 +32,7 @@ final class SmartScheduleStore: ObservableObject {
                 || settings.homeLongitude != oldValue.homeLongitude
                 || settings.workLatitude != oldValue.workLatitude
                 || settings.workLongitude != oldValue.workLongitude
+                || settings.defaultTravelStart != oldValue.defaultTravelStart
                 || settings.mutedCalendarIDs != oldValue.mutedCalendarIDs
                 || settings.excludedCalendarIDs != oldValue.excludedCalendarIDs
                 || settings.writeBackExcludedCalendarIDs != oldValue.writeBackExcludedCalendarIDs
@@ -47,7 +48,6 @@ final class SmartScheduleStore: ObservableObject {
     }
     @Published private(set) var plan: WakePlan?
     @Published var calendarAuthorized = false
-    @Published var errorMessage: String?
 
     @Published private(set) var todayMeetings: [MeetingInfo] = []
     @Published private(set) var tomorrowMeetings: [MeetingInfo] = []
@@ -119,7 +119,7 @@ final class SmartScheduleStore: ObservableObject {
         settings.savedPlaces = places
     }
 
-    var travelSearchCenter: CLLocationCoordinate2D? { homeCoordinate ?? workCoordinate }
+    var travelSearchCenter: CLLocationCoordinate2D? { settings.initialTravelOrigin() }
 
     func placeCandidates(for locationText: String, eventTitle: String? = nil,
                          useModel: Bool = true) async -> [PlaceCandidate] {
@@ -730,7 +730,7 @@ final class SmartScheduleStore: ObservableObject {
         let times = meetings.mapValues { $0.start }
 
         var travelMinutes: [Date: Int] = [:]
-        if settings.accountForTravel, let home = homeCoordinate {
+        if let home = settings.wakeTravelOrigin {
             for (day, info) in meetings where info.hasPhysicalLocation {
                 #if os(iOS)
                 guard wakePlanOnly || AppVisibility.shared.isActive else { return }
@@ -766,7 +766,7 @@ final class SmartScheduleStore: ObservableObject {
             meetings: meetings.filter { calendars.allows(calendarID: $0.value.calendarID,
                 alsoOn: $0.value.alsoOnCalendarIDs) },
             travelMinutes: travelMinutes, mode: settings.transitMode,
-            enabled: settings.accountForTravel && settings.hasHome && settings.leaveByAlerts && !settings.commuteAlerts)
+            enabled: settings.offersLeaveByAlerts && settings.leaveByAlerts)
 
         #if os(iOS)
         guard AppVisibility.shared.isActive else { return }
@@ -976,10 +976,10 @@ final class SmartScheduleStore: ObservableObject {
             maxConcurrency: Self.maxDayRoutingConcurrency
         ) { day -> CommutePassResult in
             let dayMeetings = (grouped[day] ?? []).sorted { $0.start < $1.start }
-            var origin = arrivals.last(where: { $0.date <= day })?.coordinate
-                ?? lodging.first(where: { $0.range.contains(day) })?.coordinate
-                ?? self.homeCoordinate
-                ?? self.workCoordinate
+            var origin = self.settings.initialTravelOrigin(
+                arrival: arrivals.last(where: { $0.date <= day })?.coordinate,
+                lodging: lodging.first(where: { $0.range.contains(day) })?.coordinate
+            )
             var previousPhysicalEnd: Date?
             var previousSavedMode: TransitMode?
             var dayLegs: [NotificationService.CommuteLeg] = []
@@ -1426,11 +1426,6 @@ final class SmartScheduleStore: ObservableObject {
             enabled: settings.commuteAlerts)
     }
 
-    var workCoordinate: CLLocationCoordinate2D? {
-        guard let lat = settings.workLatitude, let lon = settings.workLongitude else { return nil }
-        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
-    }
-
     private func healthAdjustment() -> (wakeShift: Int, bedtimeEarlier: Int) {
         #if BANANA_MODULE_WORKOUTS
         guard settings.healthAdaptive, let health else {
@@ -1495,10 +1490,7 @@ final class SmartScheduleStore: ObservableObject {
     }
     #endif
 
-    var homeCoordinate: CLLocationCoordinate2D? {
-        guard let lat = settings.homeLatitude, let lon = settings.homeLongitude else { return nil }
-        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
-    }
+    var homeCoordinate: CLLocationCoordinate2D? { settings.homeCoordinate }
 
     func setHome(latitude: Double, longitude: Double, label: String) {
         var s = settings
@@ -1517,15 +1509,13 @@ final class SmartScheduleStore: ObservableObject {
 
     @discardableResult
     func useCurrentLocation(for kind: LocationKind = .home) async -> Bool {
-        guard let loc = await OneShotLocation().current() else {
-            errorMessage = "Couldn't get your current location. Set it by searching instead."
-            return false
-        }
-        var label = "Current location"
+        guard let loc = await OneShotLocation().current(), !Task.isCancelled else { return false }
+        var label = "Saved location"
         if let request = MKReverseGeocodingRequest(location: loc),
-           let items = try? await request.mapItems, let name = items.first?.name {
-            label = name
+           let items = try? await request.mapItems, let item = items.first {
+            label = item.address?.shortAddress ?? item.name ?? label
         }
+        guard !Task.isCancelled else { return false }
         switch kind {
         case .home: setHome(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude, label: label)
         case .work: setWork(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude, label: label)

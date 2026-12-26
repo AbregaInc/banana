@@ -780,3 +780,33 @@ test('shareFeedControls uses sequential headings for #feeds and #sharing and upd
   const sharingHeadings = root.querySelectorAll('h1,h2,h3,h4,h5,h6').map(h => h.tagName);
   assert.deepEqual(sharingHeadings, ['H3', 'H4', 'H4']);
 }));
+
+test('guest calendar permissions stay account-specific, including identical IDs and names', withFakeEnv(async ({ root }) => {
+  const accounts = [
+    { sub:'one', email:'noor@plan.example', calendars:[{ id:'shared', title:'Studio' }, { id:'other', title:'Studio' }] },
+    { sub:'two', email:'noor+team@plan.example', calendars:[{ id:'shared', title:'Studio' }] },
+  ];
+  const request = async url => {
+    if (url === '/app/api/shares') return jsonResponse({ shares:[], emailEnabled:true });
+    if (url === '/app/api/calendars') return jsonResponse({ accounts, ready:true });
+    if (url === '/app/api/session') return jsonResponse({ shares:[] });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const controls = sharingControls({ request, escape:esc, notice:assert.fail, rerender:assert.fail });
+  root.innerHTML = await controls.render('new');
+  controls.mounted();
+  assert.equal(root.querySelector('[data-share-action="new"]'), null);
+  const selects = root.querySelectorAll('select[data-share-calendar]');
+  assert.deepEqual(selects.map(s => s.getAttribute('aria-label')), [
+    'Studio, shared, noor@plan.example access',
+    'Studio, other, noor@plan.example access',
+    'Studio, noor+team@plan.example access',
+  ]);
+  const bulk = root.querySelector('[data-share-bulk="busy"][data-share-sub="one"]');
+  assert.match(bulk.getAttribute('aria-label'), /noor@plan.example/);
+  await controls.click(bulk);
+  assert.deepEqual(selects.map(s => s.value), ['busy', 'busy', 'none']);
+  root.innerHTML = await controls.render('personal');
+  assert.equal(root.querySelector('a[href="#sharing/personal"]'), null);
+  assert.ok(root.querySelector('a[href="#sharing"]'));
+}));

@@ -1,0 +1,121 @@
+Banana web app settings
+Source inventory for the signed-in /app/ client, including shared views
+Before baseline • Beta 259 • published tree 0d6a876d
+
+• Before
+  • Account bar
+    • Continue with Google, Refresh, Sign out
+    • Signed-in email and last device sync in the sidebar
+  • Calendars
+    • Connected account → calendar title
+      • Include in Banana
+      • Notify me, disabled when excluded
+    • The same calendar could have two sets of controls if two accounts included it.
+    • Distinct calendars with the same name had identical labels.
+    • A disconnected account could show both setup and sync instructions.
+    • Global Refresh handled temporary failures.
+  • Plans
+    • Day or Week and date controls
+    • Saved calendar filters offered separate entries for a name and its account-qualified alias.
+    • Changing visibility required finding Calendars in navigation.
+  • Sharing
+    • Your data feeds and Add new guest appeared even within their own editors.
+    • Guest or personal editor → email if applicable, expiration, external feeds if applicable, calendars, routines, Body, other sections, review
+    • Permission rows shared one line even on a narrow phone. Bulk Off and individual Not shared meant the same thing.
+  • Body, Listening, Notes and data feed controls
+    • Existing view choices and their scope are detailed in the map below.
+
+• After
+  • Account and navigation
+    • Sign in with Google → own space or an authorized shared view
+    • Refresh, last device sync, account email and Sign out
+    • The desktop sidebar becomes a scrollable strip on narrow screens. The selected page stays in view.
+    • Guests see only permitted destinations. Owners manage settings and guest permissions separately.
+
+  • Calendar → synced preferences
+    • Open Calendar from navigation or Calendar settings from Plans. Both use the existing #calendars route.
+    • Search by name or account when there is more than one calendar.
+      • The filter stays local to the page and survives a preference refresh.
+      • Matching ignores case and accents. The count tracks calendars, including matches by alias.
+    • Account → calendar
+      • Show → include this calendar’s events and eligible busy time in Banana.
+      • Alerts → Banana notifications for that calendar.
+        • Hiding a calendar pauses its alerts and retains the saved choice.
+        • An enabled preference on a hidden calendar is marked Alerts paused.
+      • Choices save individually. Synced settings become editable after the native settings record is ready.
+      • Same-name calendars within an account show their distinct identifiers.
+    • Multiple accounts → one control pair per shared calendar ID
+      • Account emails and alternate names remain visible. This grouping applies to settings only.
+    • Recovery
+      • No accounts → connect in Banana on iPhone or Mac.
+      • Connected but waiting for settings → finish syncing in Banana.
+      • Account requires authorization → reconnect in Banana.
+      • Temporary load failure → Try again. A connected empty list has a separate state.
+    • The web app reads week start, distance unit and Health consent from the signed-in account.
+      • Distance falls back to the browser region if the preference is missing.
+      • Change Home and Work in native Travel. Calendar blocking overrides and private Busy-entry visibility also remain native choices.
+
+  • Plans → browser and view choices
+    • Day or Week → stored by this browser, shared across its sessions until sign-out.
+    • Previous, Today, Next, date picker and day header → displayed period
+    • Filters → date, calendar, person, meeting, all-day, response status and text
+      • One picker option per included calendar ID. The parser still accepts names and account-qualified aliases.
+      • Editing a filter preserves its underlying ID. Enter confirms and Escape restores its prior value.
+
+  • Food, Taken and Workouts → shared browser period
+    • Day or Week, previous, Today, next and date picker
+    • Food and Taken → text search
+    • Workouts → text, date, duration and activity filters
+      • Activity choices include strength, running, walking, cycling, swimming and yoga.
+
+  • Health → browser display choices when Health sync is available
+    • Visible range → 7, 30, 90 or 365 days
+    • Group by → Day, Week or Month
+    • Through date, previous, next and latest complete window
+    • Choose metrics
+      • Sleep duration, Sleep timing & wake-ups, Sleep consistency
+      • Resting heart rate, Walking heart rate, Heart rate variability, VO₂ max, Respiratory rate
+      • Steps, Flights climbed, Walking speed, Active energy, Resting energy, Exercise
+      • Weight, Body fat, Lean body mass, BMI, Height
+      • Workout log when Workouts is available
+      • Height starts hidden. Metric visibility does not grant or withdraw Health access.
+
+  • Listening and Notes → view choices
+    • Listening → text search, History, Shows, Transcripts, Progress and pagination
+    • Notes → text, date and archive filters, pagination
+
+  • Sharing → guest access
+    • Your guests → connected guests, invitations and unsent drafts
+      • Preview access, Edit access or Continue draft
+      • Remove access → confirm or cancel
+    • Invite a guest or edit access
+      • Guest’s Google email → required for guest sign-in and locked after publication
+      • Access expiration date → end of selected date in UTC, blank for no expiration
+      • Allow external data feeds
+      • Calendars → account → calendar
+        • Not shared, Busy only or Full details per calendar or in bulk for one account
+        • Same names are distinguished. Permissions remain independent by account and calendar ID.
+        • Unavailable calendars retain their existing access choice or can be set to Not shared.
+        • New calendars start private.
+      • Routines & reminders → routines, alarms and day plans
+      • Body → Select all or Clear, or choose Workouts, Health trends, Food and Taken individually
+      • Other parts of Banana → Notes and Listening
+      • Scope summary → Preview as guest, review changes and save access or send the invitation when permitted
+        • Permission changes require a new preview. Email delivery depends on configuration.
+    • Shared with you → open an authorized read-only view
+
+  • Sharing → Your data feeds
+    • Personal feed → expiration and the same selectable calendars and sections as guest access
+    • Shared feeds → available only under the applicable sharing policy
+    • Create data feed → private URL, API URL and token copy actions
+    • Developer reference → schema, metadata when available, response preview, parameters and examples
+    • Download a copy → include meal photos, download or cancel
+    • Incomplete calendar response → retry or omit calendars for that request, then restore
+    • Manage feeds → active, expiration date or revoked status, revoke or delete with confirmation
+
+  • Storage boundaries
+    • Calendar preferences and published sharing policies use existing server records.
+    • Health visibility, trend range, grouping, dates, the Body period and saved filters are scoped to this browser, account and shared view.
+    • Plans mode is browser-wide. Explicit Sign out clears the stored view, metric and Plans mode keys.
+    • Calendar search, current page, temporary previews and feed credentials have no new persistent storage.
+    • Review scope includes source and isolated fixture renders. Live Google, device sync, delivery, assistive technology and external feed clients require separate verification.

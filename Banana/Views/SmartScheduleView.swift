@@ -3,13 +3,13 @@ import SwiftUI
 struct SmartScheduleView: View {
     var fromRoutineEditor = false
     @EnvironmentObject var store: SmartScheduleStore
-    @State private var showingHomePicker = false
-    @State private var showingWorkPicker = false
+    @ObservedObject private var modules = ModuleStore.shared
 
     var body: some View {
-        List {
+        Form {
             Section {
                 Toggle("Plan my wake and bedtime", isOn: $store.settings.enabled)
+                    .id("wake.enabled")
             } footer: {
                 if fromRoutineEditor {
                     Text("Changes save immediately in Settings. Canceling the routine edit won’t undo them.")
@@ -34,31 +34,24 @@ struct SmartScheduleView: View {
                     planSection(plan)
                 }
 
-                sleepSection
-                healthSection
-                travelSection
-                commuteSection
-                wakeWindowSection
-                daysOffSection
-                bedtimeSection
-                if store.calendarAuthorized { calendarsSection }
+                sleepSection.id("wake.sleep")
+                wakeWindowSection.id("wake.window")
+                daysOffSection.id("wake.daysOff")
+                bedtimeSection.id("wake.bedtime")
+                if AppModule.workouts.isAvailable && modules.fitnessEligible {
+                    healthSection.id("wake.recovery")
+                }
+            }
+            travelSection
+            if store.settings.enabled && store.calendarAuthorized {
+                calendarsSection.id("wake.calendars")
             }
         }
-        .formControls()
+        .settingsFormStyle()
+        .shellBottomBarClearance()
         .navigationTitle("Wake & bedtime")
         .navigationBarTitleDisplayMode(.inline)
         .task { if store.settings.enabled { await store.recompute() } }
-        .sheet(isPresented: $showingHomePicker) { HomeLocationPicker() }
-        .sheet(isPresented: $showingWorkPicker) { HomeLocationPicker(kind: .work) }
-        .alert(
-            "Location",
-            isPresented: Binding(
-                get: { store.errorMessage != nil },
-                set: { if !$0 { store.errorMessage = nil } }
-            ),
-            actions: { Button("OK", role: .cancel) { store.errorMessage = nil } },
-            message: { Text(store.errorMessage ?? "") }
-        )
     }
 
     private var healthSection: some View {
@@ -75,68 +68,40 @@ struct SmartScheduleView: View {
 
     private var travelSection: some View {
         Section {
-            Toggle("Account for travel time", isOn: $store.settings.accountForTravel)
-            if store.settings.accountForTravel {
-                Picker("Default mode", selection: $store.settings.transitMode) {
-                    ForEach(TransitMode.allCases) { mode in
-                        Label(mode.label, systemImage: mode.systemImage).tag(mode)
+            if store.settings.enabled {
+                Toggle("Account for travel time", isOn: $store.settings.accountForTravel)
+                if store.settings.offersLeaveByAlerts {
+                    Toggle("Leave-by alerts", isOn: $store.settings.leaveByAlerts)
+                }
+                Toggle("Commute nudges", isOn: $store.settings.commuteAlerts)
+                    .id("wake.commute")
+                if store.settings.commuteAlerts {
+                    Stepper(value: $store.settings.commuteBufferMinutes, in: 0...30, step: 5) {
+                        labeledValue("Heads-up", "\(store.settings.commuteBufferMinutes) min before")
                     }
                 }
-                homeButton
-                Toggle("Leave-by alerts", isOn: $store.settings.leaveByAlerts)
             }
+            NavigationLink {
+                TravelSettingsView()
+            } label: {
+                LabeledContent("Travel settings", value: store.settings.transitMode.label)
+            }
+            .accessibilityIdentifier("schedule.travel")
         } header: {
-            Text("Travel time")
+            if store.settings.enabled { Text("Travel time") }
         } footer: {
-            Text("In-person meetings only.")
-        }
-    }
-
-    private var homeButton: some View {
-        Button {
-            showingHomePicker = true
-        } label: {
-            HStack {
-                Label("Home", systemImage: "house.fill")
-                Spacer()
-                Text(store.settings.homeLabel ?? "Set…").foregroundStyle(.secondary)
-            }
-        }
-        .tint(.primary)
-        .accessibilityIdentifier("schedule.home")
-    }
-
-    private var commuteSection: some View {
-        Section {
-            Toggle("Commute nudges", isOn: $store.settings.commuteAlerts)
-            if store.settings.commuteAlerts {
-                if !store.settings.accountForTravel { homeButton }
-                Stepper(value: $store.settings.commuteBufferMinutes, in: 0...30, step: 5) {
-                    HStack {
-                        Text("Heads-up")
-                        Spacer()
-                        Text("\(store.settings.commuteBufferMinutes) min before").foregroundStyle(.secondary)
-                    }
+            if store.settings.enabled && store.settings.accountForTravel {
+                if store.settings.hasHome {
+                    Text("Wake times include travel from Home to in-person meetings.")
+                } else {
+                    Text("Set Home in Travel settings to include travel in your wake time.")
                 }
-                Button {
-                    showingWorkPicker = true
-                } label: {
-                    HStack {
-                        Label("Work", systemImage: "briefcase.fill")
-                        Spacer()
-                        Text(store.settings.workLabel ?? "Set…").foregroundStyle(.secondary)
-                    }
-                }
-                .tint(.primary)
-                if store.settings.hasWork {
-                    Button("Clear work address", role: .destructive) {
-                        store.settings.workLatitude = nil; store.settings.workLongitude = nil; store.settings.workLabel = nil
-                    }
+                if store.settings.commuteAlerts && store.settings.hasHome {
+                    Text("Commute nudges replace leave-by alerts.")
                 }
             }
-        } header: {
-            Text("Commute")
         }
+        .id("wake.travel")
     }
 
     private func planSection(_ plan: WakePlan) -> some View {
@@ -148,29 +113,41 @@ struct SmartScheduleView: View {
             ForEach(plan.days) { day in
                 let isPast = (day.wake.map { $0 <= now }) ?? false
                 let isNext = day.wake != nil && day.wake == nextWake
-                HStack {
-                    Text(day.date, format: .dateTime.weekday(.abbreviated).day())
-                        .frame(width: 60, alignment: .leading)
-                        .foregroundStyle(.secondary)
-                    if let wake = day.wake {
-                        Label(wake.formatted(date: .omitted, time: .shortened),
-                              systemImage: isPast ? "checkmark.circle" : "alarm")
-                            .foregroundStyle(isPast ? .secondary : .primary)
-                            .strikethrough(isPast, color: .secondary)
-                    } else {
-                        Text("No alarm").foregroundStyle(.secondary)
+                let weekday = day.date.formatted(.dateTime.weekday(.abbreviated).day())
+                let wakeTime = day.wake?.formatted(date: .omitted, time: .shortened)
+                let meetingTime = day.firstMeeting?.formatted(date: .omitted, time: .shortened)
+                let status = isNext ? "Next alarm" : isPast ? "Past alarm" : "Alarm"
+                let alarm = wakeTime.map { "\(status) at \($0)" } ?? "No alarm"
+                let meeting = meetingTime.map { "First meeting at \($0)" }
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Text(weekday).foregroundStyle(.secondary)
+                        if let wakeTime {
+                            Label(wakeTime, systemImage: isPast ? "checkmark.circle" : "alarm")
+                                .foregroundStyle(isPast ? .secondary : .primary)
+                                .strikethrough(isPast, color: .secondary)
+                        } else {
+                            Text("No alarm").foregroundStyle(.secondary)
+                        }
+                        if isNext { Tag(text: "NEXT", tint: DS.Palette.accent) }
+                        Spacer()
+                        if let meetingTime {
+                            Label(meetingTime, systemImage: "calendar")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                    if isNext {
-                        Tag(text: "NEXT", tint: DS.Palette.accent)
+                    .lineLimit(1)
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        Text(weekday).foregroundStyle(.secondary)
+                        Text(alarm).foregroundStyle(isPast ? .secondary : .primary)
+                        if let meeting { Text(meeting).foregroundStyle(.secondary) }
                     }
-                    Spacer()
-                    if let meeting = day.firstMeeting {
-                        Text(meeting.formatted(date: .omitted, time: .shortened))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.subheadline)
-                .opacity(isPast ? 0.55 : 1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).month().day()))
+                .accessibilityValue([alarm, meeting].compactMap { $0 }.joined(separator: ", "))
             }
         }
     }
@@ -200,7 +177,7 @@ struct SmartScheduleView: View {
 
     private var daysOffSection: some View {
         Section("Days without meetings") {
-            Picker("On off days", selection: $store.settings.weekendMode) {
+            Picker("Wake time", selection: $store.settings.weekendMode) {
                 ForEach(WeekendMode.allCases) { mode in
                     Text(mode.label).tag(mode)
                 }
@@ -224,33 +201,91 @@ struct SmartScheduleView: View {
 
     private var calendarsSection: some View {
         Section {
-            ForEach(store.availableCalendars) { cal in
-                Toggle(cal.title, isOn: calendarBinding(cal.id))
-            }
-        } header: {
-            Text("Calendars counted")
+            NavigationLink("Calendar visibility") { IndividualCalendarsView() }
         } footer: {
-            Text("All-day events, declined invites, and events marked Free are always ignored.")
+            Text("Wake times use the calendars visible in Banana. All-day events, declined invites and events marked Free are ignored.")
         }
     }
 
     private func labeledValue(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label)
-            Spacer()
-            Text(value).foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                Text(label).fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: DS.Space.s)
+                Text(value).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading) {
+                Text(label)
+                Text(value).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func duration(_ minutes: Int) -> String { DS.duration(minutes: Double(minutes)) }
+}
 
-    private func calendarBinding(_ id: String) -> Binding<Bool> {
-        Binding(
-            get: { !store.settings.excludedCalendarIDs.contains(id) },
-            set: { included in
-                if included { store.settings.excludedCalendarIDs.remove(id) }
-                else { store.settings.excludedCalendarIDs.insert(id) }
+struct TravelLocationsSection: View {
+    @EnvironmentObject private var store: SmartScheduleStore
+    @State private var editing: LocationKind?
+
+    var body: some View {
+        Section {
+            locationRow(.home)
+                .id("travel.home")
+                .accessibilityIdentifier("schedule.home")
+            locationRow(.work)
+                .id("travel.work")
+                .accessibilityIdentifier("schedule.work")
+            if store.settings.hasHome && store.settings.hasWork {
+                Picker("Default starting point", selection: $store.settings.defaultTravelStart) {
+                    Text("Home").tag(LocationKind.home)
+                    Text("Work").tag(LocationKind.work)
+                }
+                .id("travel.start")
+                .accessibilityIdentifier("schedule.start")
             }
-        )
+        } header: {
+            Text("Locations")
+        } footer: {
+            if store.settings.hasHome && store.settings.hasWork {
+                Text("Used for your first trip to a meeting and for nearby searches. Wake times still use Home.")
+            }
+        }
+        .sheet(item: $editing) { kind in
+            HomeLocationPicker(kind: kind)
+        }
+    }
+
+    private func locationRow(_ kind: LocationKind) -> some View {
+        let address = store.settings.locationLabel(for: kind)
+        let value = address ?? "Add"
+        let symbol = kind == .home ? "house" : "briefcase"
+        return Button {
+            editing = kind
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Label(kind.title, systemImage: symbol).fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: DS.Space.m)
+                    Text(value).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
+                }
+                Label {
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        Text(kind.title)
+                        Text(value).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: symbol)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(kind.title)
+        .accessibilityValue(address ?? "Not set")
+        .accessibilityHint(address == nil ? "Add an address" : "Change or clear this address")
     }
 }

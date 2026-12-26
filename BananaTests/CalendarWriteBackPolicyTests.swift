@@ -20,6 +20,17 @@ final class CalendarWriteBackPolicyTests: XCTestCase {
         XCTAssertEqual(labels["review"], "Project review\nStudio East")
     }
 
+    func testCalendarSectionsDoNotRepeatAccountsOrHideIdenticalNames() {
+        let choices = [("first", "Planning", "Studio"), ("second", "Planning", "Studio"),
+                       ("third", "Planning", "Research"), ("fourth", "Planning (public)", "Studio")]
+        let labels = TaskCalendarChoice.groupedLabels(choices) { $0 }
+        XCTAssertEqual(labels["first"], "Planning\nCalendar ID: first")
+        XCTAssertEqual(labels["second"], "Planning\nCalendar ID: second")
+        XCTAssertEqual(labels["third"], "Planning")
+        XCTAssertEqual(labels["fourth"], "Planning (public)")
+        XCTAssertEqual(labels, TaskCalendarChoice.groupedLabels(Array(choices.reversed())) { $0 })
+    }
+
     func testCalendarLabelCanWrapAtSeparatorsWithoutLosingIdentity() {
         let name = "Planning and operations\nnoor@research.example"
         let displayed = TaskCalendarChoice.wrappingLabel(name)

@@ -10,6 +10,125 @@ final class TravelPlacesTests: XCTestCase {
         return s
     }
 
+    func testLocationsAreIndependentOfWakeAndCommuteSwitches() {
+        var value = settings()
+        XCTAssertNil(value.travelStart)
+        XCTAssertNil(value.initialTravelOrigin())
+        value.workLatitude = 4
+        value.workLabel = "Workshop"
+        XCTAssertNil(value.locationLabel(for: .work))
+        XCTAssertNil(value.travelStart)
+
+        value.workLongitude = 5
+        XCTAssertEqual(value.locationLabel(for: .work), "Workshop")
+        XCTAssertEqual(value.travelStart, .work)
+        XCTAssertEqual(value.initialTravelOrigin()?.longitude, 5)
+
+        value.homeLatitude = 1
+        value.homeLongitude = 2
+        XCTAssertEqual(value.locationLabel(for: .home), "Saved location")
+        XCTAssertEqual(value.travelStart, .home)
+        XCTAssertEqual(value.initialTravelOrigin()?.latitude, 1)
+        value.defaultTravelStart = .work
+        XCTAssertEqual(value.initialTravelOrigin()?.latitude, 4)
+        XCTAssertFalse(value.enabled)
+        XCTAssertFalse(value.commuteAlerts)
+        XCTAssertFalse(value.accountForTravel)
+    }
+
+    func testClearingAnAddressKeepsTheOtherOneAndResetsAClearedPreference() {
+        var value = settings {
+            $0.homeLatitude = 1
+            $0.homeLongitude = 2
+            $0.homeLabel = "House"
+            $0.workLatitude = 4
+            $0.workLongitude = 5
+            $0.workLabel = "Workshop"
+            $0.defaultTravelStart = .work
+            $0.accountForTravel = true
+            $0.commuteAlerts = true
+        }
+        var workOnly = value
+        workOnly.clearLocation(.home)
+        XCTAssertNil(workOnly.homeLatitude)
+        XCTAssertNil(workOnly.homeLongitude)
+        XCTAssertNil(workOnly.homeLabel)
+        XCTAssertNil(workOnly.wakeTravelOrigin)
+        XCTAssertEqual(workOnly.travelStart, .work)
+        XCTAssertEqual(workOnly.locationLabel(for: .work), "Workshop")
+        XCTAssertEqual(workOnly.initialTravelOrigin()?.longitude, 5)
+
+        value.clearLocation(.work)
+        XCTAssertNil(value.workLatitude)
+        XCTAssertNil(value.workLongitude)
+        XCTAssertNil(value.workLabel)
+        XCTAssertEqual(value.locationLabel(for: .home), "House")
+        XCTAssertEqual(value.defaultTravelStart, .home)
+        XCTAssertEqual(value.initialTravelOrigin()?.longitude, 2)
+        XCTAssertTrue(value.accountForTravel)
+        XCTAssertTrue(value.commuteAlerts)
+        value.clearLocation(.home)
+        XCTAssertNil(value.initialTravelOrigin())
+    }
+
+    func testFirstTripRespectsArrivalAndLodgingWhileWakeAlwaysUsesHome() {
+        var value = settings {
+            $0.enabled = true
+            $0.homeLatitude = 1
+            $0.homeLongitude = 2
+            $0.workLatitude = 4
+            $0.workLongitude = 5
+            $0.defaultTravelStart = .work
+        }
+        XCTAssertNil(value.wakeTravelOrigin)
+        let arrival = CLLocationCoordinate2D(latitude: 6, longitude: 7)
+        let lodging = CLLocationCoordinate2D(latitude: 8, longitude: 9)
+        XCTAssertEqual(value.initialTravelOrigin(arrival: arrival, lodging: lodging)?.latitude, 6)
+        XCTAssertEqual(value.initialTravelOrigin(lodging: lodging)?.latitude, 8)
+        XCTAssertEqual(value.initialTravelOrigin()?.latitude, 4)
+        value.accountForTravel = true
+        XCTAssertEqual(value.wakeTravelOrigin?.latitude, 1)
+        XCTAssertTrue(value.offersLeaveByAlerts)
+        value.commuteAlerts = true
+        XCTAssertFalse(value.offersLeaveByAlerts)
+        XCTAssertTrue(value.leaveByAlerts)
+        value.commuteAlerts = false
+        XCTAssertTrue(value.offersLeaveByAlerts)
+        value.clearLocation(.home)
+        XCTAssertFalse(value.offersLeaveByAlerts)
+        XCTAssertNil(value.wakeTravelOrigin)
+        XCTAssertEqual(value.initialTravelOrigin()?.latitude, 4)
+    }
+
+    func testDefaultOriginSurvivesSettingsRoundTripAndOlderSettingsKeepHomeFirst() throws {
+        let old = Data(#"{"homeLatitude":1,"homeLongitude":2,"workLatitude":4,"workLongitude":5,"enabled":true}"#.utf8)
+        var value = try JSONDecoder().decode(SmartScheduleSettings.self, from: old)
+        XCTAssertEqual(value.travelStart, .home)
+        value.defaultTravelStart = .work
+        let encoded = try JSONEncoder().encode(value)
+        let decoded = try JSONDecoder().decode(SmartScheduleSettings.self, from: encoded)
+        XCTAssertEqual(decoded, value)
+        XCTAssertEqual(decoded.travelStart, .work)
+
+        var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        payload["defaultTravelStart"] = "unknown"
+        let newer = try JSONDecoder().decode(SmartScheduleSettings.self, from: JSONSerialization.data(withJSONObject: payload))
+        XCTAssertEqual(newer.travelStart, .home)
+        XCTAssertTrue(newer.enabled)
+        XCTAssertEqual(newer.workLongitude, 5)
+    }
+
+    func testDaysOffChoicesRetainTheirStoredModesAndDescribeTheAlarm() throws {
+        let options: [(String, String)] = [("hold", "Usual time"), ("sleepIn", "No alarm"), ("later", "Later")]
+        for (mode, label) in options {
+            let data = try JSONSerialization.data(withJSONObject: ["weekendMode": mode])
+            let value = try JSONDecoder().decode(SmartScheduleSettings.self, from: data)
+            XCTAssertEqual(value.weekendMode.rawValue, mode)
+            XCTAssertEqual(value.weekendMode.label, label)
+        }
+        XCTAssertEqual(WeekendMode.allCases.count, options.count)
+    }
+
     func testPhoneLocationsNeverCreateDirectionsOrTravelLegs() {
         for text in ["202-555-0142", " +1 (202) 555-0142 ", "tel:+442079460123", "Dial-in: 020 7946 0123",
                      "Phone: 555-0142 ext. 12", "2025550142", "+1 202 555 0142,,123#"] {

@@ -39,17 +39,23 @@ struct WriteBackCalendarPicker: View {
             case .ready:
                 let owned = writeBack.writableCalendars.filter(\.isOwner)
                 let shared = writeBack.writableCalendars.filter { !$0.isOwner }
+                let ownedLabels = TaskCalendarChoice.groupedLabels(owned.map { ($0.id, $0.title, $0.sourceTitle) }) {
+                    GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0
+                }
+                let sharedLabels = TaskCalendarChoice.labels(shared.map { ($0.id, $0.title, $0.sourceTitle) }) {
+                    GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0
+                }
                 ForEach(Self.accounts(of: owned), id: \.self) { account in
                     group(account.isEmpty ? "Your calendars" : account) {
                         ForEach(owned.filter { $0.sourceTitle == account }) { calendar in
-                            row(calendar, isOn: ownedBinding(for: calendar.id))
+                            row(calendar, name: ownedLabels[calendar.id] ?? calendar.title, isOn: ownedBinding(for: calendar.id))
                         }
                     }
                 }
                 if !shared.isEmpty {
                     group("Shared with you") {
                         ForEach(shared) { calendar in
-                            row(calendar, isOn: sharedBinding(for: calendar.id), tag: "Shared")
+                            row(calendar, name: sharedLabels[calendar.id] ?? calendar.title, isOn: sharedBinding(for: calendar.id), shared: true)
                         }
                     }
                     Text("A busy block on a shared calendar notifies everyone it\u{2019}s shared with.")
@@ -73,12 +79,12 @@ struct WriteBackCalendarPicker: View {
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
             content()
         }
     }
 
-    private func row(_ calendar: CalendarWriteBack.WritableCalendar, isOn: Binding<Bool>, tag: String? = nil) -> some View {
+    private func row(_ calendar: CalendarWriteBack.WritableCalendar, name: String, isOn: Binding<Bool>, shared: Bool = false) -> some View {
         let tint = smart.calendarColorHex[calendar.id].map { calendarTint($0) } ?? Color.secondary
         return Button {
             isOn.wrappedValue.toggle()
@@ -95,25 +101,16 @@ struct WriteBackCalendarPicker: View {
                     }
                 }
                 .frame(width: 22, height: 22)
-                Text(calendar.title)
+                CalendarSettingsName(name: name)
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
                 Spacer(minLength: DS.Space.s)
-                if let tag {
-                    Text(tag)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, DS.Space.s - 2)
-                        .padding(.vertical, DS.Space.hair)
-                        .background(Color.primary.opacity(DS.Tint.subtle), in: Capsule())
-                }
             }
-            .frame(minHeight: 36)
+            .frame(minHeight: DS.Row.minHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn.wrappedValue ? [.isSelected] : [])
-        .accessibilityLabel("\(calendar.displayName)\(tag.map { ", \($0)" } ?? "")")
+        .accessibilityLabel(Text(verbatim: shared ? "\(name), Shared" : "\(name), \(calendar.sourceTitle)"))
     }
 
     private func ownedBinding(for id: String) -> Binding<Bool> {
@@ -194,7 +191,7 @@ struct WriteBackCalendarSetupSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 BusyExample()
             }
-            Text("Events on calendars you own supply busy time by default. Shared calendars do not. Review these choices in Settings → Accounts & calendars → Calendar visibility → Blocks my time.")
+            Text("Events on calendars you own supply busy time by default. Shared calendars do not. Review these choices in Settings → Calendar → Calendar visibility → Blocks my time.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Text("Calendars receiving copies").font(.headline)
