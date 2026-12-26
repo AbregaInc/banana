@@ -278,7 +278,7 @@ class StoreSwitchTests(unittest.TestCase):
         self.assertIsNotNone(home.select_one('#email-feature a[href="/email/"]'))
         for page in (home, email, local_ai):
             links = [link['href'] for link in page.select('.intro .download-actions a')]
-            self.assertEqual(links, [store_links.app_store_url(), store_links.MAC])
+            self.assertEqual(links, [store_links.app_store_url() or store_links.MAC])
             self.assertEqual(page.select_one('.intro .download-actions + .beta-link a')['href'], store_links.TESTFLIGHT)
             self.assertIsNone(page.select_one('a[href="/download/mac-beta"]'))
 
@@ -332,7 +332,8 @@ class StoreSwitchTests(unittest.TestCase):
                 ]
                 expected_href = store_url or store_links.MAC
                 expected_label = 'App Store' if store_url else 'Download for Mac'
-                expected_footer = store_links.footer_links(store_url)
+                expected_footer = [(expected_label, expected_href), ("TestFlight", store_links.TESTFLIGHT)]
+                self.assertEqual(store_links.footer_links(store_url), expected_footer)
                 for rel in subpages:
                     soup = BeautifulSoup((out / rel).read_text(), 'html.parser')
                     cta = soup.select_one('header.top nav a.button')
@@ -344,11 +345,13 @@ class StoreSwitchTests(unittest.TestCase):
                     footer_pairs = [(a.get_text(strip=True), a['href']) for a in soup.select('footer .site-directory a')]
                     for pair in expected_footer:
                         self.assertIn(pair, footer_pairs, rel)
-                    if store_url is None:
+                    if store_url:
+                        self.assertNotIn(store_links.MAC, [href for _, href in footer_pairs], rel)
+                    else:
                         self.assertFalse(any('apps.apple.com' in href for _, href in footer_pairs), rel)
                 local_ai = BeautifulSoup((out / 'local-ai/index.html').read_text(), 'html.parser')
                 actions = [a['href'] for a in local_ai.select('.intro .download-actions a')]
-                self.assertEqual(actions, [store_url, store_links.MAC] if store_url else [store_links.MAC])
+                self.assertEqual(actions, [expected_href])
                 if store_url:
                     self.assertIsNotNone(local_ai.select_one('.intro a.app-store-badge img[alt="Download on the App Store"]'))
                 else:
@@ -422,6 +425,25 @@ class StoreSwitchTests(unittest.TestCase):
             page = BeautifulSoup((self.SITE / name.lstrip('/')).read_text(), 'html.parser')
             self.assertIsNotNone(page.select_one('footer a[href="/local-ai/"]'), path)
 
+    def test_email_launch_uses_the_public_app_and_the_native_settings_routes(self):
+        home = (self.SITE / 'index.html').read_text()
+        support = (self.SITE / 'support.html').read_text()
+        email = (self.SITE / 'email/index.html').read_text()
+        for page in (home, support, email):
+            self.assertIn('Banana 1.1', page)
+            self.assertIn('Gmail', page)
+        for page in (support, email):
+            self.assertIn('Settings › Accounts &amp; calendars', page)
+            self.assertIn('Settings › Mail', page)
+            self.assertNotIn('Email accounts menu', page)
+        privacy = (self.SITE / 'privacy.html').read_text()
+        self.assertIn('before you open them', privacy)
+        self.assertIn('Cloudflare', privacy)
+        self.assertIn('checks Gmail for changes', privacy)
+        for page in (support, privacy):
+            self.assertIn('href="https://myaccount.google.com/permissions">Google account permissions</a>', page)
+            self.assertNotIn('>myaccount.google.com/permissions</a>', page)
+
     def test_configured_switch_matches_the_published_pages(self):
         import store_links
         url = store_links.app_store_url()
@@ -429,26 +451,45 @@ class StoreSwitchTests(unittest.TestCase):
             html = (self.SITE/name).read_text()
             self.assertEqual(store_links.render(html, url), html)
 
-    def test_app_store_url_leads_and_keeps_mac_download_and_beta(self):
+    def test_public_downloads_use_the_store_and_preserve_the_testflight_link(self):
         import json, store_links
         home = store_links.render((self.SITE/'index.html').read_text(), self.URL)
         self.assertIn(f'<a class="btn" href="{self.URL}">App Store</a>', home)
         hero = store_links.regions(self.URL)['hero']
         self.assertIn(f'<a class="app-store-badge" href="{self.URL}">', hero)
         self.assertIn('alt="Download on the App Store"', hero)
-        self.assertLess(hero.index(store_links.APP_STORE_BADGE), hero.index('href="/download/mac"'))
         self.assertEqual(home.count(store_links.APP_STORE_BADGE), 1)
-        self.assertIn('href="/download/mac"', home)
+        self.assertNotIn(store_links.MAC, home)
         self.assertIn(store_links.TESTFLIGHT, home)
         schema = json.loads(home.split('<script type="application/ld+json">')[1].split('</script>')[0])
         app = next(n for n in schema['@graph'] if n['@type'] == 'SoftwareApplication')
-        self.assertEqual(app['downloadUrl'][0], self.URL)
+        self.assertEqual(app['downloadUrl'], self.URL)
         prelaunch = store_links.render(home, None)
         self.assertNotIn(self.URL, prelaunch)
         self.assertIn('href="/download/mac"', prelaunch)
         self.assertIn(store_links.TESTFLIGHT, prelaunch)
         self.assertEqual(store_links.render(prelaunch, self.URL), home)
         self.assertIn(self.URL, store_links.render((self.SITE/'support.html').read_text(), self.URL))
+
+    def test_marketing_pages_and_reader_exports_do_not_link_to_a_separate_mac_release(self):
+        import store_links
+        if store_links.app_store_url():
+            for page in self.SITE.rglob('*'):
+                if page.suffix in {'.html', '.md'} and 'assets' not in page.parts:
+                    with self.subTest(page=page.relative_to(self.SITE)):
+                        self.assertNotRegex(page.read_text(), re.escape(store_links.MAC) + r'(?=["\')?#])')
+
+    def test_editorial_header_follows_the_install_destination(self):
+        from bs4 import BeautifulSoup
+        import store_links
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            posts = root / 'posts'
+            posts.mkdir()
+            for url in (None, self.URL):
+                build(root/'site', posts, TODAY, store=url)
+                blog = BeautifulSoup((root/'site/blog/index.html').read_text(), 'html.parser')
+                self.assertEqual(blog.select_one('header.top a.button')['href'], url or store_links.MAC)
 
     def test_build_writes_the_about_page_for_the_switch(self):
         with TemporaryDirectory() as temp:
