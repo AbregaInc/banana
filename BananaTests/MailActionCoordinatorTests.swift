@@ -55,6 +55,21 @@ final class MailActionCoordinatorTests: XCTestCase {
         XCTAssertEqual(restored.total.value, 2004)
     }
 
+    func testListActionsIncludeTheStartingRowAndResolveEachAccountInAFreshSnapshot() async throws {
+        let (stores, _, coordinator) = try await setup()
+        let rows = try await inbox(stores)
+        XCTAssertEqual(rows.count, 2)
+        for (index, row) in rows.enumerated() {
+            let boundary = MailOrderKey(group: 0, sortKey: row.sortKey, tie: row.tie)
+            let result = try await coordinator.apply(.star(true), selection: .list(view: .unified(.inbox), account: row.account,
+                filters: [.unread], from: boundary), sequence: Int64(index + 1), at: 1)
+            XCTAssertEqual(result.count, 1)
+            XCTAssertNil(result.projectionError)
+            let after = try await inbox(stores)
+            XCTAssertEqual(Set(after.filter { $0.flags.contains(.starred) }.map(\.account)), Set(rows.prefix(index + 1).map(\.account)))
+        }
+    }
+
     func testSearchScopeActionHonorsInclusiveBoundaryAndAccount() async throws {
         let (stores, _, coordinator) = try await setup()
         let rows = try await inbox(stores)
@@ -434,6 +449,13 @@ final class MailActionCoordinatorTests: XCTestCase {
         let labelQueries = selectStatements.filter { $0.contains("FROM label l JOIN account a") }
         let batchedMessageQueries = selectStatements.filter { $0.contains("FROM message WHERE thread_pk IN") }
         let singleMessageQueries = selectStatements.filter { $0.contains("FROM message WHERE thread_pk=?") }
+        let evidence = XCTAttachment(string: "messages=\(result.count) selects=\(selectStatements.count) elapsedMS=\(elapsedMS)")
+        evidence.name = "bulk-selection-snapshot"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        XCTAssertEqual(selectStatements.filter { $0.contains("SELECT view_pk FROM view WHERE key=") }.count, 1)
+        XCTAssertEqual(selectStatements.filter { $0.contains("SELECT account_pk FROM account WHERE email IN") }.count, 1)
+        XCTAssertEqual(selectStatements.filter { $0.contains("SELECT count(*) FROM (SELECT 1 FROM thread WHERE account_pk IN") }.count, 1)
         XCTAssertEqual(labelQueries.count, 1)
         XCTAssertEqual(batchedMessageQueries.count, 21)
         XCTAssertEqual(singleMessageQueries.count, 0)

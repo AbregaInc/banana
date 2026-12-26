@@ -119,6 +119,7 @@ struct AvailabilitySheet: View {
                 #if os(macOS)
                 ToolbarItem(placement: .confirmationAction) {
                     Button(copied ? "Copied" : "Copy") { copy(text) }
+                        .sheetConfirm()
                         .keyboardShortcut(.defaultAction)
                         .disabled(slots.isEmpty)
                         .accessibilityIdentifier("availability.copy")

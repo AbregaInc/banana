@@ -28,32 +28,51 @@ struct MailIndexReader: Sendable {
     }
 
     private static func readPage(_ request: PageRequest, in db: Database, includingBoundary: Bool, lookAhead: Bool) throws -> (rows: [IndexRow], hasMore: Bool) {
-        guard (1...MailTuning.listCap).contains(request.limit) else { throw Failure.invalidLimit }
-        guard (request.before?.group ?? 0) == 0 else { throw Failure.unsupportedGroup }
-        let key = try Self.viewKey(request.view)
-        guard let viewPK = try Int64.fetchOne(db, sql: "SELECT view_pk FROM view WHERE key=?", arguments: [key]) else { return ([], false) }
-        let scope = try Scope(request, in: db)
-        if scope.isEmpty { return ([], false) }
-        var predicates = [scope.view, "v.sort_key > 0"]
-        var arguments: [(any DatabaseValueConvertible)?] = []
-        scope.constrain(&predicates, &arguments)
-        Self.filters(request, predicates: &predicates, arguments: &arguments)
-        if let before = request.before {
-            predicates.append("(v.sort_key, v.tie) \(includingBoundary ? "<=" : "<") (?, ?)")
-            arguments += [before.sortKey, before.tie]
+        guard let list = try ResolvedList(request, in: db) else { return ([], false) }
+        return try list.page(after: nil, in: db, includingBoundary: includingBoundary, lookAhead: lookAhead)
+    }
+
+    struct ResolvedList: Sendable {
+        private let request: PageRequest
+        private let viewPK: Int64
+        private let scope: Scope
+
+        init?(_ request: PageRequest, in db: Database) throws {
+            guard (1...MailTuning.listCap).contains(request.limit) else { throw Failure.invalidLimit }
+            guard (request.before?.group ?? 0) == 0 else { throw Failure.unsupportedGroup }
+            let key = try MailIndexReader.viewKey(request.view)
+            guard let viewPK = try Int64.fetchOne(db, sql: "SELECT view_pk FROM view WHERE key=?", arguments: [key]) else { return nil }
+            let scope = try Scope(request, in: db)
+            guard !scope.isEmpty else { return nil }
+            self.request = request
+            self.viewPK = viewPK
+            self.scope = scope
         }
-        arguments.append(request.limit + (lookAhead ? 1 : 0))
-        let sql = """
-            SELECT t.thread_pk, a.email, t.gmail_id, v.sort_key, v.tie, v.unread,
-                   t.message_count, t.flags, t.subject, t.snippet, t.people, t.people_total,
-                   t.labels, t.wake_at, t.returned_at, t.waiting_until, t.pending,
-                   t.last_date, t.recipients, t.recipients_total, t.arrival_seq
-            \(scope.from)
-            WHERE \(predicates.joined(separator: " AND "))
-            ORDER BY v.sort_key DESC, v.tie DESC LIMIT ?
-            """
-        let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments([viewPK] + arguments))
-        return (try rows.prefix(request.limit).map(Self.decode), rows.count > request.limit)
+
+        func page(after cursor: MailOrderKey?, in db: Database, includingBoundary: Bool, lookAhead: Bool = false) throws -> (rows: [IndexRow], hasMore: Bool) {
+            let before = cursor ?? request.before
+            guard (before?.group ?? 0) == 0 else { throw Failure.unsupportedGroup }
+            var predicates = [scope.view, "v.sort_key > 0"]
+            var arguments: [(any DatabaseValueConvertible)?] = []
+            scope.constrain(&predicates, &arguments)
+            MailIndexReader.filters(request, predicates: &predicates, arguments: &arguments)
+            if let before {
+                predicates.append("(v.sort_key, v.tie) \(includingBoundary ? "<=" : "<") (?, ?)")
+                arguments += [before.sortKey, before.tie]
+            }
+            arguments.append(request.limit + (lookAhead ? 1 : 0))
+            let sql = """
+                SELECT t.thread_pk, a.email, t.gmail_id, v.sort_key, v.tie, v.unread,
+                       t.message_count, t.flags, t.subject, t.snippet, t.people, t.people_total,
+                       t.labels, t.wake_at, t.returned_at, t.waiting_until, t.pending,
+                       t.last_date, t.recipients, t.recipients_total, t.arrival_seq
+                \(scope.from)
+                WHERE \(predicates.joined(separator: " AND "))
+                ORDER BY v.sort_key DESC, v.tie DESC LIMIT ?
+                """
+            let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments([viewPK] + arguments))
+            return (try rows.prefix(request.limit).map(MailIndexReader.decode), rows.count > request.limit)
+        }
     }
 
     func counts(_ request: PageRequest) async throws -> ViewCounts {
