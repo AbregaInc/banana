@@ -794,8 +794,9 @@ export function isUngroundedMailFollowUp(
     return false;
   }
 
-  const hasScrubbedPriorMail = messages
-    .slice(0, lastUserIndex)
+  const prior = messages.slice(0, lastUserIndex);
+  const hasScrubbedPriorMail = prior
+    .slice(prior.findLastIndex(isUser) + 1)
     .some(
       (message) =>
         isToolResult(message) &&
@@ -996,6 +997,7 @@ export async function guardrailedGeneration(
     ...priorProposalContext(request.messages),
   });
   if (scope.stopped) return textResult('I’ll stop here.');
+  if (scope.mailRefusal) return textResult('I’ll leave mail closed.');
   if (scope.mail === 'clarify') return textResult('What should I check, and where?');
   const lastUserIndex = request.messages.findLastIndex(isUser);
   const scrubbedMessages = request.messages.map((message, index) =>
@@ -1024,6 +1026,7 @@ export async function guardrailedGeneration(
   const perms = writePermissions(latestUserText);
   const hasUntrustedReadInTurn = turnToolResults.some((result) => UNTRUSTED_READ_TOOLS.has(result.toolName));
   const observedKeys = extractObservedOpaqueKeys(messages);
+  if (scope.selectionKey) observedKeys.selectionKeys.add(scope.selectionKey);
   const modelTools = stripHostOnlyToolParams(request.tools.filter(tool => !scope.prohibits(tool.name)));
 
   const effectiveRequest: NativeModelRequest = {

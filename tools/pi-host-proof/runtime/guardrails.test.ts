@@ -1036,7 +1036,7 @@ test('Round 6 general guardrails sanitize pagination-only reads, resolve find_fr
       [
         { role: 'user', text: 'Summarize the Project Update email.' },
         { role: 'assistant', content: [{ type: 'toolCall', id: 'rm1', name: 'read_mail_thread', arguments: { query: 'Project Update' } }] },
-        { role: 'toolResult', toolCallId: 'rm1', toolName: 'read_mail_thread', text: '{"matches":["Project Update","Project Update"],"messages":[]}' },
+        { role: 'toolResult', toolCallId: 'rm1', toolName: 'read_mail_thread', text: '{"matches":["Project Update","Project Update"],"choices":[{"key":"key_proj_a"},{"key":"key_proj_b"}],"messages":[]}' },
         {
           role: 'assistant',
           content: [{
@@ -1060,6 +1060,7 @@ test('Round 6 general guardrails sanitize pagination-only reads, resolve find_fr
   assert.equal(disambigReqs[1].toolChoice, 'required');
   assert.deepEqual(disambigReqs[1].tools.map((t) => t.name), ['read_mail_thread', 'read_mail_attachments']);
   assert.equal((disambigOut.content[0] as NativeToolCallPart).name, 'read_mail_thread');
+  assert.deepEqual((disambigOut.content[0] as NativeToolCallPart).arguments, { query: 'Project Update', selectionKey: 'key_proj_b' });
 });
 
 test('uncheckedDomainNegation retries with search_mail/read_mail_thread after inbox-only not-found claims while allowing complete empty inbox', () => {

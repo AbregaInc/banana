@@ -5,6 +5,7 @@ import {
   defineExtension,
   defineSignal,
   hook,
+  GenerationTask,
   ToolTask,
   type HookApi,
   type JsonObject,
@@ -14,9 +15,9 @@ import { bool, obj, opt, str, unsafe } from '@earendil-works/pi-schema';
 import {
   defaultBananaPolicyRules,
   evaluatePolicyRules,
-  followsMailProposal,
-  canonicalToolKey,
-  WRITE_DRAFT_TOOLS,
+  previousMailContext,
+  withGenerationPolicy,
+  type ExchangeMessage,
   ruleMatchesToolName,
   UNTRUSTED_READ_TOOLS,
   type PolicyEvalContext,
@@ -45,12 +46,12 @@ export interface BananaPolicyExtensionOptions {
 
 async function readActiveTurnPolicyContext(api: HookApi, ctx: Context): Promise<PolicyEvalContext> {
   let latestUserText: string | undefined;
-  const previousTools: string[] = [];
-  const previousWrites = new Set<string>();
+  const exchange: ExchangeMessage[] = [];
+  const current: ExchangeMessage[] = [];
   const context = (): PolicyEvalContext => ({
     latestUserText: latestUserText ?? '',
     hasUntrustedReadInTurn,
-    priorMailProposal: followsMailProposal(previousTools), previousWrites,
+    ...previousMailContext(exchange.reverse(), current.reverse()),
   });
   let hasUntrustedReadInTurn = false;
   for await (const entries of turnPages((cursor) => api.entries({ order: 'descending' }, 25, cursor, ctx))) {
@@ -68,17 +69,13 @@ async function readActiveTurnPolicyContext(api: HookApi, ctx: Context): Promise<
         const message = messages[i];
         if (message.role === 'toolResult') {
           const toolResult = message as ToolResultMessage;
-          if (latestUserText !== undefined) {
-            previousTools.unshift(toolResult.toolName);
-          } else if (UNTRUSTED_READ_TOOLS.has(toolResult.toolName)) {
-            hasUntrustedReadInTurn = true;
+          if (latestUserText !== undefined) exchange.push(toolResult);
+          else {
+            current.push(toolResult);
+            if (UNTRUSTED_READ_TOOLS.has(toolResult.toolName)) hasUntrustedReadInTurn = true;
           }
-        } else if (message.role === 'assistant' && latestUserText !== undefined) {
-          for (const part of message.content) {
-            if (part.type === 'toolCall' && WRITE_DRAFT_TOOLS.has(part.name)) {
-              previousWrites.add(canonicalToolKey(part.name, part.arguments));
-            }
-          }
+        } else if (message.role === 'assistant') {
+          (latestUserText === undefined ? current : exchange).push(message);
         }
       }
     }
@@ -97,6 +94,17 @@ export function createBananaPolicyExtension(options: BananaPolicyExtensionOption
   return defineExtension({
     name: 'banana-policy',
     hooks: [
+      hook(GenerationTask, {
+        beforeRequest: async ({ messages }, api, ctx) => {
+          const index = messages.findLastIndex(message => message.role === 'user');
+          if (index < 0) return;
+          const context = await readActiveTurnPolicyContext(api, ctx);
+          if (!context.priorMailLookup) return;
+          const prepared = messages.slice();
+          prepared[index] = withGenerationPolicy(messages[index], context);
+          return { messages: prepared };
+        },
+      }),
       hook(ToolTask, {
         beforeTool: async (call: ToolHookCall, api: HookApi, ctx: Context) => {
           const needsContext = rules.some((rule) => rule.needsTurnContext === true && ruleMatchesToolName(rule, call.name));

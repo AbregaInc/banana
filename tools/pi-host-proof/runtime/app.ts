@@ -1106,7 +1106,7 @@ async function command(operation: string, payload: Record<string, any>, cancelle
       if (spoken) {
         const page = await conversation.entries({ order: 'descending' }, 100, undefined, context);
         checkSelection();
-        if (needsSpokenReview(page.items, page.next !== undefined)) return { reviewRequired: true };
+        if (needsSpokenReview(page.items, page.next !== undefined, payload.text)) return { reviewRequired: true };
       }
       const usesPeer = await conversationPeerAllowed(current, viewing, peer, context);
       checkSelection();

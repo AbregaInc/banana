@@ -336,9 +336,10 @@ import CoreText
         var lastSummary: MailOvernightRunSummary?
 
         func pass(minute: Int, model: @escaping ([String: Any]) async throws -> String, reply: String = "Yes, the room is Oak.",
-                  selected: MailAIModel? = nil, result: MailAIOutcome? = nil, beforeReply: (Int) throws -> Void = { _ in }) async {
+                  selected: MailAIModel? = nil, result: MailAIOutcome? = nil, clock: ManualMailClock? = nil,
+                  beforeReply: (Int) throws -> Void = { _ in }) async {
             let date = start.addingTimeInterval(Double(minute * 60))
-            let pass = MailOvernightPass(suiteName: suite, clock: { date }, accounts: [account], isEnabled: { _ in true })
+            let pass = MailOvernightPass(suiteName: suite, clock: { clock?.now ?? date }, accounts: [account], isEnabled: { _ in true })
             lastSummary = await pass.run(night: night, source: source, isEditing: { _ in false },
                 invalidations: Empty<Void, Never>().eraseToAnyPublisher(), moduleEnabled: { true },
                 makeWriter: { selected ?? .wrapping(model) }, calendarAuthorized: { _ in true },
@@ -398,6 +399,83 @@ import CoreText
         XCTAssertTrue(draft.snapshot.cc.isEmpty)
         XCTAssertFalse(classified.contains { $0.contains("Big savings") }, "promotions are never classified")
         XCTAssertEqual(rig.lines, ["\(rig.account): drafted 1 · apple-foundation"])
+        XCTAssertEqual(rig.replies, 1)
+    }
+
+    private func interruptionRig(messages: Int) async throws -> OvernightRig {
+        let rig = try await overnightRig()
+        for minute in 1...messages {
+            try await rig.receive("thread-\(minute)", "The venue lists the room as Oak. Can you confirm the room is Oak?", minute: minute)
+        }
+        return rig
+    }
+
+    private func restoredDrafts(_ rig: OvernightRig) async throws -> [MailDraftRecord] {
+        let directories = rig.stores.directories
+        let restored = try await Task.detached { try MailIntentStore(directories: directories) }.value
+        return try await restored.draftPage(scope: rig.scope, account: rig.account, outbox: false, before: nil, limit: 5)
+    }
+
+    func testOvernightCancellationPreservesEarlierSavesAndOnlyRetriesTheUnfinishedReply() async throws {
+        for cancelTask in [false, true] {
+            let rig = try await interruptionRig(messages: 2)
+            let question = "Can you confirm the room is Oak?"
+            let child = Task { @MainActor in
+                await rig.pass(minute: 5, model: OvernightRig.model(asking: question)) { count in
+                    guard count == 2 else { return }
+                    if cancelTask { withUnsafeCurrentTask { $0?.cancel() } }
+                    else { throw CancellationError() }
+                }
+            }
+            await child.value
+            XCTAssertEqual(child.isCancelled, cancelTask)
+            XCTAssertEqual(rig.replies, 2)
+            let first = try await restoredDrafts(rig)
+            XCTAssertEqual(first.count, 1)
+            let saved = try XCTUnwrap(first.first)
+            XCTAssertEqual(MailPlainText.string(saved.snapshot.body), "Yes, the room is Oak.")
+            let summary = rig.lastSummary
+            XCTAssertEqual(summary?.drafted, 1)
+            XCTAssertEqual(summary?.failed, 0)
+            await rig.pass(minute: 25, model: OvernightRig.model(asking: question))
+            let retry = try XCTUnwrap(rig.lastSummary)
+            let combined = retry.accumulating(summary)
+            let all = try await restoredDrafts(rig)
+            XCTAssertEqual(all.count, 2)
+            XCTAssertEqual(Set(all.compactMap { $0.snapshot.replyToMessage?.message }), ["thread-1", "thread-2"])
+            XCTAssertEqual(all.first { $0.snapshot.id == saved.snapshot.id }?.generation, saved.generation)
+            XCTAssertEqual(rig.replies, 3)
+            XCTAssertEqual(retry.drafted, 1)
+            XCTAssertEqual(combined.drafted, all.count)
+            XCTAssertEqual(combined.failed, 0)
+        }
+    }
+
+    func testOvernightWindowEndingOnAReplyPreservesEarlierSavesRegardlessOfRemainingMail() async throws {
+        for count in [2, 3] {
+            let rig = try await interruptionRig(messages: count)
+            let clock = ManualMailClock(start: rig.night.end.addingTimeInterval(-1))
+            await rig.pass(minute: 479, model: OvernightRig.model(asking: "Can you confirm the room is Oak?"), clock: clock) { reply in
+                if reply == 2 { _ = clock.advance(by: 1) }
+            }
+            XCTAssertEqual(clock.now, rig.night.end)
+            XCTAssertEqual(rig.replies, 2)
+            let saved = try await restoredDrafts(rig)
+            XCTAssertEqual(saved.count, 1)
+            XCTAssertEqual(rig.lastSummary?.drafted, 1)
+            XCTAssertEqual(rig.lastSummary?.failed, 0)
+            XCTAssertEqual(rig.lastSummary?.nightStart, rig.night.start)
+        }
+    }
+
+    func testOvernightCancellationBeforeAnySaveDoesNotInventASummary() async throws {
+        let rig = try await interruptionRig(messages: 2)
+        await rig.pass(minute: 5, model: OvernightRig.model(asking: "Can you confirm the room is Oak?")) { _ in
+            throw CancellationError()
+        }
+        let saved = try await restoredDrafts(rig)
+        XCTAssertTrue(saved.isEmpty)
+        XCTAssertNil(rig.lastSummary)
         XCTAssertEqual(rig.replies, 1)
     }
 

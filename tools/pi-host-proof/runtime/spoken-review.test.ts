@@ -59,3 +59,17 @@ test('truncation and imported text cannot silently clear the need for review', (
   assert.equal(needsSpokenReview([{ kind: 'pi.system' }], false), false);
   assert.equal(needsSpokenReview([], true), true);
 });
+
+test('speech that would grant another mailbox access after a read must be reviewed first', () => {
+  for (const source of MAIL_READ_TOOLS) {
+    const entries = [result(source), user];
+    for (const text of ['You can open the message again.', 'Please check my inbox.', 'Read it again.',
+      'Reply to that email and thank them.', 'The second one.']) {
+      assert.equal(needsSpokenReview(entries, false, text), true, text);
+      assert.equal(needsSpokenReview([user, ...entries], false, text), false);
+    }
+    for (const text of ['Thanks.', 'List my tasks.', 'Open settings.', 'Do not reopen the email.', 'Stop.']) {
+      assert.equal(needsSpokenReview(entries, false, text), false, text);
+    }
+  }
+});
