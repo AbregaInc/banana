@@ -29,6 +29,22 @@ class HealthTests(unittest.TestCase):
     def test_empty(self):
         self.assertEqual(list(self.db.execute(self.sql)), [])
 
+    def test_keyboard_attempts_and_later_placement_are_separate(self):
+        for i, (stage, outcome) in enumerate([
+                ("dictationStop", "success"), ("dictationInsert", "reviewRequired"),
+                ("dictationRetryInsert", "success"),
+                ("dictationPlace", "success"), ("dictationInsert", "unavailable")]):
+            payload = dict(count=1, duration="100-499", operation=stage, outcome=outcome,
+                           name="inApp", transcript="PRIVATE_MARKER")
+            self.db.execute("""INSERT INTO diagnostics VALUES (?,unixepoch('2026-12-20')*1000,'performance',
+                NULL,'iphone','dev','1.1 (101)',NULL,?)""", (str(i), json.dumps(payload)))
+        rows = list(map(clean, self.db.execute(self.sql)))
+        self.assertEqual(len(rows), 5)
+        self.assertNotIn("PRIVATE_MARKER", json.dumps(rows))
+        self.assertTrue(all(row['source'] == 'inApp' and row['stage'] != 'other' for row in rows))
+        self.assertEqual({row['stage'] for row in rows if completed(row['stage'], row['outcome'])},
+                         {'dictationStop', 'dictationRetryInsert', 'dictationPlace'})
+
     def test_latency_histogram_distinguishes_buffered_streaming_and_unknown(self):
         for i, (count, first, duration) in enumerate([(1, "buffered", "lt10"), (10, "100-499", "1000-4999"), (2, "missing", "unknown")]):
             payload = dict(count=count, operation="inference", name="private", outcome="success", engine="mlx-serve",

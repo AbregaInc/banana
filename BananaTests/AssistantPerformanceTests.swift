@@ -3,6 +3,27 @@ import Foundation
 import XCTest
 
 final class AssistantPerformanceTests: XCTestCase {
+    func testDictationOnlyAppendsInTheSameUnchangedComposer() {
+        let origin = AssistantVoiceContext(owner: "active", conversation: "one", scope: "scope")
+        let next = [
+            AssistantVoiceContext(owner: "another", conversation: "one", scope: "scope"),
+            AssistantVoiceContext(owner: "active", conversation: "two", scope: "scope"),
+            AssistantVoiceContext(owner: "active", conversation: "one", scope: ""),
+            AssistantVoiceContext(owner: "active", conversation: nil, scope: "scope")
+        ]
+        XCTAssertEqual(Set(next + [origin]).count, 5)
+        for destination in next {
+            XCTAssertNil(origin.dictation("words", current: destination, original: "", composer: ""))
+            XCTAssertNil(origin.dictation("words", current: destination, original: "", composer: "Draft", appendConfirmed: true))
+        }
+        XCTAssertEqual(origin.dictation("  later  ", current: origin, original: "Meet", composer: "Meet"), "Meet later")
+        XCTAssertEqual(origin.dictation("Meet", current: origin, original: "", composer: ""), "Meet")
+        XCTAssertNil(origin.dictation("Meet", current: origin, original: "", composer: "New draft"))
+        XCTAssertEqual(origin.dictation("Meet", current: origin, original: "", composer: "New draft", appendConfirmed: true), "New draft Meet")
+        XCTAssertNil(origin.dictation("Meet", current: origin, original: "Café", composer: "Cafe\u{301}"))
+        XCTAssertNil(origin.dictation(" ", current: origin, original: "", composer: ""))
+    }
+
     func testOnlyTypedInputCanRetryAndAnInterruptionCannotDiscardNewerWork() throws {
         let files = FileManager.default
         let directory = files.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)

@@ -46,6 +46,18 @@ final class PerformanceTelemetryTests: XCTestCase {
         XCTAssertEqual(collector.waiting().first?.summaries.map(\.fields), [fields[3]])
     }
 
+    func testInsertionAcceptsOnlyBoundedInAppOutcomesAndDurations() {
+        for kind in [PerformanceTelemetry.Feature.dictationInsert, .dictationRetryInsert, .dictationPlace] {
+            for outcome in ["success", "failure", "empty", "cancelled", "reviewRequired", "unavailable"] {
+                let measured = PerformanceTelemetry.Measurement(kind, outcome: outcome, durationMs: 337, source: .inApp)
+                XCTAssertEqual(measured.fields, ["operation": kind.rawValue, "name": "inApp", "outcome": outcome, "duration": "100-499"])
+            }
+            XCTAssertNil(PerformanceTelemetry.Measurement(kind, outcome: "success", source: .inApp).fields)
+            XCTAssertNil(PerformanceTelemetry.Measurement(kind, outcome: "success", durationMs: 0, source: .system).fields)
+            XCTAssertNil(PerformanceTelemetry.Measurement(kind, outcome: "PRIVATE_MARKER", durationMs: 35, source: .inApp).fields)
+        }
+    }
+
     func testFirstTokenAndDecodeRequireActualMeasurements() {
         XCTAssertEqual(PerformanceSummary.firstToken(85, streaming: true), "50-99")
         XCTAssertEqual(PerformanceSummary.firstToken(nil, streaming: true), "unknown")

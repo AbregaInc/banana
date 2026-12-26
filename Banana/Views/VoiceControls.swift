@@ -11,6 +11,8 @@ struct VoiceControls: View {
     var conversation = false
     var start: () -> Void
     var dismissKeyboard: (() -> Void)? = nil
+    var appendToDraft = false
+    var recordsOnRestart = true
 
     var body: some View {
         HStack(spacing: 8) {
@@ -64,8 +66,31 @@ struct VoiceControls: View {
                 Spacer(minLength: 0)
                 icon(conversation ? "Ask now" : "Insert dictation", "checkmark.circle.fill", "voice.finish",
                      action: voice.finish)
+            case .stopping:
+                Image(systemName: "waveform").foregroundStyle(.red).accessibilityHidden(true)
+                Text("Stopping…").accessibilityIdentifier("voice.stopping")
+                Spacer(minLength: 0)
             case .transcribing:
                 progress("Transcribing…")
+            case .awaitingInsertion(let issue):
+                let message = issue == .selection ? "Place cursor" : issue == .rejected ? "Edit refused" : ""
+                ViewThatFits {
+                    HStack {
+                        if !message.isEmpty { Text(message).font(.footnote).fixedSize() }
+                        Spacer(minLength: 0)
+                        insertButton(appendToDraft ? "Append to Draft" : "Insert at Cursor").fixedSize()
+                    }
+                    HStack {
+                        if !message.isEmpty {
+                            Text(message).font(.footnote).lineLimit(1).minimumScaleFactor(0.65).padding(.trailing, 8)
+                        }
+                        Spacer(minLength: 0)
+                        insertButton(appendToDraft ? "Append" : "Insert").layoutPriority(1)
+                    }
+                }
+            case .checkInsertion:
+                Text("Check the edit").lineLimit(1).minimumScaleFactor(0.7).accessibilityIdentifier("voice.check_edit")
+                Spacer(minLength: 0)
             case .waiting:
                 progress("Thinking…")
             case .speaking:
@@ -84,16 +109,23 @@ struct VoiceControls: View {
                 Link("System Settings", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
                 #endif
             case .failed(let reason):
-                Text(reason).font(.footnote).accessibilityIdentifier("voice.failure")
-                Spacer(minLength: 0)
-                Button(action: {
-                    if voice.lastRecoveryID != nil {
-                        voice.retryLastFailure()
-                    } else {
-                        start()
+                let record = recordsOnRestart && voice.lastRecoveryID == nil
+                let label = record ? "Record Again" : "Retry"
+                ViewThatFits {
+                    HStack {
+                        Text(reason).font(.footnote).fixedSize().accessibilityIdentifier("voice.failure")
+                        Spacer(minLength: 0)
+                        Button(action: retry) {
+                            Text(label).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }.fixedSize()
                     }
-                }) {
-                    Text("Retry").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    HStack {
+                        Text(reason == VoiceFailure.interrupted.localizedDescription ? "Interrupted" : reason)
+                            .font(.footnote).lineLimit(1).minimumScaleFactor(0.65)
+                            .accessibilityLabel(reason).accessibilityIdentifier("voice.failure")
+                        Spacer(minLength: 0)
+                        icon(label, record ? "mic.fill" : "arrow.clockwise", "voice.retry", action: retry)
+                    }
                 }
             }
             if voice.phase != .idle {
@@ -106,6 +138,23 @@ struct VoiceControls: View {
         .font(.callout)
     }
 
+    private func insertButton(_ label: String) -> some View {
+        Button(action: voice.insertAtCursor) {
+            Text(label).lineLimit(1).minimumScaleFactor(0.7)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(appendToDraft ? "Append to Draft" : "Insert at Cursor")
+        .accessibilityIdentifier(appendToDraft ? "voice.append_to_draft" : "voice.insert_at_cursor")
+    }
+
+    private func retry() {
+        if voice.lastRecoveryID != nil {
+            voice.retryLastFailure()
+        } else {
+            start()
+        }
+    }
+
     private var mic: some View {
         icon(conversation ? "Talk to Banana" : "Dictate", conversation ? "waveform.circle.fill" : "mic.fill",
              conversation ? "assistant.voice" : "voice.dictate", action: start)
@@ -115,6 +164,7 @@ struct VoiceControls: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.title2)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(symbol == "xmark" ? Color.secondary : Color.accentColor)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -179,7 +229,7 @@ struct DictationSettings: View {
                         }
                         .accessibilityIdentifier("voice.settings.download")
                     } else {
-                        VoiceControls(voice: voice, start: { voice.install(bytes: bytes) })
+                        VoiceControls(voice: voice, start: { voice.install(bytes: bytes) }, recordsOnRestart: false)
                     }
                 }
                 #if os(macOS)

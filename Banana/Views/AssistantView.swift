@@ -1232,6 +1232,7 @@ private struct SpokenAssistantInput: View {
                     },
                     dictate: macDictationTrigger
                 )
+                .id(voiceContext)
                 .onAppear {
                     guard focusReview else { return }
                     focusReview = false
@@ -1257,22 +1258,11 @@ private struct SpokenAssistantInput: View {
             dictation.cancel()
             #endif
         }
-        .onChange(of: scope()) {
+        .onChange(of: voiceContext) {
             voice.cancel()
             #if os(macOS)
             correctionTracker.cancel()
-            #endif
-        }
-        .onChange(of: assistant.historyOwner) {
-            voice.cancel()
-            #if os(macOS)
-            correctionTracker.cancel()
-            #endif
-        }
-        .onChange(of: assistant.selected) {
-            voice.cancel()
-            #if os(macOS)
-            correctionTracker.cancel()
+            dictation.cancel()
             #endif
         }
         .onChange(of: text) {
@@ -1281,6 +1271,10 @@ private struct SpokenAssistantInput: View {
             if dictation.phase == .idle { correctionTracker.textDidChange(to: text) }
             #endif
         }
+    }
+
+    private var voiceContext: AssistantVoiceContext {
+        AssistantVoiceContext(owner: assistant.historyOwner, conversation: assistant.selected, scope: scope())
     }
 
     private var isDictatingOnMac: Bool {
@@ -1293,10 +1287,15 @@ private struct SpokenAssistantInput: View {
 
     @ViewBuilder private var macDictationControls: some View {
         #if os(macOS)
-        VoiceControls(voice: dictation, conversation: false, start: startMacDictation)
-            .padding(.horizontal, DS.Space.s)
-            .frame(minHeight: 52)
-            .background(.regularMaterial, in: Capsule())
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            if case .awaitingInsertion = dictation.phase, !text.isEmpty {
+                Text(text).lineLimit(2).truncationMode(.head).privacySensitive()
+            }
+            VoiceControls(voice: dictation, start: startMacDictation, appendToDraft: true)
+                .padding(.horizontal, DS.Space.s)
+                .frame(minHeight: 52)
+                .background(.regularMaterial, in: Capsule())
+        }
         #else
         EmptyView()
         #endif
@@ -1327,14 +1326,16 @@ private struct SpokenAssistantInput: View {
     #if os(macOS)
     private func startMacDictation() {
         correctionTracker.cancel()
-        dictation.start(conversation: false, hints: conversationHints()) { spoken in
-            let cleaned = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !cleaned.isEmpty {
-                let updated = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? cleaned : "\(text) \(cleaned)"
-                text = updated
-                correctionTracker.recordInsertion(updated)
+        let origin = voiceContext
+        let original = text
+        dictation.startInserting(hints: conversationHints()) { spoken, placement in
+            guard let updated = origin.dictation(spoken, current: voiceContext, original: original, composer: text,
+                                                 appendConfirmed: placement == .cursor) else {
+                throw VoiceFailure.changed
             }
-            return nil
+            text = updated
+            guard updated.utf16.elementsEqual(text.utf16) else { throw VoiceSession.UnverifiedEdit() }
+            correctionTracker.recordInsertion(updated)
         }
     }
     #endif
