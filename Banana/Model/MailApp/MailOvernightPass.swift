@@ -5,7 +5,6 @@ import os
 
 @MainActor
 struct MailOvernightPass {
-    typealias Classifier = ([String: Any]) async throws -> String
     typealias Reply = (_ context: MailComposerModel.AssistantDraftContext, _ writer: MailAIModel,
                        _ voice: MailVoiceProfile?, _ retryHint: String?) async throws -> MailAIRun
 
@@ -19,7 +18,9 @@ struct MailOvernightPass {
 
     private var defaults: UserDefaults { suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard }
 
-    private enum Outcome { case drafted, notNeeded, needsOwner, unchanged, retry }
+    private enum Outcome: String { case drafted, ruleSkipped, ruleAbstained, skipped, abstained, noRecipient, needsOwner, unchanged, retry }
+
+    var report: (String) -> Void = { _ in }
 
     static func failureName(_ error: Error) -> String {
         let bridged = error as NSError
@@ -28,7 +29,7 @@ struct MailOvernightPass {
 
     @discardableResult
     func run(night: MailDraftNight, source: MailLiveSource, isEditing: (MailConversationID) -> Bool,
-             invalidations: AnyPublisher<Void, Never>, moduleEnabled: () -> Bool, makeProvider: () -> Classifier,
+             invalidations: AnyPublisher<Void, Never>, moduleEnabled: () -> Bool,
              makeWriter: () -> MailAIModel, calendarAuthorized: (String) -> Bool, reply: Reply,
              onVoiceFeedback: (@Sendable (MailVoiceDraftEvent) -> Void)?, log: (String) -> Void) async -> MailOvernightRunSummary? {
         let clock = self.clock
@@ -37,9 +38,9 @@ struct MailOvernightPass {
         var totalDrafted = 0
         var totalNotNeeded = 0
         var totalNeedsOwner = 0
-        var totalFailed = 0
         var errors: [String] = []
-        for account in accounts {
+        var memoryDeferred = false
+        accountLoop: for account in accounts {
             let cursors = defaults.dictionary(forKey: key) as? [String: Data] ?? [:]
             var scan = MailOvernightScan.resume(cursors[account], night: night)
             if let next = scan.notBefore, clock() < next { continue }
@@ -58,9 +59,8 @@ struct MailOvernightPass {
             defer {
                 if let line = tally.line(account: account, model: writer.modelId ?? writer.provider) { log(line) }
                 totalDrafted += tally.drafted
-                totalNotNeeded += tally.notNeeded
+                totalNotNeeded += tally.notNeeded + tally.ruleSkipped + tally.ruleAbstained + tally.abstained + tally.noRecipient
                 totalNeedsOwner += tally.needsOwner
-                totalFailed += tally.failed
             }
             let page: (conversations: [MailConversation], next: MailOrderKey?)
             do {
@@ -78,38 +78,43 @@ struct MailOvernightPass {
                 if isEditing(conversation.id) { continue }
                 guard let latest = conversation.messages.last, !scan.processed.contains(latest.id),
                       let identity = source.accounts.first(where: { $0.id == account && $0.state == .connected })?.identities.first(where: \.isDefault) else { continue }
-                func attempted() {
-                    var failures = scan.failures ?? [:]
-                    failures[latest.id, default: 0] += 1
-                    if failures[latest.id, default: 0] >= Self.attemptsPerMessage {
-                        failures[latest.id] = nil
-                        scan.processed.insert(latest.id)
-                    }
-                    scan.failures = failures.isEmpty ? nil : failures
-                    persist()
-                }
                 do {
                     let outcome = try await draft(conversation, latest: latest, identity: identity, account: account, night: night,
                         source: source, writer: writer, enabled: enabled, isEditing: isEditing, invalidations: invalidations,
-                        makeProvider: makeProvider, calendarAuthorized: calendarAuthorized, reply: reply, onVoiceFeedback: onVoiceFeedback)
+                        calendarAuthorized: calendarAuthorized, reply: reply, onVoiceFeedback: onVoiceFeedback)
+                    report(outcome.rawValue)
                     switch outcome {
                     case .drafted: tally.drafted += 1
-                    case .notNeeded: tally.notNeeded += 1
+                    case .ruleSkipped: tally.ruleSkipped += 1
+                    case .ruleAbstained: tally.ruleAbstained += 1
+                    case .skipped: tally.notNeeded += 1
+                    case .abstained: tally.abstained += 1
+                    case .noRecipient: tally.noRecipient += 1
                     case .needsOwner: tally.needsOwner += 1
                     case .unchanged: continue
-                    case .retry: attempted(); continue
+                    case .retry:
+                        scan.attempted(latest.id, failed: false, limit: Self.attemptsPerMessage)
+                        persist()
+                        continue
                     }
-                    scan.processed.insert(latest.id)
-                    scan.failures?[latest.id] = nil
+                    scan.completed(latest.id)
                     persist()
                 } catch is CancellationError {
                     return nil
                 } catch {
+                    if error is MailModelResourceFailure {
+                        report("memoryDeferred")
+                        memoryDeferred = true
+                        log("Paused overnight drafting for memory")
+                        break accountLoop
+                    }
+                    report("failed")
                     tally.failed += 1
                     let reason = Self.failureName(error)
                     log("\(account): one email failed · \(reason)")
                     if errors.count < 5 { errors.append("\(account): \(reason)") }
-                    attempted()
+                    scan.attempted(latest.id, failed: true, limit: Self.attemptsPerMessage)
+                    persist()
                 }
             }
             if enabled() {
@@ -118,13 +123,17 @@ struct MailOvernightPass {
                 persist()
             }
         }
+        let saved = defaults.dictionary(forKey: key) as? [String: Data] ?? [:]
+        let unresolved = accounts.reduce(0) { count, account in
+            count + (MailOvernightScan.resume(saved[account], night: night).failedMessages?.count ?? 0)
+        }
         let summary = MailOvernightRunSummary(
             finishedAt: clock(),
             drafted: totalDrafted,
             notNeeded: totalNotNeeded,
             needsOwner: totalNeedsOwner,
-            failed: totalFailed,
-            errors: errors
+            failed: unresolved,
+            errors: errors, nightStart: night.start, memoryDeferred: memoryDeferred
         )
         return summary.hasActivity ? summary : nil
     }
@@ -132,7 +141,7 @@ struct MailOvernightPass {
     private func draft(_ conversation: MailConversation, latest: MailMessage, identity: MailIdentity, account: String,
                        night: MailDraftNight, source: MailLiveSource, writer: MailAIModel, enabled: () -> Bool,
                        isEditing: (MailConversationID) -> Bool, invalidations: AnyPublisher<Void, Never>,
-                       makeProvider: () -> Classifier, calendarAuthorized: (String) -> Bool, reply: Reply,
+                       calendarAuthorized: (String) -> Bool, reply: Reply,
                        onVoiceFeedback: (@Sendable (MailVoiceDraftEvent) -> Void)?) async throws -> Outcome {
         let suite = suiteName
         let clock = self.clock
@@ -140,18 +149,22 @@ struct MailOvernightPass {
         let addresses = Set(source.accounts.flatMap { $0.identities.map { $0.address.lowercased() } } + [account])
         let body = await source.body(latest.id)
         guard body != .notOnDevice else { return .unchanged }
-        let provider = makeProvider()
+        var classified = false
         let decision = try await MailAutomaticReplyEligibility.decide(conversation, ownerAddresses: addresses,
             body: body, for: latest.id, calendarAuthorized: calendarAuthorized(account), generate: { request in
                 guard enabled(), !isEditing(conversation.id) else { throw CancellationError() }
                 try source.checkComposerEvidenceAccess(for: conversation.id)
-                let result = try await provider(request)
+                classified = true
+                let result = try await writer.classify(request)
                 try source.checkComposerEvidenceAccess(for: conversation.id)
                 return result
             })
-        guard case .candidate(let anchor) = decision, anchor == latest.id else { return .notNeeded }
+        guard case .candidate(let anchor) = decision, anchor == latest.id else {
+            if classified { return decision == .skip ? .skipped : .abstained }
+            return decision == .skip ? .ruleSkipped : .ruleAbstained
+        }
         let recipients = MailOvernightDrafts.replyRecipients(to: latest, myAddresses: addresses)
-        guard !recipients.to.isEmpty else { return .notNeeded }
+        guard !recipients.to.isEmpty else { return .noRecipient }
         let context = Self.context(conversation, latest: latest, identity: identity, recipients: recipients, body: body)
         let quotedText = context.quote.flatMap(\.text).map { MailPlainText.string($0) } ?? ""
         let voiceProfile: MailVoiceProfile?
@@ -186,9 +199,9 @@ struct MailOvernightPass {
                 generate: { _, retryHint in try await reply(context, writer, voiceProfile, retryHint) }
             )
         } catch is MailDraftWorkflow.NeedsInput {
-            return .needsOwner
+            return .abstained
         } catch is MailDraftPrompt.UnverifiedLink {
-            return .needsOwner
+            return .abstained
         }
         guard enabled(), !isEditing(conversation.id) else { return .unchanged }
         guard let current = try await source.overnightConversation(conversation.id),
@@ -212,6 +225,7 @@ struct MailOvernightPass {
             return .drafted
         }
         guard let stored, try await source.saveOvernightOutcome(stored, for: conversation.id, anchor: anchor, isEnabled: isEnabled) else { return .retry }
+        if case .noReply = run.outcome { return .skipped }
         return .needsOwner
     }
 

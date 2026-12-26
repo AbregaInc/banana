@@ -6,6 +6,9 @@ import {
   UNTRUSTED_READ_TOOLS,
   WRITE_DRAFT_TOOLS,
   isUnsupportedFolderRequest,
+  canonicalToolKey,
+  priorProposalContext,
+  turnAccess,
   isWriteToolAllowed,
   writePermissions,
 } from './policy.ts';
@@ -86,23 +89,6 @@ function combinedText(result: NativeModelResult): string {
 function toolResultWith(call: NativeToolCallPart, content: NativeModelResult['content']): NativeModelResult {
   const thinking = (content ?? []).filter((p): p is NativeThinkingPart => p.type === 'thinking');
   return { content: [...thinking, call] };
-}
-
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === 'object') {
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      const entry = (value as Record<string, unknown>)[key];
-      if (entry !== undefined) sorted[key] = canonicalize(entry);
-    }
-    return sorted;
-  }
-  return value;
-}
-
-function canonicalToolKey(name: string, args: unknown): string {
-  return `${name}:${JSON.stringify(canonicalize(args && typeof args === 'object' ? args : {}))}`;
 }
 
 function hasNonEmptyString(value: unknown): boolean {
@@ -1003,6 +989,14 @@ export async function guardrailedGeneration(
 ): Promise<NativeModelResult> {
   signal?.throwIfAborted();
 
+  const latest = request.messages.findLast(isUser)?.text ?? '';
+  const scope = turnAccess({
+    latestUserText: latest,
+    hasUntrustedReadInTurn: false,
+    ...priorProposalContext(request.messages),
+  });
+  if (scope.stopped) return textResult('I’ll stop here.');
+  if (scope.mail === 'clarify') return textResult('What should I check, and where?');
   const lastUserIndex = request.messages.findLastIndex(isUser);
   const scrubbedMessages = request.messages.map((message, index) =>
     index < lastUserIndex && isToolResult(message) && deviceOnlyMailTools.includes(message.toolName)
@@ -1030,7 +1024,7 @@ export async function guardrailedGeneration(
   const perms = writePermissions(latestUserText);
   const hasUntrustedReadInTurn = turnToolResults.some((result) => UNTRUSTED_READ_TOOLS.has(result.toolName));
   const observedKeys = extractObservedOpaqueKeys(messages);
-  const modelTools = stripHostOnlyToolParams(request.tools);
+  const modelTools = stripHostOnlyToolParams(request.tools.filter(tool => !scope.prohibits(tool.name)));
 
   const effectiveRequest: NativeModelRequest = {
     ...request,
@@ -1062,6 +1056,9 @@ export async function guardrailedGeneration(
     const canRetry = (tag: string) => retriesLeft > 0 && !firedGuards.has(tag);
     const nextGuards = (tag: string) => new Set([...firedGuards, tag]);
     const calls = (candidate.content ?? []).filter((part): part is NativeToolCallPart => part.type === 'toolCall');
+    if (calls.some(call => scope.prohibits(call.name, call.arguments))) {
+      return textResult('I’ll leave that action alone.');
+    }
     if (!calls.length) {
       const text = combinedText(candidate);
       if (text) {

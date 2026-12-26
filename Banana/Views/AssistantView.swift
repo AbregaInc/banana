@@ -1332,18 +1332,12 @@ private struct SpokenAssistantInput: View {
             let previous = assistant.messages.last(where: { $0.role == "user" })?.id
             guard await assistant.send(prompt, spoken: true) else { throw VoiceFailure.answer }
             try Task.checkCancellation()
-            var sentPlainCount = 0
+            var preview = SpokenPreview()
             let streamObserver = AssistantStreamingState.shared.$text
                 .receive(on: DispatchQueue.main)
                 .sink { markdown in
-                    guard !markdown.isEmpty else { return }
-                    let plain = SpokenFormatter.plainSpeech(fromMarkdown: markdown)
-                    guard let safeEnd = Self.stabilizedSentenceOffset(in: plain),
-                          safeEnd > sentPlainCount else { return }
-                    let startIndex = plain.index(plain.startIndex, offsetBy: sentPlainCount)
-                    let endIndex = plain.index(plain.startIndex, offsetBy: safeEnd)
-                    let delta = String(plain[startIndex..<endIndex])
-                    sentPlainCount = safeEnd
+                    guard owner == assistant.historyOwner, selection == assistant.selected,
+                          assistant.error == nil, let delta = preview.delta(markdown) else { return }
                     pushDelta(delta)
                 }
             defer { streamObserver.cancel() }
@@ -1360,39 +1354,15 @@ private struct SpokenAssistantInput: View {
                       })
                 else { throw VoiceFailure.answer }
                 if let agenda = response.agenda {
-                    return AssistantAgendaReply.description(agenda, locale: .current)
+                    return preview.remaining(AssistantAgendaReply.description(agenda, locale: .current))
                 }
-                if let card = response.card, response.text.isEmpty { return card.title }
+                if let card = response.card, response.text.isEmpty { return preview.remaining(card.title) }
                 guard !response.text.isEmpty else { throw VoiceFailure.answer }
                 let finalPlain = SpokenFormatter.plainSpeech(fromMarkdown: response.text)
-                if sentPlainCount < finalPlain.count {
-                    let startIndex = finalPlain.index(finalPlain.startIndex, offsetBy: sentPlainCount)
-                    return String(finalPlain[startIndex...])
-                }
-                return nil
+                return preview.remaining(finalPlain)
             }
             throw CancellationError()
         }
-    }
-
-    private static func stabilizedSentenceOffset(in plain: String) -> Int? {
-        guard plain.count >= 24 else { return nil }
-        var lastBoundary: Int?
-        var index = plain.startIndex
-        var count = 0
-        while index < plain.endIndex {
-            let ch = plain[index]
-            let next = plain.index(after: index)
-            count += 1
-            if (ch == "." || ch == "!" || ch == "?"),
-               next < plain.endIndex,
-               plain[next].isWhitespace,
-               count >= 24 {
-                lastBoundary = count + 1
-            }
-            index = next
-        }
-        return lastBoundary
     }
 }
 #endif

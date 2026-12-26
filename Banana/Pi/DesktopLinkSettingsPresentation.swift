@@ -40,14 +40,19 @@ enum LocalModelSettingsPresentation {
 
     static func metricsSummary(
         decodeTokensPerSecond: Double?,
-        ttftMs: Int,
-        cachedPromptTokens: Int?
+        ttftMs: Int?,
+        cachedPromptTokens: Int?,
+        totalMs: Int? = nil
     ) -> String {
         var parts: [String] = []
-        if let tps = decodeTokensPerSecond {
+        if let tps = decodeTokensPerSecond, tps.isFinite, tps > 0, tps < Double(Int.max) {
             parts.append("\(Int(tps.rounded())) tok/s")
         }
-        parts.append("\(ttftMs) ms first token")
+        if let ttftMs {
+            parts.append("\(ttftMs) ms first token")
+        } else if let totalMs {
+            parts.append("\(totalMs) ms total")
+        }
         if let cached = cachedPromptTokens, cached > 0 {
             parts.append("\(cached) cached")
         }

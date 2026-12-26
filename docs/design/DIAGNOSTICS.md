@@ -74,8 +74,8 @@ Per-turn calls are 0, 1, 2, 3–5, 6–10 and 11+. Duration buckets are <10, 10�
 
 Upload runs after a 60-second opportunity and from existing foreground/send hooks. Batches drain
 ten combinations at a time through an ephemeral session without cookies or account credentials.
-Transient failures wait for another operation or foreground opportunity. Pending observations from
-older app builds are discarded to avoid attributing them to the new build. Counts are approximate:
+A transient failure delays another attempt by five minutes. A rate limit delays it by one hour.
+Pending observations retain their original version for up to four versions. Counts are approximate.
 queue caps, process death and ambiguous acknowledgments may lose or duplicate observations.
 
 `POST /v1/performance` uses the existing diagnostics storage and abuse limits. It projects measurement
@@ -84,8 +84,45 @@ content fields are omitted. It retains the existing bounded batch/body transport
 at is rounded to a day. Network infrastructure sees the source address for delivery and temporary
 abuse protection; it is not stored with these observations.
 
+## Feature outcomes
+
+Assistant feature outcomes use the same transport and require Share usage to be on. Turning it off
+removes those queued counters. The automatic performance records above remain independent.
+The two populations can overlap. Do not add model, inference, tool, workflow and UI counts together.
+
+- Mail records separate message decisions, attempts, overnight summaries and views. A draft counts
+  only after a local save. A provider upload or delivery to a second device needs separate verification.
+  A manual or overnight note, no-reply decision or question is distinct from a displayed draft.
+  A deferred pass can be retried and a retry can finish later. Counts do not identify unique messages.
+- Dictation records transfer, setup through model preparation, readiness from the recording request,
+  stop to final text, and individual decoding stages. A WAV retry has its own duration. The first
+  decode and its retry can overlap the overall wait. Reused work may have run before stop.
+  Initial setup excludes time deciding whether to download. Permission denial is an outcome.
+- Assistant submission, voice delivery, first speech, playback, meeting summary and question,
+  transcription and structured generation are separate stages. A completed call does not verify
+  a correct answer. Token rates require measured tokens and time. Missing first-token samples are
+  unknown, including calls that return one buffered response.
+
+Run the read-only Beta query with an inclusive start date and an exclusive end date in UTC.
+
+```sh
+python3 -B tools/telemetry/ai_health.py --start 2026-12-01 --end 2026-12-08
+python3 -B -m unittest discover -s tools/telemetry -p test_ai_health.py
+python3 -B tools/telemetry/verify_pipeline.py
+```
+
+Open the generated index under `private/research/beta-ai-health/`. Its distributions are
+count-weighted bucket ranges for completed stage observations. Report counts describe stored rows,
+and cannot determine installs, active people or population coverage. An empty filter can reflect
+older clients, a disabled setting, a pending upload or no activity. No lookup selects user content.
+
+The offline pipeline check runs the Swift collector on a Mac with simulated iPhone, iPad and Mac
+distribution settings. It passes the serialized batches through the service validator and the report
+query in a temporary SQLite database. It checks consent, counts, stage names and timing buckets.
+It sends nothing to Beta. Verify live collection separately after an enabled client has been used.
+
 Performance rows have no automatic expiry. The cleanup job excludes kind=performance; the existing
-90-day expiry still applies to other diagnostics. No reporting query is added. App Store Connect
+90-day expiry still applies to other diagnostics. App Store Connect
 Analytics and Xcode Organizer remain available for Apple's engagement and performance reports.
 
 Checks: from Service, `node --test test/performance.test.js test/diagnostics.test.js test/usage.test.js`.

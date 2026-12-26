@@ -89,6 +89,10 @@ final class DesktopLinkSettingsTests: XCTestCase {
         )
 
         XCTAssertEqual(
+            LocalModelSettingsPresentation.metricsSummary(decodeTokensPerSecond: nil, ttftMs: nil, cachedPromptTokens: 0, totalMs: 921),
+            "921 ms total"
+        )
+        XCTAssertEqual(
             LocalModelSettingsPresentation.metricsSummary(
                 decodeTokensPerSecond: 42.6,
                 ttftMs: 180,

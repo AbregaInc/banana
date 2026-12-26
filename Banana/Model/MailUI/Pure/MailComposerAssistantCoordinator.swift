@@ -78,6 +78,7 @@ final class MailComposerAssistantCoordinator: ObservableObject {
     }
 
     func show(_ run: MailAIRun, instruction: String?, answers: String?, overnight: Bool, for model: MailComposerModel) {
+        PerformanceTelemetry.shared.feature(.mailComposer, outcome: run.outcome.presentation(overnight: overnight))
         let display = MailAIDisplay(run.outcome)
         aiDisplay = display
         aiFeedback = MailAIFeedback(run: run, instruction: instruction, answers: answers, overnight: overnight)
@@ -94,6 +95,9 @@ final class MailComposerAssistantCoordinator: ObservableObject {
     }
 
     func dismissAIResult(session: MailSession) {
+        if aiDisplay != nil {
+            PerformanceTelemetry.shared.feature(.mailComposer, outcome: aiOvernight != nil ? "overnightDismissed" : "dismissed")
+        }
         if let done = aiOvernight { clearStoredOvernight(done, session: session) }
         dismissedOvernight = true
         clearAIResult()
@@ -109,6 +113,7 @@ final class MailComposerAssistantCoordinator: ObservableObject {
         guard let suggestion, session.composer === model, suggestionContext == model.assistantDraftContext else { return }
         let meta = suggestionMeta
         model.writeAssistantDraft(suggestion)
+        PerformanceTelemetry.shared.feature(.mailComposer, outcome: "applied")
         if let meta,
            let regen = model.recordAssistantDraftApplied(
                suggestion,
@@ -262,6 +267,7 @@ final class MailComposerAssistantCoordinator: ObservableObject {
                     let inboundPrompt = MailVoiceFeedbackClassifier.boundedInboundPrompt(instruction: shown, quotedEmail: quoted)
                     if model.rich == original {
                         model.writeAssistantDraft(text)
+                        PerformanceTelemetry.shared.feature(.mailComposer, outcome: "applied")
                         if let regen = model.recordAssistantDraftApplied(
                             text,
                             account: account,
@@ -273,6 +279,7 @@ final class MailComposerAssistantCoordinator: ObservableObject {
                     } else {
                         self.suggestionContext = context
                         self.suggestion = text
+                        PerformanceTelemetry.shared.feature(.mailComposer, outcome: "suggested")
                         self.suggestionMeta = SuggestionMeta(account: account, register: register, inboundPrompt: inboundPrompt)
                     }
                 }
@@ -284,6 +291,8 @@ final class MailComposerAssistantCoordinator: ObservableObject {
                 if let fieldWords, self.instruction.trimmingCharacters(in: .whitespacesAndNewlines) != fieldWords { return }
                 let message: String
                 if let issue = error as? MailDraftWorkflow.NeedsInput {
+                    message = issue.message
+                } else if let issue = error as? MailAIFailure {
                     message = issue.message
                 } else if error is MailDraftPrompt.UnverifiedLink {
                     message = "Add the link or email address to your instructions and try again."

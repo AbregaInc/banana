@@ -1,5 +1,5 @@
 import { relativeDay, requestClock } from './clock-context.ts';
-import { writePermissions } from './policy.ts';
+import { priorProposalContext, turnAccess, writePermissions } from './policy.ts';
 import { compactPriorToolResults } from './context-archive.ts';
 import { availabilityCommand, availabilityPeriod, explicitTimedEvent, nutritionCommand, requestsUnsupportedAction } from './command-contracts.ts';
 import { currentInterval, intervalCandidate, suppliedInterval } from './mail-interval.ts';
@@ -2219,6 +2219,16 @@ export async function routeGeneration(
   rawGenerate: NativeGenerateFn,
   signal?: AbortSignal,
 ): Promise<NativeModelResult> {
+  signal?.throwIfAborted();
+  const currentText = request.messages.findLast(isUser)?.text ?? '';
+  const scope = turnAccess({
+    latestUserText: currentText,
+    hasUntrustedReadInTurn: false,
+    ...priorProposalContext(request.messages),
+  });
+  if (scope.stopped) return text('I’ll stop here.');
+  if (scope.mail === 'clarify') return text('What should I check, and where?');
+  request = { ...request, tools: request.tools.filter(tool => !scope.prohibits(tool.name)) };
   request = { ...request, messages: currentSubjectMessages(request.messages) };
   const generate: NativeGenerateFn = async (next, abort) => {
     const result = await rawGenerate(next, abort);

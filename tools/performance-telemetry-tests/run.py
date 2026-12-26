@@ -10,7 +10,7 @@ args = parser.parse_args()
 out = args.out.resolve()
 target = out / 'Tests'
 target.mkdir(parents=True, exist_ok=True)
-for source in ['Banana/Model/PerformanceSummary.swift', 'Banana/Model/PerformanceTelemetry.swift',
+for source in ['Banana/Model/DiagnosticOutbox.swift', 'Banana/Model/PerformanceSummary.swift', 'Banana/Model/PerformanceTelemetry.swift',
                'tools/performance-telemetry-tests/Stubs.swift', 'tools/performance-telemetry-tests/PerformanceTelemetryTests.swift']:
     shutil.copy2(root / source, target)
 (out / 'Package.swift').write_text('''// swift-tools-version: 6.0

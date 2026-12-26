@@ -86,6 +86,14 @@ struct BananaApp: App {
         UISegmentedControl.appearance(whenContainedInInstancesOf: [UINavigationBar.self])
             .apportionsSegmentWidthsByContent = true
         #endif
+        #if BANANA_AI
+        AppleFoundationModel.report = { outcome, duration, streamed, first in
+            PerformanceTelemetry.shared.record(["operation": "inference", "name": "apple-foundation",
+                                                "engine": "apple-foundation", "outcome": outcome,
+                                                "duration": PerformanceSummary.milliseconds(duration),
+                                                "ttft": PerformanceSummary.firstToken(first, streaming: streamed)])
+        }
+        #endif
         #if BANANA_FEATURE_VOICE
         VoiceSession.diagnostics = { event, detail in PlaybackDiagnostics.shared.log(event, detail) }
         VoiceSession.prepareAudio = {

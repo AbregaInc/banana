@@ -17,6 +17,19 @@ enum AppleFoundationModel {
     let manifest: PinnedModelFiles.Manifest? = nil
 }
 
+@MainActor final class PerformanceTelemetry {
+    static let shared = PerformanceTelemetry()
+    private(set) var events: [[String: String]] = []
+    func begin(_ operation: String) -> String? { operation }
+    func finish(_ operation: String?, name: String, outcome: String, memoryDenied: Bool = false) {
+        guard let operation else { return }
+        var fields = ["operation": operation, "name": name, "outcome": outcome]
+        if memoryDenied { fields["recovery"] = "memoryStop" }
+        record(fields)
+    }
+    func record(_ fields: [String: String]) { events.append(fields) }
+}
+
 @main struct VerifyMemoryGuard {
     @MainActor static func main() async throws {
         let unavailable = MacLocalInference.MemoryUnavailable()
@@ -182,6 +195,13 @@ enum AppleFoundationModel {
         do { try await host.startIfConfigured(); fatalError("Second admission should still fail") }
         catch is MacLocalInference.MemoryUnavailable {}
         precondition(memoryStops == 1)
+        let request = #"{"backend":"mac-local","modelId":"test","instructions":"test","messages":[],"tools":[]}"#
+        do {
+            _ = try await host.generate(request)
+            fatalError("Generation should fail without memory")
+        } catch is MacLocalInference.MemoryUnavailable {}
+        let denial = PerformanceTelemetry.shared.events.last
+        precondition(denial?["operation"] == "load" && denial?["outcome"] == "failure" && denial?["recovery"] == "memoryStop")
         let apple = try await host.generate("{}")
         precondition(apple == "Apple selected")
         let directory = URL(fileURLWithPath: config.modelDirectory)
@@ -200,7 +220,6 @@ enum AppleFoundationModel {
         let usedCache = try String(contentsOf: directory.appendingPathComponent("cache-argument"), encoding: .utf8)
         precondition(usedCache == expectedCache)
         let pid = Int32(try String(contentsOf: pidFile, encoding: .utf8))!
-        let request = #"{"backend":"mac-local","modelId":"test","instructions":"test","messages":[],"tools":[]}"#
         let pending = Task { try await host.generate(request) }
         let marker = directory.appendingPathComponent("request")
         let deadline = ContinuousClock.now.advanced(by: .seconds(4))
@@ -230,6 +249,7 @@ enum AppleFoundationModel {
         sample = green
         for _ in 0..<3 {
             precondition(!host.memoryAllows(config))
+            precondition(!host.canEnqueueGeneration(config))
             do { try await host.startIfConfigured(); fatalError("Restart during cooldown") }
             catch is MacLocalInference.MemoryUnavailable {}
             clock = clock.advanced(by: .seconds(10))
@@ -279,20 +299,60 @@ enum AppleFoundationModel {
         try await host.startIfConfigured()
         let gracefulPID = Int32(try String(contentsOf: pidFile, encoding: .utf8))!
         host.stop()
+        precondition(host.canEnqueueGeneration(config))
+        precondition(!host.memoryAllows(config))
+        let restarting = Task { try await host.generate(request) }
         let grace = ContinuousClock.now.advanced(by: .seconds(5))
         while kill(gracefulPID, 0) == 0 && ContinuousClock.now < grace { try await Task.sleep(for: .milliseconds(20)) }
         precondition(kill(gracefulPID, 0) == -1 && errno == ESRCH)
         print("Passed bounded graceful shutdown of an unresponsive child")
+        let resumed = try await restarting.value
+        precondition(resumed.contains("fixture answer"))
+        let resumedPID = Int32(try String(contentsOf: pidFile, encoding: .utf8))!
+        precondition(resumedPID != gracefulPID)
+        host.stop()
+        let rechecked = Task { try await host.generate(request) }
+        try await Task.sleep(for: .milliseconds(100))
+        sample = MacInferenceMemory(pressure: 1, headroom: gib, physicalBytes: 16 * gib)
+        do {
+            _ = try await rechecked.value
+            fatalError("Cold restart ignored lost headroom")
+        } catch is MacLocalInference.MemoryUnavailable {}
+        let deniedPID = Int32(try String(contentsOf: pidFile, encoding: .utf8))!
+        precondition(deniedPID == resumedPID)
+        print("Passed fresh cold admission after ordinary shutdown")
+        sample = green
+        clock = clock.advanced(by: .seconds(31))
+        try await host.startIfConfigured()
+        let retiringPID = Int32(try String(contentsOf: pidFile, encoding: .utf8))!
+        host.stop()
+        let waiting = Task { try await host.generate(request) }
+        try await Task.sleep(for: .milliseconds(100))
+        waiting.cancel()
+        do {
+            _ = try await waiting.value
+            fatalError("Cancelled request restarted the worker")
+        } catch is CancellationError {}
+        let draining = Task { try await host.generate(request) }
+        try await Task.sleep(for: .milliseconds(100))
+        host.setConfigurationForVerification(config)
+        do {
+            _ = try await draining.value
+            fatalError("Worker restarted after the selection changed")
+        } catch is CancellationError {}
+        let changed = Int32(try String(contentsOf: pidFile, encoding: .utf8))!
+        precondition(changed == retiringPID)
+        print("Passed restart during ordinary shutdown, cancellation and changed configuration")
 
         try Data().write(to: directory.appendingPathComponent("hold-load"))
         let loading = Task { try await host.startIfConfigured() }
         let loadDeadline = ContinuousClock.now.advanced(by: .seconds(4))
-        var loadingPID = gracefulPID
-        while loadingPID == gracefulPID && ContinuousClock.now < loadDeadline {
+        var loadingPID = retiringPID
+        while loadingPID == retiringPID && ContinuousClock.now < loadDeadline {
             try await Task.sleep(for: .milliseconds(20))
-            loadingPID = Int32((try? String(contentsOf: pidFile, encoding: .utf8)) ?? "") ?? gracefulPID
+            loadingPID = Int32((try? String(contentsOf: pidFile, encoding: .utf8)) ?? "") ?? retiringPID
         }
-        precondition(loadingPID != gracefulPID)
+        precondition(loadingPID != retiringPID)
         sample?.swapoutBytes += outLimit
         sample?.swapinBytes += inLimit
         do { try await loading.value; fatalError("Swap thrashing during preload was accepted") }

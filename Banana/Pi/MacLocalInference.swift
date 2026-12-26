@@ -7,7 +7,7 @@ import os
 @MainActor
 final class MacLocalInference: ObservableObject {
     struct InferenceMetrics: Equatable, Sendable {
-        let ttftMs: Int
+        let ttftMs: Int?
         let decodeTokensPerSecond: Double?
         let totalMs: Int
         let completionTokens: Int?
@@ -360,6 +360,7 @@ final class MacLocalInference: ObservableObject {
         }
         let alive = process?.isRunning == true
         if alive && stopping {
+            guard stoppedForMemory else { return "the previous model worker is still stopping" }
             let detail = lastMemoryStopDetail ?? "stopping after a memory pause"
             logThrottledDenial(detail, sample: { currentMemory() }, weightBytes: nil, modelId: config.modelId)
             return detail
@@ -380,6 +381,33 @@ final class MacLocalInference: ObservableObject {
 
     func memoryAllows(_ config: Configuration) -> Bool {
         memoryDenialDetail(config) == nil
+    }
+
+    private func retiringWorker(for modelID: String) -> Process? {
+        guard stopping, !stoppedForMemory, configuration?.modelId == modelID,
+              let process, process.isRunning else { return nil }
+        return process
+    }
+
+    func canEnqueueGeneration(_ config: Configuration) -> Bool {
+        retiringWorker(for: config.modelId) != nil || memoryAllows(config)
+    }
+
+    private func waitForRetiringWorker(for modelID: String) async throws {
+        guard let child = retiringWorker(for: modelID) else { return }
+        let generation = stopGeneration
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while child.isRunning {
+            guard ContinuousClock.now < deadline else {
+                throw AssistantFailure(message: "The previous model worker is still stopping. Try again.")
+            }
+            try await Task.sleep(for: .milliseconds(25))
+            guard generation == stopGeneration, configuration?.modelId == modelID else {
+                if stoppedForMemory { throw MemoryUnavailable(detail: lastMemoryStopDetail) }
+                throw CancellationError()
+            }
+        }
+        try Task.checkCancellation()
     }
 
     func memoryUnavailableMessage(_ config: Configuration, remote: Bool = false) -> String? {
@@ -655,7 +683,7 @@ final class MacLocalInference: ObservableObject {
             clearConfiguration()
             return
         }
-        if activeGenerations == 0 && process?.isRunning == true {
+        if activeGenerations == 0 && !stopping && process?.isRunning == true {
             scheduleIdleUnload()
         }
     }
@@ -894,6 +922,9 @@ final class MacLocalInference: ObservableObject {
             throw error
         }
         defer { releaseGenerationSlot() }
+        if let modelID = input["modelId"] as? String {
+            try await waitForRetiringWorker(for: modelID)
+        }
         if process?.isRunning != true || !ready {
             let name = (configuration ?? resolvedConfiguration())?.name ?? "local model"
             onStatus?("Loading \(name) on your Mac…")
@@ -904,7 +935,8 @@ final class MacLocalInference: ObservableObject {
             try await startIfConfigured()
             PerformanceTelemetry.shared.finish(loadInterval, name: requestedModel, outcome: "success")
         } catch {
-            PerformanceTelemetry.shared.finish(loadInterval, name: requestedModel, outcome: Task.isCancelled ? "cancelled" : "failure")
+            PerformanceTelemetry.shared.finish(loadInterval, name: requestedModel, outcome: Task.isCancelled ? "cancelled" : "failure",
+                                               memoryDenied: error is MemoryUnavailable)
             throw error
         }
         onStatus?("")
@@ -973,12 +1005,13 @@ final class MacLocalInference: ObservableObject {
                     backend: backend, preferredToolName: preferred, requestBytes: requestBytes,
                     onTextDelta: onTextDelta, fallbackError: recoveryError)
             }
+            if recovered { ttftMs = nil }
             recordMetrics(from: json, config: config, started: started, measuredTtftMs: ttftMs)
             var summary = inferenceSummary(config, started: started, outcome: "success")
             summary["promptTokens"] = PerformanceSummary.size((json["usage"] as? [String: Any])?["prompt_tokens"] as? Int)
             summary["outputTokens"] = PerformanceSummary.size(lastMetrics?.completionTokens)
             summary["cachedTokens"] = PerformanceSummary.size(lastMetrics?.cachedPromptTokens)
-            summary["ttft"] = PerformanceSummary.milliseconds(ttftMs.map(Double.init))
+            summary["ttft"] = PerformanceSummary.firstToken(ttftMs, streaming: shouldStream && !recovered)
             summary["prefill"] = PerformanceSummary.milliseconds((json["timings"] as? [String: Any])?["prompt_ms"] as? Double)
             summary["decode"] = PerformanceSummary.milliseconds((json["timings"] as? [String: Any])?["predicted_ms"] as? Double)
             summary["recovery"] = recovered ? "yes" : "no"
@@ -1000,7 +1033,10 @@ final class MacLocalInference: ObservableObject {
             #endif
             return output
         } catch {
-            PerformanceTelemetry.shared.record(inferenceSummary(config, started: started, outcome: Task.isCancelled ? "cancelled" : "failure"))
+            var failure = inferenceSummary(config, started: started, outcome: Task.isCancelled ? "cancelled" : "failure")
+            if error is MemoryUnavailable || stoppedForMemory { failure["recovery"] = "memoryStop" }
+            else if recovered { failure["recovery"] = "failed" }
+            PerformanceTelemetry.shared.record(failure)
             onTextDelta?("")
             try Task.checkCancellation()
             try requireCurrent(child)
@@ -1137,20 +1173,10 @@ final class MacLocalInference: ObservableObject {
         let completionTokens = (usage?["completion_tokens"] as? NSNumber)?.intValue
         let cachedTokens = ((usage?["prompt_tokens_details"] as? [String: Any])?["cached_tokens"] as? NSNumber)?.intValue
             ?? (timings?["cached_n"] as? NSNumber)?.intValue
-        let serverPromptMs = (timings?["prompt_ms"] as? NSNumber)?.doubleValue
-        let ttftMs = measuredTtftMs ?? serverPromptMs.map { Int($0.rounded()) } ?? totalMs
-        let predictedTPS = (timings?["predicted_per_second"] as? NSNumber)?.doubleValue
-        let decodeTPS: Double?
-        if let predictedTPS, predictedTPS.isFinite, predictedTPS > 0 {
-            decodeTPS = predictedTPS
-        } else if let completionTokens, completionTokens > 1 {
-            let decodeMs = max(1, totalMs - ttftMs)
-            decodeTPS = decodeMs >= 15 ? Double(completionTokens) / (Double(decodeMs) / 1000.0) : nil
-        } else {
-            decodeTPS = nil
-        }
+        let decodeTPS = PerformanceSummary.decodeRate(reported: (timings?["predicted_per_second"] as? NSNumber)?.doubleValue,
+                                                      completionTokens: completionTokens, totalMs: totalMs, firstTokenMs: measuredTtftMs)
         lastMetrics = InferenceMetrics(
-            ttftMs: max(0, ttftMs),
+            ttftMs: measuredTtftMs,
             decodeTokensPerSecond: decodeTPS,
             totalMs: totalMs,
             completionTokens: completionTokens,

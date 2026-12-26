@@ -4,7 +4,7 @@ struct PerformanceSummary: Codable, Equatable, Sendable {
     var fields: [String: String]
     var count: Int = 1
 
-    static let tools: Set<String> = ["app_workspace", "nutrition_view", "filter_nutrition", "prepare_meal", "prepare_event", "prepare_task", "prepare_mail_reply", "check_calendar_interval", "check_time_from_mail", "create_note", "day_plan", "find_free_time", "list_calendar_events", "list_notes", "list_tasks", "read_booking_link", "read_mail_attachments", "read_mail_inbox", "read_mail_thread", "read_note", "read_nutrients", "read_personal_context", "read_podcasts", "read_routines", "read_sleep_health", "read_weather", "read_workouts", "search_app", "search_contacts", "search_mail"]
+    static let tools: Set<String> = ["check_reply", "read_thread", "read_attachments", "check_time", "prepare_event_rsvp", "app_workspace", "nutrition_view", "filter_nutrition", "prepare_meal", "prepare_event", "prepare_task", "prepare_mail_reply", "check_calendar_interval", "check_time_from_mail", "create_note", "day_plan", "find_free_time", "list_calendar_events", "list_notes", "list_tasks", "read_booking_link", "read_mail_attachments", "read_mail_inbox", "read_mail_thread", "read_note", "read_nutrients", "read_personal_context", "read_podcasts", "read_routines", "read_sleep_health", "read_weather", "read_workouts", "search_app", "search_contacts", "search_mail"]
     static let models: Set<String> = ["qwen3.5-4b-4bit", "gemma-4-26b-a4b-it-4bit", "nemotron-3.5-bolt-e4b-optiq-4bit", "qwen3.8-27b-4bit", "apple-foundation"]
 
     static func collectedFields(_ fields: [String: String]) -> [String: String] {
@@ -13,6 +13,15 @@ struct PerformanceSummary: Codable, Equatable, Sendable {
             "cachedTokens", "contextLimit", "outputLimit", "engine", "thinking", "adapter", "recovery", "runtime",
             "quantization", "chip", "chipClass", "hasInput", "hasOutput", "modelCalls", "toolCalls"]
         return fields.filter { keys.contains($0.key) }
+    }
+
+    static func chip(_ brand: String) -> (String, String) {
+        let words = brand.split(separator: " ")
+        guard words.first == "Apple", words.count >= 2 else { return ("other", "other") }
+        let family = String(words[1])
+        guard ["M1", "M2", "M3", "M4", "M5", "M6", "A15", "A16", "A17", "A18", "A19", "A20"].contains(family) else { return ("other", "other") }
+        let variant = words.contains("Ultra") ? "ultra" : words.contains("Max") ? "max" : words.contains("Pro") ? "pro" : "base"
+        return (family, variant)
     }
 
     static func size(_ value: Int?) -> String {
@@ -52,6 +61,18 @@ struct PerformanceSummary: Codable, Equatable, Sendable {
         case 6...10: return "6-10"
         default: return "11+"
         }
+    }
+
+    static func firstToken(_ milliseconds: Int?, streaming: Bool) -> String {
+        guard streaming else { return "buffered" }
+        return self.milliseconds(milliseconds.map(Double.init))
+    }
+
+    static func decodeRate(reported: Double?, completionTokens: Int?, totalMs: Int, firstTokenMs: Int?) -> Double? {
+        if let reported, reported.isFinite, reported > 0 { return reported }
+        guard let completionTokens, completionTokens > 1, let firstTokenMs, firstTokenMs >= 0,
+              totalMs - firstTokenMs >= 15 else { return nil }
+        return Double(completionTokens - 1) * 1000 / Double(totalMs - firstTokenMs)
     }
 
     static func elapsed(_ start: ContinuousClock.Instant) -> Double {

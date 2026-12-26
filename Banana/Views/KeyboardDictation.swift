@@ -2,6 +2,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import AVFAudio
 
 @MainActor
 final class KeyboardDictation: NSObject {
@@ -12,6 +13,9 @@ final class KeyboardDictation: NSObject {
     private let voice = VoiceSession()
     private let correctionTracker = InAppDictationCorrectionTracker()
     private var observing = false
+    private var prewarm: Task<Void, Never>?
+    private var lastPressure: ContinuousClock.Instant?
+    private var lastAttempt: ContinuousClock.Instant?
 
     func observe() {
         guard !observing else { return }
@@ -27,10 +31,39 @@ final class KeyboardDictation: NSObject {
             center.addObserver(self, selector: #selector(changed), name: event, object: nil)
         }
         center.addObserver(self, selector: #selector(refresh), name: UIResponder.keyboardDidShowNotification, object: nil)
+        center.addObserver(self, selector: #selector(cancelPrewarm), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(unload), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
     }
 
+    private func prepareDictationUpgrade() {
+        #if !targetEnvironment(simulator) && !STRESS_DEVICE_AUDIT
+        guard prewarm == nil, !VoiceSession.inUse,
+              lastAttempt.map({ $0.duration(to: .now) >= .seconds(60) }) ?? true else { return }
+        prewarm = Task(priority: .utility) {
+            defer { prewarm = nil }
+            do {
+                try await Task.sleep(for: .seconds(1))
+                guard field?.isFirstResponder == true, !VoiceSession.inUse, !Task.isCancelled,
+                      DictationResidency.canPrewarm(
+                        active: UIApplication.shared.applicationState == .active,
+                        authorized: AVAudioApplication.shared.recordPermission == .granted,
+                        lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                        thermal: ProcessInfo.processInfo.thermalState,
+                        availableMB: MemoryLog.availableMB(), lastPressure: lastPressure) else { return }
+                lastAttempt = .now
+                try await DictationModel.shared.prepareUpgradeIfNeeded()
+            } catch {}
+        }
+        #endif
+    }
+
+    @objc private func cancelPrewarm() {
+        prewarm?.cancel()
+    }
+
     @objc private func unload() {
+        lastPressure = .now
+        cancelPrewarm()
         Task { await DictationModel.shared.unload() }
     }
 
@@ -43,6 +76,7 @@ final class KeyboardDictation: NSObject {
             originalAccessory = accessory
         }
         field = input
+        prepareDictationUpgrade()
         let bar = UIHostingConfiguration {
             VoiceControls(voice: self.voice, start: self.dictate, dismissKeyboard: {
                 self.field?.resignFirstResponder()

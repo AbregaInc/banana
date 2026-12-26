@@ -13,6 +13,9 @@ import { bool, obj, opt, str, unsafe } from '@earendil-works/pi-schema';
 import {
   defaultBananaPolicyRules,
   evaluatePolicyRules,
+  followsMailProposal,
+  canonicalToolKey,
+  WRITE_DRAFT_TOOLS,
   ruleMatchesToolName,
   UNTRUSTED_READ_TOOLS,
   type PolicyEvalContext,
@@ -48,7 +51,14 @@ function userMessageText(content: Message['content']): string {
 }
 
 async function readActiveTurnPolicyContext(api: HookApi, ctx: Context): Promise<PolicyEvalContext> {
-  let latestUserText = '';
+  let latestUserText: string | undefined;
+  const previousTools: string[] = [];
+  const previousWrites = new Set<string>();
+  const context = (): PolicyEvalContext => ({
+    latestUserText: latestUserText ?? '',
+    hasUntrustedReadInTurn,
+    priorMailProposal: followsMailProposal(previousTools), previousWrites,
+  });
   let hasUntrustedReadInTurn = false;
   let cursor = undefined;
 
@@ -61,12 +71,20 @@ async function readActiveTurnPolicyContext(api: HookApi, ctx: Context): Promise<
         const message = messages[i];
         if (message.role === 'toolResult') {
           const toolResult = message as ToolResultMessage;
-          if (UNTRUSTED_READ_TOOLS.has(toolResult.toolName)) {
+          if (latestUserText !== undefined) {
+            previousTools.unshift(toolResult.toolName);
+          } else if (UNTRUSTED_READ_TOOLS.has(toolResult.toolName)) {
             hasUntrustedReadInTurn = true;
           }
+        } else if (message.role === 'assistant' && latestUserText !== undefined) {
+          for (const part of message.content) {
+            if (part.type === 'toolCall' && WRITE_DRAFT_TOOLS.has(part.name)) {
+              previousWrites.add(canonicalToolKey(part.name, part.arguments));
+            }
+          }
         } else if (message.role === 'user') {
+          if (latestUserText !== undefined) return context();
           latestUserText = userMessageText(message.content);
-          return { latestUserText, hasUntrustedReadInTurn };
         }
       }
     }
@@ -74,7 +92,7 @@ async function readActiveTurnPolicyContext(api: HookApi, ctx: Context): Promise<
     cursor = page.next;
   }
 
-  return { latestUserText, hasUntrustedReadInTurn };
+  return context();
 }
 
 export function createBananaPolicyExtension(options: BananaPolicyExtensionOptions = {}) {

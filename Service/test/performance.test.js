@@ -31,3 +31,27 @@ test('anonymous performance endpoint stores summaries without an account and ret
   await runJob(s.deps);
   assert.equal(await s.count('diagnostics'), 1);
 });
+
+test('Beta dictation and mail outcomes retain only metric fields on each platform', async () => {
+  const s = setup();
+  for (const platform of ['iphone', 'ipad', 'mac']) {
+    const body = { ...batch(payload), channel: platform === 'mac' ? 'direct' : 'dev', platform, reports: [
+      { kind: 'performance', payload: { operation: 'dictationStop', name: 'inApp', outcome: 'success', duration: '100-499',
+        count: 2, transcript: 'private', recording: 'private' } },
+      { kind: 'performance', payload: { operation: 'overnightDraft', outcome: 'memoryDeferred',
+        count: 1, subject: 'private', address: 'private', body: 'private' } },
+      { kind: 'performance', payload: { operation: 'inference', ttft: 'buffered', prefill: '50-99',
+        outcome: 'success', count: 3, prompt: 'private', completion: 'private' } },
+    ] };
+    assert.equal((await s.call('POST', '/v1/performance', { body })).status, 204);
+  }
+  const rows = await s.db.all('SELECT * FROM diagnostics');
+  assert.equal(rows.length, 9);
+  for (const platform of ['iphone', 'ipad', 'mac']) {
+    const stored = rows.filter(row => row.platform === platform).map(row => JSON.parse(row.payload));
+    assert.equal(stored.find(r => r.operation === 'dictationStop').count, 2);
+    assert.equal(stored.find(r => r.operation === 'overnightDraft').outcome, 'memoryDeferred');
+    assert.equal(stored.find(r => r.operation === 'inference').ttft, 'buffered');
+    assert.ok(!JSON.stringify(stored).includes('private'));
+  }
+});

@@ -2,6 +2,86 @@
 import XCTest
 
 final class MailPiReplyTests: XCTestCase {
+    func testPresentationKeepsSavedDraftsDistinctFromQuestionsAndNotes() {
+        XCTAssertEqual(MailAIOutcome.draft("Response").presentation(overnight: true), "overnightDraftShown")
+        XCTAssertEqual(MailAIOutcome.note("Review").presentation(overnight: true), "overnightNoteShown")
+        XCTAssertEqual(MailAIOutcome.noReply("Read").presentation(overnight: false), "manualNoReplyShown")
+    }
+
+    @MainActor
+    func testModelSelectionDoesNotHideOvernightAdmissionDenial() async throws {
+        struct Pressure: MailModelResourceFailure {}
+        var localCalls = 0
+        var appleCalls = 0
+        let local = MailAIModel(provider: "mac-local", modelId: "configured") { raw in
+            localCalls += 1
+            let request = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String])
+            XCTAssertEqual(request["modelId"], "configured")
+            XCTAssertEqual(request["backend"], "mac-local")
+            return "local"
+        }
+        let fallback = MailAIModel(provider: "apple-foundation") { _ in appleCalls += 1; return "apple" }
+        let denied = MailAIModel.selecting(local: local, denied: Pressure(), overnight: true, fallback: fallback)
+        do {
+            _ = try await denied.classify([:])
+            XCTFail("Expected an explicit deferral")
+        } catch is Pressure {}
+        XCTAssertEqual(localCalls + appleCalls, 0)
+        let selected = MailAIModel.selecting(local: nil, denied: nil, overnight: true, fallback: fallback)
+        _ = try await selected.classify([:])
+        let manual = MailAIModel.selecting(local: local, denied: Pressure(), overnight: false, fallback: fallback)
+        _ = try await manual.classify([:])
+        let ready = MailAIModel.selecting(local: local, denied: nil, overnight: true, fallback: fallback)
+        _ = try await ready.classify([:])
+        XCTAssertEqual(localCalls, 1)
+        XCTAssertEqual(appleCalls, 2)
+    }
+
+    @MainActor
+    func testModelPressureSurvivesBridgeAndStopsFurtherAttempts() async throws {
+        struct Pressure: MailModelResourceFailure {}
+        var attempts = 0
+        let gate = MailPiReply.AccessGate {}
+        let model = MailAIModel(provider: "mac-local") { _ in
+            attempts += 1
+            throw Pressure()
+        }
+        for _ in 0..<2 {
+            do {
+                _ = try await gate.generate("{}", using: model)
+                XCTFail("Pressure must interrupt this workflow")
+            } catch is Pressure {}
+        }
+        XCTAssertTrue(gate.denied is Pressure)
+        XCTAssertEqual(attempts, 1)
+        let retry = MailPiReply.AccessGate {}
+        let recovered = try await retry.generate("{}", using: MailAIModel(provider: "mac-local") { _ in "ok" })
+        XCTAssertEqual(recovered, "ok")
+    }
+
+    @MainActor
+    func testModelBridgeRechecksAccessAndDoesNotMaskOrdinaryErrors() async throws {
+        struct Revoked: Error {}
+        struct Transient: Error {}
+        var available = true
+        let gate = MailPiReply.AccessGate {
+            if !available { throw Revoked() }
+        }
+        do {
+            _ = try await gate.generate("{}", using: MailAIModel(provider: "mac-local") { _ in throw Transient() })
+            XCTFail()
+        } catch is Transient {}
+        XCTAssertNil(gate.denied)
+        do {
+            _ = try await gate.generate("{}", using: MailAIModel(provider: "mac-local") { _ in
+                available = false
+                return "blocked"
+            })
+            XCTFail()
+        } catch is Revoked {}
+        XCTAssertTrue(gate.denied is Revoked)
+    }
+
     private let email = "Hi,\nCan you confirm the room is Oak? We could also use Birch or Cedar.\nThanks"
 
     private func evidence(_ text: String, outgoing: Bool = false) -> MailDraftWorkflow.Evidence {

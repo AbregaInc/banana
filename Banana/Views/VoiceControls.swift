@@ -23,6 +23,8 @@ struct VoiceControls: View {
                 }
             case .preparing:
                 progress("Preparing…")
+            case .optimizing:
+                progress("Optimizing dictation…")
             case .offer(let bytes):
                 Button { voice.install(bytes: bytes) } label: {
                     Text("Download dictation · \(size(bytes))")
@@ -33,7 +35,7 @@ struct VoiceControls: View {
                 Spacer(minLength: 0)
             case .downloading(let done, let total):
                 if done == total {
-                    progress("Checking download…")
+                    progress("Finishing setup…")
                 } else {
                     ProgressView(value: Double(done), total: Double(total))
                         .accessibilityLabel("Downloading dictation")

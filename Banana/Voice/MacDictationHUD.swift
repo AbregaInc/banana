@@ -153,11 +153,16 @@ private struct MacDictationHUDView: View {
                 dismissButton
 
             case .downloading(let done, let total):
-                ProgressView(value: Double(done), total: Double(max(1, total)))
-                    .frame(width: 90)
-                Text("\(ByteCountFormatter.string(fromByteCount: done, countStyle: .file))")
-                    .font(.footnote)
-                    .monospacedDigit()
+                if done >= total {
+                    ProgressView().controlSize(.small)
+                    Text("Optimizing dictation…").font(.callout)
+                } else {
+                    ProgressView(value: Double(done), total: Double(max(1, total)))
+                        .frame(width: 90)
+                    Text("\(ByteCountFormatter.string(fromByteCount: done, countStyle: .file))")
+                        .font(.footnote)
+                        .monospacedDigit()
+                }
                 Button {
                     controller.cancelModelDownloadFromHUD()
                 } label: {

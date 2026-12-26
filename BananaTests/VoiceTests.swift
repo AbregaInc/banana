@@ -437,7 +437,7 @@ final class VoiceTests: XCTestCase {
             deliveredQuestions.append(question)
             if question == "What is next?" {
                 pushDelta("Your next meeting is at three. ")
-                return nil
+                return "I haven't moved it."
             }
             return "You are all set."
         }
@@ -454,8 +454,53 @@ final class VoiceTests: XCTestCase {
         XCTAssertNil(session.lastRecoveryID)
         XCTAssertNil(store.record(for: saved.id))
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.audioURL(for: saved).path))
-        XCTAssertEqual(speaker.spoken, ["Your next meeting is at three.", "You are all set."])
+        XCTAssertEqual(speaker.spoken, ["Your next meeting is at three.", "I haven't moved it.", "You are all set."])
         XCTAssertGreaterThanOrEqual(recordCalls, 3)
+    }
+
+    @MainActor
+    func testCancelledOrInterruptedSpeechIgnoresLateDeltasAndFinalAnswer() async throws {
+        for (cancel, abort) in [(true, false), (false, false), (false, true)] {
+            let speaker = MockVoiceSpeechPlayer()
+            let session = VoiceSession()
+            var recordings = 0
+            var interruptions = 0
+            var finished = false
+            var resume: CheckedContinuation<Void, Never>?
+            session.environment = VoiceEnvironment(
+                status: { .ready },
+                install: { _ in },
+                prepare: { _ in },
+                requestPermission: { true },
+                canRecord: { true },
+                record: { _ in
+                    recordings += 1
+                    if recordings == 1 { return "What changed?" }
+                    try await Task.sleep(for: .seconds(20))
+                    throw CancellationError()
+                },
+                makeSpeaker: { speaker }
+            )
+            session.start(conversation: true, onInterrupt: { interruptions += 1 }) { _, push in
+                push("Your request is pending. ")
+                await withCheckedContinuation { resume = $0 }
+                push("This sentence arrived late. ")
+                finished = true
+                if abort { throw VoiceFailure.answer }
+                return "Here is another answer."
+            }
+            try await waitUntil { resume != nil && session.phase == .speaking }
+            if cancel { session.cancel() } else { session.interruptReply() }
+            resume?.resume()
+            try await waitUntil { finished && (cancel || recordings == 2) }
+            XCTAssertTrue(speaker.stopped)
+            XCTAssertEqual(speaker.spoken, ["Your request is pending."])
+            XCTAssertEqual(speaker.finishCount, 0)
+            XCTAssertEqual(interruptions, cancel ? 0 : 1)
+            XCTAssertEqual(recordings, cancel ? 1 : 2)
+            if cancel { XCTAssertEqual(session.phase, .idle) }
+            session.cancel()
+        }
     }
 
     private func writeVoiceTestWAV(to url: URL, durationSeconds: TimeInterval) throws {
@@ -570,6 +615,40 @@ final class VoiceAgentFoundationTests: XCTestCase {
         XCTAssertEqual(quiet.update(seconds: 0.5, power: -39), .listen)
         XCTAssertEqual(quiet.update(seconds: 1.2, power: -65), .listen)
         XCTAssertEqual(quiet.update(seconds: 1.4, power: -65), .finish)
+    }
+
+    func testSpokenPreviewPreservesFinalQualificationAndDefersUnstableMarkup() {
+        for response in [
+            "I have prepared your reply for review. I haven't sent it.",
+            "Your event is still on the calendar. Nobody was notified.",
+            "I found the [message. Open it](https://plan.example/thread) from the office.",
+            "This draft is waiting for approval. **Nothing has been sent.**",
+            "A corrected total is available. The amount is $9.05, not $90.50.",
+            "Your appointment is with Dr. Haddad at 10 a.m. in the main lobby."
+        ] {
+            for cadence in [1, 7, response.count, response.count + 1] {
+                var preview = SpokenPreview()
+                var chunker = SpokenChunker()
+                var spoken: [String] = []
+                for count in stride(from: cadence, through: response.count, by: cadence) {
+                    if let part = preview.delta(String(response.prefix(count))) {
+                        spoken += chunker.push(part)
+                    }
+                }
+                let final = SpokenFormatter.plainSpeech(fromMarkdown: response)
+                spoken += chunker.finish(remaining: preview.remaining(final))
+                XCTAssertEqual(spoken.joined(separator: " "), final)
+            }
+        }
+    }
+
+    func testSpokenPreviewNeverSplicesAnEarlierSentenceIntoACorrection() {
+        var preview = SpokenPreview()
+        let original = "The package is due by Friday. I"
+        XCTAssertEqual(preview.delta(original), "The package is due by Friday. ")
+        XCTAssertNil(preview.delta(original))
+        XCTAssertNil(preview.delta("The office corrected the date. I"))
+        XCTAssertEqual(preview.remaining("The package is due by Thursday."), "Correction. The package is due by Thursday.")
     }
 
     func testSpokenFormatterAndChunkerStreamPlainSentencesSafely() {

@@ -303,7 +303,12 @@ final class SystemDictationController: ObservableObject {
 
     func downloadModelFromHUD(bytes: Int64) {
         hudLifecycle.startModelDownload(bytes: bytes) { report in
-            try await DictationModel.shared.install(report: report)
+            try await PerformanceTelemetry.shared.measure(.dictationSetup, source: .system) {
+                try await PerformanceTelemetry.shared.measure(.dictationInstall, source: .system) {
+                    try await DictationModel.shared.install(report: report)
+                }
+                try await DictationModel.shared.prewarmIfInstalled()
+            }
         }
     }
 
@@ -328,7 +333,9 @@ final class SystemDictationController: ObservableObject {
             let targetProbe = await MacPasteTransactionController.probeFocusedTargetAsync()
             guard !Task.isCancelled else { return }
             do {
-                let text = try await recovery.transcribe(id)
+                let text = try await PerformanceTelemetry.shared.measure(.dictationRecovery, source: .system) {
+                    try await recovery.transcribe(id)
+                }
                 guard !Task.isCancelled else { return }
                 let delivered = await self.deliverText(text, targetProbe: targetProbe)
                 if delivered {
@@ -418,6 +425,8 @@ final class SystemDictationController: ObservableObject {
     }
 
     private func runCapturePipeline() async {
+        let timing = DictationTiming(source: .system)
+        defer { timing.finish() }
         do {
             #if !BANANA_PUBLIC
             Task(priority: .utility) {
@@ -431,12 +440,14 @@ final class SystemDictationController: ObservableObject {
 
             if case .missing(let bytes) = try await DictationModel.shared.status() {
                 hotKeyController?.resetSessionState()
+                timing.recording("unavailable")
                 hudLifecycle.handleMissingModel(bytes: bytes)
                 return
             }
 
             guard await AVAudioApplication.requestRecordPermission() else {
                 hotKeyController?.resetSessionState()
+                timing.recording("denied")
                 showTransientPhase(.needsMicrophone, dismissAfterSeconds: 6)
                 return
             }
@@ -456,6 +467,7 @@ final class SystemDictationController: ObservableObject {
             let preferredMic = MacAudioDeviceManager.preferredInputDeviceIDForCapture()
             let capture = VoiceCapture()
             try await capture.start(conversation: false, preferredInputDeviceID: preferredMic)
+            timing.recording()
             try Task.checkCancellation()
 
             hudLifecycle.showPersistent(.listening(seconds: 0, handsFree: activeHandsFree))
@@ -499,6 +511,7 @@ final class SystemDictationController: ObservableObject {
                 }
 
                 stoppedAt = .now
+                timing.stopped(stoppedAt)
                 try Task.checkCancellation()
 
                 duckingController.restore()
@@ -521,14 +534,18 @@ final class SystemDictationController: ObservableObject {
                     chunkedRemaining: finish.chunkedRemainingSamples,
                     stoppedAt: stoppedAt
                 )
+                timing.report = result?.report
                 if let result { VoiceSession.diagnostics("🎙 system dictation", result.report.line) }
                 if let result, result.report.source == .chunked || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     rawTranscript = result.text
                 } else {
-                    rawTranscript = try await DictationModel.shared.transcribe(finish.wavURL, hints: hints)
+                    rawTranscript = try await PerformanceTelemetry.shared.measure(.dictationFallback, source: .system) {
+                        try await DictationModel.shared.transcribe(finish.wavURL, hints: hints)
+                    }
                 }
 
                 try Task.checkCancellation()
+                timing.finish(rawTranscript)
                 let trimmed = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else {
                     dismissHUD()

@@ -1,4 +1,10 @@
-import { hideQuotedData } from './request-language.ts';
+import { hideQuotedData, proposalMailAccess, turnRestrictions, userInstruction } from './request-language.ts';
+
+import type { NativeMessage } from './types.ts';
+
+export { proposalMailAccess };
+
+export const MAIL_READ_TOOLS = new Set(['search_mail', 'read_mail_inbox', 'read_mail_thread', 'read_mail_attachments']);
 
 export const UNTRUSTED_READ_TOOLS = new Set([
   'read_mail_thread',
@@ -43,7 +49,7 @@ export interface WritePermissions {
 }
 
 export function writePermissions(latestUserText: string): WritePermissions {
-  const unquoted = hideQuotedData(latestUserText);
+  const unquoted = hideQuotedData(userInstruction(latestUserText));
   const normalized = unquoted.replace(/’/g, "'");
   const prohibitsAllWrites =
     /\b(?:don't|do not|never)\s+(?:create|make|save|prepare|draft|add|log|set|modify|change)\b[^.!?\n]{0,30}\b(?:anything|any\s+(?:changes?|records?|drafts?))\b/i.test(
@@ -252,6 +258,64 @@ export interface PolicyCall {
 export interface PolicyEvalContext {
   readonly latestUserText: string;
   readonly hasUntrustedReadInTurn: boolean;
+  readonly priorMailProposal?: boolean;
+  readonly previousWrites?: ReadonlySet<string>;
+}
+
+export function followsMailProposal(previousTools: ReadonlyArray<string>): boolean {
+  const lastRead = previousTools.findLastIndex(name => MAIL_READ_TOOLS.has(name));
+  return lastRead >= 0 && previousTools.slice(lastRead + 1).some(name => WRITE_DRAFT_TOOLS.has(name));
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) sorted[key] = canonicalize(entry);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export function canonicalToolKey(name: string, args: unknown): string {
+  return `${name}:${JSON.stringify(canonicalize(args && typeof args === 'object' ? args : {}))}`;
+}
+
+export function priorProposalContext(messages: ReadonlyArray<NativeMessage>) {
+  const turn = messages.findLastIndex(message => message.role === 'user');
+  if (turn <= 0) return {};
+  const prior = messages.slice(0, turn);
+  const exchange = prior.slice(prior.findLastIndex(message => message.role === 'user') + 1);
+  if (!followsMailProposal(exchange.flatMap(message => message.role === 'toolResult' ? [message.toolName] : []))) return {};
+  const previousWrites = new Set<string>();
+  for (const message of exchange) {
+    if (message.role !== 'assistant') continue;
+    for (const part of message.content) {
+      if (part.type === 'toolCall' && WRITE_DRAFT_TOOLS.has(part.name)) {
+        previousWrites.add(canonicalToolKey(part.name, part.arguments));
+      }
+    }
+  }
+  return { priorMailProposal: true, previousWrites };
+}
+
+export function turnAccess(ctx: PolicyEvalContext) {
+  const instruction = userInstruction(ctx.latestUserText);
+  const { stopped, withdrawn, noReads, noWrites } = turnRestrictions(instruction);
+  const mail = ctx.priorMailProposal ? proposalMailAccess(instruction) : undefined;
+  const permissions = withdrawn || ctx.priorMailProposal ? writePermissions(instruction) : undefined;
+  function prohibits(name: string, args?: Record<string, unknown>) {
+    if (stopped || mail === 'clarify') return true;
+    if (WRITE_DRAFT_TOOLS.has(name)) {
+      if (noWrites || (permissions && !isWriteToolAllowed(name, permissions, true))) return true;
+      return !!(args && ctx.priorMailProposal && ctx.previousWrites?.has(canonicalToolKey(name, args)));
+    }
+    return noReads || (MAIL_READ_TOOLS.has(name) && mail === 'stop');
+  }
+  return { stopped, mail, prohibits };
 }
 
 export interface PolicyRule {
@@ -283,6 +347,13 @@ export const defaultBananaPolicyRules: ReadonlyArray<PolicyRule> = [
     decision: 'deny',
     reason: UNSUPPORTED_MAIL_FOLDER_MESSAGE,
     match: (call) => isUnsupportedFolderRequest(call),
+  },
+  {
+    id: 'deny-withdrawn-request',
+    decision: 'deny',
+    needsTurnContext: true,
+    reason: 'The user asked to stop this action.',
+    match: (call, ctx) => turnAccess(ctx).prohibits(call.name, call.arguments),
   },
   {
     id: 'deny-untrusted-write-drafts',

@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix='banana-memory-test-') as tmp:
     binary = root / 'VerifyMacWorker'
     subprocess.run(['swiftc', '-D', 'BANANA_AI', '-D', 'DEBUG', *[pi / f'{name}.swift' for name in
         ('MacInferenceMemory', 'MacLocalInference', 'LocalInferenceTransport', 'AssistantFailure', 'PinnedModelFiles')],
-        here / 'memory-test/Verification.swift', '-o', binary], check=True)
+        pi.parent / 'Model/PerformanceSummary.swift', here / 'memory-test/Verification.swift', '-o', binary], check=True)
     shutil.copy(pi / 'Resources/pi-inference-worker.py', root)
     worker = root / 'fake-worker'
     shutil.copy(here / 'memory-test/fake-worker.py', worker)

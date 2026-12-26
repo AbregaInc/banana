@@ -679,6 +679,12 @@ final class VoiceNoteStore: ObservableObject {
         #else
         let useParakeet = (LocalTranscriptionEngine.selected == .parakeet || initial.kind == .meeting) && TranscriptionService.parakeetAvailable
         #endif
+        let started = ContinuousClock.now
+        var outcome = "failure"
+        defer {
+            PerformanceTelemetry.shared.timed(.transcription, since: started, outcome: Task.isCancelled ? "cancelled" : outcome,
+                                              source: useParakeet ? .parakeet : .appleSpeech)
+        }
         let trace = DiagnosticJournal.shared.startSpan(
             "voiceNote.transcription",
             parent: parent,
@@ -832,6 +838,7 @@ final class VoiceNoteStore: ObservableObject {
             #endif
             let text = words.map(\.text).joined(separator: " ")
             guard var current = note(id) else {
+                outcome = "cancelled"
                 DiagnosticJournal.shared.finish(
                     trace,
                     status: .cancelled,
@@ -845,7 +852,8 @@ final class VoiceNoteStore: ObservableObject {
             current.transcript = text
             current.status = text.isEmpty ? .failed : .transcribed
             current.updatedAt = Date()
-            persist(current)
+            let saved = persist(current)
+            outcome = !saved ? "failure" : text.isEmpty ? "empty" : "success"
             DiagnosticJournal.shared.finish(
                 trace,
                 status: text.isEmpty ? .failed : .succeeded,
@@ -856,6 +864,7 @@ final class VoiceNoteStore: ObservableObject {
                 ])
         } catch {
             guard var current = note(id) else {
+                outcome = "cancelled"
                 DiagnosticJournal.shared.finish(
                     trace,
                     status: .cancelled,

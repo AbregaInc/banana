@@ -6,6 +6,16 @@ enum MailAIOutcome: Equatable {
     case questions(MailReplyPicker.Picker)
     case note(String)
     case noReply(String)
+
+    func presentation(overnight: Bool) -> String {
+        let prefix = overnight ? "overnight" : "manual"
+        switch self {
+        case .draft: return prefix + "DraftShown"
+        case .questions: return prefix + "QuestionsShown"
+        case .note: return prefix + "NoteShown"
+        case .noReply: return prefix + "NoReplyShown"
+        }
+    }
 }
 
 enum MailAIThinking: String { case off, low }
@@ -23,6 +33,26 @@ struct MailAIModel {
     var includeVoiceExemplars: Bool = true
     var generate: (String) async throws -> String
 
+    func classify(_ request: [String: Any]) async throws -> String {
+        var payload = request
+        if provider == "mac-local", let modelId {
+            payload["backend"] = provider
+            payload["modelId"] = modelId
+        }
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        return try await generate(String(decoding: data, as: UTF8.self))
+    }
+
+    static func selecting(local: MailAIModel?, denied: MailModelResourceFailure?,
+                          overnight: Bool, fallback: MailAIModel) -> MailAIModel {
+        guard var local else { return fallback }
+        if let denied {
+            guard overnight else { return fallback }
+            local.generate = { _ in throw denied }
+        }
+        return local
+    }
+
     static func wrapping(_ generate: @escaping ([String: Any]) async throws -> String) -> MailAIModel {
         MailAIModel(provider: "apple-foundation", includeVoiceExemplars: false, generate: { raw in
             guard let request = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
@@ -33,7 +63,41 @@ struct MailAIModel {
     }
 }
 
+protocol MailModelResourceFailure: Error {}
+
 enum MailPiReply {
+    @MainActor
+    final class AccessGate {
+        private(set) var denied: Error?
+        private let check: @MainActor () throws -> Void
+
+        init(_ check: @escaping @MainActor () throws -> Void) {
+            self.check = check
+        }
+
+        func generate(_ raw: String, using model: MailAIModel) async throws -> String {
+            try verify()
+            do {
+                let answer = try await model.generate(raw)
+                try verify()
+                return answer
+            } catch {
+                if error is MailModelResourceFailure { denied = error }
+                throw error
+            }
+        }
+
+        func verify() throws {
+            if let denied { throw denied }
+            do {
+                try check()
+            } catch {
+                denied = error
+                throw error
+            }
+        }
+    }
+
     typealias Failure = MailAIFailure
 
     struct Tools {

@@ -43,6 +43,48 @@ enum SpokenFormatter {
     }
 }
 
+struct SpokenPreview: Sendable {
+    private var sent = ""
+
+    mutating func delta(_ markdown: String) -> String? {
+        guard !markdown.isEmpty, !markdown.contains(where: { "`[<*_~".contains($0) }) else { return nil }
+        let plain = SpokenFormatter.plainSpeech(fromMarkdown: markdown)
+        guard plain.hasPrefix(sent), let boundary = Self.stabilizedSentenceOffset(in: plain),
+              boundary > sent.count else { return nil }
+        let prefix = String(plain.prefix(boundary))
+        let delta = String(prefix.dropFirst(sent.count))
+        sent = prefix
+        return delta
+    }
+
+    func remaining(_ plain: String) -> String? {
+        guard !plain.isEmpty, plain != sent.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        guard plain.hasPrefix(sent) else { return "Correction. " + plain }
+        let tail = String(plain.dropFirst(sent.count))
+        return tail.isEmpty ? nil : tail
+    }
+
+    private static func stabilizedSentenceOffset(in plain: String) -> Int? {
+        guard plain.count >= 24 else { return nil }
+        var lastBoundary: Int?
+        var index = plain.startIndex
+        var count = 0
+        while index < plain.endIndex {
+            let ch = plain[index]
+            let next = plain.index(after: index)
+            count += 1
+            if (ch == "." || ch == "!" || ch == "?"),
+               next < plain.endIndex,
+               plain[next].isWhitespace,
+               count >= 24 {
+                lastBoundary = count + 1
+            }
+            index = next
+        }
+        return lastBoundary
+    }
+}
+
 struct SpokenChunker: Sendable {
     private static let nonTerminalAbbreviations: Set<String> = [
         "dr.", "mr.", "mrs.", "ms.", "prof.", "sr.", "jr.", "st.", "vs.",
@@ -67,6 +109,11 @@ struct SpokenChunker: Sendable {
         let delta = String(fullText[start...])
         acceptedScalarCount = fullText.count
         return push(delta)
+    }
+
+    mutating func finish(remaining: String?) -> [String] {
+        let next = push(remaining ?? "")
+        return next + flush()
     }
 
     mutating func flush() -> [String] {
@@ -159,6 +206,9 @@ protocol VoiceSpeechPlayer: AnyObject {
 
 @MainActor
 final class StreamingSpeaker: NSObject, AVSpeechSynthesizerDelegate, VoiceSpeechPlayer {
+    var onFirstSpeech: ((Int) -> Void)?
+    private var enqueuedAt: ContinuousClock.Instant?
+    private var began = false
     private let synthesizer = AVSpeechSynthesizer()
     private var queuedCount = 0
     private var streamEnded = false
@@ -190,6 +240,7 @@ final class StreamingSpeaker: NSObject, AVSpeechSynthesizerDelegate, VoiceSpeech
             utterance.volume = 0
             utterance.rate = 0.62
         }
+        if enqueuedAt == nil { enqueuedAt = .now }
         synthesizer.speak(utterance)
     }
 
@@ -213,6 +264,16 @@ final class StreamingSpeaker: NSObject, AVSpeechSynthesizerDelegate, VoiceSpeech
         synthesizer.stopSpeaking(at: .immediate)
         waiting?.resume(throwing: VoiceFailure.interrupted)
         waiting = nil
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        let started = ContinuousClock.now
+        Task { @MainActor in
+            guard !self.began, let first = self.enqueuedAt, !self.cancelled else { return }
+            self.began = true
+            let elapsed = first.duration(to: started).components
+            self.onFirstSpeech?(Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000))
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

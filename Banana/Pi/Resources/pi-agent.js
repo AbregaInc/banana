@@ -24071,6 +24071,91 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   function hideQuotedData(value2) {
     return value2.replace(quoted, "[quoted text]");
   }
+  function userInstruction(value2) {
+    return value2.replace(/\n\nSelected (?:meeting note id: [0-9a-f-]{36}\b|calendar event: ")[\s\S]*$/i, "").trim();
+  }
+  var stopInstruction = /^(?:stop(?: now| here| that| this| working)?|never ?mind|nvm|forget (?:it|that)|(?:cancel|drop)(?: (?:it|that|this|(?:the|that|this|my) request))?|(?:let's )?leave (?:it|that|this) (?:there|alone)|(?:that is|that's) (?:all|enough)|(?:do not|don't) (?:continue|proceed|do anything(?: else| more)?|take (?:any )?(?:further |more )?actions?)|(?:leave|keep) (?:it|that|this) (?:cancelled|canceled|dismissed))$/;
+  var dismissedAction = /^i (?:already )?(?:dismissed|rejected|cancelled|canceled) (?:it|(?:the|that|this) (?:draft|proposal|suggestion|request|reminder|task))$/;
+  var closedRequest = /^(?:i(?: have|'ve)? (?:already )?(?:handled|did|resolved|taken care of|took care of) (?:it|that|this)(?: myself)?|that(?:'s| is) (?:enough|all)|no (?:further |more )?(?:actions?|steps?) (?:is |are )?(?:needed|required))$/;
+  var noWriteInstruction = /\b(?:don't|do not|never)\s+(?:create|make|save|prepare|draft|add|log|set|modify|change|write|propose)\b[^.!?\n]{0,30}\b(?:anything|any\s+(?:changes?|records?|drafts?|proposals?))\b/;
+  var noReadInstruction = /\b(?:don't|do not|never) (?:look (?:anything |it |that )?up|search(?: again)?|read (?:anything|it|that)(?: else| again)?|use (?:any )?(?:lookups?|searches?))(?=$|[, ])/;
+  var noMore = /^no (?:(?:more|further) )?((?:lookups?|searches|reads?|drafts?|actions?|steps?|changes?|tools?|proposals?)(?: (?:and|or) (?:lookups?|searches|reads?|drafts?|actions?|steps?|changes?|tools?|proposals?))*)$/;
+  var trailingWithdrawal = /\b(?:(?:wait|actually|on second thought|hang on)[\s,–—-]+no|(?:no[\s,–—-]+)?(?:don't|do not|never ?mind|nvm|forget it|cancel that|leave it alone)|(?:wait|actually|please|no)[, ]+stop)(?:[\s,]+(?:thanks|please|don't|do not))*[\s.!?]*$/;
+  var unresolvedCorrection = /\b(?:wait|hang on|hold on|i (?:mean|meant)|or rather|i(?:'m| am) (?:not sure|unsure|confused)|what (?:was|is) (?:it|that) (?:called|again))\b/;
+  function turnRestrictions(value2) {
+    const clauses = hideQuotedData(value2).toLowerCase().replace(/’/g, "'").split(/[.!?;\n]+|,\s*(?=(?:i |i've |just |please |(?:do not|don't) |no (?:more|further) ))/).map((clause) => clause.trim().replace(/\s+/g, " ").replace(/^(?:(?:actually|please|okay|ok)[ ,]+)+|[ ,]+(?:please|thanks|thank you)$/g, "")).filter(Boolean);
+    let stop2 = false;
+    let withdrawn = false;
+    let otherRequest = false;
+    let noReads = false;
+    let noWrites = false;
+    for (const clause of clauses) {
+      if (/^(?:thank you|please|thanks|ok|okay)$/.test(clause)) continue;
+      if (closedRequest.test(clause)) {
+        stop2 = true;
+        continue;
+      }
+      noWrites ||= noWriteInstruction.test(clause);
+      noReads ||= noReadInstruction.test(clause);
+      const limits = noMore.exec(clause.replace(/,\s*(?:(?:or|and) )?/g, " or "))?.[1];
+      if (limits) {
+        const all = /\b(?:tools?|steps?|actions?)\b/.test(limits);
+        noReads ||= all || /\b(?:lookups?|searches|reads?)\b/.test(limits);
+        noWrites ||= all || /\b(?:drafts?|changes?|proposals?)\b/.test(limits);
+        stop2 = true;
+      } else if (stopInstruction.test(clause) || dismissedAction.test(clause)) {
+        withdrawn = true;
+        otherRequest = false;
+        stop2 = true;
+      } else {
+        otherRequest = true;
+      }
+    }
+    const tail = hideQuotedData(value2).toLowerCase().replace(/’/g, "'");
+    const revoked = trailingWithdrawal.test(tail) && readAction.test(tail);
+    return { stopped: revoked || stop2 && !otherRequest, withdrawn: withdrawn || revoked, noReads, noWrites };
+  }
+  var mailReference = /\b(?:e-?mail(?:s|ed)?|inbox|mail|mailbox|threads?|messages?|attachments?|sender|subject line)\b/;
+  var readAction = /\b(?:check(?:ing)?|recheck|read(?:ing)?|reread|open(?:ing)?|reopen|find|locate|pull(?:ing)? up|look (?:at|up|in|through)|lookups?|search(?:ing)?|scan|fetch|review|verify|show|list|see if|summari[sz]e)\b/;
+  var declineLookup = /\b(?:(?:don't|do not|never|can't|cannot|didn't|shouldn't|mustn't|no need to|stop|avoid|without|quit)\s+(?:you\s+)?(?:go(?:ing)? back|access(?:ing)?|use|using|check(?:ing)?|recheck|read(?:ing)?|search(?:ing)?|look(?:ing)?|open(?:ing)?|reopen(?:ing)?|pull(?:ing)?|fetch(?:ing)?|scan(?:ning)?)|(?:stay|keep) out of|leave (?:my |the )?(?:mail|inbox|email|message) alone|no (?:new |more |further )?(?:access|lookups?|searches|reads?))\b/;
+  var aboutAccess = /\b(?:how (?:do|can|would|should) (?:i|we|you)|(?:can|could|would|should|will|may) i|(?:did|have|had|were) you|(?:i|we)(?:'ll| will| can| should| could| might| want to| need to|'m going to| am going to)|(?:teach|tell|show) me how|what happens if|is it possible|without (?:me|my|permission|consent)|(?:have|need|require) (?:access|permission|consent)|able to|capable of)\b/;
+  var historyOnly = /\b(?:from memory|(?:already|just) (?:know|knew|read|saw|told|said|showed|found)|(?:you|we) (?:remember|recall)|from (?:our|this|the) (?:conversation|chat)|(?:using|use|based on) only|only (?:use|using))\b/;
+  function proposalMailAccess(value2) {
+    const words = hideQuotedData(value2).toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ").trim();
+    const { stopped, noReads } = turnRestrictions(value2);
+    if (stopped || noReads) return "stop";
+    const action = readAction.exec(words);
+    if (action && unresolvedCorrection.test(words.slice(action.index + action[0].length))) return "clarify";
+    const corrected = words.split(/\b(?:actually|on second thought|i changed my mind)[, ]+(?:yes[, ]+)?(?:please )?(?:do|go ahead|you can)[.!; ]+/).at(-1) ?? words;
+    const clauses = corrected.replace(/\b(?:skip|forget|ignore|dismiss) (?:that|the|this) (?:reminder|proposal|task|draft)\s+(?:and |just )?/g, ".").split(/[.!?;]+|,\s*(?:but|instead|then|actually)\b|\bbut\b/).map((c) => c.trim()).filter(Boolean);
+    const permissions = clauses.map((clause) => {
+      const lead = clause.split(readAction)[0];
+      if (aboutAccess.test(lead) || /\b(?:permission|consent|without (?:me|my)|capable of)\b/.test(clause)) return "none";
+      if (historyOnly.test(lead) || /\b(?:from memory|from (?:our|this|the) (?:conversation|chat))\b/.test(clause)) return "denied";
+      if (declineLookup.test(clause) || /\b(?:did|have|had) (?:i|you|we) (?:just |already )?(?:delete|move|mark|archive|send|cancel|forward)\w*\b/.test(clause)) return "denied";
+      if (/\b(?:translate|rewrite|rephrase|explain|forget|ignore|cancel|delete|dismiss|skip|remember|recall)\b/.test(lead)) return "none";
+      if (/\b(?:if|unless|until|before|only once|only after|when you)\b/.test(lead)) return "none";
+      if (/\b(?:myself|ourselves|on my own)\b/.test(clause)) return "denied";
+      const explicit = /^(?:(?:actually|just|please|now|also|instead|okay|ok|yes|no|thanks|wait|i meant|you can|do|(?:can|will|would|could) you(?: mind)?|i(?:'d| would) like you to)[, ]+)*/;
+      const ask = clause.replace(explicit, "");
+      const original = /^(?:re)?(?:open|read) (?:it|that|them)(?: again)?(?: for me)?$/.test(ask);
+      if (original) return "read";
+      if (!mailReference.test(ask)) return "none";
+      if (/\b(?:something|some(?:thing|one) else|that thing|some stuff|which one|other one)\b/.test(ask)) return "none";
+      const directed = readAction.exec(ask)?.index === 0;
+      const question = /^(?:who sent|what (?:did|does)|any|(?:did|have|do|has|was|is|wasn't|isn't|are|were) (?:i|we|they|there|any|another|the|my)|(?:new|another|newer|latest)|(?:see|find out) (?:if|whether)|go back through)\b/.test(ask);
+      if (directed || question) return "read";
+      return "none";
+    });
+    const requested = permissions.includes("read");
+    const denied = permissions.includes("denied");
+    if (denied && requested) return "clarify";
+    if (denied) return "stop";
+    if (requested) return "read";
+    if (aboutAccess.test(words) || historyOnly.test(words) || /\b(?:translate|rewrite|rephrase|explain|permission|consent|myself|ourselves)\b/.test(words)) return "stop";
+    if ((readAction.test(words) || /\b(?:again|one more|other one|after all|retry|instead|go ahead|try it|do that|same (?:one|thing)|which one|try once more|(?:pull|bring) (?:that|it) (?:back )?up|finish what|(?:double[- ])?check|see if|look into|get the latest|another look|go back|any updates|yes please)\b/.test(words)) && !/\b(?:remind|write|draft|calendar|agenda|notes?|web|online|weather|forget|stop|cancel)\b/.test(words)) return "clarify";
+    return "stop";
+  }
   var pageNames = {
     plan: "plan",
     calendar: "plan",
@@ -24494,6 +24579,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   }
 
   // tools/pi-host-proof/runtime/policy.ts
+  var MAIL_READ_TOOLS = /* @__PURE__ */ new Set(["search_mail", "read_mail_inbox", "read_mail_thread", "read_mail_attachments"]);
   var UNTRUSTED_READ_TOOLS = /* @__PURE__ */ new Set([
     "read_mail_thread",
     "read_mail_inbox",
@@ -24519,7 +24605,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   var UNSUPPORTED_MAIL_FOLDERS = /* @__PURE__ */ new Set(["spam", "junk", "trash", "bin", "deleted"]);
   var UNSUPPORTED_MAIL_FOLDER_MESSAGE = "I can\u2019t search or read Spam or Trash folders from chat. Supported mailboxes are inbox, sent, drafts, starred, important, and all.";
   function writePermissions(latestUserText) {
-    const unquoted = hideQuotedData(latestUserText);
+    const unquoted = hideQuotedData(userInstruction(latestUserText));
     const normalized = unquoted.replace(/’/g, "'");
     const prohibitsAllWrites = /\b(?:don't|do not|never)\s+(?:create|make|save|prepare|draft|add|log|set|modify|change)\b[^.!?\n]{0,30}\b(?:anything|any\s+(?:changes?|records?|drafts?))\b/i.test(
       normalized
@@ -24646,6 +24732,57 @@ ${SUMMARIZATION_PROMPT}${focus}`;
         return false;
     }
   }
+  function followsMailProposal(previousTools) {
+    const lastRead = previousTools.findLastIndex((name) => MAIL_READ_TOOLS.has(name));
+    return lastRead >= 0 && previousTools.slice(lastRead + 1).some((name) => WRITE_DRAFT_TOOLS.has(name));
+  }
+  function canonicalize(value2) {
+    if (Array.isArray(value2)) return value2.map(canonicalize);
+    if (value2 && typeof value2 === "object") {
+      const sorted = {};
+      for (const key of Object.keys(value2).sort()) {
+        const entry2 = value2[key];
+        if (entry2 !== void 0) sorted[key] = canonicalize(entry2);
+      }
+      return sorted;
+    }
+    return value2;
+  }
+  function canonicalToolKey(name, args) {
+    return `${name}:${JSON.stringify(canonicalize(args && typeof args === "object" ? args : {}))}`;
+  }
+  function priorProposalContext(messages) {
+    const turn = messages.findLastIndex((message) => message.role === "user");
+    if (turn <= 0) return {};
+    const prior = messages.slice(0, turn);
+    const exchange = prior.slice(prior.findLastIndex((message) => message.role === "user") + 1);
+    if (!followsMailProposal(exchange.flatMap((message) => message.role === "toolResult" ? [message.toolName] : []))) return {};
+    const previousWrites = /* @__PURE__ */ new Set();
+    for (const message of exchange) {
+      if (message.role !== "assistant") continue;
+      for (const part of message.content) {
+        if (part.type === "toolCall" && WRITE_DRAFT_TOOLS.has(part.name)) {
+          previousWrites.add(canonicalToolKey(part.name, part.arguments));
+        }
+      }
+    }
+    return { priorMailProposal: true, previousWrites };
+  }
+  function turnAccess(ctx) {
+    const instruction = userInstruction(ctx.latestUserText);
+    const { stopped, withdrawn, noReads, noWrites } = turnRestrictions(instruction);
+    const mail = ctx.priorMailProposal ? proposalMailAccess(instruction) : void 0;
+    const permissions = withdrawn || ctx.priorMailProposal ? writePermissions(instruction) : void 0;
+    function prohibits(name, args) {
+      if (stopped || mail === "clarify") return true;
+      if (WRITE_DRAFT_TOOLS.has(name)) {
+        if (noWrites || permissions && !isWriteToolAllowed(name, permissions, true)) return true;
+        return !!(args && ctx.priorMailProposal && ctx.previousWrites?.has(canonicalToolKey(name, args)));
+      }
+      return noReads || MAIL_READ_TOOLS.has(name) && mail === "stop";
+    }
+    return { stopped, mail, prohibits };
+  }
   function ruleMatchesToolName(rule, toolName) {
     if (!rule.tools) return true;
     if (Array.isArray(rule.tools)) return rule.tools.includes(toolName);
@@ -24659,6 +24796,13 @@ ${SUMMARIZATION_PROMPT}${focus}`;
       decision: "deny",
       reason: UNSUPPORTED_MAIL_FOLDER_MESSAGE,
       match: (call2) => isUnsupportedFolderRequest(call2)
+    },
+    {
+      id: "deny-withdrawn-request",
+      decision: "deny",
+      needsTurnContext: true,
+      reason: "The user asked to stop this action.",
+      match: (call2, ctx) => turnAccess(ctx).prohibits(call2.name, call2.arguments)
     },
     {
       id: "deny-untrusted-write-drafts",
@@ -26980,6 +27124,16 @@ The previous list_calendar_events call with ${filterReason || "filters"} returne
     return start > 0 ? messages.slice(start) : messages;
   }
   async function routeGeneration(request2, rawGenerate, signal) {
+    signal?.throwIfAborted();
+    const currentText = request2.messages.findLast(isUser)?.text ?? "";
+    const scope = turnAccess({
+      latestUserText: currentText,
+      hasUntrustedReadInTurn: false,
+      ...priorProposalContext(request2.messages)
+    });
+    if (scope.stopped) return text("I\u2019ll stop here.");
+    if (scope.mail === "clarify") return text("What should I check, and where?");
+    request2 = { ...request2, tools: request2.tools.filter((tool3) => !scope.prohibits(tool3.name)) };
     request2 = { ...request2, messages: currentSubjectMessages(request2.messages) };
     const generate = async (next, abort) => {
       const result2 = await rawGenerate(next, abort);
@@ -28082,21 +28236,6 @@ Your previous reply omitted one or more matching items already returned by list_
     const thinking = (content ?? []).filter((p) => p.type === "thinking");
     return { content: [...thinking, call2] };
   }
-  function canonicalize(value2) {
-    if (Array.isArray(value2)) return value2.map(canonicalize);
-    if (value2 && typeof value2 === "object") {
-      const sorted = {};
-      for (const key of Object.keys(value2).sort()) {
-        const entry2 = value2[key];
-        if (entry2 !== void 0) sorted[key] = canonicalize(entry2);
-      }
-      return sorted;
-    }
-    return value2;
-  }
-  function canonicalToolKey(name, args) {
-    return `${name}:${JSON.stringify(canonicalize(args && typeof args === "object" ? args : {}))}`;
-  }
   function hasNonEmptyString(value2) {
     return typeof value2 === "string" && value2.trim().length > 0;
   }
@@ -28798,6 +28937,14 @@ ${message.text}` }];
   }
   async function guardrailedGeneration(request2, rawGenerate, signal) {
     signal?.throwIfAborted();
+    const latest = request2.messages.findLast(isUser2)?.text ?? "";
+    const scope = turnAccess({
+      latestUserText: latest,
+      hasUntrustedReadInTurn: false,
+      ...priorProposalContext(request2.messages)
+    });
+    if (scope.stopped) return textResult("I\u2019ll stop here.");
+    if (scope.mail === "clarify") return textResult("What should I check, and where?");
     const lastUserIndex = request2.messages.findLastIndex(isUser2);
     const scrubbedMessages = request2.messages.map(
       (message, index) => index < lastUserIndex && isToolResult2(message) && deviceOnlyMailTools.includes(message.toolName) ? { ...message, text: "Cached email excerpts omitted from later turns." } : message
@@ -28820,7 +28967,7 @@ ${message.text}` }];
     const perms = writePermissions(latestUserText);
     const hasUntrustedReadInTurn = turnToolResults.some((result) => UNTRUSTED_READ_TOOLS.has(result.toolName));
     const observedKeys = extractObservedOpaqueKeys(messages);
-    const modelTools = stripHostOnlyToolParams(request2.tools);
+    const modelTools = stripHostOnlyToolParams(request2.tools.filter((tool2) => !scope.prohibits(tool2.name)));
     const effectiveRequest = {
       ...request2,
       tools: modelTools,
@@ -28844,6 +28991,9 @@ ${message.text}` }];
       const canRetry = (tag) => retriesLeft > 0 && !firedGuards.has(tag);
       const nextGuards = (tag) => /* @__PURE__ */ new Set([...firedGuards, tag]);
       const calls = (candidate.content ?? []).filter((part) => part.type === "toolCall");
+      if (calls.some((call2) => scope.prohibits(call2.name, call2.arguments))) {
+        return textResult("I\u2019ll leave that action alone.");
+      }
       if (!calls.length) {
         const text2 = combinedText(candidate);
         if (text2) {
@@ -31959,7 +32109,15 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
     return content.filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
   }
   async function readActiveTurnPolicyContext(api, ctx) {
-    let latestUserText = "";
+    let latestUserText;
+    const previousTools = [];
+    const previousWrites = /* @__PURE__ */ new Set();
+    const context = () => ({
+      latestUserText: latestUserText ?? "",
+      hasUntrustedReadInTurn,
+      priorMailProposal: followsMailProposal(previousTools),
+      previousWrites
+    });
     let hasUntrustedReadInTurn = false;
     let cursor = void 0;
     for (let pageIndex = 0; pageIndex < 4; pageIndex++) {
@@ -31971,19 +32129,27 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
           const message = messages[i];
           if (message.role === "toolResult") {
             const toolResult = message;
-            if (UNTRUSTED_READ_TOOLS.has(toolResult.toolName)) {
+            if (latestUserText !== void 0) {
+              previousTools.unshift(toolResult.toolName);
+            } else if (UNTRUSTED_READ_TOOLS.has(toolResult.toolName)) {
               hasUntrustedReadInTurn = true;
             }
+          } else if (message.role === "assistant" && latestUserText !== void 0) {
+            for (const part of message.content) {
+              if (part.type === "toolCall" && WRITE_DRAFT_TOOLS.has(part.name)) {
+                previousWrites.add(canonicalToolKey(part.name, part.arguments));
+              }
+            }
           } else if (message.role === "user") {
+            if (latestUserText !== void 0) return context();
             latestUserText = userMessageText(message.content);
-            return { latestUserText, hasUntrustedReadInTurn };
           }
         }
       }
       if (page2.next === void 0) break;
       cursor = page2.next;
     }
-    return { latestUserText, hasUntrustedReadInTurn };
+    return context();
   }
   function createBananaPolicyExtension(options = {}) {
     const rules = [
