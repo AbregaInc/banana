@@ -369,7 +369,7 @@ final class MailFixtureSourceTests: XCTestCase {
             "conversation(_:)", "body(_:)", "originalHTML(_:)", "status",
             "canCompose", "supportsScheduledSend", "supportsAccountSwitching", "onScreen(_:)", "badges", "apply(_:to:)", "undo(_:)",
             "supportsSenderBlocking", "senderPolicyStatus(account:sender:)", "setSenderBlocked(_:account:sender:)",
-            "people(matching:limit:)", "draft(_:)", "newDraft(_:)", "save(_:)", "discard(_:) draft",
+            "people(matching:limit:)", "draft(_:)", "freshDraft(_:)", "newDraft(_:)", "save(_:)", "discard(_:) draft",
             "send(_:_:)", "cancelSend(_:)", "hasUnfinishedSends", "finishSends(within:)",
             "changeIdentity(of:to:)",
         ]

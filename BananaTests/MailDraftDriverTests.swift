@@ -24,6 +24,8 @@ final class MailDraftDriverTests: XCTestCase {
         func setListing(_ value: GmailDraftPage) { listing = value }
         func setFetched(_ value: GmailDraftValue) { fetched = value }
         var onWrite: (@Sendable () async throws -> Void)?
+        var recoveredRevision = false
+        func recoverOnNextWrite() { recoveredRevision = true }
         func setLost(_ value: Bool) { loseReply = value }
         func setHook(_ value: @escaping @Sendable () async throws -> Void) { onWrite = value }
         func drafts(token: String, pageToken: String?) async throws -> GmailDraftPage { guard let listing else { throw GmailError.networkDisabled }; return listing }
@@ -47,6 +49,10 @@ final class MailDraftDriverTests: XCTestCase {
             requests.append(request)
             if let hook = onWrite { onWrite = nil; try await hook() }
             if loseReply { throw GmailError.unknownOutcome }
+            if recoveredRevision {
+                recoveredRevision = false
+                return Data(#"{"id":"remote-draft","message":{"id":"newer","threadId":"thread"},"requiresReview":true}"#.utf8)
+            }
             if request.action == .send { return Data(#"{"id":"sent","labelIds":["SENT"]}"#.utf8) }
             return try JSONEncoder().encode(GmailDraftReference(id: request.id ?? "gmail-draft", message: .init(id: request.operationID, threadId: "thread")))
         }
@@ -404,6 +410,417 @@ final class MailDraftDriverTests: XCTestCase {
         try await source.flush(opened.id)
         let requests = await api.requests; XCTAssertEqual(requests.count, 1)
     }
+    func testSavedDraftQueriesRemainIndexedAndHideOfflineDiscardsUntilRestored() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let plans = try await store.explainSavedDraftLookups()
+        XCTAssertEqual(plans.count, 5)
+        XCTAssertTrue(plans.first?.contains("draft_outbox_conversation") == true)
+        for (index, plan) in plans.enumerated() {
+            XCTAssertTrue(plan.contains("SEARCH") && plan.contains("draft_outbox_"), plan)
+            XCTAssertFalse(plan.contains("SCAN "), plan)
+            if index > 0 {
+                XCTAssertTrue(plan.contains("draft_outbox_page"), plan)
+                XCTAssertFalse(plan.contains("TEMP B-TREE"), plan)
+            }
+        }
+        let opened = draft()
+        try await source.create(opened)
+        try await source.flush(opened.id)
+        let operation = try await source.discard(MailDraftDiscard(viewed: opened))
+        let pending = try await source.forConversation(opened.conversation)
+        let hidden = try await store.draftPage(scope: "account-context", account: opened.account, outbox: false, before: nil, limit: 5)
+        XCTAssertNil(pending)
+        XCTAssertTrue(hidden.isEmpty)
+        try await source.restore(opened.id, discardID: operation)
+        let visible = try await store.draftPage(scope: "account-context", account: nil, outbox: false, before: nil, limit: 5)
+        XCTAssertEqual(visible.map(\.snapshot.id), [opened.id])
+    }
+
+    func testRecoveryByMessageIDNeverSendsOrDeletesAnUnseenProviderVersion() async throws {
+        for queuedSend in [true, false] {
+            let (_, store, api) = try await setup()
+            let source = driver(store, api)
+            let current = draft()
+            try await source.create(current)
+            await api.setLost(true)
+            do { try await source.flush(current.id); XCTFail("Accepted lost reply") } catch {}
+            if queuedSend {
+                try await source.queueSend(current.id, options: .init(hold: 0, thenDone: true))
+            } else {
+                try await source.discard(MailDraftDiscard(viewed: current))
+            }
+            await api.setLost(false)
+            await api.recoverOnNextWrite()
+            try await source.flush(current.id)
+            try await source.retry(current.id)
+            let stopped = try await source.record(current.id)
+            XCTAssertEqual(stopped?.conflict, true)
+            XCTAssertEqual(stopped?.state, .failed)
+            XCTAssertEqual(stopped?.wantsDelete, false)
+            XCTAssertNil(stopped?.pending)
+            XCTAssertNil(stopped?.discardID)
+            XCTAssertFalse(stopped?.hasOvernightAttribution ?? true)
+            let requests = await api.requests
+            XCTAssertEqual(requests.map(\.action), [.create, .create])
+            XCTAssertEqual(Set(requests.map(\.operationID)).count, 1)
+            await api.setFetched(remote("newer", subject: "Saved by someone else"))
+            try await source.resolveConflict(current.id, keepMine: false)
+            let reviewed = try await source.record(current.id)
+            XCTAssertEqual(reviewed?.snapshot.subject, "Saved by someone else")
+            XCTAssertEqual(reviewed?.conflict, false)
+            XCTAssertEqual(reviewed?.needsDelivery, false)
+            let afterReview = await api.requests
+            XCTAssertEqual(afterReview.count, 2)
+        }
+    }
+
+    func testSendingAfterUndoDuringClaimedDeleteKeepsTheHoldThenSendsOnlyOnce() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let current = draft()
+        let now = Date(timeIntervalSince1970: 1_000)
+        try await source.create(current)
+        try await source.flush(current.id)
+        let operation = try await source.discard(MailDraftDiscard(viewed: current))
+        await api.setHook {
+            try await source.restore(current.id, discardID: operation)
+            try await source.queueSend(current.id, options: .init(hold: 10, thenDone: true), now: now)
+        }
+        try await source.flush(current.id, now: now)
+        let held = try await source.record(current.id)
+        XCTAssertEqual(held?.state, .held)
+        XCTAssertEqual(held?.thenDone, true)
+        XCTAssertEqual(held?.sendAt, now.addingTimeInterval(10))
+        let before = await api.requests
+        XCTAssertEqual(before.map(\.action), [.create, .delete, .create])
+        try await source.flush(current.id, now: now.addingTimeInterval(11))
+        try await source.flush(current.id, now: now.addingTimeInterval(12))
+        let sent = try await source.record(current.id)
+        let after = await api.requests
+        XCTAssertEqual(sent?.state, .sent)
+        XCTAssertEqual(after.map(\.action), [.create, .delete, .create, .send])
+        XCTAssertEqual(after.last?.expectedMessageID, before.last?.operationID)
+    }
+
+    func testRejectedSaveRacingDiscardReturnsTheLastEditAndCancelsTheDelete() async throws {
+        for existing in [false, true] {
+            for status in [403, 409] {
+                let (_, store, api) = try await setup()
+                let source = driver(store, api)
+                var draft = draft()
+                try await source.create(draft)
+                if existing {
+                    try await source.flush(draft.id)
+                    draft.subject = "A change"
+                    try await source.save(draft)
+                }
+                let viewed = draft
+                await api.setHook {
+                    var unsaved = viewed
+                    unsaved.subject = "Keep this edit"
+                    try await source.discard(MailDraftDiscard(viewed: viewed, unsaved: unsaved))
+                    throw GmailDraftRejection(status: status, body: Data(#"{"bananaOperation":{"state":"done"}}"#.utf8))
+                }
+                do { try await source.flush(viewed.id); XCTFail("Accepted a rejected write") }
+                catch is GmailDraftRejection {}
+                try await source.flush(viewed.id)
+                let retained = try await source.record(viewed.id)
+                XCTAssertEqual(retained?.state, .failed)
+                XCTAssertEqual(retained?.deliveryFailed, true)
+                XCTAssertEqual(retained?.wantsDelete, false)
+                XCTAssertNil(retained?.discardID)
+                XCTAssertNil(retained?.pending)
+                XCTAssertEqual(retained?.snapshot.subject, "Keep this edit")
+                XCTAssertEqual(retained?.conflict, status == 409)
+                let page = try await store.draftPage(scope: "account-context", account: viewed.account, outbox: false, before: nil, limit: 5)
+                XCTAssertEqual(page.map(\.snapshot.id), [viewed.id])
+                let before = await api.requests
+                XCTAssertEqual(before.map(\.action), existing ? [.create, .update] : [.create])
+                try await source.retry(viewed.id)
+                let results = await api.requests
+                XCTAssertFalse(results.contains { $0.action == .delete })
+                XCTAssertEqual(results.count, before.count + (status == 403 ? 1 : 0))
+                if status == 403 {
+                    let recovered = try await source.record(viewed.id)
+                    XCTAssertEqual(recovered?.state, .editing)
+                    XCTAssertEqual(recovered?.acknowledgedRevision, recovered?.revision)
+                    XCTAssertEqual(recovered?.snapshot.subject, "Keep this edit")
+                }
+            }
+        }
+    }
+
+    func testDefinitivelyRejectedDeleteReturnsARecoverableDraftWithoutReplaying() async throws {
+        for status in [403, 409] {
+            let (_, store, api) = try await setup()
+            let source = driver(store, api)
+            let current = draft()
+            try await source.create(current)
+            try await source.flush(current.id)
+            let operation = try await source.discard(MailDraftDiscard(viewed: current))
+            await api.setHook {
+                throw GmailDraftRejection(status: status, body: Data(#"{"bananaOperation":{"state":"done"}}"#.utf8))
+            }
+            do { try await source.flush(current.id); XCTFail("Accepted a rejected delete") }
+            catch is GmailDraftRejection {}
+            try await source.flush(current.id)
+            let retained = try await source.record(current.id)
+            XCTAssertEqual(retained?.state, .failed)
+            XCTAssertEqual(retained?.wantsDelete, false)
+            XCTAssertNil(retained?.pending)
+            XCTAssertNil(retained?.discardID)
+            XCTAssertEqual(retained?.snapshot.subject, current.subject)
+            XCTAssertEqual(retained?.conflict, status == 409)
+            do { try await source.restore(current.id, discardID: operation); XCTFail("Reused failed Undo") } catch {}
+            if status == 403 {
+                var updated = current
+                updated.subject = "Still editable"
+                do { try await source.save(updated) } catch { XCTFail("Could not resume editing") }
+                let edited = try await source.record(updated.id)
+                XCTAssertEqual(edited?.snapshot.subject, updated.subject)
+            }
+            let requests = await api.requests
+            XCTAssertEqual(requests.map(\.action), [.create, .delete])
+        }
+    }
+
+    func testUncertainDeletePreservesTheOperationThroughRetryAndUndo() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let current = draft()
+        try await source.create(current)
+        try await source.flush(current.id)
+        let operation = try await source.discard(MailDraftDiscard(viewed: current))
+        await api.setLost(true)
+        do { try await source.flush(current.id); XCTFail("Accepted missing confirmation") } catch {}
+        let waiting = try await source.record(current.id)
+        XCTAssertEqual(waiting?.pending?.action, .delete)
+        XCTAssertEqual(waiting?.wantsDelete, true)
+        try await source.restore(current.id, discardID: operation)
+        await api.setLost(false)
+        try await source.flush(current.id)
+        let requests = await api.requests
+        XCTAssertEqual(requests.map(\.action), [.create, .delete, .delete, .create])
+        guard requests.count == 4 else { return }
+        XCTAssertEqual(requests[1].operationID, requests[2].operationID)
+        let kept = try await source.record(current.id)
+        XCTAssertEqual(kept?.state, .editing)
+        XCTAssertFalse(kept?.needsDelivery ?? true)
+    }
+
+    func testUndoDuringClaimedDeleteRecreatesTheDraftExactlyOnce() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let current = draft()
+        try await source.create(current)
+        try await source.flush(current.id)
+        let operation = try await source.discard(MailDraftDiscard(viewed: current))
+        await api.setHook { try await source.restore(current.id, discardID: operation) }
+        try await source.flush(current.id)
+        let kept = try await source.record(current.id)
+        XCTAssertEqual(kept?.state, .editing)
+        XCTAssertEqual(kept?.snapshot.subject, current.subject)
+        XCTAssertEqual(kept?.wantsDelete, false)
+        XCTAssertNil(kept?.discardID)
+        XCTAssertEqual(kept?.acknowledgedRevision, kept?.revision)
+        let requests = await api.requests
+        XCTAssertEqual(requests.map(\.action), [.create, .delete, .create])
+    }
+
+    func testRemoteAttachmentMustBeRecoverableBeforeDeleteAndSurvivesUndo() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let imported = remote("attachment", subject: "With file", attachment: true)
+        try await source.importDraft(imported, account: "noor@plan.example")
+        let records = try await source.records()
+        let opened = try XCTUnwrap(records.first?.snapshot.value)
+        XCTAssertNil(opened.attachments.first?.file)
+        let request = MailDraftDiscard(viewed: opened)
+        do {
+            try await source.discard(request)
+            XCTFail("Do not delete when the attachment cannot be backed up")
+        } catch GmailError.networkDisabled {}
+        let untouched = try await source.record(opened.id)
+        XCTAssertEqual(untouched?.wantsDelete, false)
+        let none = await api.requests
+        XCTAssertTrue(none.isEmpty)
+        await api.setFetched(imported)
+        let operation = try await source.discard(request)
+        try await source.flush(opened.id)
+        let deleted = try await source.record(opened.id)
+        XCTAssertEqual(deleted?.state, .deleted)
+        await api.setMissing(true)
+        try await source.restore(opened.id, discardID: operation)
+        try await source.flush(opened.id)
+        let restored = try await source.record(opened.id)
+        let file = try XCTUnwrap(restored?.snapshot.attachments.first?.file)
+        XCTAssertEqual(try Data(contentsOf: file), Data(repeating: 7, count: 42))
+        let requests = await api.requests
+        XCTAssertEqual(requests.map(\.action), [.delete, .create])
+        XCTAssertEqual(requests.last?.content?.attachments.count, 1)
+        XCTAssertEqual(restored?.snapshot.body, opened.body)
+    }
+
+    func testImplicitCleanupOnlyDropsAnUntouchedLocalShell() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let fresh = draft()
+        try await source.create(fresh, awaitingFirstEdit: true)
+        try await source.discard(MailDraftDiscard(viewed: fresh, onlyIfUnsubmitted: true))
+        let cleaned = try await source.record(fresh.id)
+        XCTAssertEqual(cleaned?.state, .deleted)
+        let saved = draft()
+        try await source.create(saved)
+        do {
+            try await source.discard(MailDraftDiscard(viewed: saved, onlyIfUnsubmitted: true))
+            XCTFail("Automatic cleanup cannot discard a saved reply")
+        } catch MailDraftDriver.Failure.changed {}
+        let retained = try await source.record(saved.id)
+        XCTAssertEqual(retained?.state, .editing)
+        let requests = await api.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testStaleImportedPreviewCannotDiscardTheNewerUnseenDraft() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        try await source.importDraft(remote("first", subject: "Previously seen"), account: "noor@plan.example")
+        let existing = try await source.records()
+        let opened = try XCTUnwrap(existing.first?.snapshot.value)
+        try await source.importDraft(remote("second", subject: "Human edit", attachment: true), account: opened.account)
+        let replacement = try await source.record(opened.id)
+        XCTAssertNotEqual(replacement?.snapshot.value.editToken, opened.editToken)
+        do {
+            try await source.discard(MailDraftDiscard(viewed: opened))
+            XCTFail("An older preview discarded a newer edit")
+        } catch MailDraftDriver.Failure.changed {}
+        let retained = try await source.record(opened.id)
+        XCTAssertEqual(retained?.snapshot.subject, "Human edit")
+        XCTAssertEqual(retained?.snapshot.attachments.count, 1)
+        XCTAssertEqual(retained?.wantsDelete, false)
+        XCTAssertEqual(retained?.state, .editing)
+        try await source.flush(opened.id)
+        let requests = await api.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testCurrentImportedPreviewCanDiscardAndRestoreAnUnchangedDraft() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        try await source.importDraft(remote("current", subject: "Current draft"), account: "noor@plan.example")
+        let existing = try await source.records()
+        let opened = try XCTUnwrap(existing.first?.snapshot.value)
+        let operation = try await source.discard(MailDraftDiscard(viewed: opened))
+        let discarded = try await source.record(opened.id)
+        XCTAssertEqual(discarded?.wantsDelete, true)
+        try await source.restore(opened.id, discardID: operation)
+        let restored = try await source.record(opened.id)
+        XCTAssertEqual(restored?.wantsDelete, false)
+        XCTAssertEqual(restored?.snapshot.subject, opened.subject)
+        let requests = await api.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testStalePreviewDoesNotDiscardAnAcknowledgedLocalEditWithTheSameImportToken() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let original = draft()
+        try await source.create(original)
+        try await source.flush(original.id)
+        var edited = original
+        edited.body = MailPlainText.text("Revised while viewing")
+        try await source.save(edited)
+        try await source.flush(original.id)
+        let latest = try await source.record(original.id)
+        XCTAssertEqual(latest?.acknowledgedRevision, latest?.revision)
+        XCTAssertEqual(latest?.snapshot.value.editToken, original.editToken)
+        do {
+            try await source.discard(MailDraftDiscard(viewed: original, unsaved: original))
+            XCTFail("The editor must observe the new content before discarding")
+        } catch MailDraftDriver.Failure.changed {}
+        try await source.flush(original.id)
+        let retained = try await source.record(original.id)
+        XCTAssertEqual(retained?.snapshot.body, edited.body)
+        XCTAssertEqual(retained?.wantsDelete, false)
+        let requests = await api.requests
+        XCTAssertEqual(requests.map(\.action), [.create, .update])
+    }
+
+    func testUnseenAttachmentPreventsDiscardEvenWhenTheTextMatches() async throws {
+        let (directory, store, api) = try await setup()
+        let source = driver(store, api)
+        let original = draft()
+        try await source.create(original)
+        let url = directory.root.appending(path: "attachment.txt")
+        try Data("Document".utf8).write(to: url)
+        let file = try await source.addAttachment(url, to: original.id)
+        do {
+            try await source.discard(MailDraftDiscard(viewed: original))
+            XCTFail("A new attachment cannot be discarded from stale text")
+        } catch MailDraftDriver.Failure.changed {}
+        let retained = try await source.record(original.id)
+        XCTAssertEqual(retained?.snapshot.attachments, [file])
+        XCTAssertEqual(retained?.wantsDelete, false)
+        let requests = await api.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testClaimedDeleteRejectsLateEditsAndUndoTargetsOnlyOneDeletion() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let original = draft()
+        try await source.create(original)
+        try await source.flush(original.id)
+        var changed = original
+        changed.body = MailPlainText.text("Visible unsaved words")
+        let operation = try await source.discard(MailDraftDiscard(viewed: original, unsaved: changed))
+        await api.setHook {
+            do {
+                try await source.save(original)
+                XCTFail("A write cannot disappear behind a deletion")
+            } catch MailDraftDriver.Failure.notEditable {}
+        }
+        try await source.flush(original.id)
+        let deleted = try await source.record(original.id)
+        XCTAssertEqual(deleted?.state, .deleted)
+        try await source.restore(original.id, discardID: operation)
+        try await source.flush(original.id)
+        let restored = try await source.record(original.id)
+        XCTAssertEqual(restored?.snapshot.body, changed.body)
+        XCTAssertEqual(restored?.state, .editing)
+        XCTAssertEqual(restored?.acknowledgedRevision, restored?.revision)
+        let requests = await api.requests
+        XCTAssertEqual(requests.map(\.action), [.create, .delete, .create])
+        let later = try await source.discard(MailDraftDiscard(viewed: changed))
+        do {
+            try await source.restore(original.id, discardID: operation)
+            XCTFail("An old Undo restored a later deletion")
+        } catch MailDraftDriver.Failure.changed {}
+        let pending = try await source.record(original.id)
+        XCTAssertEqual(pending?.discardID, later)
+        XCTAssertEqual(pending?.wantsDelete, true)
+    }
+
+    func testLocalUndoPreservesTheLastUnsubmittedWordsWithoutAProviderWrite() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let initial = draft()
+        try await source.create(initial, awaitingFirstEdit: true)
+        var last = initial
+        last.body = MailPlainText.text("Words just typed")
+        let operation = try await source.discard(MailDraftDiscard(viewed: initial, unsaved: last))
+        let deleted = try await source.record(initial.id)
+        XCTAssertEqual(deleted?.state, .deleted)
+        try await source.restore(initial.id, discardID: operation)
+        let restored = try await source.record(initial.id)
+        XCTAssertEqual(restored?.snapshot.body, last.body)
+        XCTAssertEqual(restored?.state, .editing)
+        XCTAssertEqual(restored?.needsDelivery, true)
+        let requests = await api.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
     func testStaleForeignPreviewCannotSendTheNewerUnseenDraft() async throws {
         let (_, store, api) = try await setup(); let source = driver(store, api)
         try await source.importDraft(remote("v1", subject: "Seen"), account: "noor@plan.example")
@@ -958,6 +1375,213 @@ extension MailDraftDriverTests {
         let pPrepared = try MailHTMLPreparer.prepare(plain: nil, html: pHTML, preserveBlankLines: true)
         XCTAssertEqual(String(MailRichText.attributed(pPrepared.text).characters), "Alpha\n\n\nBeta")
         XCTAssertEqual(MailBodyHTML.html(pPrepared.text), "<p>Alpha</p><p><br></p><p>Beta</p>")
+    }
+
+    func testScopedServiceReplyThroughGmailReadAndFreshLocalDraftImport() async throws {
+        let raw = Data(#"{"id":"gmail-draft","message":{"id":"message-1","threadId":"thread","labelIds":["DRAFT"],"payload":{"mimeType":"text/plain","headers":[{"name":"Subject","value":"Private draft"},{"name":"In-Reply-To","value":"<original@plan.example>"}],"body":{"size":12,"data":"UHJpdmF0ZSBib2R5"}}}}"#.utf8)
+        for revision: String? in [nil, "other", "message-1"] {
+            let (_, store, provider) = try await setup()
+            let receiver = driver(store, provider)
+            let cloud = GmailHTTP(cloudTransport: { _, _, _, _, _ in
+                .init(data: raw, overnightRevision: revision)
+            }, networkAllowed: { true })
+            let response = try await cloud.draft(token: "opaque-route", id: "gmail-draft")
+            try await receiver.importDraft(response, account: "noor@plan.example")
+            let values = try await receiver.records()
+            let record = try XCTUnwrap(values.first)
+            XCTAssertEqual(values.count, 1)
+            XCTAssertEqual(record.presentedDraft.format, .banana)
+            XCTAssertTrue(record.presentedDraft.isReply)
+            XCTAssertEqual(MailPlainText.string(record.presentedDraft.body), "Private body")
+            let states = try await receiver.draftStates(among: [record.snapshot.conversation])
+            XCTAssertEqual(states.active, [record.snapshot.conversation])
+            XCTAssertEqual(states.aiActive.contains(record.snapshot.conversation), revision == "message-1")
+            XCTAssertEqual(record.presentedDraft.receivedOvernight, revision == "message-1")
+            XCTAssertFalse(record.snapshot.id.isOvernightAI)
+            XCTAssertFalse(record.needsDelivery)
+            let writes = await provider.requests
+            XCTAssertTrue(writes.isEmpty)
+        }
+    }
+
+    func testOrdinaryDraftPreventsThreadWideAttributionInEitherOrder() async throws {
+        for ordinaryFirst in [true, false] {
+            let (_, store, api) = try await setup()
+            let source = driver(store, api)
+            let ordinary = draft()
+            let conversation = ordinary.conversation
+            let anchor = MailMessageID(account: ordinary.account, message: "original")
+            var assistant = draft(id: MailOvernightDrafts.draftID(for: conversation, anchor: anchor))
+            assistant.conversation = conversation
+            for each in ordinaryFirst ? [ordinary, assistant] : [assistant, ordinary] {
+                try await source.create(each)
+            }
+            let states = try await source.draftStates(among: [conversation])
+            XCTAssertTrue(states.aiActive.isEmpty)
+            XCTAssertEqual(states.active, [conversation])
+            XCTAssertTrue(states.suppressed.isEmpty)
+        }
+    }
+
+    func testChangedRevisionLosingItsBodyRevokesOnlyTheBadgeWithoutFetchingUnchangedDrafts() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let account = "noor@plan.example"
+        var wire = remote("original", subject: "Saved")
+        wire.message.payload?.headers?.append(.init(name: "In-Reply-To", value: "<original@plan.example>"))
+        wire.confirmedOvernight = true
+        try await source.importDraft(wire, account: account)
+        let before = try await source.records()
+        let initial = try XCTUnwrap(before.first)
+        XCTAssertTrue(initial.hasOvernightAttribution)
+        await api.setListing(.init(drafts: [.init(id: wire.id, message: wire.message)], nextPageToken: nil))
+        _ = try await source.syncPage(account: account)
+        let noReads = await api.reads
+        XCTAssertEqual(noReads, 0)
+        wire.message.id = "replacement"
+        wire.message.payload = nil
+        wire.confirmedOvernight = false
+        await api.setListing(.init(drafts: [.init(id: wire.id, message: wire.message)], nextPageToken: nil))
+        await api.setFetched(wire)
+        _ = try await source.syncPage(account: account)
+        let after = try await source.records()
+        let saved = try XCTUnwrap(after.first)
+        XCTAssertEqual(saved.snapshot.id, initial.snapshot.id)
+        XCTAssertEqual(saved.snapshot.body, initial.snapshot.body)
+        XCTAssertEqual(saved.snapshot.subject, "Saved")
+        XCTAssertEqual(saved.remote, initial.remote)
+        XCTAssertEqual(saved.revision, initial.revision)
+        XCTAssertFalse(saved.hasOvernightAttribution)
+        XCTAssertFalse(saved.needsDelivery)
+        let changes = await api.requests
+        XCTAssertTrue(changes.isEmpty)
+    }
+
+    func testEditingLocallyGeneratedTextDoesNotRetainAnOvernightBadgeFromItsID() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let thread = MailConversationID(account: "noor@plan.example", thread: "reply")
+        let anchor = MailMessageID(account: thread.account, message: "original")
+        var local = draft(id: MailOvernightDrafts.draftID(for: thread, anchor: anchor))
+        local.conversation = thread
+        local.isReply = true
+        try await source.create(local, inReplyTo: "<original@plan.example>")
+        let before = try await source.draftStates(among: [thread])
+        XCTAssertEqual(before.aiActive, [thread])
+        local.subject = "Edited"
+        try await source.save(local)
+        let after = try await source.draftStates(among: [thread])
+        XCTAssertEqual(after.active, [thread])
+        XCTAssertTrue(after.aiActive.isEmpty)
+        let saved = try await source.record(local.id)
+        XCTAssertEqual(saved?.snapshot.receivedOvernight, false)
+        XCTAssertEqual(saved?.snapshot.subject, "Edited")
+        XCTAssertTrue(local.id.isOvernightAI)
+    }
+
+    func testDisplayOnlyProvenanceCannotSimulateAnEditOrBlockExplicitDiscard() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let current = draft()
+        try await source.create(current)
+        var displayed = current
+        displayed.receivedOvernight = false
+        try await source.save(displayed)
+        let saved = try await source.record(current.id)
+        XCTAssertEqual(saved?.revision, 1)
+        try await source.discard(MailDraftDiscard(viewed: displayed))
+        let removed = try await source.record(current.id)
+        XCTAssertEqual(removed?.state, .deleted)
+    }
+
+    func testLegacyPrefixCannotAttributeAReplacedOrEditedRevision() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let thread = MailConversationID(account: "noor@plan.example", thread: "legacy")
+        for kind in ["edited", "replaced", "conflict"] {
+            let anchor = MailMessageID(account: thread.account, message: kind)
+            var reply = draft(id: MailOvernightDrafts.draftID(for: thread, anchor: anchor))
+            reply.conversation = thread
+            reply.replyToMessage = anchor
+            reply.isReply = true
+            var record = MailDraftRecord(scope: "account-context", snapshot: .init(reply))
+            record.snapshot.inReplyTo = "<original@plan.example>"
+            XCTAssertTrue(record.hasOvernightAttribution)
+            switch kind {
+            case "edited": record.revision += 1
+            case "replaced": record.snapshot.editToken = "imported"
+            default: record.conflict = true
+            }
+            XCTAssertFalse(record.hasOvernightAttribution)
+            XCTAssertFalse(record.initialOvernightReply)
+            XCTAssertEqual(record.presentedDraft.receivedOvernight, false)
+            let inserted = try await store.putDraftRecord(record, expectedGeneration: nil)
+            XCTAssertTrue(inserted)
+            let state = try await source.draftStates(among: [thread])
+            XCTAssertTrue(state.active.contains(thread))
+            XCTAssertTrue(state.aiActive.isEmpty)
+        }
+    }
+
+    func testOnlyAnUnchangedLocalOvernightCreateCanRequestAttribution() throws {
+        let target = MailConversationID(account: "noor@plan.example", thread: "thread")
+        let anchor = MailMessageID(account: target.account, message: "original")
+        var ai = draft(id: MailOvernightDrafts.draftID(for: target, anchor: anchor))
+        ai.conversation = target
+        ai.isReply = true
+        var record = MailDraftRecord(scope: "sample", snapshot: .init(ai))
+        record.snapshot.inReplyTo = "<original@plan.example>"
+        XCTAssertTrue(record.initialOvernightReply)
+        record.revision += 1
+        XCTAssertFalse(record.initialOvernightReply)
+        record.revision = 1
+        record.snapshot.receivedOvernight = true
+        XCTAssertFalse(record.initialOvernightReply)
+        record.snapshot.receivedOvernight = nil
+        record.snapshot.importRules = 1
+        XCTAssertFalse(record.initialOvernightReply)
+        record.snapshot.importRules = nil
+        record.state = .held
+        XCTAssertFalse(record.initialOvernightReply)
+        record.state = .editing
+        record.snapshot.id = MailDraftID(raw: "manual")
+        XCTAssertFalse(record.initialOvernightReply)
+    }
+
+    func testRemoteOriginIsDisplayOnlyAndClearsForLocalAndRemoteEdits() async throws {
+        for editLocally in [true, false] {
+            let (_, store, api) = try await setup()
+            let source = driver(store, api)
+            let account = "noor@plan.example"
+            var wire = remote("first", subject: "Reply")
+            wire.message.payload?.headers?.append(.init(name: "In-Reply-To", value: "<original@plan.example>"))
+            wire.confirmedOvernight = true
+            try await source.importDraft(wire, account: account)
+            let imported = try await source.records()
+            let initial = try XCTUnwrap(imported.first)
+            let id = initial.snapshot.id
+            let thread = initial.snapshot.conversation
+            XCTAssertFalse(id.isOvernightAI)
+            XCTAssertTrue(initial.snapshot.value.receivedOvernight == true)
+            let marked = try await source.draftStates(among: [thread])
+            XCTAssertEqual(marked.aiActive, [thread])
+            if editLocally {
+                var changed = initial.snapshot.value
+                changed.subject = "Changed"
+                try await source.save(changed)
+            } else {
+                wire.message.id = "second"
+                wire.confirmedOvernight = false
+                try await source.importDraft(wire, account: account)
+            }
+            let records = try await source.records()
+            let after = try XCTUnwrap(records.first)
+            XCTAssertEqual(after.snapshot.id, id)
+            XCTAssertEqual(after.snapshot.value.receivedOvernight, false)
+            let current = try await source.draftStates(among: [thread])
+            XCTAssertTrue(current.aiActive.isEmpty)
+            XCTAssertEqual(current.active, [thread])
+        }
     }
 
     func testDraftStatesIdentifyOvernightAIDraftsSeparatelyFromHumanDrafts() async throws {

@@ -260,6 +260,7 @@ struct MailComposerFooter: View {
             .composerShortcut(",", [.command, .shift])
             .accessibilityLabel("Discard draft")
             .accessibilityIdentifier(MailID.discard)
+            .disabled(!model.canDiscard)
             .help("Discard draft (\u{21E7}\u{2318},)")
             if showsTools { MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isEditingDisabled).disabled(model.isEditingDisabled) }
             if let onAsk {

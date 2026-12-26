@@ -794,6 +794,80 @@ final class MailComposerTests: XCTestCase {
         XCTAssertNotNil(kept)
     }
 
+    func testEarlyDiscardDoesNotApplyToTheVersionLoadedLater() async throws {
+        let h = Harness()
+        let composer = await h.reply()
+        composer.body = "Still needed"
+        h.session.closeComposer()
+        let id = try XCTUnwrap(composer.draftID)
+        h.session.begin(.continuing(id))
+        let loading = try XCTUnwrap(h.composer)
+        XCTAssertFalse(loading.canDiscard)
+        h.session.discardComposer()
+        XCTAssertTrue(h.session.perform(.discard))
+        XCTAssertTrue(h.composer === loading)
+        await loading.waitForDraft()
+        XCTAssertEqual(loading.body, "Still needed")
+        XCTAssertTrue(loading.canDiscard)
+        let kept = await h.source.draft(id)
+        XCTAssertNotNil(kept)
+        XCTAssertEqual(h.session.undoStack.count, 0)
+        XCTAssertFalse(h.toasts.contains(MailToastText.draftDiscarded))
+    }
+
+    func testDiscardingFromAnOlderComposerDoesNotFlushOverNewerTextOrOfferUndo() async throws {
+        let h = Harness()
+        let editor = await h.reply()
+        var replacement = try XCTUnwrap(editor.draft)
+        replacement.body = MailPlainText.text("Changed elsewhere")
+        h.source.save(replacement)
+        editor.body = "My unsaved version"
+        h.session.discardComposer()
+        let kept = await h.source.draft(replacement.id)
+        XCTAssertEqual(kept?.body, replacement.body)
+        XCTAssertTrue(h.composer === editor)
+        XCTAssertFalse(editor.isDiscarding)
+        XCTAssertEqual(editor.body, "My unsaved version")
+        XCTAssertNotEqual(h.toasts.last, MailToastText.draftDiscarded)
+        XCTAssertEqual(h.session.undoStack.count, 0)
+        h.session.flushComposer()
+        h.session.closeComposer()
+        let afterClose = await h.source.draft(replacement.id)
+        XCTAssertEqual(afterClose?.body, replacement.body)
+    }
+
+    func testChangingReplyStyleDoesNotRemoveAnExistingCustomReply() async throws {
+        let h = Harness()
+        let editor = await h.reply()
+        editor.body = "Preserve this reply"
+        editor.subject = "Subject written by hand"
+        editor.flush()
+        let original = try XCTUnwrap(editor.draftID)
+        editor.switchReply(to: .forward)
+        await editor.waitForSwitch()
+        XCTAssertNotEqual(editor.draftID, original)
+        XCTAssertEqual(editor.replyStyle, .forward)
+        let kept = await h.source.draft(original)
+        XCTAssertEqual(kept?.subject, "Subject written by hand")
+        XCTAssertEqual(kept?.body, MailPlainText.text("Preserve this reply"))
+        h.session.discardComposer()
+        let remaining = await h.source.draft(original)
+        XCTAssertEqual(remaining, kept)
+    }
+
+    func testRequestForAFreshReplyCannotClaimAnExistingDraft() async throws {
+        let h = Harness()
+        let editor = await h.reply()
+        editor.body = "Saved reply"
+        h.session.closeComposer()
+        let id = try XCTUnwrap(editor.draftID)
+        let original = try XCTUnwrap(editor.draft?.replyToMessage)
+        let fresh = await h.source.freshDraft(.reply(to: original))
+        XCTAssertNil(fresh)
+        let kept = await h.source.draft(id)
+        XCTAssertEqual(kept?.body, MailPlainText.text("Saved reply"))
+    }
+
     func testDiscardingIsExplicitAndHasUndoAndAsksNothing() async throws {
         let h = Harness()
         let composer = await h.reply()
@@ -821,7 +895,8 @@ final class MailComposerTests: XCTestCase {
         composer.body = "Maybe"
         h.session.closeComposer()
         let draft = try XCTUnwrap(composer.draftID)
-        h.session.discardKept(draft)
+        let preview = await h.source.draft(draft)
+        h.session.discardKept(try XCTUnwrap(preview))
         let conversation = try await conversationOf(h, "q3")
         XCTAssertNil(conversation.draft)
         XCTAssertEqual(h.toasts.last, MailToastText.draftDiscarded)
@@ -1630,7 +1705,7 @@ final class MailComposerTests: XCTestCase {
     func testSaveOfADraftThatIsGoneIsIgnored() async throws {
         let source = MailFixtureSource()
         var draft = await source.newDraft(.new(account: nil))
-        source.discard(draft.id)
+        source.discard(MailDraftDiscard(viewed: draft))
         draft.subject = "late"
         source.save(draft)
         let found = await source.draft(draft.id)
@@ -1645,7 +1720,7 @@ final class MailComposerTests: XCTestCase {
         var rows: [MailRow] = []
         let watching = source.observeList(MailScope(place: .mailbox(.inbox)), limit: 100) { rows = $0.rows }
         XCTAssertEqual(rows.first { $0.id == id("q3") }?.reason, .draft(firstLine: "First line"))
-        source.discard(draft.id)
+        source.discard(MailDraftDiscard(viewed: draft))
         XCTAssertNil(rows.first { $0.id == id("q3") }?.reason)
         withExtendedLifetime(watching) {}
     }
@@ -1886,6 +1961,89 @@ final class MailComposerTests: XCTestCase {
         explicit.body = "Archive anyway."
         XCTAssertTrue(s2.perform(.sendAndDone))
         XCTAssertFalse(s2.model.rows.contains { $0.id == id("q3") })
+    }
+
+    func testMetadataRevocationDoesNotReplaceTypedContentOrRecipients() async throws {
+        let h = Harness()
+        var draft = await h.source.newDraft(.new(account: nil))
+        draft.body = MailRichText.text(AttributedString("Initial"))
+        draft.syncState = .gmail
+        draft.receivedOvernight = true
+        h.source.save(draft)
+        h.session.begin(.continuing(draft.id))
+        let model = try XCTUnwrap(h.composer)
+        await model.waitForDraft()
+        XCTAssertTrue(model.showsReceivedOvernightDraft)
+        model.ccText = "other@plan.example"
+        draft.receivedOvernight = false
+        model.refreshCleanDraft(draft)
+        XCTAssertFalse(model.showsReceivedOvernightDraft)
+        XCTAssertEqual(model.ccText, "other@plan.example")
+        model.body = "Keep my new text"
+        draft.body = MailPlainText.text("Another revision")
+        draft.editToken = "remote"
+        model.refreshCleanDraft(draft)
+        XCTAssertEqual(model.body, "Keep my new text")
+        XCTAssertEqual(model.ccText, "other@plan.example")
+    }
+
+    func testSameTextFromAnotherRevisionRevokesVoiceAttributionAndUndo() async throws {
+        for resolve in [false, true] {
+            for sent in [false, true] {
+                let h = Harness()
+                var draft = await h.source.newDraft(.new(account: nil))
+                draft.conversation = .init(account: draft.account, thread: "thread")
+                draft.body = MailRichText.text(AttributedString("Tuesday works."))
+                draft.syncState = .gmail
+                h.source.save(draft)
+                h.session.begin(.continuing(draft.id))
+                let model = try XCTUnwrap(h.composer)
+                await model.waitForDraft()
+                let assistant = MailComposerAssistantCoordinator()
+                let run = MailAIRun(outcome: .draft(model.body), model: "local", thinking: .off)
+                assistant.show(run, instruction: nil, answers: nil, overnight: true, for: model)
+                model.registerOvernightAssistantDraft(model.body, account: draft.account, register: "external", inboundPrompt: "When?")
+                XCTAssertNotNil(model.voiceDraftTracking)
+                XCTAssertTrue(model.canUndoAssistantDraft)
+                XCTAssertTrue(assistant.isCurrent(for: model))
+                draft.editToken = "new-version"
+                draft.receivedOvernight = resolve
+                if resolve { model.replaceAfterResolution(draft) }
+                else { model.refreshCleanDraft(draft) }
+                XCTAssertFalse(assistant.isCurrent(for: model))
+                await assistant.showOvernightOutcome(session: h.session, model: model)
+                XCTAssertNil(assistant.aiDisplay)
+                XCTAssertNil(model.voiceDraftTracking)
+                XCTAssertFalse(model.canUndoAssistantDraft)
+                XCTAssertEqual(model.showsReceivedOvernightDraft, resolve)
+                model.undoAssistantDraft()
+                XCTAssertEqual(model.body, "Tuesday works.")
+                if sent { XCTAssertNil(model.consumeVoiceDraftSent(finalBody: model.body)) }
+                else { XCTAssertNil(model.consumeVoiceDraftDiscarded()) }
+            }
+        }
+    }
+
+    func testImportedDraftOffersAttributionWithoutRegisteringRemoteTextForTrainingOrUndo() async throws {
+        let h = Harness()
+        var events: [MailVoiceDraftEvent] = []
+        h.session.onVoiceFeedback = { events.append($0) }
+        let model = await h.reply()
+        model.body = "Tuesday works."
+        model.draft?.receivedOvernight = true
+        let assistant = MailComposerAssistantCoordinator()
+        await assistant.showOvernightOutcome(session: h.session, model: model, fetchOvernightOutcome: { _ in
+            XCTFail("Imported text reached local attribution")
+            return nil
+        })
+        XCTAssertTrue(model.showsReceivedOvernightDraft)
+        XCTAssertNil(assistant.aiDisplay)
+        XCTAssertFalse(model.canUndoAssistantDraft)
+        model.body = "Thursday, please."
+        XCTAssertFalse(model.showsReceivedOvernightDraft)
+        model.undoAssistantDraft()
+        XCTAssertEqual(model.body, "Thursday, please.")
+        XCTAssertTrue(events.isEmpty)
     }
 
     func testOvernightDraftRegistrationEnablesOneClickUndoWithoutBreakingVoiceTracking() async throws {

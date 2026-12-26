@@ -221,6 +221,11 @@ extension MailSource {
         removeAttachment(id, from: draft)
     }
 
+    func freshDraft(_ kind: MailDraftKind) async -> MailDraft? {
+        MailNotYet.reached(#function)
+        return nil
+    }
+
     func newDraft(_ kind: MailDraftKind) async -> MailDraft {
         MailNotYet.reached(#function)
         let account: String
@@ -294,7 +299,7 @@ extension MailSource {
         return nil
     }
 
-    @discardableResult func discard(_ draft: MailDraftID) -> MailReceipt {
+    @discardableResult func discard(_ request: MailDraftDiscard) -> MailReceipt {
         MailNotYet.reached(#function + " draft")
         return MailNotYet.emptyReceipt
     }

@@ -257,9 +257,15 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
             try Data.fetchAll(db, sql: "SELECT payload FROM draft_outbox WHERE scope=? AND dirty=1 AND local_id>? ORDER BY local_id LIMIT 50", arguments: [scope, after]).map { try JSONDecoder().decode(MailDraftRecord.self, from: $0) }
         }
     }
+    private static let conversationDraftSQL = """
+        SELECT payload FROM draft_outbox INDEXED BY draft_outbox_conversation WHERE scope=? AND account=? AND conversation=?
+        AND state NOT IN ('sent','deleted')
+        AND (state!='editing' OR json_extract(CAST(payload AS TEXT),'$.wantsDelete')=0)
+        ORDER BY sort_key DESC,local_id DESC LIMIT 1
+        """
     func draftForConversation(scope: String, conversation: MailConversationID) async throws -> MailDraftRecord? {
         try await queue.read { db in
-            guard let data = try Data.fetchOne(db, sql: "SELECT payload FROM draft_outbox WHERE scope=? AND account=? AND conversation=? AND state NOT IN ('sent','deleted') ORDER BY sort_key DESC,local_id DESC LIMIT 1", arguments: [scope, conversation.account, conversation.thread]) else { return nil }
+            guard let data = try Data.fetchOne(db, sql: Self.conversationDraftSQL, arguments: [scope, conversation.account, conversation.thread]) else { return nil }
             return try JSONDecoder().decode(MailDraftRecord.self, from: data)
         }
     }
@@ -306,7 +312,12 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         guard !conversations.isEmpty else { return ([], [], []) }
         return try await queue.read { db in
             let statement = try db.makeStatement(sql: """
-                SELECT local_id, state, json_extract(CAST(payload AS TEXT),'$.wantsDelete')
+                SELECT local_id, state, json_extract(CAST(payload AS TEXT),'$.wantsDelete'),
+                       json_extract(CAST(payload AS TEXT),'$.snapshot.receivedOvernight'),
+                       json_extract(CAST(payload AS TEXT),'$.revision')=1 AND
+                       json_extract(CAST(payload AS TEXT),'$.conflict')=0,
+                       json_extract(CAST(payload AS TEXT),'$.snapshot.importRules') IS NULL AND
+                       COALESCE(json_extract(CAST(payload AS TEXT),'$.snapshot.editToken'),'local')='local'
                 FROM draft_outbox INDEXED BY draft_outbox_conversation
                 WHERE scope=? AND account=? AND conversation=?
                 """)
@@ -317,7 +328,7 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
                 let rows = try Row.fetchAll(statement, arguments: [scope, id.account, id.thread])
                 guard !rows.isEmpty else { continue }
                 var hasActive = false
-                var hasAIActive = false
+                var allActiveAreAI = true
                 var hasNonActive = false
                 for row in rows {
                     let localID: String = row[0]
@@ -325,8 +336,11 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
                     let wantsDelete: Bool = (row[2] as Int?) == 1 || (row[2] as Bool?) == true
                     if (state == "editing" || state == "failed") && !wantsDelete {
                         hasActive = true
-                        if MailOvernightDrafts.isOvernightDraft(MailDraftID(raw: localID)) {
-                            hasAIActive = true
+                        let received: Bool? = row[3]
+                        let unchanged: Bool = row[4] ?? false
+                        let original: Bool = row[5] ?? false
+                        if !unchanged || !(received ?? (original && MailDraftID(raw: localID).isOvernightAI)) {
+                            allActiveAreAI = false
                         }
                     } else if ["held", "sending", "uncertain", "sent", "deleted"].contains(state) || wantsDelete {
                         hasNonActive = true
@@ -334,7 +348,7 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
                 }
                 if hasActive {
                     active.insert(id)
-                    if hasAIActive { aiActive.insert(id) }
+                    if allActiveAreAI { aiActive.insert(id) }
                 } else if hasNonActive {
                     suppressed.insert(id)
                 }
@@ -347,7 +361,12 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         try await queue.read { db in
             let sql = """
                 EXPLAIN QUERY PLAN
-                SELECT local_id, state, json_extract(CAST(payload AS TEXT),'$.wantsDelete')
+                SELECT local_id, state, json_extract(CAST(payload AS TEXT),'$.wantsDelete'),
+                       json_extract(CAST(payload AS TEXT),'$.snapshot.receivedOvernight'),
+                       json_extract(CAST(payload AS TEXT),'$.revision')=1 AND
+                       json_extract(CAST(payload AS TEXT),'$.conflict')=0,
+                       json_extract(CAST(payload AS TEXT),'$.snapshot.importRules') IS NULL AND
+                       COALESCE(json_extract(CAST(payload AS TEXT),'$.snapshot.editToken'),'local')='local'
                 FROM draft_outbox INDEXED BY draft_outbox_conversation
                 WHERE scope=? AND account=? AND conversation=?
                 """
@@ -357,15 +376,53 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
+    private static func savedDraftPage(scope: String, account: String?, before: MailOrderKey?, limit: Int) -> (String, StatementArguments) {
+        var predicates = "scope=?"
+        var arguments: [DatabaseValueConvertible] = [scope]
+        if let account {
+            predicates += " AND account=?"
+            arguments.append(account)
+        }
+        if let before {
+            predicates += " AND (sort_key<? OR (sort_key=? AND tie<?))"
+            arguments += [before.sortKey, before.sortKey, before.tie]
+        }
+        let select = "SELECT payload,sort_key,tie FROM draft_outbox INDEXED BY draft_outbox_page WHERE " + predicates
+        let sql = """
+        \(select) AND state='editing' AND json_extract(CAST(payload AS TEXT),'$.wantsDelete')=0
+        UNION ALL
+        \(select) AND state='failed'
+        ORDER BY sort_key DESC,tie DESC LIMIT ?
+        """
+        return (sql, StatementArguments(arguments + arguments + [min(201, max(1, limit))]))
+    }
+    func explainSavedDraftLookups() async throws -> [String] {
+        try await queue.read { db in
+            var lookups: [(String, StatementArguments)] = [
+                (Self.conversationDraftSQL, ["scope", "noor@plan.example", "thread"])
+            ]
+            for account in [nil, "noor@plan.example"] {
+                for cursor in [nil, MailOrderKey(group: 0, sortKey: 100, tie: 1)] {
+                    lookups.append(Self.savedDraftPage(scope: "scope", account: account, before: cursor, limit: 25))
+                }
+            }
+            return try lookups.map { query, arguments in
+                try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + query, arguments: arguments)
+                    .map { $0["detail"] as String }.joined(separator: "\n")
+            }
+        }
+    }
     func draftPage(scope: String, account: String?, outbox: Bool, before: MailOrderKey?, limit: Int) async throws -> [MailDraftRecord] {
         try await queue.read { db in
-            let states = outbox ? "('held','sending','uncertain','failed')" : "('editing','failed')"
+            if !outbox {
+                let (sql, arguments) = Self.savedDraftPage(scope: scope, account: account, before: before, limit: limit)
+                return try Data.fetchAll(db, sql: sql, arguments: arguments).map { try JSONDecoder().decode(MailDraftRecord.self, from: $0) }
+            }
+            let states = "('held','sending','uncertain','failed')"
             var sql = "SELECT d.payload FROM draft_outbox d WHERE d.scope=? AND d.state IN " + states
             var arguments: [DatabaseValueConvertible] = [scope]
             if let account { sql += " AND d.account=?"; arguments.append(account) }
-            if outbox {
-                sql += " AND d.local_id=(SELECT other.local_id FROM draft_outbox other WHERE other.scope=d.scope AND other.account=d.account AND other.conversation=d.conversation AND other.state IN " + states + " ORDER BY other.sort_key DESC,other.local_id DESC LIMIT 1)"
-            }
+            sql += " AND d.local_id=(SELECT other.local_id FROM draft_outbox other WHERE other.scope=d.scope AND other.account=d.account AND other.conversation=d.conversation AND other.state IN " + states + " ORDER BY other.sort_key DESC,other.local_id DESC LIMIT 1)"
             if let before { sql += " AND (d.sort_key<? OR (d.sort_key=? AND d.tie<?))"; arguments += [before.sortKey, before.sortKey, before.tie] }
             sql += " ORDER BY d.sort_key DESC,d.tie DESC LIMIT ?"; arguments.append(min(201, max(1, limit)))
             return try Data.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)).map { try JSONDecoder().decode(MailDraftRecord.self, from: $0) }

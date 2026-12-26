@@ -124,6 +124,57 @@ final class MailComposerDockTests: XCTestCase {
         XCTAssertFalse(composer.replyAllIsReply)
     }
 
+    func testResumedReplyAllDoesNotTreatTheOriginalAudienceAsNewRecipients() async throws {
+        for style in [MailReplyStyle.reply, .forward] {
+            let (session, editor) = try await reply("q3")
+            let initial = try XCTUnwrap(editor.currentDraft())
+            XCTAssertGreaterThan(initial.to.count + initial.cc.count, 1)
+            editor.replaceAfterResolution(initial)
+            editor.body = "I will check."
+            let extra = MailPerson(name: "Noor", address: "other@plan.example", isMe: false, isKnown: true, fromTheirMail: false)
+            editor.accept(extra, into: .bcc)
+            editor.switchReply(to: style)
+            await editor.waitForSwitch()
+            XCTAssertTrue(session.composer === editor)
+            XCTAssertEqual(editor.replyStyle, style)
+            XCTAssertEqual(editor.body, "I will check.")
+            XCTAssertEqual(editor.to.map(\.address), style == .reply ? Array(initial.to.prefix(1).map(\.address)) : [])
+            XCTAssertTrue(editor.cc.isEmpty)
+            XCTAssertEqual(editor.bcc.map(\.address), [extra.address])
+        }
+    }
+
+    func testReplyChangesKeepSavedRecipientsInTheirFieldsAndNeverExposeABlindCopy() async throws {
+        for resume in [false, true] {
+            let (session, editor) = try await reply("q3", .reply)
+            let hidden = MailPerson(name: "Noor", address: "hidden@plan.example", isMe: false, isKnown: true, fromTheirMail: false)
+            editor.accept(hidden, into: .bcc)
+            editor.body = "I will check."
+            if resume { editor.replaceAfterResolution(try XCTUnwrap(editor.currentDraft())) }
+            editor.switchReply(to: .replyAll)
+            await editor.waitForSwitch()
+            XCTAssertTrue(session.composer === editor)
+            XCTAssertEqual(editor.bcc.map(\.address), [hidden.address])
+            let other = try XCTUnwrap(editor.to.dropFirst().first)
+            editor.move(other, to: .bcc)
+            let copied = MailPerson(name: "Noor", address: "copied@plan.example", isMe: false, isKnown: true, fromTheirMail: false)
+            let direct = MailPerson(name: "Noor", address: "direct@plan.example", isMe: false, isKnown: true, fromTheirMail: false)
+            editor.accept(copied, into: .cc)
+            editor.accept(direct, into: .to)
+            if resume { editor.replaceAfterResolution(try XCTUnwrap(editor.currentDraft())) }
+            for style in [MailReplyStyle.reply, .replyAll, .forward] {
+                editor.switchReply(to: style)
+                await editor.waitForSwitch()
+                let current = try XCTUnwrap(editor.currentDraft())
+                XCTAssertEqual(editor.replyStyle, style)
+                XCTAssertEqual(current.bcc.map(\.address), [hidden.address, other.address])
+                XCTAssertFalse((current.to + current.cc).contains { $0.address == other.address || $0.address == hidden.address })
+                XCTAssertEqual(current.cc.map(\.address), [copied.address])
+                XCTAssertTrue(current.to.contains { $0.address == direct.address })
+            }
+        }
+    }
+
     func testSwitchingToReplyKeepsTheTextAndAPersonAddedByHand() async throws {
         let (_, composer) = try await reply("q3")
         composer.body = "Thanks, I'll look at it tonight."

@@ -137,6 +137,143 @@ final class MailAIOutcomeTests: XCTestCase {
     }
 
     @MainActor
+    func testOvernightControlsNeverClaimMissingOrSupersededHumanContent() async throws {
+        for missing in [true, false] {
+            let source = MailFixtureSource()
+            let session = MailSession(source: source, now: source.now, deviceName: "Test", present: { _, _ in })
+            session.enter()
+            let target = try XCTUnwrap(session.model.rows.first?.id)
+            session.begin(.reply(target), requestFocus: false)
+            let editor = try XCTUnwrap(session.composer)
+            await editor.waitForDraft()
+            let anchor = try XCTUnwrap(editor.replyToMessage)
+            let conversation = try XCTUnwrap(editor.host)
+            let current = try XCTUnwrap(editor.currentDraft())
+            let original = "Thursday after lunch works."
+            let human = "No. Keep the appointment as planned."
+            let changed = MailDraft(id: MailOvernightDrafts.draftID(for: conversation, anchor: anchor),
+                conversation: conversation, account: current.account, isReply: true, isForward: false,
+                from: current.from, to: current.to, cc: current.cc, bcc: current.bcc, subject: current.subject,
+                body: MailPlainText.text(human), signature: current.signature, quote: current.quote,
+                attachments: [], format: .banana, schedule: nil, remindIfNoReply: nil, delivery: nil,
+                encodedBytes: 0, editedAt: source.now, replyToMessage: anchor)
+            editor.replaceAfterResolution(changed)
+            let run = MailAIRun(outcome: .draft(original), model: "local", thinking: .low)
+            let payload = try XCTUnwrap(MailAIStoredOutcome(run, anchor: anchor.message).data)
+            let ai = MailComposerAssistantCoordinator()
+            await ai.showOvernightOutcome(session: session, model: editor) { _ in missing ? nil : (anchor, payload) }
+            XCTAssertNil(ai.aiDisplay)
+            XCTAssertNil(ai.aiFeedback)
+            XCTAssertFalse(ai.isCurrent(for: editor))
+            XCTAssertFalse(editor.canUndoAssistantDraft)
+            editor.undoAssistantDraft()
+            XCTAssertEqual(editor.body, human)
+            XCTAssertNil(editor.consumeVoiceDraftSent(finalBody: human))
+        }
+    }
+
+    @MainActor
+    func testReplacingAnOvernightDraftDuringLookupCannotRestoreTheOldOutcome() async throws {
+        let source = MailFixtureSource()
+        let session = MailSession(source: source, now: source.now, deviceName: "Mac", present: { _, _ in })
+        session.enter()
+        let target = try XCTUnwrap(session.model.rows.first?.id)
+
+        session.begin(.reply(target), requestFocus: false)
+        let draftComposer = try XCTUnwrap(session.composer)
+        await draftComposer.waitForDraft()
+        let anchor = try XCTUnwrap(draftComposer.replyToMessage)
+        let conversation = try XCTUnwrap(draftComposer.host)
+        let reply = try XCTUnwrap(draftComposer.currentDraft())
+        let overnightDraft = MailDraft(
+            id: MailOvernightDrafts.draftID(for: conversation, anchor: anchor),
+            conversation: conversation, account: reply.account, isReply: true, isForward: false,
+            from: reply.from, to: reply.to, cc: reply.cc, bcc: reply.bcc, subject: reply.subject,
+            body: MailText(blocks: [.init(kind: .paragraph, runs: [.init(text: "Thursday after lunch works.")])]),
+            signature: reply.signature, quote: reply.quote, attachments: [], format: .banana,
+            schedule: nil, remindIfNoReply: nil, delivery: nil, encodedBytes: 0, editedAt: source.now,
+            replyToMessage: anchor
+        )
+        draftComposer.replaceAfterResolution(overnightDraft)
+
+        let draftRun = MailAIRun(outcome: .draft("Thursday after lunch works."), model: "local", thinking: .low)
+        let draftPayload = try XCTUnwrap(MailAIStoredOutcome(draftRun, anchor: anchor.message).data)
+        let assistant = MailComposerAssistantCoordinator()
+        await assistant.showOvernightOutcome(session: session, model: draftComposer) { _ in
+            var updated = overnightDraft
+            updated.editToken = "new-revision"
+            updated.receivedOvernight = false
+            draftComposer.replaceAfterResolution(updated)
+            return (anchor, draftPayload)
+        }
+        XCTAssertNil(assistant.aiDisplay)
+        XCTAssertNil(assistant.aiFeedback)
+        XCTAssertNil(draftComposer.voiceDraftTracking)
+        XCTAssertFalse(draftComposer.canUndoAssistantDraft)
+        XCTAssertFalse(draftComposer.showsReceivedOvernightDraft)
+        XCTAssertEqual(draftComposer.body, "Thursday after lunch works.")
+    }
+
+    @MainActor
+    func testOvernightUndoAndDiscardRequireTheExactCurrentEditorAndUnchangedTextAndAudience() async throws {
+        let source = MailFixtureSource()
+        let session = MailSession(source: source, now: source.now, deviceName: "Mac", present: { _, _ in })
+        session.enter()
+        let target = try XCTUnwrap(session.model.rows.first?.id)
+
+        session.begin(.reply(target), requestFocus: false)
+        let draftComposer = try XCTUnwrap(session.composer)
+        await draftComposer.waitForDraft()
+        let anchor = try XCTUnwrap(draftComposer.replyToMessage)
+        let conversation = try XCTUnwrap(draftComposer.host)
+        let reply = try XCTUnwrap(draftComposer.currentDraft())
+        let overnightDraft = MailDraft(
+            id: MailOvernightDrafts.draftID(for: conversation, anchor: anchor),
+            conversation: conversation, account: reply.account, isReply: true, isForward: false,
+            from: reply.from, to: reply.to, cc: reply.cc, bcc: reply.bcc, subject: reply.subject,
+            body: MailText(blocks: [.init(kind: .paragraph, runs: [.init(text: "Thursday after lunch works.")])]),
+            signature: reply.signature, quote: reply.quote, attachments: [], format: .banana,
+            schedule: nil, remindIfNoReply: nil, delivery: nil, encodedBytes: 0, editedAt: source.now,
+            replyToMessage: anchor
+        )
+        draftComposer.replaceAfterResolution(overnightDraft)
+
+        let draftRun = MailAIRun(outcome: .draft("Thursday after lunch works."), model: "local", thinking: .low)
+        let draftPayload = try XCTUnwrap(MailAIStoredOutcome(draftRun, anchor: anchor.message).data)
+        let assistant = MailComposerAssistantCoordinator()
+        await assistant.showOvernightOutcome(session: session, model: draftComposer) { _ in
+            (anchor, draftPayload)
+        }
+        XCTAssertTrue(assistant.isCurrent(for: draftComposer))
+        XCTAssertTrue(draftComposer.canUndoAssistantDraft)
+        draftComposer.bcc = [MailPerson(name: "Noor", address: "other@plan.example", isMe: false, isKnown: true, fromTheirMail: false)]
+        XCTAssertFalse(assistant.isCurrent(for: draftComposer))
+        XCTAssertFalse(draftComposer.canUndoAssistantDraft)
+        assistant.discardOvernight(session: session, model: draftComposer)
+        XCTAssertTrue(session.composer === draftComposer)
+        draftComposer.undoAssistantDraft()
+        XCTAssertEqual(draftComposer.body, "Thursday after lunch works.")
+        draftComposer.bcc = []
+        draftComposer.files.adopt([MailDraftAttachment(id: "attachment", name: "file.pdf", bytes: 2, file: nil, isExecutable: false)])
+        XCTAssertFalse(assistant.isCurrent(for: draftComposer))
+        XCTAssertFalse(draftComposer.canUndoAssistantDraft)
+        assistant.discardOvernight(session: session, model: draftComposer)
+        XCTAssertTrue(session.composer === draftComposer)
+        draftComposer.files.adopt([])
+        draftComposer.body = "I cannot attend."
+        draftComposer.undoAssistantDraft()
+        XCTAssertEqual(draftComposer.body, "I cannot attend.")
+        assistant.discardOvernight(session: session, model: draftComposer)
+        XCTAssertTrue(session.composer === draftComposer)
+        XCTAssertEqual(session.undoStack.count, 0)
+        draftComposer.replaceAfterResolution(overnightDraft)
+        XCTAssertFalse(assistant.isCurrent(for: draftComposer))
+        XCTAssertFalse(draftComposer.canUndoAssistantDraft)
+        assistant.discardOvernight(session: session, model: draftComposer)
+        XCTAssertTrue(session.composer === draftComposer)
+    }
+
+    @MainActor
     func testSharedComposerAssistantCoordinatorLoadsOvernightOutcomesAndSubmitsPickerAnswers() async throws {
         let source = MailFixtureSource()
         let session = MailSession(source: source, now: source.now, deviceName: "Mac", present: { _, _ in })

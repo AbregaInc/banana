@@ -425,10 +425,13 @@ final class MailContractShapeTests: XCTestCase {
         let storage = await source.storageUsed()
         XCTAssertEqual(storage, MailStorage(bodies: 0, attachments: 0, search: 0, index: 0))
 
+        let draft = await source.newDraft(.reply(to: message))
+        let fresh = await source.freshDraft(.reply(to: message))
+        XCTAssertNil(fresh)
         let nothings = [
             source.apply(.done, to: .conversations([conversation])),
             source.undo(receipt),
-            source.discard(draftID),
+            source.discard(MailDraftDiscard(viewed: draft)),
             source.send(draftID, MailSendOptions(hold: nil, thenDone: false)),
         ]
         for nothing in nothings {
@@ -439,7 +442,6 @@ final class MailContractShapeTests: XCTestCase {
         XCTAssertEqual(source.createLabel(named: "Invoices", account: account),
                        MailLabelRef(id: "local:Invoices", name: "Invoices", colorHex: nil))
 
-        let draft = await source.newDraft(.reply(to: message))
         XCTAssertEqual(draft.account, account)
         XCTAssertEqual(draft.conversation, MailConversationID(account: account,
                                                               thread: "local:" + draft.id.raw))

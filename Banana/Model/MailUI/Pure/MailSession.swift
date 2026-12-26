@@ -24,6 +24,7 @@ final class MailNavigation: ObservableObject {
     @Published fileprivate(set) var showsPane: Bool
     @Published fileprivate(set) var showsDetails: Bool
     @Published fileprivate(set) var archiveOnSend: Bool
+    @Published var discardingDrafts = Set<MailDraftID>()
     @Published private(set) var composer: MailComposerModel?
     @Published fileprivate(set) var dock: MailComposerDock?
     @Published fileprivate(set) var snoozeAsk: MailSnoozeAsk?
@@ -83,6 +84,7 @@ final class MailCommandState: ObservableObject {
         var paneHasReader: Bool
         var paneArchiveArchived: Bool
         var draft: MailDraftID?
+        var draftPreview: MailDraft? = nil
         var hasComposer: Bool
         var canArchive: Bool
         var canPaneArchive: Bool
@@ -106,6 +108,7 @@ final class MailCommandState: ObservableObject {
     private var currentPaneReader: MailReaderModel?
     private var currentPaneWhatsAppID: MailConversationID?
     private var currentDraft: MailDraftID?
+    private var currentDraftPreview: MailDraft?
     private var observedReaderID: ObjectIdentifier?
     private var subs: [AnyCancellable] = []
     private var modelSubs: [AnyCancellable] = []
@@ -196,11 +199,13 @@ final class MailCommandState: ObservableObject {
         guard nextID != observedReaderID else { return }
         observedReaderID = nextID
         currentDraft = active?.conversation?.draft
+        currentDraftPreview = active?.conversation?.draftPreview
         readerDraftSub = active?.$conversation.dropFirst().sink { [weak self] conversation in
             guard let self else { return }
             let draft = conversation?.draft
-            if self.currentDraft != draft {
+            if self.currentDraft != draft || self.currentDraftPreview != conversation?.draftPreview {
                 self.currentDraft = draft
+                self.currentDraftPreview = conversation?.draftPreview
                 self.refresh()
             }
         }
@@ -228,6 +233,7 @@ final class MailCommandState: ObservableObject {
             paneHasReader: currentPaneReader != nil,
             paneArchiveArchived: paneArchive?.archived ?? false,
             draft: currentDraft,
+            draftPreview: currentDraftPreview?.id == currentDraft ? currentDraftPreview : nil,
             hasComposer: currentComposer != nil,
             canArchive: session.canPerform(archive.action),
             canPaneArchive: currentPaneWhatsAppID.flatMap { id in
@@ -360,6 +366,9 @@ final class MailSession {
     private var pendingEvents: [MailEvent] = []
     private var registeringUndo = false
     private var pendingUndos: [MailReceipt: MailUndoEntry] = [:]
+    var pendingDraftDiscards: [MailReceipt: PendingDraftDiscard] = [:] {
+        didSet { navigation.discardingDrafts = Set(pendingDraftDiscards.values.map(\.draft)) }
+    }
     var pendingDeliveryReceipts: [MailDraftID: MailReceipt] = [:]
     var pendingDeliveryRetries: [MailDraftID: MailUndoEntry] = [:]
     private var activeToastReceipt: MailReceipt?
@@ -504,8 +513,17 @@ final class MailSession {
         if isDraining || registeringUndo { pendingEvents.append(event); return }
         switch event {
         case .applied(let receipt, let count):
-            if pendingUndos.removeValue(forKey: receipt) != nil {
-                if count == 0 { showToast(MailToastText.cannotBeUndone) }
+            if let discard = pendingDraftDiscards.removeValue(forKey: receipt) {
+                finishDiscard(discard, saved: count == 1)
+                return
+            }
+            if let original = pendingUndos.removeValue(forKey: receipt) {
+                if count == 0 {
+                    showToast(MailToastText.cannotBeUndone)
+                } else if receipt.count == nil, case .discard(let draft) = original.kind {
+                    showToast(MailToastText.undone(previous: undoStack.top?.description))
+                    if composer == nil { begin(.continuing(draft)) }
+                }
                 return
             }
             undoStack.setCount(count, for: receipt)
@@ -533,6 +551,10 @@ final class MailSession {
             failed.rowsBefore.removeAll { $0.id.isWhatsApp == failedMail }
             revert(failed, because: .notSaved(.unavailable))
         case .notSaved(let receipt, let problem):
+            if let discard = pendingDraftDiscards.removeValue(forKey: receipt) {
+                finishDiscard(discard, saved: false)
+                return
+            }
             let failedDrafts = pendingDeliveryReceipts.filter { $0.value == receipt }.map(\.key)
             for draft in failedDrafts { pendingDeliveryRetries.removeValue(forKey: draft) }
             pendingDeliveryReceipts = pendingDeliveryReceipts.filter { $0.value != receipt }
@@ -932,13 +954,14 @@ final class MailSession {
                    let oldest = pendingUndos.keys.min(by: { $0.sequence < $1.sequence }) { pendingUndos[oldest] = nil }
             }
             let outcome = undoStack.outcome(reversing: entry, answer: answer)
-            showToast(outcome.toast)
-            if case .undone = outcome {
-                if case .discard(let draft) = entry.kind {
-                    begin(.continuing(draft))
-                } else {
-                    run(model.handle(.restore(entry, through: answer.sequence)))
+            if case .discard(let draft) = entry.kind {
+                if answer.count != nil || answer.sequence == 0 {
+                    showToast(outcome.toast)
+                    if case .undone = outcome { begin(.continuing(draft)) }
                 }
+            } else {
+                showToast(outcome.toast)
+                if case .undone = outcome { run(model.handle(.restore(entry, through: answer.sequence))) }
             }
             registeringUndo = false
             while !registeringUndo && !pendingEvents.isEmpty { received(pendingEvents.removeFirst()) }

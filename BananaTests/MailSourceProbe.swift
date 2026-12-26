@@ -13,7 +13,7 @@ enum MailSourceProbe {
         "queryTokens(_:)", "decideLink(_:in:)", "draft(_:)", "status", "badges",
         "attachmentProgress(_:)", "storageUsed()",
         "apply(_:to:)", "undo(_:)", "retry(_:)", "discard(_:) receipt",
-        "newDraft(_:)", "save(_:)", "addAttachment(_:to:)", "removeAttachment(_:from:)",
+        "freshDraft(_:)", "newDraft(_:)", "save(_:)", "addAttachment(_:to:)", "removeAttachment(_:from:)",
         "makeEditable(_:)", "quoteAsText(in:)", "changeIdentity(of:to:)",
         "resource(_:forDraft:presentation:)", "discard(_:) draft", "send(_:_:)",
         "cancelSend(_:)", "retrySend(_:)", "resolveDraftQuestion(_:choice:)", "hasUnfinishedSends", "finishSends(within:)",
@@ -91,6 +91,7 @@ enum MailSourceProbe {
         source.retry(receipt)
         source.discard(receipt)
 
+        _ = await source.freshDraft(.new(account: account))
         let made = await source.newDraft(.new(account: account))
         source.save(made)
         _ = await source.addAttachment(URL(filePath: "/dev/null"), to: draft)
@@ -101,7 +102,7 @@ enum MailSourceProbe {
         _ = await source.quoteAsText(in: draft)
         _ = await source.changeIdentity(of: draft, to: account)
         _ = await source.resource(picture, forDraft: draft, presentation: .warming)
-        source.discard(draft)
+        source.discard(MailDraftDiscard(viewed: made))
         source.send(draft, MailSendOptions(hold: nil, thenDone: false))
         _ = await source.cancelSend(draft)
         source.retrySend(draft)

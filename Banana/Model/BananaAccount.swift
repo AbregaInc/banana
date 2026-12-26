@@ -665,7 +665,7 @@ final class BananaAccount: ObservableObject {
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
-    func mailRequest(path: [String], reference: String, query: [URLQueryItem], method: String, body: Data?) async throws -> Data {
+    func mailRequest(path: [String], reference: String, query: [URLQueryItem], method: String, body: Data?) async throws -> GmailHTTP.Reply {
         let route = try CloudMailReference(value: reference)
         guard let requestSession = session, FeatureAccessStore.shared.mailContext == route.context else { throw GmailError.networkDisabled }
         let envelope = try CloudMailRequest.body(path: path, email: route.email, query: query, method: method, body: body)
@@ -679,12 +679,12 @@ final class BananaAccount: ObservableObject {
         guard session == requestSession, FeatureAccessStore.shared.mailContext == route.context else { throw GmailError.networkDisabled }
         let call: BananaService.Call = ticket.map { .mailOperation($0.body) } ?? .mailRead(envelope)
         if ticket != nil, let wait = operationPause(.mail) { throw GmailError.limited(.user, retryAfter: wait) }
-        guard let answer = await send(call) else { throw GmailError.unknownOutcome }
+        guard let answer = try? await response(call).get() else { throw GmailError.unknownOutcome }
         guard session == requestSession, FeatureAccessStore.shared.mailContext == route.context else { throw GmailError.networkDisabled }
-        if ticket != nil { noteOperationAnswer(answer, for: .mail) }
+        if ticket != nil { noteOperationAnswer((answer.0, answer.1), for: .mail) }
         if (200..<300).contains(answer.1) {
             if let ticket { try? await Self.mailJournal.acknowledged(ticket) }
-            return answer.0
+            return GmailHTTP.Reply(data: answer.0, overnightRevision: answer.2)
         }
         if let ticket, CloudProviderOperationJournal.isTerminal(status: answer.1, response: answer.0, ticket: ticket) {
             try? await Self.mailJournal.acknowledged(ticket)
@@ -920,7 +920,11 @@ final class BananaAccount: ObservableObject {
         try? await exchange(call).get()
     }
 
-    private func exchange(_ call: BananaService.Call, attempt: Int = 0) async -> Result<(Data, Int), Error> {
+    private func exchange(_ call: BananaService.Call) async -> Result<(Data, Int), Error> {
+        await response(call).map { ($0.0, $0.1) }
+    }
+
+    private func response(_ call: BananaService.Call, attempt: Int = 0) async -> Result<(Data, Int, String?), Error> {
         guard let host = BananaService.host else { return .failure(CloudCalendarSnapshot.Failure.unavailable) }
         let requestSession = session
         let request = BananaService.request(call, host: host, session: requestSession)
@@ -932,11 +936,12 @@ final class BananaAccount: ObservableObject {
                 let named = [BananaService.operationForLog(call), BananaService.failureForLog(in: data)].compactMap { $0 }
                 PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path(percentEncoded: false) ?? "") answered \(status) \(named.joined(separator: " "))")
             }
-            return .success((data, status))
+            let revision = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Banana-Overnight-Revision")
+            return .success((data, status, revision))
         } catch {
             if BananaService.repeats(call, after: error, attempt: attempt) {
                 PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path(percentEncoded: false) ?? "") lost its connection, asking again")
-                return await exchange(call, attempt: attempt + 1)
+                return await response(call, attempt: attempt + 1)
             }
             transportFailed = true
             Self.log.error("service call failed: \(error.localizedDescription, privacy: .public)")
