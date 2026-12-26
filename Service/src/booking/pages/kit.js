@@ -64,14 +64,15 @@ export function kit() {
   const weekStart = (loc) => {
     try { const l = new Intl.Locale(fmt(loc, "UTC", {}).resolvedOptions().locale), w = l.getWeekInfo ? l.getWeekInfo() : l.weekInfo; return w ? w.firstDay % 7 : 1; } catch (e) { return 1; }
   };
-  const dayButton = (k, on, sel, inner) => '<button type="button" class="d" data-k="' + k + '"' +
-    (on ? (k === sel ? ' aria-pressed="true"' : ' aria-pressed="false" tabindex="-1"') : " disabled") + ">" + inner + "</button>";
+  const dayButton = (k, on, sel, tab, inner) => '<button type="button" class="d" data-k="' + k + '"' +
+    (on ? ' aria-pressed="' + (k === sel ? "true" : "false") + '"' + (k === tab ? "" : ' tabindex="-1"') : " disabled") + ">" + inner + "</button>";
   const sr = (k, loc, on) => '<span class="sr"> ' + esc(dayName(k, loc, { month: "long" })) + (on ? "" : ", no times") + "</span>";
   const cal = (ds, sel, loc, month) => {
     if (!ds.length) return "";
     const have = new Set(ds.map((d) => d.k)), ws = weekStart(loc), first = ds[0].k, last = ds[ds.length - 1].k;
     let m = (month || (have.has(sel) ? sel : first)).slice(0, 7);
     if (m < first.slice(0, 7)) m = first.slice(0, 7); else if (m > last.slice(0, 7)) m = last.slice(0, 7);
+    const tab = sel && have.has(sel) && sel.slice(0, 7) === m ? sel : (ds.find((d) => d.k.slice(0, 7) === m) || {}).k;
     const prev = ds.filter((d) => d.k.slice(0, 7) < m).pop(), next = ds.find((d) => d.k.slice(0, 7) > m);
     const arrow = (to, label, glyph) => '<button type="button" class="mn"' + (to ? ' data-m="' + to.k.slice(0, 7) + '"' : " disabled") + ' aria-label="' + label + '">' + glyph + "</button>";
     let k = m + "-01";
@@ -79,7 +80,7 @@ export function kit() {
       arrow(prev, "Previous month", "\u2039") + arrow(next, "Next month", "\u203a") + '</div><div class="cg">';
     for (let i = 0; i < 7; i++) h += '<b aria-hidden="true">' + esc(dayName(step("2023-01-01", (ws + i) % 7), loc, { weekday: "narrow" })) + "</b>";
     h += "<i></i>".repeat((wd(k) - ws + 7) % 7);
-    for (; k.slice(0, 7) === m; k = step(k, 1)) h += dayButton(k, have.has(k), sel, esc(dayName(k, loc, { day: "numeric" })) + sr(k, loc, have.has(k)));
+    for (; k.slice(0, 7) === m; k = step(k, 1)) h += dayButton(k, have.has(k), sel, tab, esc(dayName(k, loc, { day: "numeric" })) + sr(k, loc, have.has(k)));
     return h + "</div></div>";
   };
   const grid = (d, z, loc, cur) => {
@@ -117,9 +118,10 @@ export function kit() {
     const theirs = hz && hz !== z && offset(b.start, hz) !== offset(b.start, z)
       ? " · " + (key(b.start, hz) !== key(b.start, z) ? day(b.start, hz, loc) + " " : "") + time(b.start, hz, loc) + " for " + first : "";
     const ready = !!b.manageUrl, sent = b.invite ? b.invite === "sent" : ready && !o.pending;
-    if (b.status === "cancelled") return '<h2 id="card-t" tabindex="-1">Cancelled</h2><p class="when"><b>' + esc(day(b.start, z, loc) + ", " + range(b.start, b.end, z, loc)) + "</b><br>" +
+    const hid = esc(o.headId || "card-t");
+    if (b.status === "cancelled") return '<h2 id="' + hid + '" tabindex="-1">Cancelled</h2><p class="when"><b>' + esc(day(b.start, z, loc) + ", " + range(b.start, b.end, z, loc)) + "</b><br>" +
       esc(zoneName(z)) + "</p><p>" + esc(type.title || "") + (first ? " with " + esc(host.name) : "") + "</p>";
-    return (o.head || o.sending ? "" : CHECK) + '<h2 id="card-t" tabindex="-1">' + esc(o.head || (o.sending ? "Booking…" : o.moved ? "Moved" : "Booked")) + "</h2>" +
+    return (o.head || o.sending ? "" : CHECK) + '<h2 id="' + hid + '" tabindex="-1">' + esc(o.head || (o.sending ? "Booking…" : o.moved ? "Moved" : "Booked")) + "</h2>" +
       '<p class="when"><b>' + esc(day(b.start, z, loc) + ", " + range(b.start, b.end, z, loc)) + "</b><br>" + esc(zoneName(z) + theirs) + "</p>" +
       "<p>" + esc(type.title || "") + (first ? " with " + esc(host.name) : "") + "</p>" +
       place(p, b.placeDetail, host, !sent) +

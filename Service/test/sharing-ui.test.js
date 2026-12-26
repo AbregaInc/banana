@@ -50,6 +50,14 @@ function createFakeDOM() {
     }
     get innerHTML() { return this._html ?? ''; }
     set innerHTML(html) {
+      const detach = nodes => {
+        for (const child of nodes) {
+          child.parentElement = null;
+          child.isConnected = false;
+          detach(child.children);
+        }
+      };
+      detach(this.children);
       this._html = String(html);
       this.children = [];
       this._text = '';
@@ -518,4 +526,257 @@ test('app.css unifies feed-page typography, 4px radii, and button hierarchy', ()
   assert.doesNotMatch(css, /\.feed-api-credentials\s+\.button\{/);
   assert.doesNotMatch(css, /border-radius:\s*7px/);
   assert.match(css, /\.row-confirm\{/);
+  assert.match(css, /\.notice:empty,\.login-error:empty,\.loading:empty\{/);
+  assert.match(css, /select:focus-visible/);
+  assert.match(css, /\[tabindex="0"\]:focus-visible/);
+  assert.doesNotMatch(css, /\.filter-chip\{[^}]*overflow:\s*hidden/);
+  assert.match(css, /\.calendar-shell\{[^}]*scroll-padding-top:/);
 });
+
+test('opening preview dialog disarms armed revoke bar and Escape does not block modal dismissal', withFakeEnv(async ({ root, getActiveElement }) => {
+  const basePolicy = { calendars: [], sections: { personalPlan: false, workouts: true, health: false, nutrition: false, taken: false, notes: false, listening: false } };
+  const guest = { id: 'share-10', email: 'guest@plan.example', guestName: 'Noor Guest', status: 'active', version: 1, publishedVersion: 1, policy: basePolicy, draftPolicy: basePolicy, previewed: false };
+  const request = async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    if (url === '/app/api/shares' && (opts.method || 'GET') === 'GET') return jsonResponse({ shares: [guest], emailEnabled: true });
+    if (url === '/app/api/calendars') return jsonResponse({ accounts: [] });
+    if (url === '/app/api/session') return jsonResponse({ shares: [] });
+    if (url === '/app/api/shares/share-10/draft' && opts.method === 'PUT') return jsonResponse({ ...guest, version: 2, draftPolicy: body.policy, previewed: false });
+    if (url === '/app/api/shares/share-10/preview' && opts.method === 'POST') return jsonResponse({ url: 'https://service.test/share/share-10?preview=1' });
+    if (url === '/app/api/shared/share-10/account?preview=1') return jsonResponse({ audience: 'guest@plan.example', preview: true, canPublish: true, expiresOn: null, views: ['overview', 'workouts'], dataFeedsAllowed: false });
+    throw new Error(`Unexpected request: ${opts.method || 'GET'} ${url}`);
+  };
+  const controls = sharingControls({ request, escape: esc, notice: () => {}, rerender: async () => {} });
+  root.innerHTML = await controls.render('share-10');
+  controls.mounted();
+
+  await controls.click(root.querySelector('[data-share-revoke="share-10"]'));
+  assert.ok(root.querySelector('[data-confirm-bar]'));
+
+  const previewBtn = root.querySelector('[data-share-action="preview"]');
+  await controls.click(previewBtn);
+  assert.equal(root.querySelector('[data-confirm-bar]'), null);
+  const dialog = root.querySelector('#share-preview-dialog');
+  assert.equal(dialog.open, true);
+
+  let prevented = false;
+  assert.equal(controls.keydown({ key: 'Escape', preventDefault() { prevented = true; } }), false);
+  assert.equal(prevented, false);
+
+  dialog.close();
+  assert.equal(getActiveElement(), previewBtn);
+}));
+
+test('confirming revoke-share moves focus to the next guest row action or guests heading', withFakeEnv(async ({ root, getActiveElement }) => {
+  const basePolicy = { calendars: [], sections: { personalPlan: false, workouts: true, health: false, nutrition: false, taken: false, notes: false, listening: false } };
+  let shares = [
+    { id: 'share-a', email: 'a@plan.example', status: 'active', version: 1, publishedVersion: 1, policy: basePolicy, draftPolicy: basePolicy, previewed: true },
+    { id: 'share-b', email: 'b@plan.example', status: 'active', version: 1, publishedVersion: 1, policy: basePolicy, draftPolicy: basePolicy, previewed: true },
+  ];
+  const request = async (url, opts = {}) => {
+    if (url === '/app/api/shares') return jsonResponse({ shares, emailEnabled: true });
+    if (url === '/app/api/calendars') return jsonResponse({ accounts: [] });
+    if (url === '/app/api/session') return jsonResponse({ shares: [] });
+    if (url === '/app/api/shares/share-a/revoke' && opts.method === 'POST') {
+      shares = shares.filter(s => s.id !== 'share-a');
+      return jsonResponse({ ok: true });
+    }
+    if (url === '/app/api/shares/share-b/revoke' && opts.method === 'POST') {
+      shares = shares.filter(s => s.id !== 'share-b');
+      return jsonResponse({ ok: true });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  let controls;
+  controls = sharingControls({
+    request,
+    escape: esc,
+    notice: () => {},
+    rerender: async () => {
+      root.innerHTML = await controls.render('');
+      controls.mounted();
+    },
+  });
+
+  root.innerHTML = await controls.render('');
+  controls.mounted();
+
+  await controls.click(root.querySelector('[data-share-revoke="share-a"]'));
+  await controls.click(root.querySelector('[data-confirm-accept="share-a"]'));
+  assert.ok(root.querySelector('[data-share-row="share-b"]').contains(getActiveElement()));
+
+  await controls.click(root.querySelector('[data-share-revoke="share-b"]'));
+  await controls.click(root.querySelector('[data-confirm-accept="share-b"]'));
+  assert.equal(getActiveElement(), root.querySelector('#share-guests-heading'));
+  assert.equal(root.querySelector('#share-guests-heading').getAttribute('tabindex'), '-1');
+}));
+
+test('feed revoke and delete move focus to same-row delete, next row, or Manage feeds summary, and draw preserves focus on any control', withFakeEnv(async ({ root, getActiveElement }) => {
+  let feedsList = [
+    { id: 'feed-1', name: 'First feed', createdAt: 1700000000000, revokedAt: null },
+    { id: 'feed-2', name: 'Second feed', createdAt: 1700000000000, revokedAt: 1700001000000 },
+  ];
+  const request = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/app/api/feeds' && method === 'GET') return jsonResponse({ feeds: feedsList });
+    if (url === '/app/api/feeds/feed-1/revoke' && method === 'POST') {
+      feedsList = feedsList.map(f => f.id === 'feed-1' ? { ...f, revokedAt: 1700002000000 } : f);
+      return jsonResponse({ ok: true });
+    }
+    if (url === '/app/api/feeds/feed-1' && method === 'DELETE') {
+      feedsList = feedsList.filter(f => f.id !== 'feed-1');
+      return jsonResponse({ ok: true });
+    }
+    if (url === '/app/api/feeds/feed-2' && method === 'DELETE') {
+      feedsList = feedsList.filter(f => f.id !== 'feed-2');
+      return jsonResponse({ ok: true });
+    }
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  };
+  const controller = shareFeedControls({ request, escape: esc, notice: () => {} });
+  await controller.mount(root, '/app/api/feeds');
+
+  const manageSummary = root.querySelector('details[data-feed-panel="manage"] summary');
+  manageSummary.focus();
+  await root.onclick({ target: root.querySelector('[data-feed-revoke="feed-1"]') });
+  await root.onclick({ target: root.querySelector('[data-confirm-accept="feed-1"]') });
+  assert.equal(getActiveElement(), root.querySelector('[data-feed-delete="feed-1"]'));
+
+  await root.onclick({ target: root.querySelector('[data-feed-delete="feed-1"]') });
+  await root.onclick({ target: root.querySelector('[data-confirm-accept="feed-1"]') });
+  assert.equal(getActiveElement(), root.querySelector('[data-feed-delete="feed-2"]'));
+
+  await root.onclick({ target: root.querySelector('[data-feed-delete="feed-2"]') });
+  await root.onclick({ target: root.querySelector('[data-confirm-accept="feed-2"]') });
+  assert.equal(getActiveElement(), root.querySelector('[data-feed-form] button'));
+}));
+
+test('sharing.click ignores feed confirmation buttons so feed actions do not trigger a full sharing rerender', withFakeEnv(async ({ root }) => {
+  let rerenders = 0;
+  const request = async url => {
+    if (url === '/app/api/shares') return jsonResponse({ shares: [], emailEnabled: true });
+    if (url === '/app/api/calendars') return jsonResponse({ accounts: [] });
+    if (url === '/app/api/session') return jsonResponse({ shares: [] });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const controls = sharingControls({ request, escape: esc, notice: () => {}, rerender: async () => { rerenders++; } });
+  root.innerHTML = await controls.render('personal');
+  root.querySelector('#share-feed-controls').innerHTML = `<button data-confirm-accept="feed-1" data-confirm-action="revoke-feed">Revoke feed</button><button data-confirm-cancel="feed-1" data-confirm-action="revoke-feed">Cancel</button>`;
+
+  assert.equal(await controls.click(root.querySelector('[data-confirm-accept="feed-1"]')), false);
+  assert.equal(await controls.click(root.querySelector('[data-confirm-cancel="feed-1"]')), false);
+  assert.equal(rerenders, 0);
+}));
+
+test('preview dialog keeps #share-preview-error mounted without hidden, skips inert notice(), and re-injects repeated identical errors', withFakeEnv(async ({ root }) => {
+  const notices = [];
+  const basePolicy = { calendars: [], sections: { personalPlan: false, workouts: true, health: false, nutrition: false, taken: false, notes: false, listening: false } };
+  const request = async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    if (url === '/app/api/shares' && (opts.method || 'GET') === 'GET') return jsonResponse({ shares: [], emailEnabled: true });
+    if (url === '/app/api/calendars') return jsonResponse({ accounts: [] });
+    if (url === '/app/api/session') return jsonResponse({ shares: [] });
+    if (url === '/app/api/shares' && opts.method === 'POST') {
+      return jsonResponse({ id: 'share-err', email: body.email, status: 'draft', version: 1, publishedVersion: null, draftPolicy: body.policy, previewed: false });
+    }
+    if (url === '/app/api/shares/share-err/preview' && opts.method === 'POST') {
+      return jsonResponse({ url: 'https://service.test/share/share-err?preview=1' });
+    }
+    if (url === '/app/api/shared/share-err/account?preview=1') {
+      return jsonResponse({ audience: 'coach@plan.example', preview: true, canPublish: false, expiresOn: null, views: ['overview', 'workouts'], dataFeedsAllowed: false });
+    }
+    if (url === '/app/api/shares/share-err/send' && opts.method === 'POST') {
+      throw new Error('Could not send invitation.');
+    }
+    throw new Error(`Unexpected request: ${opts.method || 'GET'} ${url}`);
+  };
+  const controls = sharingControls({ request, escape: esc, notice: (msg, err) => notices.push({ msg, err }), rerender: async () => {} });
+
+  root.innerHTML = await controls.render('new');
+  controls.mounted();
+
+  const dialogError = root.querySelector('#share-preview-dialog #share-preview-error');
+  assert.ok(dialogError);
+  assert.equal(dialogError.getAttribute('role'), 'alert');
+  assert.equal(dialogError.hasAttribute('hidden'), false);
+  assert.equal(dialogError.hidden, false);
+
+  const emailInput = root.querySelector('#share-email');
+  emailInput.value = 'coach@plan.example';
+  controls.change(emailInput);
+  const workoutsBox = root.querySelector('input[data-share-section="workouts"]');
+  workoutsBox.checked = true;
+  controls.change(workoutsBox);
+
+  await controls.click(root.querySelector('[data-share-action="preview"]'));
+  const sendBtn = root.querySelector('#share-preview-dialog [data-share-dialog-publish="send"]');
+  await controls.click(sendBtn);
+  assert.equal(dialogError.textContent, 'Could not send invitation.');
+  assert.equal(dialogError.hidden, false);
+  assert.equal(notices.length, 0);
+
+  await controls.click(sendBtn);
+  assert.equal(dialogError.textContent, '');
+  assert.equal(notices.length, 0);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(dialogError.textContent, 'Could not send invitation.');
+}));
+
+test('row confirmation links consequence warning via aria-describedby on group and buttons', withFakeEnv(async ({ root, getActiveElement }) => {
+  const basePolicy = { calendars: [], sections: { personalPlan: false, workouts: true, health: false, nutrition: false, taken: false, notes: false, listening: false } };
+  const guest = { id: 'share-desc', email: 'guest@plan.example', guestName: 'Noor Guest', status: 'active', version: 1, publishedVersion: 1, policy: basePolicy, draftPolicy: basePolicy, previewed: true };
+  const request = async url => {
+    if (url === '/app/api/shares') return jsonResponse({ shares: [guest], emailEnabled: true });
+    if (url === '/app/api/calendars') return jsonResponse({ accounts: [] });
+    if (url === '/app/api/session') return jsonResponse({ shares: [] });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const controls = sharingControls({ request, escape: esc, notice: () => {}, rerender: async () => {} });
+  root.innerHTML = await controls.render('');
+  controls.mounted();
+
+  await controls.click(root.querySelector('[data-share-revoke="share-desc"]'));
+  const bar = root.querySelector('[data-confirm-bar="revoke-share:share-desc"]');
+  const msg = bar.querySelector('p');
+  const cancelBtn = bar.querySelector('[data-confirm-cancel="share-desc"]');
+  const acceptBtn = bar.querySelector('[data-confirm-accept="share-desc"]');
+  assert.ok(msg.id);
+  assert.equal(bar.getAttribute('aria-describedby'), msg.id);
+  assert.equal(cancelBtn.getAttribute('aria-describedby'), msg.id);
+  assert.equal(acceptBtn.getAttribute('aria-describedby'), msg.id);
+  assert.equal(getActiveElement(), cancelBtn);
+}));
+
+test('shareFeedControls uses sequential headings for #feeds and #sharing and updates persistent response status in place', withFakeEnv(async ({ root }) => {
+  const request = async url => {
+    if (url === '/app/api/feeds') return jsonResponse({ feeds: [] });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  const controller = shareFeedControls({ request, escape: esc, notice: () => {} });
+
+  await controller.mount(root, '/app/api/shared/s1/feeds', {
+    preview: true,
+    previewManifest: { scope: 'share', access: { sections: ['workouts'], calendars: { busy: 0, details: 0 } }, types: [{ type: 'health.workout' }], calendar: null },
+    previewVersion: '1',
+    heading: false,
+    baseHeadingLevel: 2,
+  });
+  await root.onsubmit({ target: root.querySelector('[data-feed-form]'), preventDefault() {} });
+  const statusEl = root.querySelector('[data-response-status]');
+  assert.ok(statusEl);
+  assert.equal(statusEl.getAttribute('role'), 'status');
+  assert.equal(statusEl.textContent, '');
+  const feedsHeadings = root.querySelectorAll('h1,h2,h3,h4,h5,h6').map(h => h.tagName);
+  assert.deepEqual(feedsHeadings, ['H2', 'H2']);
+
+  await controller.mount(root, '/app/api/feeds', {
+    preview: true,
+    previewManifest: { scope: 'share', access: { sections: ['workouts'], calendars: { busy: 0, details: 0 } }, types: [{ type: 'health.workout' }], calendar: null },
+    previewVersion: '1',
+    heading: true,
+    baseHeadingLevel: 3,
+  });
+  await root.onsubmit({ target: root.querySelector('[data-feed-form]'), preventDefault() {} });
+  const sharingHeadings = root.querySelectorAll('h1,h2,h3,h4,h5,h6').map(h => h.tagName);
+  assert.deepEqual(sharingHeadings, ['H3', 'H4', 'H4']);
+}));

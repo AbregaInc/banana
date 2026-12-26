@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {calendarAgenda,calendarSettings,includesCalendar,normalizedTitle,flightDestination,mirrorID,sourceKey} from '../src/web/calendar.js';
-import {visibleDays,eventOnDay,layoutEvents} from '../public/app/assets/plan-model.js';
+import {visibleDays,eventOnDay,layoutEvents,calendarEventHeight,calendarEventStates,calendarEventLabel,allDayEventText} from '../public/app/assets/plan-model.js';
 const cal=(id='personal',overrides={})=>{const accessRole=overrides.accessRole??'owner';return {id,summary:id,accessRole,...(accessRole==='owner'?{dataOwner:'me@example.com'}:{}),...overrides};};
 const event=(id='one',overrides={})=>({id,summary:'Design review',start:{dateTime:'2026-10-05T15:00:00Z'},end:{dateTime:'2026-10-05T16:00:00Z'},...overrides});
 const fetched=(e,calendar=cal())=>({event:e,calendar,email:'me@example.com'});
@@ -238,4 +239,37 @@ test('Reclaim sync copies fold into connected sources and stay hidden for unconn
   assert.deepEqual(sharedRows.map(r=>r.title),['Busy']);
   const webShareRows=calendarAgenda([fetched(sharedReclaim,cal('partner@plan.example',{accessRole:'reader',dataOwner:'partner@plan.example'}))],null,{includeBusy:true,allDay:true,ownedCalendarIDs:new Set(),details:true});
   assert.deepEqual(webShareRows.map(r=>r.title),['Busy']);
+});
+
+test('calendar accessibility: timed event labels expose completed, skipped, free, and location states cleanly',()=>{
+  const fmt=v=>v.slice(11,16);
+  const base={title:'Design review',start:{dateTime:'2026-10-05T15:00:00Z'},end:{dateTime:'2026-10-05T16:00:00Z'},calendar:'Work'};
+  assert.equal(calendarEventLabel(base,fmt),'Design review, 15:00 to 16:00, Work');
+  assert.deepEqual(calendarEventStates(base),[]);
+  assert.equal(calendarEventLabel({...base,completed:true},fmt),'Design review, 15:00 to 16:00, Work, Completed');
+  assert.equal(calendarEventLabel({...base,skipped:true},fmt),'Design review, 15:00 to 16:00, Work, Skipped');
+  assert.equal(calendarEventLabel({...base,showsAsFree:true},fmt),'Design review, 15:00 to 16:00, Work, Free');
+  assert.equal(calendarEventLabel({...base,location:'HQ 4th floor'},fmt),'Design review, 15:00 to 16:00, Work, HQ 4th floor');
+  assert.equal(calendarEventLabel({...base,location:'   '},fmt),'Design review, 15:00 to 16:00, Work');
+  assert.equal(
+    calendarEventLabel({...base,alsoOn:[{calendar:'Personal'}],completed:true,skipped:true,showsAsFree:true,location:'Room 2'},fmt),
+    'Design review, 15:00 to 16:00, Work, also on Personal, Completed, Skipped, Free, Room 2'
+  );
+  assert.deepEqual(calendarEventStates({completed:true,skipped:true,showsAsFree:true}),['Completed','Skipped','Free']);
+  assert.equal(allDayEventText({title:'Conference',showsAsFree:false}),'Conference');
+  assert.equal(allDayEventText({title:'Out of office',showsAsFree:true}),'Out of office · Free');
+});
+
+test('calendar accessibility: short events enforce 24px minimum height in layout and stylesheet, and app.js wires state helpers',()=>{
+  for(const minutes of [0,10,15,23,24])assert.equal(calendarEventHeight(540,540+minutes),24,`${minutes}m`);
+  assert.ok(calendarEventHeight(540,570)>24);
+  assert.equal(calendarEventHeight(540,600),58);
+  const css=readFileSync(new URL('../public/app/assets/app.css',import.meta.url),'utf8');
+  assert.match(css,/\.calendar-event\{[^}]*min-height:24px/);
+  assert.doesNotMatch(css,/\.calendar-event\{[^}]*min-height:23px/);
+  const appSource=readFileSync(new URL('../public/app/assets/app.js',import.meta.url),'utf8');
+  assert.match(appSource,/calendarEventHeight\(start,end\)/);
+  assert.match(appSource,/aria-label="\$\{escape\(calendarEventLabel\(e,time\)\)\}"/);
+  assert.match(appSource,/allDayEventText\(e\)/);
+  assert.match(appSource,/calendarEventStates\(e\)/);
 });

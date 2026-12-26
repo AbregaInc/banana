@@ -120,7 +120,9 @@ textarea{min-height:96px;resize:vertical}
 .bx{display:none}
 .js .bx{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;height:100%;pointer-events:none}
 .bx span{display:grid;place-items:center;border:2px solid var(--edge);border-radius:4px;background:#fff;font:700 24px/1 var(--f)}
-.bx span.on{border-color:var(--ink)}
+.js .code input:focus+.bx span.on{border-color:var(--ink)}
+.js .code input:focus-visible+.bx span.on{outline:3px solid var(--ink);outline-offset:2px}
+.js .code input[aria-invalid="true"]+.bx span,.js .code input[aria-invalid="true"]+.bx span.on{border-color:var(--red)}
 .js .code input{position:absolute;inset:0;height:100%;opacity:.01;color:transparent;caret-color:transparent;letter-spacing:1em}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media (min-width:768px){

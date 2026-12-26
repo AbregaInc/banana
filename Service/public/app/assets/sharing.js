@@ -1,5 +1,6 @@
 import { shareFeedControls } from './share-feeds.js';
-import { focusRowConfirm, focusRowTrigger, rowConfirmHTML } from './row-confirm.js';
+import { confirmFallbackSelectors, focusAfterConfirm, focusRowConfirm, focusRowTrigger, rowConfirmHTML } from './row-confirm.js';
+import { elementSelectors, isDialogOpen } from './focus-coordinator.js';
 const sections = {
   personalPlan: ['Routines & reminders', 'Your own routines, alarms and day plans.'],
   workouts: ['Workouts', 'Recorded sessions, Apple Health workout history and workout plans.'],
@@ -23,7 +24,7 @@ const blank = () => ({ calendars: [], sections: Object.fromEntries(Object.keys(s
 const key = (sub, id) => JSON.stringify([sub, id]);
 
 export function sharingControls({ request, escape: esc, notice, rerender }) {
-  let list = [], accounts = [], received = [], emailEnabled = false, draft = null, dirty = false, selected = '', busy = false, armedRevoke = null, previewTrigger = null;
+  let list = [], accounts = [], received = [], emailEnabled = false, draft = null, dirty = false, selected = '', busy = false, armedRevoke = null, previewTrigger = null, dialogErrorTimer = null;
   const feeds = shareFeedControls({ request, escape: esc, notice });
   const json = async (url, method = 'GET', data) => (await request(url, { method,
     ...(data == null ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }) })).json();
@@ -87,6 +88,7 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
     const dialog = document.querySelector('#share-preview-dialog');
     const body = document.querySelector('#share-preview-content');
     if (!dialog || !body) return;
+    if (armedRevoke) setArmedRevoke(null);
     previewTrigger = trigger;
     const views = (previewAccount.views ?? []).filter(v => v !== 'overview').map(v => viewNames[v] ?? v);
     const calendars = calendarCounts(draft.policy);
@@ -99,8 +101,10 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
       ].filter(Boolean).join(' · ') || 'Allowed'
       : 'Not allowed';
     const canPublish = Boolean(previewAccount.canPublish || draft.publishedVersion);
+    clearTimeout(dialogErrorTimer);
+    const dialogError = dialog.querySelector('#share-preview-error');
+    if (dialogError) dialogError.textContent = '';
     body.innerHTML = `<h2 id="share-preview-title">${esc(previewAccount.audience || draft.email)}</h2>
-      <p class="notice error" id="share-preview-error" role="alert" hidden></p>
       <dl class="detail-data">
         <div><dt>Allowed views</dt><dd>${esc(views.length ? views.join(', ') : 'Overview')}</dd></div>
         <div><dt>Calendars</dt><dd>${esc(calendars.length ? calendars.join(', ') : 'None')}</dd></div>
@@ -114,6 +118,9 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
       </div>
       ${!emailEnabled ? '<p class="notice">Email delivery is not configured. You can prepare and preview a draft.</p>' : ''}`;
     dialog.onclose = () => {
+      clearTimeout(dialogErrorTimer);
+      const err = dialog.querySelector('#share-preview-error');
+      if (err) err.textContent = '';
       if (previewTrigger?.isConnected) previewTrigger.focus();
       previewTrigger = null;
     };
@@ -179,9 +186,9 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
       <button class="button secondary" type="button" data-share-publish="send" ${dirty || !draft.previewed || busy || !emailEnabled ? 'disabled' : ''}>${draft.publishedVersion ? 'Send invitation again' : 'Send invitation'}</button></div>
       ${!emailEnabled ? '<p class="notice">Email delivery is not configured. You can prepare and preview a draft.</p>' : ''}` : '<section id="share-feed-controls"></section>'}</div></section>` : ''}
       ${!personal && showEditor && list.find(s => s.id === draft.id)?.policy?.allowFeeds ? '<section id="share-feed-controls"></section>' : ''}
-      <section><div class="section-title"><h2>Your guests</h2></div>${entries || '<p class="subtle">No guests yet. Add a guest and preview their access above.</p>'}</section>
+      <section><div class="section-title"><h2 id="share-guests-heading">Your guests</h2></div>${entries || '<p class="subtle">No guests yet. Add a guest and preview their access above.</p>'}</section>
       ${received.length ? `<section><div class="section-title"><h2>Shared with you</h2></div>${received.map(s => `<a class="record" href="/share/${s.id}"><strong>${esc(s.owner)}</strong><span>Open shared view ↗</span></a>`).join('')}</section>` : ''}
-      <dialog id="share-preview-dialog" aria-labelledby="share-preview-title"><div class="dialog-top"><span class="eyebrow">GUEST PREVIEW</span><button class="text-button" type="button" data-share-preview-close aria-label="Close preview">Close ×</button></div><div id="share-preview-content"></div></dialog>`;
+      <dialog id="share-preview-dialog" aria-labelledby="share-preview-title"><div class="dialog-top"><span class="eyebrow">GUEST PREVIEW</span><button class="text-button" type="button" data-share-preview-close aria-label="Close preview">Close ×</button></div><p class="notice error" id="share-preview-error" role="alert"></p><div id="share-preview-content"></div></dialog>`;
   }
   function change(target) {
     if (!draft) return false;
@@ -195,6 +202,7 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
   }
   function keydown(event) {
     if (event.key === 'Escape' && armedRevoke) {
+      if (isDialogOpen(document)) return false;
       event.preventDefault();
       setArmedRevoke(null, { restoreFocus: true });
       return true;
@@ -204,6 +212,7 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
   async function click(target) {
     const button = target.closest('[data-share-action],[data-share-publish],[data-share-dialog-publish],[data-share-preview-close],[data-share-bulk],[data-share-body],[data-share-revoke],[data-confirm-accept],[data-confirm-cancel]');
     if (!button) return false;
+    if ((button.hasAttribute('data-confirm-accept') || button.hasAttribute('data-confirm-cancel')) && button.dataset.confirmAction !== 'revoke-share') return false;
     if (button.hasAttribute('data-share-preview-close')) {
       document.querySelector('#share-preview-dialog')?.close();
       return true;
@@ -244,9 +253,16 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
     }
     busy = true; buttons();
     let skipRerender = false;
+    let focusFallback = null;
     try {
       if (button.hasAttribute('data-confirm-accept') && button.dataset.confirmAction === 'revoke-share') {
         const id = button.dataset.confirmAccept;
+        focusFallback = confirmFallbackSelectors(document, {
+          rowAttr: 'data-share-row',
+          id,
+          rowActionSelector: 'a, button',
+          fallbackSelectors: ['#share-guests-heading', '[data-share-action="new"]'],
+        });
         await json(`/app/api/shares/${id}/revoke`, 'POST', {});
         armedRevoke = null;
         if (draft?.id === id) { draft = null; selected = ''; }
@@ -265,6 +281,8 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
       } else if (button.dataset.sharePublish || button.dataset.shareDialogPublish) {
         const action = button.dataset.shareDialogPublish || button.dataset.sharePublish;
         const fromDialog = Boolean(button.dataset.shareDialogPublish);
+        const triggerSelectors = fromDialog && previewTrigger ? elementSelectors(previewTrigger, document) : elementSelectors(button, document);
+        focusFallback = [...triggerSelectors, '[data-share-action="preview"]', '[data-share-publish="publish"]', '[data-share-action="new"]'];
         try {
           const saved = await json(`/app/api/shares/${draft.id}/${action}`, 'POST', { version: draft.version });
           draft = { ...saved, policy: structuredClone(saved.draftPolicy) }; dirty = false;
@@ -273,8 +291,15 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
         } catch (e) {
           if (fromDialog) {
             const dialogError = document.querySelector('#share-preview-error');
-            if (dialogError) { dialogError.textContent = e.message; dialogError.hidden = false; }
-            notice(e.message, true);
+            if (dialogError) {
+              clearTimeout(dialogErrorTimer);
+              if (dialogError.textContent === e.message) {
+                dialogError.textContent = '';
+                dialogErrorTimer = setTimeout(() => { dialogError.textContent = e.message; }, 20);
+              } else {
+                dialogError.textContent = e.message;
+              }
+            }
             skipRerender = true;
           } else {
             throw e;
@@ -282,10 +307,20 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
         }
       }
     } catch (e) { notice(e.message, true); }
-    finally { busy = false; if (skipRerender) buttons(); else await rerender(); }
+    finally {
+      busy = false;
+      if (skipRerender) {
+        buttons();
+      } else {
+        await rerender(focusFallback ? { focusFallback } : undefined);
+        if (focusFallback && (!document.activeElement || !document.activeElement.isConnected || document.activeElement === document.body || !document.body?.contains?.(document.activeElement))) {
+          focusAfterConfirm(document, focusFallback);
+        }
+      }
+    }
     return true;
   }
-  return { render, change, click, keydown, mounted: () => { buttons(); if (selected === 'personal') feeds.mount(document.querySelector('#share-feed-controls'), '/app/api/feeds', { policy: () => structuredClone(draft.policy) });
-      else if (draft?.id) feeds.mount(document.querySelector('#share-feed-controls'), `/app/api/shares/${draft.id}/feeds`); }, isDirty: () => selected !== 'personal' && dirty,
-    clear() { feeds.clear(); draft = null; selected = ''; dirty = false; armedRevoke = null; previewTrigger = null; } };
+  return { render, change, click, keydown, mounted: () => { buttons(); if (selected === 'personal') feeds.mount(document.querySelector('#share-feed-controls'), '/app/api/feeds', { policy: () => structuredClone(draft.policy), baseHeadingLevel: 3 });
+      else if (draft?.id) feeds.mount(document.querySelector('#share-feed-controls'), `/app/api/shares/${draft.id}/feeds`, { baseHeadingLevel: 3 }); }, isDirty: () => selected !== 'personal' && dirty,
+    clear() { clearTimeout(dialogErrorTimer); feeds.clear(); draft = null; selected = ''; dirty = false; armedRevoke = null; previewTrigger = null; } };
 }

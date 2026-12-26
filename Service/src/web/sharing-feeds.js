@@ -8,10 +8,13 @@ import { feedQuery } from './feed-query.js';
 import { purposeHmac } from '../derived-keys.js';
 
 const HOUR = 3_600_000;
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const EXPORT_CONCURRENCY = 6;
+const encoder = new TextEncoder();
 const parse = text => { try { return JSON.parse(text); } catch { return null; } };
 
 export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, body, spaceFor, webOrigin,
-  recordsResponse, blobResponse, calendarResponse, checkedPolicy }) {
+  readSharedRecords, blobResponse, readHealthSnapshotBlob, calendarResponse, checkedPolicy }) {
   const { db, now } = deps;
   const signer = createSigner(deps.config.tokenKey);
   const fail = (c, status = 404, error = 'feed_unavailable') => c.json({ error }, status);
@@ -189,7 +192,7 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     const state = await spaceFor(value.row.owner_id).webStatus([...allowedTypes(value.policy)]);
     const types = [...allowedTypes(value.policy)].filter(type => CATALOG.get(type)?.tier !== 'T2' || state.consents.health);
     c.header('X-Banana-Feed-Preview', 'true');
-    return unifiedResponse(c, [...types, ...(value.policy.calendars.length ? ['calendar'] : [])]);
+    return unifiedResponse(c, [...types, ...(value.policy.calendars.length ? ['calendar'] : [])], state);
   });
   app.get('/app/api/shared/:id/export-data', signedIn, shared, async c => {
     const value = c.get('share');
@@ -198,7 +201,7 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
       issued_version: value.preview && !value.publishedPreview ? value.row.draft_version : value.row.published_version});
     const state = await spaceFor(value.row.owner_id).webStatus([...allowedTypes(value.policy)]);
     const types = [...allowedTypes(value.policy)].filter(type => CATALOG.get(type)?.tier !== 'T2' || state.consents.health);
-    return unifiedResponse(c, [...types, ...(value.policy.calendars.length ? ['calendar'] : [])]);
+    return unifiedResponse(c, [...types, ...(value.policy.calendars.length ? ['calendar'] : [])], state);
   });
   app.get('/app/feeds/:feed', authenticate, async c => {
     const { row, policy } = c.get('share');
@@ -207,7 +210,7 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     const params = new URL(c.req.url).searchParams;
     if (params.has('view') && (params.get('view') !== 'manifest' || [...params.keys()].some(k => !['view', 'signature'].includes(k)))) return fail(c, 400, 'bad_feed_query');
     if (!params.has('view') && [...params.keys()].some(k => k !== 'signature'))
-      return unifiedResponse(c, [...types, ...(policy.calendars.length ? ['calendar'] : [])]);
+      return unifiedResponse(c, [...types, ...(policy.calendars.length ? ['calendar'] : [])], state);
     return c.json({ schema: 'banana.share-feed.v1', access: accessSummary(policy), dataURL: endpoint(c, '', { types: 'all', format: 'json' }), scope: c.get('share').personal ? 'personal' : 'share', generatedAt: new Date(now()).toISOString(), expiresOn: policy.expiresOn ?? null,
       contentVersion: await contentVersion(state, types), shareVersion: row.published_version, grantVersion: c.get('feed').issued_version,
       analysis: await analysis(c, types), types: types.map(type => ({ type, json: endpoint(c, '/records.json', { type }), csv: endpoint(c, '/records.csv', { type }) })),
@@ -229,31 +232,70 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
   }
   async function exportRecord(c, type, record) {
     const fields = { ...record.fields }, assets = [];
-    for (const [field, value] of Object.entries(fields)) {
-      if (!value?.$blob) continue;
-      if (type === 'health.snapshot') {
-        const response = await blobResponse(c, { type, id: record.id, field });
-        if (!response.ok) throw new Error('blob_unavailable');
-        fields[field] = await response.json();
-      } else {
-        const link = await asset(c, type, record.id, field); assets.push(link);
+    const blobEntries = Object.entries(fields).filter(([, value]) => value?.$blob);
+    if (blobEntries.length) {
+      const resolved = await Promise.all(blobEntries.map(async ([field, value]) => {
+        if (type === 'health.snapshot') {
+          const projected = await readHealthSnapshotBlob(c, value.$blob);
+          if (!projected) throw new Error('blob_unavailable');
+          fields[field] = projected;
+          return null;
+        }
+        const link = await asset(c, type, record.id, field);
         fields[field] = { url: link.url, expiresAt: link.expiresAt, bytes: value.size ?? null, extension: value.ext ?? null };
-      }
+        return link;
+      }));
+      for (const link of resolved) if (link) assets.push(link);
     }
     const data = fields.v && typeof fields.v === 'object' && !Array.isArray(fields.v) ? fields.v : fields;
     if (type === 'food.meal' && Array.isArray(data.photoIDs)) {
-      for (const id of data.photoIDs) if (typeof id === 'string' && id.length <= 200) assets.push(await asset(c, 'food.mealPhoto', id, 'v'));
+      const photoIDs = data.photoIDs.filter(id => typeof id === 'string' && id.length <= 200);
+      if (photoIDs.length) assets.push(...await Promise.all(photoIDs.map(id => asset(c, 'food.mealPhoto', id, 'v'))));
     }
     return { id: record.id, data, assets };
   }
-  async function unifiedResponse(c, available) {
+  async function exportBatch(c, type, selected, { bytes = 0, wrap = record => record } = {}) {
+    if (!selected.length) return { ok: true, records: [], bytes };
+    const slots = new Array(selected.length), records = [];
+    let nextToStart = 0, nextToEmit = 0, stopped = false, failure = null;
+    const drain = () => {
+      while (!failure && nextToEmit < selected.length && slots[nextToEmit] != null) {
+        const slot = slots[nextToEmit];
+        slots[nextToEmit] = null;
+        if (slot.error) { failure = { status: 503, error: 'data_unavailable' }; stopped = true; return; }
+        bytes += slot.size;
+        if (bytes > MAX_RESPONSE_BYTES) { failure = { status: 413, error: 'Use a smaller page size.' }; stopped = true; return; }
+        records.push(slot.record);
+        nextToEmit++;
+      }
+    };
+    const worker = async () => {
+      while (!stopped) {
+        const index = nextToStart++;
+        if (index >= selected.length) return;
+        try {
+          const record = wrap(await exportRecord(c, type, selected[index]));
+          slots[index] = { record, size: encoder.encode(JSON.stringify(record)).byteLength };
+        } catch (error) {
+          slots[index] = { error };
+          stopped = true;
+        }
+        drain();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(EXPORT_CONCURRENCY, selected.length) }, worker));
+    drain();
+    if (failure) return { ok: false, ...failure };
+    return { ok: true, records, bytes };
+  }
+  async function unifiedResponse(c, available, initialState) {
     let query;
     try { query = feedQuery(c.req.url, available, now(), { preview: c.get('feed').preview }); }
     catch (error) { return fail(c, error.status ?? 400, error.message); }
     const { types, format, limit, from, to } = query;
     const { row, policy, personal } = c.get('share'), feed = c.get('feed');
     const observed = available.filter(t => t !== 'calendar');
-    const beforeVersion = await contentVersion(await spaceFor(row.owner_id).webStatus([...allowedTypes(policy)]), observed);
+    const beforeVersion = await contentVersion(initialState ?? await spaceFor(row.owner_id).webStatus([...allowedTypes(policy)]), observed);
     const context = JSON.stringify({ types, format, limit, from, to, policy: await sha256Hex(JSON.stringify(policy)) });
     let index = 0, after = '', offset = 0, calendarVersion = null;
     if (query.cursor) {
@@ -270,7 +312,7 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
       if (type === 'calendar') {
         const response = await calendarResponse(c, { from, to }); if (!response.ok) return response;
         const text = await response.text();
-        if (new TextEncoder().encode(text).byteLength > 8 * 1024 * 1024) return fail(c, 413, 'Use a shorter calendar window.');
+        if (encoder.encode(text).byteLength > MAX_RESPONSE_BYTES) return fail(c, 413, 'Use a shorter calendar window.');
         const page = JSON.parse(text);
         calendarIssues = page.unavailable ?? [];
         const version = await sha256Hex(text);
@@ -281,16 +323,12 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
         if (offset < page.events.length) { calendarVersion = version; continuation = true; break; }
         offset = 0; calendarVersion = null; index++; after = '';
       } else {
-        const response = await recordsResponse(c, { type, after }); if (!response.ok) return response;
-        const page = await response.json(), selected = page.records.slice(0, remaining);
-        try {
-          for (const record of selected) {
-            const exported = { type, ...await exportRecord(c, type, record) };
-            bytes += new TextEncoder().encode(JSON.stringify(exported)).byteLength;
-            if (bytes > 8 * 1024 * 1024) return fail(c, 413, 'Use a smaller page size.');
-            records.push(exported);
-          }
-        } catch { return fail(c, 503, 'data_unavailable'); }
+        const loaded = await readSharedRecords(c, { type, after }); if (loaded.response) return loaded.response;
+        const page = loaded.page, selected = page.records.slice(0, remaining);
+        const batch = await exportBatch(c, type, selected, { bytes, wrap: record => ({ type, ...record }) });
+        if (!batch.ok) return fail(c, batch.status, batch.error);
+        bytes = batch.bytes;
+        records.push(...batch.records);
         if (page.records.length > remaining) { after = selected.at(-1).id; continuation = true; break; }
         if (page.next != null) { after = page.next; continuation = true; break; }
         index++; after = '';
@@ -302,13 +340,14 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
       next = endpoint(c, '', { types: types.join(','), format, limit, ...(types.includes('calendar') ? { from, to } : {}), cursor });
     }
     const state = await spaceFor(row.owner_id).webStatus([...allowedTypes(policy)]);
-    if (await contentVersion(state, observed) !== beforeVersion) return fail(c, 409, 'Data changed while reading this page. Start again.');
+    const afterVersion = await contentVersion(state, observed);
+    if (afterVersion !== beforeVersion) return fail(c, 409, 'Data changed while reading this page. Start again.');
     const result = { schema: 'banana.feed.v2', ...(feed.preview ? { preview: true } : {}), scope: personal ? 'personal' : 'share', access: accessSummary(policy),
       generatedAt: new Date(now()).toISOString(), expiresOn: policy.expiresOn ?? null,
-      contentVersion: await contentVersion(state, available.filter(t => t !== 'calendar')), analysis: await analysis(c, types), types,
+      contentVersion: afterVersion, analysis: await analysis(c, types), types,
       ...(types.includes('calendar') ? { calendarWindow: { from, to } } : {}), records, next, ...(calendarIssues.length ? { calendarIssues } : {}) };
     const text = JSON.stringify(result);
-    if (new TextEncoder().encode(text).byteLength > 8 * 1024 * 1024) return fail(c, 413, 'Use a smaller page size.');
+    if (encoder.encode(text).byteLength > MAX_RESPONSE_BYTES) return fail(c, 413, 'Use a smaller page size.');
     if (next) c.header('Link', `<${next}>; rel="next"`);
     if (calendarIssues.length) c.header('Banana-Calendar-Unavailable', String(calendarIssues.length));
     if (format === 'json') return c.json(result);
@@ -320,25 +359,18 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     app.get(`/app/feeds/:feed/records.${format}`, authenticate, async c => {
       const rawLimit = c.req.query('limit') ?? '25', limit = Number(rawLimit);
       if (!/^\d+$/.test(rawLimit) || limit < 1 || limit > 100) return fail(c, 400, 'bad_limit');
-      const response = await recordsResponse(c);
-      if (!response.ok) return response;
-      const page = await response.json(), type = c.req.query('type');
+      const loaded = await readSharedRecords(c);
+      if (loaded.response) return loaded.response;
+      const page = loaded.page, type = c.req.query('type');
       const selected = page.records.slice(0, limit);
       const next = page.records.length > limit ? selected.at(-1).id : page.next;
-      const records = []; let bytes = 0;
-      try {
-        for (const raw of selected) {
-          const record = await exportRecord(c, type, raw);
-          bytes += new TextEncoder().encode(JSON.stringify(record)).byteLength;
-          if (bytes > 8 * 1024 * 1024) return fail(c, 413, 'Use a smaller page size.');
-          records.push(record);
-        }
-      }
-      catch { return fail(c, 503, 'data_unavailable'); }
+      const batch = await exportBatch(c, type, selected);
+      if (!batch.ok) return fail(c, batch.status, batch.error);
+      const records = batch.records;
       const result = { schema: 'banana.share-feed.v1', type, generatedAt: new Date(now()).toISOString(), records,
         next: next == null ? null : endpoint(c, `/records.${format}`, { type, limit, after: next }) };
       const text = JSON.stringify(result);
-      if (new TextEncoder().encode(text).byteLength > 8 * 1024 * 1024) return fail(c, 413, 'Use a smaller page size.');
+      if (encoder.encode(text).byteLength > MAX_RESPONSE_BYTES) return fail(c, 413, 'Use a smaller page size.');
       if (format === 'json') return c.json(result);
       if (result.next) c.header('Link', `<${result.next}>; rel="next"`);
       try { return c.body(feedCSV(records), 200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="banana-feed.csv"' }); }

@@ -44,6 +44,7 @@ test('recording decoder reads the native 33-byte binary contract, ignores future
 test('workout detail exposes all recorded metrics, route, pool laps, SWOLF, weather and raw recording access, with escaped content',()=>{
   const entries=mergeWorkouts([summary('s',{activity:'Pool swim',avgHeartRate:130,route:[{lat:40,lon:-74},{lat:40.1,lon:-74.1}],heartRateSeries:[{t:0,bpm:100},{t:60,bpm:130}],powerSeries:[{t:0,value:100},{t:60,value:120}],laps:[{number:1,duration:30},{number:2,duration:32}],strokeSeries:[{t:30,value:20},{t:62,value:41}],poolLengthMeters:25,insights:{averagePower:110},outdoorConditions:{temperatureF:70,humidity:.4,condition:'<script>alert(1)</script>'},samples:{$blob:'a'.repeat(64),size:2000},sampleCount:60})],null);
   const html=workoutHTML(entries[0]);
+  assert.ok(html.includes('<h2 id="detail-title">Pool swim</h2>'));
   for(const text of ['Active time','Average heart rate','Recorded route','Heart rate','Power','Pool laps','SWOLF','Weather','Humidity','Load full recording'])assert.ok(html.includes(text),text);
   assert.ok(html.includes('&lt;script&gt;'));assert.ok(!html.includes('<script>'));
   assert.match(recordingHTML({counts:{accel:2},route:[],series:{accel:[{t:0,value:1},{t:1,value:2}]}},'miles'),/Acceleration magnitude/);
@@ -178,4 +179,20 @@ test('mergeWorkouts bounds the neighbor scan even for extreme finite timestamps'
     const entries=mergeWorkouts([summary('one',{start:time}),summary('two',{start:time})],{});
     assert.deepEqual(entries.map(entry=>entry.id),['one']);
   }
+});
+
+test('pool lap table renders a visible Fastest pill badge on the fastest lap and on every tied fastest lap',()=>{
+  const single=mergeWorkouts([summary('swim-1',{activity:'Pool swim',laps:[{number:1,duration:32},{number:2,duration:29},{number:3,duration:31}],strokeSeries:[{t:32,value:20},{t:61,value:39},{t:92,value:60}]})],null)[0];
+  const singleHTML=workoutHTML(single);
+  assert.equal((singleHTML.match(/<span class="pill">Fastest<\/span>/g)??[]).length,1);
+  assert.match(singleHTML,/<tr class="fastest-lap"><td>2 <span class="pill">Fastest<\/span><\/td>/);
+  assert.match(singleHTML,/<tr ><td>1<\/td>/);
+  assert.match(singleHTML,/<tr ><td>3<\/td>/);
+
+  const tied=mergeWorkouts([summary('swim-2',{activity:'Pool swim',laps:[{number:1,duration:30},{number:2,duration:33},{number:3,duration:30}],strokeSeries:[{t:30,value:18},{t:63,value:38},{t:93,value:56}]})],null)[0];
+  const tiedHTML=workoutHTML(tied);
+  assert.equal((tiedHTML.match(/<span class="pill">Fastest<\/span>/g)??[]).length,2);
+  assert.match(tiedHTML,/<tr class="fastest-lap"><td>1 <span class="pill">Fastest<\/span><\/td>/);
+  assert.match(tiedHTML,/<tr ><td>2<\/td>/);
+  assert.match(tiedHTML,/<tr class="fastest-lap"><td>3 <span class="pill">Fastest<\/span><\/td>/);
 });

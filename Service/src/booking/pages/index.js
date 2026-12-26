@@ -72,7 +72,7 @@ function zonesDialog(now) {
   return `<dialog id="zones" aria-labelledby="zt"><div class="sh zs"><header><h2 id="zt">Time zone</h2><button type="button" class="x" data-x aria-label="Close">×</button></header>` +
     `<input id="zq" type="search" placeholder="City, country or EST" aria-label="Search time zones" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><ul class="zl" id="zl">${list}</ul></div></dialog>`;
 }
-const SHEET = `<dialog id="sheet" aria-labelledby="card-t"></dialog>`;
+const SHEET = `<dialog id="sheet" aria-labelledby="sheet-t"><p id="sheet-live" class="sr" role="status" aria-live="polite"></p><div id="sheet-body"></div></dialog>`;
 const page = (handle, slug) => `/${encodeURIComponent(handle || "")}/${encodeURIComponent(slug || "")}`;
 
 function nextTime(guest, now) {
@@ -158,7 +158,7 @@ export function times(view) {
 function bookForm(type) {
   const places = type.places || [];
   const field = (name, label, attrs) => `<label${name === "phone" ? ' id="pl"' : ""}>${label}<input name="${name}" ${attrs} aria-describedby="e-${name}"><span class="err" id="e-${name}" hidden></span></label>`;
-  return `<template id="tf"><form class="sh" id="f" novalidate><header><div><h2 id="card-t"></h2><p class="zone"></p></div><button type="button" class="x" data-x aria-label="Close">×</button></header>` +
+  return `<template id="tf"><form class="sh" id="f" novalidate><header><div><h2 id="sheet-t"></h2><p class="zone"></p></div><button type="button" class="x" data-x aria-label="Close">×</button></header>` +
     field("name", "Name", 'autocomplete="name" maxlength="80" required enterkeyhint="next"') +
     field("email", "Email", 'type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" required enterkeyhint="go"') +
     (places.length > 1 ? `<fieldset class="places"><legend>Where</legend>${places.map((p, i) => `<label class="pl"><input type="radio" name="place" value="${esc(p.id)}"${i ? "" : " checked"}><span>${esc(p.label)}</span></label>`).join("")}</fieldset>` : "") +
@@ -174,7 +174,7 @@ export function confirmed(view) {
   const left = booking.undoMs != null ? booking.undoMs : booking.undoUntil ? Date.parse(booking.undoUntil) - now : 0;
   const undo = left > 0 ? `<div class="undo"><i style="animation-duration:${left}ms"></i><button type="button" class="btn" data-undo>Undo</button></div>` : "";
   const body = `<main class="w narrow"><div class="sh card panel" id="c" data-rl>${K.card({ booking, zone: z, loc, host, type, pending: booking.status === "pending", mail: canEmail !== false })}${undo}</div></main>${footer(guest)}`;
-  const bye = `<h1>Undone</h1><p class="stack"><a class="btn" href="${esc(page(host.handle, type.slug))}">Pick another time</a></p>`;
+  const bye = `<h1 tabindex="-1">Undone</h1><p class="stack"><a class="btn" href="${esc(page(host.handle, type.slug))}">Pick another time</a></p>`;
   return shell({ title: `Booked · ${type.title || ""}`, body, zone: z, loc, started, extra: { "cache-control": "no-store" },
     data: { p: "confirmed", z, l: loc, h: { name: host.name }, ty: typeData(type), b: { ...booking, undoUntil: left > 0 ? new Date(now + left).toISOString() : null },
       c: csrf, u: { undo: "/b/undo" }, bye } });
@@ -189,7 +189,7 @@ export function manage(view) {
   const ds = K.days(starts, z), first = ds.find((d) => d.s.includes(cur)) || ds[0];
   const url = String(booking.manageUrl || "");
   const side = `<div class="side">${hostLine(host)}<h1>${esc(type.title)}</h1><p class="meta">${metaLine(type)}</p>` +
-    `<div class="sh card panel" id="mine" data-rl>${K.card({ booking, zone: z, loc, host, type, head: "Your time", mail: canEmail !== false })}</div><div data-rl>${dayPicker(ds, first?.k, loc)}</div></div>`;
+    `<div class="sh card panel" id="mine" data-rl>${K.card({ booking, zone: z, loc, host, type, head: "Your time", headId: "mine-t", mail: canEmail !== false })}</div><div data-rl>${dayPicker(ds, first?.k, loc)}</div></div>`;
   const main = `<div><section class="sec" id="change" data-rl><div class="row"><h2 id="day">${first ? esc(K.dayName(first.k, loc)) : ""}</h2>${zoneLink(z)}</div>` +
     timesGrid(first, z, loc, cur) + `</section>` +
     `<section class="sec" id="cancel"><div class="stack"><button type="button" class="btn ghost" id="cx">Cancel time</button>` +

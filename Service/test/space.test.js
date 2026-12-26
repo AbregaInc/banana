@@ -7,7 +7,7 @@ import * as space from "../src/space.js";
 import { spaceLimits } from "../src/space-budget.js";
 import { canonical, merge, visible } from "../src/space.js";
 import { fsBlobs } from "../src/adapters/blobs-fs.js";
-import { trashStep } from "../src/trash.js";
+import { TRASH_BATCH, TRASH_CONCURRENCY, trashBatch, trashStep } from "../src/trash.js";
 import { sha256Hex } from "../src/crypto.js";
 import { tempDir } from "./helpers.js";
 
@@ -433,6 +433,262 @@ test("a wipe still moving blobs after a day is logged loudly", async () => {
   await trashStep(p, blobs, { now: NOW, limit: 2 });
   assert.deepEqual(await trashStep(p, blobs, { now: NOW, limit: 2 }), { next: null, wiped: true });
   assert.equal((await blobs.list("trash/sp_acc/")).length, 3);
+});
+
+test("trash: wipe and normal trash bound concurrent blobs.move calls to configured concurrency", async () => {
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const tracked = (inner) => {
+    let active = 0;
+    let peak = 0;
+    return {
+      blobs: {
+        ...inner,
+        async move(from, to) {
+          active++;
+          if (active > peak) peak = active;
+          await delay(5);
+          try { await inner.move(from, to); }
+          finally { active--; }
+        },
+      },
+      stats: () => ({ active, peak }),
+    };
+  };
+
+  const normalDefault = await trashSpace(18);
+  space.withdrawConsent(normalDefault.p, "health", { space: "sp_acc" });
+  const normalDefaultTracked = tracked(normalDefault.blobs);
+  const normalResult = await trashBatch(normalDefault.p, normalDefaultTracked.blobs, TRASH_BATCH, NOW);
+  assert.deepEqual(normalResult, { moved: 18, more: false, wiped: false, wipingSince: null });
+  assert.equal(normalDefaultTracked.stats().active, 0);
+  assert.equal(normalDefaultTracked.stats().peak, TRASH_CONCURRENCY);
+  assert.equal((await normalDefault.blobs.list("trash/sp_acc/")).length, 18);
+
+  const normalCustom = await trashSpace(10);
+  space.withdrawConsent(normalCustom.p, "health", { space: "sp_acc" });
+  const normalCustomTracked = tracked(normalCustom.blobs);
+  await trashStep(normalCustom.p, normalCustomTracked.blobs, { now: NOW, concurrency: 3 });
+  assert.equal(normalCustomTracked.stats().active, 0);
+  assert.equal(normalCustomTracked.stats().peak, 3);
+
+  const wipeDefault = await trashSpace(18);
+  space.wipe(wipeDefault.p, { space: "sp_acc", now: NOW });
+  const wipeDefaultTracked = tracked(wipeDefault.blobs);
+  const wipeResult = await trashBatch(wipeDefault.p, wipeDefaultTracked.blobs, TRASH_BATCH, NOW);
+  assert.deepEqual(wipeResult, { moved: 18, more: true, wiped: false, wipingSince: NOW });
+  assert.equal(wipeDefaultTracked.stats().active, 0);
+  assert.equal(wipeDefaultTracked.stats().peak, TRASH_CONCURRENCY);
+  assert.equal((await wipeDefault.blobs.list("trash/sp_acc/")).length, 18);
+
+  const wipeCustom = await trashSpace(9);
+  space.wipe(wipeCustom.p, { space: "sp_acc", now: NOW });
+  const wipeCustomTracked = tracked(wipeCustom.blobs);
+  await trashStep(wipeCustom.p, wipeCustomTracked.blobs, { now: NOW, concurrency: 2 });
+  assert.equal(wipeCustomTracked.stats().active, 0);
+  assert.equal(wipeCustomTracked.stats().peak, 2);
+});
+
+test("trash: partial failure drains in-flight workers, untakes failed SHAs, completes sibling restores, and rethrows first error", async () => {
+  const { p, blobs, shas } = await trashSpace(6);
+  space.withdrawConsent(p, "health", { space: "sp_acc" });
+  const ordered = [...shas].sort();
+  const [failFirst, failSecond, restoreThird, ...unclaimed] = ordered;
+
+  const defer = () => {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+
+  const gates = {
+    [failFirst]: defer(),
+    [failSecond]: defer(),
+    [restoreThird]: defer(),
+  };
+  const started = [];
+  let inFlight = 0;
+  let reverseMoved = false;
+  let reverseFinished = false;
+
+  const racing = {
+    ...blobs,
+    async move(from, to) {
+      inFlight++;
+      try {
+        if (from.startsWith("trash/")) {
+          reverseMoved = true;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          await blobs.move(from, to);
+          reverseFinished = true;
+          return;
+        }
+        const sha = from.split("/").at(-1);
+        started.push(sha);
+        if (gates[sha]) await gates[sha].promise;
+        await blobs.move(from, to);
+        if (sha === restoreThird) space.recordBlob(p, restoreThird, 9, NOW, "notes.voiceNote");
+      } finally {
+        inFlight--;
+      }
+    },
+  };
+
+  const batchPromise = trashBatch(p, racing, TRASH_BATCH, NOW, 3);
+  let settled = false;
+  batchPromise.then(() => { settled = true; }, () => { settled = true; });
+
+  while (started.length < 3) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.deepEqual(started, [failFirst, failSecond, restoreThird]);
+
+  const firstErr = new Error("first R2 error");
+  const secondErr = new Error("second R2 error");
+  gates[failFirst].reject(firstErr);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(settled, false);
+
+  gates[failSecond].reject(secondErr);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(settled, false);
+
+  gates[restoreThird].resolve();
+  await assert.rejects(batchPromise, (err) => err === firstErr);
+  assert.equal(inFlight, 0);
+  assert.equal(reverseMoved, true);
+  assert.equal(reverseFinished, true);
+  assert.deepEqual(started, [failFirst, failSecond, restoreThird]);
+
+  const pendingTrash = rows(p, "SELECT sha FROM trash ORDER BY sha").map((r) => r.sha);
+  assert.deepEqual(pendingTrash, [failFirst, failSecond, ...unclaimed].sort());
+  assert.deepEqual(rows(p, "SELECT sha FROM trashed ORDER BY sha"), []);
+  assert.deepEqual(await blobs.list("trash/sp_acc/"), []);
+  assert.ok((await blobs.list("s/sp_acc/")).includes(`s/sp_acc/${restoreThird}`));
+
+  const retry = await trashBatch(p, blobs, TRASH_BATCH, NOW, 3);
+  assert.deepEqual(retry, { moved: 5, more: false, wiped: false, wipingSince: null });
+  assert.deepEqual(await blobs.list("s/sp_acc/"), [`s/sp_acc/${restoreThird}`]);
+  assert.deepEqual(await blobs.list("trash/sp_acc/"), [failFirst, failSecond, ...unclaimed].sort().map((h) => `trash/sp_acc/${h}`));
+});
+
+test("trash: wipe failure stops claiming new keys and drains in-flight moves before rethrowing", async () => {
+  const { p, blobs } = await trashSpace(6);
+  space.wipe(p, { space: "sp_acc", now: NOW });
+  let inFlight = 0;
+  let started = 0;
+  let slowSettled = false;
+  const firstErr = new Error("wipe R2 error");
+
+  const failing = {
+    ...blobs,
+    async move(from, to) {
+      inFlight++;
+      const n = ++started;
+      try {
+        if (n === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          throw firstErr;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        await blobs.move(from, to);
+        if (n === 2) slowSettled = true;
+      } finally {
+        inFlight--;
+      }
+    },
+  };
+
+  await assert.rejects(() => trashBatch(p, failing, TRASH_BATCH, NOW, 3), (err) => err === firstErr);
+  assert.equal(inFlight, 0);
+  assert.equal(started, 3);
+  assert.equal(slowSettled, true);
+});
+
+test("trash: concurrent recordBlob restore works across parallel normal-trash moves", async () => {
+  const { p, blobs, shas } = await trashSpace(12);
+  space.withdrawConsent(p, "health", { space: "sp_acc" });
+  const restored = new Set(shas.slice(0, 4));
+
+  const racing = {
+    ...blobs,
+    async move(from, to) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await blobs.move(from, to);
+      if (to.startsWith("trash/")) {
+        const sha = to.split("/").at(-1);
+        if (restored.has(sha)) space.recordBlob(p, sha, 9, NOW, "notes.voiceNote");
+      }
+    },
+  };
+
+  const result = await trashBatch(p, racing, TRASH_BATCH, NOW);
+  assert.deepEqual(result, { moved: 12, more: false, wiped: false, wipingSince: null });
+  assert.deepEqual(await blobs.list("s/sp_acc/"), [...restored].sort().map((h) => `s/sp_acc/${h}`));
+  assert.deepEqual(await blobs.list("trash/sp_acc/"), shas.slice(4).sort().map((h) => `trash/sp_acc/${h}`));
+});
+
+test("trash: 200-blob batch runs at least 4x faster concurrently than sequentially under simulated R2 latency", async () => {
+  const count = TRASH_BATCH;
+  const moveLatencyMs = 5;
+  const makeSyntheticSpace = () => {
+    const p = port();
+    space.setConsent(p, "health", { version: "1", at: NOW });
+    const store = new Map();
+    for (let i = 0; i < count; i++) {
+      const h = i.toString(16).padStart(64, "0");
+      store.set(`s/sp_acc/${h}`, true);
+      space.recordBlob(p, h, 9, NOW, "health.workout");
+    }
+    let active = 0;
+    let peak = 0;
+    const blobs = {
+      async list(prefix, limit = count) {
+        const out = [];
+        for (const key of store.keys()) {
+          if (key.startsWith(prefix)) {
+            out.push(key);
+            if (out.length >= limit) break;
+          }
+        }
+        return out;
+      },
+      async move(from, to) {
+        active++;
+        if (active > peak) peak = active;
+        await new Promise((resolve) => setTimeout(resolve, moveLatencyMs));
+        if (store.delete(from)) store.set(to, true);
+        active--;
+      },
+    };
+    return { p, blobs, store, stats: () => ({ active, peak }) };
+  };
+
+  const sequential = makeSyntheticSpace();
+  space.withdrawConsent(sequential.p, "health", { space: "sp_acc" });
+  const t0 = performance.now();
+  const seqRes = await trashBatch(sequential.p, sequential.blobs, count, NOW, 1);
+  const sequentialMs = performance.now() - t0;
+  assert.equal(seqRes.moved, count);
+  assert.equal(sequential.stats().peak, 1);
+
+  const concurrent = makeSyntheticSpace();
+  space.withdrawConsent(concurrent.p, "health", { space: "sp_acc" });
+  const t1 = performance.now();
+  const concRes = await trashBatch(concurrent.p, concurrent.blobs, count, NOW);
+  const concurrentMs = performance.now() - t1;
+  assert.equal(concRes.moved, count);
+  assert.equal(concurrent.stats().active, 0);
+  assert.equal(concurrent.stats().peak, TRASH_CONCURRENCY);
+  assert.ok(sequentialMs / concurrentMs >= 4, `expected >= 4x speedup, got ${(sequentialMs / concurrentMs).toFixed(2)}x (${sequentialMs.toFixed(1)}ms vs ${concurrentMs.toFixed(1)}ms)`);
+
+  const wipeConcurrent = makeSyntheticSpace();
+  space.wipe(wipeConcurrent.p, { space: "sp_acc", now: NOW });
+  const t2 = performance.now();
+  const wipeRes = await trashBatch(wipeConcurrent.p, wipeConcurrent.blobs, count, NOW);
+  const wipeMs = performance.now() - t2;
+  assert.equal(wipeRes.moved, count);
+  assert.equal(wipeConcurrent.stats().active, 0);
+  assert.equal(wipeConcurrent.stats().peak, TRASH_CONCURRENCY);
+  assert.ok(sequentialMs / wipeMs >= 4, `expected >= 4x wipe speedup, got ${(sequentialMs / wipeMs).toFixed(2)}x (${sequentialMs.toFixed(1)}ms vs ${wipeMs.toFixed(1)}ms)`);
 });
 
 test("checks: unknown types, bad changes, hub-only types, the 256 KB cap", () => {
