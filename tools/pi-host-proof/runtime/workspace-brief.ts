@@ -30,7 +30,9 @@ export function brief(action: WorkspaceAction | null | undefined): Record<string
     };
   }
   if (descriptor.kind !== 'search') return descriptor;
-  const results = descriptor.results ?? [];
+  const results = (descriptor.results ?? []).filter((row) =>
+    row.section !== 'nutrition' && !row.id.startsWith('meal:') && (!descriptor.section || row.section === descriptor.section)
+  );
   return {
     ...descriptor,
     results: results.slice(0, 5),

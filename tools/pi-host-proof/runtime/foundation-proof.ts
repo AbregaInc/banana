@@ -6,6 +6,7 @@ import { Type } from 'typebox';
 import { appleFoundationProvider, bananaFoundationProvider, requestNativeGeneration } from './apple-provider.ts';
 import { NativeDatabase } from './database.ts';
 import { NutritionDoc, nutritionExtension, updateNutrition } from './nutrition.ts';
+import { workspaceRequestText } from './workspace.ts';
 import { nutritionForInput, nutritionInputId, type NutritionHistoryEntry } from './nutrition-presentation.ts';
 import type { NativeModelResult, NativeToolInvoker } from './types.ts';
 
@@ -135,7 +136,7 @@ async function runNutritionFoundationProof() {
         }
       : { surface, summary: { loggedDays: 0, loggedTotal: 0, missingDaysAreNotZero: true } };
   };
-  registry.install(nutritionExtension(native, () => 'fixture-operation'));
+  registry.install(nutritionExtension(native, () => 'fixture-operation', (api, ctx) => workspaceRequestText(harness, api, ctx)));
   const harness = await Harness.open(await SqliteStorage.open(new NativeDatabase()), { models, registry }, BACKGROUND_CONTEXT);
   try {
     const root = await harness.root(BACKGROUND_CONTEXT, {

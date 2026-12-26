@@ -35,8 +35,9 @@ export function macLocalProvider(
   return nativeModelProvider({
     model,
     name: 'Local Mac inference',
-    generate: async (request, signal) => {
-      if (!pairedRecipient) return runGeneration(request, generate ?? requestNativeGeneration, signal);
+    generate: async (request, signal, origin) => {
+      const invoke: NativeGenerateFn = (step, abort) => (generate ?? requestNativeGeneration)(step, abort, origin);
+      if (!pairedRecipient) return runGeneration(request, invoke, signal);
       const { sessionId, ...input } = request;
       const recipient = await pairedRecipient(sessionId);
       if (!recipient) {
@@ -51,7 +52,7 @@ export function macLocalProvider(
             ? { ...message, content: message.content.filter((part) => part.type !== 'thinking') }
             : message,
         );
-        return routeGeneration(device, generate ?? requestNativeGeneration, signal);
+        return routeGeneration(device, invoke, signal);
       }
       if (!allowPeerMail) {
         input.tools = input.tools.filter((tool) => !deviceOnlyMailTools.includes(tool.name));
@@ -60,7 +61,7 @@ export function macLocalProvider(
         input,
         async (step: NativeModelRequest, abort?: AbortSignal) => {
           if ((await pairedRecipient(sessionId)) !== recipient) throw new Error('This conversation can only use the on-device model.');
-          return (generate ?? requestNativeGeneration)({ ...step, pairedRecipient: recipient }, abort);
+          return invoke({ ...step, pairedRecipient: recipient }, abort);
         },
         signal,
       );

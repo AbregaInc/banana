@@ -25,10 +25,9 @@ extension AssistantNutrition {
         let sampleWorkspace = AppSupport.isPiSampleWorkspace
         return try await Task.detached(priority: .userInitiated) {
             do {
-                var report = try FoodNutrientIntake.report(nutrient: nutrient, start: start, end: end, meals: meals, calendar: calendar)
-                report.sampleData = sampleWorkspace || meals.contains {
-                    $0.date >= start && $0.date < calendar.date(byAdding: .day, value: 1, to: end)! && PiSampleMeals.contains($0)
-                }
+                var report = try FoodNutrientIntake.report(nutrient: nutrient, start: start, end: end, meals: meals, calendar: calendar,
+                                                          isSample: PiSampleMeals.contains)
+                report.sampleData = sampleWorkspace || report.sampleData
                 let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
                 return String(decoding: try encoder.encode(report), as: UTF8.self)
             } catch FoodNutrientIntake.Failure.unavailableNutrient {
@@ -41,7 +40,9 @@ extension AssistantNutrition {
         guard FeatureAccessStore.fitnessAllowed else { throw AssistantFailure(message: "Body is unavailable for this account.") }
         let data = try JSONSerialization.data(withJSONObject: args)
         let decoded = try JSONDecoder().decode(AssistantNutritionSurface.self, from: data)
-        var surface = try resolve(decoded, period: args["period"] as? String)
+        var queryCalendar = calendar()
+        queryCalendar.firstWeekday = Calendar.app.firstWeekday
+        var surface = try resolve(decoded, period: args["period"] as? String, calendar: queryCalendar)
         if let relative = args["draftRelativeDay"] as? String {
             switch relative {
             case "today": surface.draftDate = key(Date())
@@ -60,9 +61,11 @@ extension AssistantNutrition {
             surface.draftID = draft.uuidString
         }
         let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(surface))
-        let points = days(surface, meals: WellnessStore.shared.meals)
+        let series = timeline(surface, meals: WellnessStore.shared.meals)
+        let samples = sampleCounts(series, matching: PiSampleMeals.contains)
+        let points = series.filter(\.isVisible)
         let selectedMeals = points.filter { surface.selectedDay == nil || $0.id == surface.selectedDay }.flatMap(\.meals)
-        let prior = points.compactMap(\.previous)
+        let prior = series.compactMap(\.previous)
         let priorTotal: Any = prior.isEmpty ? NSNull() : prior.reduce(0, +) as Any
         let saved = surface.draftID.map { id in WellnessStore.shared.meals.contains(where: { $0.id.uuidString == id }) } ?? false
         let previews: [[String: String]] = selectedMeals.prefix(12).map { meal in
@@ -73,7 +76,7 @@ extension AssistantNutrition {
             "loggedDays": points.filter { $0.value != nil }.count, "visibleDays": points.count,
             "loggedTotal": points.compactMap(\.value).reduce(0, +), "unit": surface.metric.unit,
             "missingDaysAreNotZero": true,
-            "fictionalSampleMealsInResults": selectedMeals.filter(PiSampleMeals.contains).count,
+            "fictionalSampleMealsInResults": samples.current, "fictionalSampleMealsInPriorResults": samples.prior,
             "aggregation": surface.search.isEmpty ? "All logged meal totals" : "Whole meal totals, including other foods in meals matching the food-name search",
             "priorLoggedDays": prior.count,
             "priorLoggedTotal": priorTotal,

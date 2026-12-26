@@ -362,13 +362,57 @@ export function searchWithoutCourtesy(query: string, source: string): string {
   return clean || query;
 }
 
+export function restrictedSources(value: string) {
+  const clauses = hideQuotedData(userInstruction(value)).toLowerCase().replace(/’/g, "'").split(/[.!?;\n]+/);
+  const denied = clauses.filter((clause) =>
+    /\b(?:don't|do not|never|without|avoid|skip|exclude|excluding|except|omit|ignore|not|refrain from|no access to|stay (?:out of|away from))\b/.test(clause)
+    || /\b(?:leave|keep)\b.*\b(?:alone|private|closed|out|untouched|off limits)\b/.test(clause)
+    || /\b(?:off limits|private|out of bounds)\b/.test(clause));
+  return {
+    notes: denied.some((s) => /\b(?:notes?|notebooks?|transcripts?)\b/.test(s)),
+    plan: denied.some((s) => /\b(?:calendars?|schedule|events?|appointments?|plan|agenda)\b/.test(s)),
+    meals: denied.some((s) => /\b(?:meals?|food|nutrition|diet|dietary|intake)\b/.test(s)),
+  };
+}
+
 export function namedCalendarLookup(value: string): string | null {
+  if (restrictedSources(value).plan || /\b(?:notes?|notebooks?|transcripts?)\b/i.test(hideQuotedData(value))) return null;
   const title = value.trim().match(/^(?:find|search|look up|locate|when is|where is|which calendar is)\b[^"“\n]*\b(?:calendar|event|appointment)\b[^"“\n]*["“]([^"”\n]{1,120})["”](?:[ .?!,]*|[ ,]+(?:on(?: my calendar)?|please)[.?!]*)$/iu);
   if (title && !/\b(?:and|then|instead)\b/i.test(hideQuotedData(value))) return title[1];
   const match = value.trim().match(/^(?:when is|what(?:['’]?s| is)) +(?:(?:my|our) +)?([\p{L}][\p{L}\p{M}-]*(?: +[\p{L}][\p{L}\p{M}-]*){0,3})['’]?s +(birthday|anniversary)[?.!]?$/iu);
   if (!match || /\b(?:and|or|not)\b/i.test(match[1])) return null;
   const query = `${match[1]} ${match[2]}`;
   return query.length <= 120 ? query : null;
+}
+
+function exactWorkspaceQuery(instruction: string, query: string): boolean {
+  const match = instruction.trim().toLowerCase().replace(/\s+/g, ' ')
+    .match(/^(?:(?:can|could|would) you )?(?:please )?(?:find|search(?: for)?|look up|look for|locate) (.+?)[.!?]?$/);
+  if (!match) return false;
+  const target = match[1];
+  if (/^(?:"[^"]+"|“[^”]+”)$/.test(target)) return target.slice(1, -1) === query;
+  return target === query && !/[!?;"“”]|[.](?:\s|$)|\b(?:then|and|but|instead|except|without|exclude|only|private|avoid|stop|ignore)\b/u.test(target);
+}
+
+export function permitsWorkspaceSearch(instruction: string, args: Record<string, unknown>): boolean {
+  const { stopped, withdrawn, noReads } = turnRestrictions(instruction);
+  if (stopped || withdrawn || noReads || typeof args.query !== 'string') return false;
+  const query = args.query.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!query || query.length > 120) return false;
+  const denied = restrictedSources(instruction);
+  if (args.section !== undefined && args.section !== 'plan' && args.section !== 'notes') return false;
+  if (args.section === 'notes' ? denied.notes : args.section === 'plan' ? denied.plan : denied.notes || denied.plan || denied.meals) return false;
+  const calendar = namedCalendarLookup(instruction);
+  if (calendar) return args.section === 'plan' && query === calendar.toLowerCase();
+  const request = hideQuotedData(instruction).trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!/^(?:(?:can|could|would) you )?(?:please )?(?:search(?: for)?|find|look up|look for|show me|locate|where is)\b/.test(request)) return false;
+  if (!denied.notes && /\b(?:notes?|(?:in|from) (?:my |the )?notebooks?)\b/.test(request) && args.section !== 'notes') return false;
+  if (!denied.plan && /\b(?:calendars?|schedule|events?|plan|agenda|appointments?)\b/.test(request) && args.section !== 'plan') return false;
+  if (!args.section && !/\b(?:banana|whole app|across (?:the )?app|everywhere|all sections)\b/.test(request)
+    && !exactWorkspaceQuery(instruction, query)) return false;
+  if (/\b(?:foods?|meals?|dietary|nutrition)\b/.test(request) && !denied.meals) return false;
+  const literal = query.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&');
+  return new RegExp('(?:^|[^\\p{L}\\p{N}])' + literal + '(?=$|[^\\p{L}\\p{N}])', 'u').test(instruction.toLowerCase().replace(/\s+/g, ' '));
 }
 
 export function referencesMailbox(value: string): boolean {

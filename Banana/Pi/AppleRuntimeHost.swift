@@ -141,7 +141,17 @@ private final class HostPerformanceTracker {
 }
 
 actor AppleRuntimeHost {
+    final class PreviewOrigin: Decodable, Sendable {
+        let conversation: String
+        let input: String
+
+        func matches(conversation: String?, input: String?) -> Bool {
+            !self.conversation.isEmpty && !self.input.isEmpty && self.conversation == conversation && self.input == input
+        }
+    }
+
     typealias AsyncHandler = @Sendable (String) async throws -> String
+    typealias ModelHandler = @Sendable (String, PreviewOrigin?) async throws -> String
     typealias ModelStatusHandler = @Sendable () -> [String: Any]
     typealias EventHandler = @Sendable (String) -> Void
     typealias CompletionHandler = @Sendable (String, Bool) -> Void
@@ -153,7 +163,7 @@ actor AppleRuntimeHost {
     private var context: JSContext?
     var resources: [String: Int] { ["databases": databases.count, "timers": timers.count, "modelRequests": modelRequests.count] }
     private let toolHandler: AsyncHandler?
-    private let modelHandler: AsyncHandler?
+    private let modelHandler: ModelHandler?
     private let modelStatusHandler: ModelStatusHandler?
     private let eventHandler: EventHandler?
     private let performanceTracker = HostPerformanceTracker()
@@ -182,7 +192,7 @@ actor AppleRuntimeHost {
     init(
         databasePath: String,
         toolHandler: AsyncHandler? = nil,
-        modelHandler: AsyncHandler? = nil,
+        modelHandler: ModelHandler? = nil,
         modelStatusHandler: ModelStatusHandler? = nil,
         eventHandler: EventHandler? = nil,
         completion: @escaping CompletionHandler
@@ -280,7 +290,7 @@ actor AppleRuntimeHost {
         return id
     }
 
-    private func startModelRequest(_ request: String, callback: JSValue) -> Int {
+    private func startModelRequest(_ request: String, callback: JSValue, origin: PreviewOrigin?) -> Int {
         guard !ended else { return 0 }
         modelRequestID += 1
         let id = modelRequestID
@@ -294,7 +304,7 @@ actor AppleRuntimeHost {
             let result: String
             do {
                 let generated: String
-                if let handler { generated = try await handler(request) }
+                if let handler { generated = try await handler(request, origin) }
                 else { generated = try await AppleFoundationModel.generate(request) }
                 result = "{\"ok\":true,\"value\":" + generated + "}"
                 outcome = "success"
@@ -474,10 +484,12 @@ actor AppleRuntimeHost {
                 }
             }
         }
-        let modelStart: @convention(block) (String, JSValue) -> Int = { [weak self] request, callback in
+        let modelStart: @convention(block) (String, JSValue, JSValue) -> Int = { [weak self] request, callback, preview in
             guard let self else { return 0 }
             return self.assumeIsolated { host in
-                host.startModelRequest(request, callback: callback)
+                let metadata = preview.isString ? preview.toString() ?? "" : ""
+                let origin = metadata.isEmpty ? nil : try? JSONDecoder().decode(PreviewOrigin.self, from: Data(metadata.utf8))
+                return host.startModelRequest(request, callback: callback, origin: origin)
             }
         }
         let modelCancel: @convention(block) (Int) -> Void = { [weak self] id in

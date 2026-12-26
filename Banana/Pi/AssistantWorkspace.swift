@@ -432,12 +432,13 @@ enum AssistantWorkspace {
             let query = (action.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !query.isEmpty, query.count <= 120 else { throw AssistantFailure(message: "Enter a short search phrase.") }
             action.query = query; action.title = "Results for “\(query)”"
-            if action.section == AppSection.plan.rawValue {
+            let scope = try AssistantSearchScope(action.section)
+            if scope == .plan {
                 let found = await calendarSearch(query)
                 action.results = found.results
                 action.hasMoreResults = found.hasMore ? true : nil
             } else {
-                let found = await search(query)
+                let found = await search(query, scope: scope)
                 action.results = found.results
                 action.hasMoreResults = found.hasMore ? true : nil
             }
@@ -988,12 +989,12 @@ enum AssistantWorkspace {
         return (Array(results), matches.count > 6)
     }
 
-    private static func search(_ query: String) async -> (results: [AssistantAction.Result], hasMore: Bool) {
+    private static func search(_ query: String, scope: AssistantSearchScope) async -> (results: [AssistantAction.Result], hasMore: Bool) {
         var results: [AssistantAction.Result] = []
         var counts: [AppSection: Int] = [:]
         var hasMore = false
         func add(_ id: String, _ title: String, _ detail: String, _ section: AppSection, matched: Bool = false) {
-            guard !section.requiresBodyAccess || FeatureAccessStore.fitnessAllowed else { return }
+            guard scope.includes(section), !section.requiresBodyAccess || FeatureAccessStore.fitnessAllowed else { return }
             guard matched || (title + " " + detail).localizedStandardContains(query) else { return }
             guard results.count < 30, counts[section, default: 0] < 6 else {
                 hasMore = true
@@ -1009,6 +1010,7 @@ enum AssistantWorkspace {
             let text = note.transcript ?? ""; add("note:\(note.id)", note.displayTitle, text, .notes, matched: true)
         }
         #endif
+        if scope == .notes { return (results, hasMore) }
         #if BANANA_MODULE_FOOD
         let meals = FeatureAccessStore.fitnessAllowed ? WellnessStore.shared.meals : []
         for meal in meals.sorted(by: { $0.date > $1.date }) {

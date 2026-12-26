@@ -3,6 +3,252 @@ import Foundation
 import XCTest
 
 final class AssistantPerformanceTests: XCTestCase {
+    #if BANANA_AI
+    func testPublishedRepliesRequireCurrentAccessEvenWhenReopened() {
+        let visibility = AssistantMessageVisibility(["calendar", "meal", "note", "meal"]) { $0 == "meal" }
+        XCTAssertEqual(visibility.visible(bodyAllowed: true), ["calendar", "meal", "note", "meal"])
+        XCTAssertEqual(visibility.visible(bodyAllowed: false), ["calendar", "note"])
+        XCTAssertEqual(visibility.visible(bodyAllowed: true), ["calendar", "meal", "note", "meal"])
+        XCTAssertEqual(AssistantMessageVisibility(["meal"]) { _ in true }.visible(bodyAllowed: false), [])
+    }
+
+    func testWorkspaceSearchCannotBroadenARequestedSection() throws {
+        let notes = try AssistantSearchScope(AppSection.notes.rawValue)
+        XCTAssertTrue(notes.includes(.notes))
+        XCTAssertFalse(notes.includes(.plan))
+        let plan = try AssistantSearchScope(AppSection.plan.rawValue)
+        XCTAssertTrue(plan.includes(.plan))
+        XCTAssertFalse(plan.includes(.notes))
+        XCTAssertEqual(try AssistantSearchScope(nil), .all)
+        for scope in ["", "unavailable", AppSection.mail.rawValue] {
+            XCTAssertThrowsError(try AssistantSearchScope(scope))
+        }
+    }
+
+    func testRetainedEditorShowsOnlyTheCurrentTurnsResult() {
+        struct Turn: ReportConversationMessage, Equatable {
+            let id: String
+            let role: String
+            var text: String = ""
+            var presentation = false
+        }
+        func answer(_ rows: [Turn]) -> Turn? {
+            AssistantTurn.currentReply(in: rows) { $0.presentation }
+        }
+        let request = Turn(id: "input", role: "user", text: "Show my day")
+        let old = Turn(id: "previous", role: "assistant", text: "A different reply")
+        let activity = Turn(id: "work", role: "activity", text: "Reading the calendar")
+        let agenda = Turn(id: "calendar", role: "agenda", presentation: true)
+        let error = Turn(id: "issue", role: "error", text: "No calendar access")
+        let reply = Turn(id: "reply", role: "assistant", text: "No events")
+        let waiting = [old, request, activity]
+        XCTAssertNil(answer([]))
+        XCTAssertNil(answer([old]))
+        XCTAssertNil(answer(waiting))
+        for result in [agenda, error, reply] {
+            XCTAssertEqual(answer(waiting + [result]), result)
+        }
+        XCTAssertEqual(answer(waiting + [agenda, error]), error)
+    }
+
+    func testInterruptOnlyTargetsTheAdmittedSpokenInput() throws {
+        var lifetime = AssistantSpokenLifetime()
+        let session = lifetime.session
+        let revision = lifetime.revision
+        lifetime.admit("spoken", for: revision)
+        XCTAssertNil(lifetime.interrupt(in: session, currentInput: "queued"))
+        XCTAssertNil(lifetime.interrupt(in: session, currentInput: nil))
+        XCTAssertEqual(lifetime.revision, revision)
+        XCTAssertEqual(lifetime.admittedInput, "spoken")
+        let next = try XCTUnwrap(lifetime.interrupt(in: session, currentInput: "spoken"))
+        XCTAssertNil(lifetime.admittedInput)
+        lifetime.admit("late", for: revision)
+        XCTAssertNil(lifetime.admittedInput)
+        lifetime.admit("next", for: next)
+        XCTAssertEqual(lifetime.admittedInput, "next")
+        lifetime.invalidate()
+        XCTAssertNil(lifetime.admittedInput)
+        lifetime.admit("next", for: next)
+        XCTAssertNil(lifetime.admittedInput)
+    }
+
+    func testRepeatedInterruptKeepsTheSameStopUntilInputOrConversationChanges() throws {
+        var lifetime = AssistantSpokenLifetime()
+        let session = lifetime.session
+        lifetime.admit("speech", for: lifetime.revision)
+        let input = try XCTUnwrap(lifetime.admittedInput)
+        XCTAssertNotNil(lifetime.interrupt(in: session, currentInput: input))
+        XCTAssertNotNil(lifetime.interrupt(in: session, currentInput: input))
+        XCTAssertTrue(lifetime.canStop(input, in: session, currentInput: input))
+        XCTAssertFalse(lifetime.canStop(input, in: session, currentInput: nil))
+        XCTAssertFalse(lifetime.canStop(input, in: session, currentInput: "typed"))
+        lifetime.admit("another", for: lifetime.revision)
+        XCTAssertFalse(lifetime.canStop(input, in: session, currentInput: input))
+        lifetime.invalidate()
+        XCTAssertFalse(lifetime.canStop(input, in: session, currentInput: input))
+    }
+
+    func testInterruptRenewsTheNextReplyWithoutRevivingAnOldConversation() throws {
+        var lifetime = AssistantSpokenLifetime()
+        let session = lifetime.session
+        let first = try XCTUnwrap(lifetime.current(in: session))
+        let second = try XCTUnwrap(lifetime.interrupt(in: session))
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(lifetime.current(in: session), second)
+        lifetime.invalidate()
+        lifetime.invalidate()
+        let restored = lifetime.revision
+        XCTAssertNil(lifetime.current(in: session))
+        XCTAssertNil(lifetime.interrupt(in: session))
+        XCTAssertEqual(lifetime.revision, restored)
+        XCTAssertNotNil(lifetime.current(in: lifetime.session))
+    }
+    #endif
+
+    #if BANANA_AI && BANANA_FEATURE_VOICE && BANANA_MODULE_FOOD
+    private struct SpokenRow: ReportConversationMessage {
+        var id: String
+        var role: String
+        var text: String
+    }
+
+    private var chart: AssistantNutritionSurface {
+        AssistantNutritionSurface(revision: 1, metric: .carbs, start: "2026-10-01", end: "2026-10-23",
+                                   weekdaysOnly: false, compare: false, search: "", spokenRevision: 1)
+    }
+
+    private var chartMessages: [SpokenRow] {
+        [SpokenRow(id: "input", role: "user", text: "Show my carbs"),
+         SpokenRow(id: "activity", role: "activity", text: "Updating nutrition view")]
+    }
+
+    @MainActor
+    func testSpokenTurnRequiresTheAdmittedMessageEvenForRepeatedWords() throws {
+        let prompt = "Show my carbs"
+        let earlier = SpokenRow(id: "earlier", role: "user", text: prompt)
+        let same = SpokenRow(id: "other", role: "user", text: prompt)
+        func ready(_ rows: [SpokenRow], input: String = "input") throws -> Bool {
+            try AssistantSpokenResult.arrived(input: input, prompt: prompt, previous: "earlier", messages: rows)
+        }
+        XCTAssertFalse(try ready([]))
+        XCTAssertFalse(try ready([earlier]))
+        XCTAssertThrowsError(try ready([earlier], input: "earlier"))
+        XCTAssertThrowsError(try ready([same]))
+        XCTAssertThrowsError(try ready([SpokenRow(id: "input", role: "user", text: "Stop")]))
+        XCTAssertTrue(try ready([earlier] + chartMessages))
+        XCTAssertThrowsError(try ready(chartMessages + [same]))
+    }
+
+    func testSpokenReceiptDoesNotAdmitAReviewOrAmbiguousRequest() throws {
+        var admitted: [String] = []
+        func receive(_ raw: String) throws -> AssistantSubmission {
+            try AssistantSubmission.spokenReceipt(raw) { admitted.append($0) }
+        }
+        XCTAssertEqual(try receive(#"{"reviewRequired":true}"#), .review)
+        XCTAssertThrowsError(try receive(#"{"reviewRequired":true,"userMessageId":"1:0"}"#))
+        XCTAssertThrowsError(try receive(#"{"submissionId":"x","reviewRequired":true,"userMessageId":"1:0"}"#))
+        XCTAssertThrowsError(try receive(#"{"userMessageId":"1:0"}"#))
+        XCTAssertTrue(admitted.isEmpty)
+        XCTAssertEqual(try receive(#"{"submissionId":"x","userMessageId":"1:0"}"#), .accepted)
+        XCTAssertEqual(admitted, ["1:0"])
+    }
+
+    @MainActor
+    func testSpokenActivityAcknowledgesOnlyTheCurrentVerifiedChart() throws {
+        let replies = chartMessages
+        func answer(_ messages: [SpokenRow], previous: String? = nil, prior: AssistantNutritionSurface? = nil,
+                    allowed: Bool = true, workspace: AssistantWorkspaceState? = nil) throws -> String {
+            try AssistantSpokenResult.resolve(prompt: "Show my carbs", previous: previous, messages: messages,
+                                               workspace: workspace, previousWorkspace: nil,
+                                               answer: { $0.role == "assistant" ? $0.text : nil }) {
+                chart.spokenResult(since: prior, allowed: allowed) { _ in XCTFail(); return false }
+            }
+        }
+        XCTAssertEqual(try answer(replies), "Your carbohydrates chart is ready.")
+        XCTAssertThrowsError(try answer(replies, previous: "input"))
+        XCTAssertThrowsError(try answer(replies, prior: chart))
+        XCTAssertThrowsError(try answer(replies, allowed: false))
+        XCTAssertThrowsError(try answer([replies[0]]))
+        XCTAssertThrowsError(try answer([replies[1]]))
+        XCTAssertThrowsError(try answer([replies[0], SpokenRow(id: "other", role: "user", text: "Wait"), replies[1]]))
+        XCTAssertThrowsError(try answer(replies + [SpokenRow(id: "cancel", role: "error", text: "Stopped")]))
+        XCTAssertEqual(try answer(replies + [SpokenRow(id: "reply", role: "assistant", text: "Check the date.")]), "Check the date.")
+        let error = SpokenRow(id: "error", role: "error", text: "Stopped")
+        XCTAssertThrowsError(try answer([replies[0], error, replies[1]]))
+        let preamble = SpokenRow(id: "start", role: "assistant", text: "I’ll look that up.")
+        let retry = SpokenRow(id: "retry", role: "assistant", text: "Please choose a date.")
+        XCTAssertThrowsError(try answer([replies[0], preamble, replies[1], error]))
+        XCTAssertEqual(try answer([replies[0], preamble, replies[1], error, retry]), retry.text)
+        let card = SpokenRow(id: "card", role: "card", text: "Your schedule")
+        XCTAssertThrowsError(try AssistantSpokenResult.resolve(
+            prompt: replies[0].text, previous: nil, messages: replies + [card, error],
+            workspace: nil, previousWorkspace: nil,
+            answer: { $0.role == "card" ? $0.text : nil }, visual: { XCTFail(); return nil }
+        ))
+        let another = SpokenRow(id: "another", role: "user", text: "Show my carbs")
+        XCTAssertThrowsError(try answer([another] + replies))
+        let action = AssistantAction(id: "search", kind: .search, title: "Find")
+        XCTAssertThrowsError(try answer(replies, workspace: AssistantWorkspaceState(revision: 1, action: action)))
+        var missingReceipt = chart
+        missingReceipt.spokenRevision = nil
+        XCTAssertNil(missingReceipt.spokenResult(since: nil, allowed: true) { _ in false })
+        missingReceipt.spokenRevision = 2
+        XCTAssertNil(missingReceipt.spokenResult(since: nil, allowed: true) { _ in false })
+        var late = chart
+        late.revision += 1
+        XCTAssertThrowsError(try answer(replies, prior: late))
+        late.spokenRevision = late.revision
+        late.start = "2026-11-30"
+        XCTAssertNil(late.spokenResult(since: nil, allowed: true) { _ in false })
+    }
+
+    func testSpokenMealResultRequiresALiveSourceAndANewUnsavedDraft() {
+        var draft = chart
+        let meal = UUID(), operation = UUID()
+        draft.draftMealID = meal.uuidString
+        draft.draftID = operation.uuidString
+        draft.draftDate = "2026-10-23"
+        draft.revision += 1
+        draft.spokenRevision = draft.revision
+        XCTAssertEqual(draft.spokenResult(since: chart, allowed: true) { $0 == meal }, "There’s a meal draft to review.")
+        XCTAssertNil(draft.spokenResult(since: chart, allowed: true) { _ in false })
+        XCTAssertNil(draft.spokenResult(since: chart, allowed: true) { _ in true })
+        XCTAssertNil(draft.spokenResult(since: chart, allowed: false) { _ in XCTFail(); return true })
+        XCTAssertNil(draft.spokenResult(since: draft, allowed: true) { _ in true })
+        var next = draft
+        next.revision += 1
+        next.spokenRevision = next.revision
+        next.compare = true
+        XCTAssertNil(next.spokenResult(since: draft, allowed: true) { $0 == meal })
+        next.draftDate = nil
+        XCTAssertNil(next.spokenResult(since: draft, allowed: true) { $0 == meal })
+        next.draftMealID = nil
+        next.draftID = nil
+        XCTAssertEqual(next.spokenResult(since: draft, allowed: true) { _ in false }, "Your carbohydrates chart is ready.")
+        draft.draftID = nil
+        XCTAssertNil(draft.spokenResult(since: chart, allowed: true) { $0 == meal })
+    }
+
+    @MainActor
+    func testCancelledVoiceTurnCannotAcknowledgeAVisibleResult() async {
+        let messages = chartMessages
+        let task = Task { @MainActor in
+            try AssistantSpokenResult.resolve(prompt: "Show my carbs", previous: nil, messages: messages,
+                                               workspace: nil, previousWorkspace: nil, answer: { _ in nil }) {
+                XCTFail()
+                return "Visible"
+            }
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail()
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+    #endif
+
     func testDictationOnlyAppendsInTheSameUnchangedComposer() {
         let origin = AssistantVoiceContext(owner: "active", conversation: "one", scope: "scope")
         let next = [

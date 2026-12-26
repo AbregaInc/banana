@@ -53,7 +53,7 @@ extension MailPiReply {
                 let result = try await handle(raw, tools: configured, passages: passages, provider: model.provider)
                 return String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self)
             },
-            modelHandler: { raw in
+            modelHandler: { raw, _ in
                 try await access.generate(raw, using: model)
             },
             completion: { _, _ in }

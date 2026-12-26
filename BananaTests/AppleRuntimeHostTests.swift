@@ -90,6 +90,48 @@ final class AppleRuntimeHostTests: XCTestCase {
     }
 
     @MainActor
+    func testConcurrentIdenticalPromptsKeepTheirOwnPreviewOriginWhenRepliesArriveInReverse() async throws {
+        let bootstrap = try writeScript("bootstrap.js", body: "")
+        let script = try writeScript("agent.js", body: """
+            globalThis.bananaAgentCommand = (operation, raw, done) => {
+                const ordered = [];
+                const prompt = JSON.stringify({prompt: "Same question"});
+                for (const [conversation, input] of [["first", "1:0"], ["second", "2:0"]]) {
+                    nativeModelStart(prompt, (rawResult) => {
+                        const result = JSON.parse(rawResult);
+                        ordered.push(result.value?.text ?? "missing");
+                        nativeAgentEvent(conversation);
+                        if (ordered.length === 2) done(JSON.stringify(ordered), true);
+                    }, JSON.stringify({conversation, input}));
+                }
+            };
+        """)
+        let (resume, signal) = AsyncStream<Void>.makeStream()
+        defer { signal.finish() }
+        let host = AppleRuntimeHost(
+            databasePath: databasePath,
+            modelHandler: { raw, origin in
+                XCTAssertEqual(raw, #"{"prompt":"Same question"}"#)
+                let source = try XCTUnwrap(origin)
+                if source.matches(conversation: "first", input: "1:0") {
+                    for await _ in resume { break }
+                } else {
+                    XCTAssertTrue(source.matches(conversation: "second", input: "2:0"))
+                }
+                return #"{"text":"\#(source.input)"}"#
+            },
+            eventHandler: { event in
+                if event == "second" { signal.yield() }
+            },
+            completion: { _, _ in }
+        )
+        try await host.load(bootstrap: bootstrap, script: script, nativeAgentConfiguration: "{}")
+        let result = try await host.request("run")
+        await host.stop()
+        XCTAssertEqual(result, #"["2:0","1:0"]"#)
+    }
+
+    @MainActor
     func testAsyncHandlersBridgeAcrossActorBoundary() async throws {
         let receivedEvents = OSAllocatedUnfairLock(initialState: [String]())
         let statusOffMain = OSAllocatedUnfairLock(initialState: false)
@@ -111,7 +153,8 @@ final class AppleRuntimeHostTests: XCTestCase {
         let host = AppleRuntimeHost(
             databasePath: databasePath,
             toolHandler: { _ in "{\"reply\":\"pong\"}" },
-            modelHandler: { raw in
+            modelHandler: { raw, origin in
+                XCTAssertNil(origin)
                 let parsed = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
                 let prompt = parsed?["prompt"] as? String ?? ""
                 return "{\"text\":\"echo:\(prompt)\"}"

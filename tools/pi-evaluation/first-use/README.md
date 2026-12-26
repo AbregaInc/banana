@@ -22,8 +22,8 @@ Supply `--mail-fixtures tools/pi-evaluation/first-use/mail-evidence-fixtures.jso
 
 ```sh
 mkdir -p private/ai-evals/bin
-xcrun swiftc -O -target arm64-apple-macosx27.0 -D BANANA_AI \
-  Banana/Pi/AppleFoundationModel.swift Banana/Views/Mail/MailDraftPrompt.swift \
+tools/agents/xcode-lock.sh -l build -- xcrun swiftc -O -target arm64-apple-macosx27.0 -D BANANA_AI \
+  Banana/Pi/AppleFoundationModel.swift Banana/Views/Mail/{MailDraftPrompt,MailDraftWorkflow}.swift \
   tools/pi-evaluation/first-use/AppleComposer.swift -o private/ai-evals/bin/apple-composer
 private/ai-evals/bin/apple-composer \
   < private/ai-evals/my-beta-run/composer-requests.jsonl \
