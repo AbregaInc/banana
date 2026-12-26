@@ -413,7 +413,11 @@ final class VoiceSession: ObservableObject {
                 }
                 try Task.checkCancellation()
                 self.phase = .optimizing
-                try await environment.prepare(hints)
+                do {
+                    try await environment.prepare(hints)
+                } catch is CancellationError where !Task.isCancelled {
+                    throw PinnedModelFailure("Dictation setup was interrupted. Try again.")
+                }
                 try Task.checkCancellation()
             }
             guard let resume, let permission else {
