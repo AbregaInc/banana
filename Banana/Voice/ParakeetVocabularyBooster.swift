@@ -144,7 +144,11 @@ actor ParakeetVocabularyBooster {
             return loaded
         }
         downloadTask = task
-        let loaded = await task.value
+        let loaded = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
         downloadTask = nil
         if let loaded {
             ctcModels = loaded
@@ -153,7 +157,7 @@ actor ParakeetVocabularyBooster {
             scheduleEviction()
             return true
         }
-        lastDownloadFailure = .now
+        if !Task.isCancelled { lastDownloadFailure = .now }
         return false
     }
 

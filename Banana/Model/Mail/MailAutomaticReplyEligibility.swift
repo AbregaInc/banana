@@ -35,6 +35,7 @@ enum MailAutomaticReplyEligibility {
                 && (prior.to + prior.cc).contains { $0.address.caseInsensitiveCompare(message.from.address) == .orderedSame }
         }
         if matches(noReply, authored) || (!established && matches(solicitation, authored)) { return .final(.skip) }
+        if requestsPrivateValue(authored) { return .final(.abstain) }
         return .human(message.id, authored, established)
     }
 
@@ -145,6 +146,25 @@ enum MailAutomaticReplyEligibility {
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    private static let privateValue = pattern(#"\b(?:password|passcode|pin|otp|(?:one[- ]time|verification|security|recovery|authentication|login|sign[- ]in|two[- ]factor|2fa|mfa)\s+(?:code|pin)|(?:private|api|secret)\s+key|recovery\s+phrase|(?:passport|driver['’]?s? licen[cs]e|national id|social security|tax id|credit card|debit card|card|routing|account|bank account)\s+(?:number|no\.?|details?)|banking details|payment credentials|iban|cvv|cvc|ssn)\b"#)
+    private static let disclosure = pattern(#"\b(?:send|share|provide|supply|enter|give|tell|forward|paste|include|confirm|verify|text|disclose|email|reply with|write back with|need|require|request|what(?:['’]s| is| are)?|which|whose|can i (?:get|have))\b[^.!?。！？]{0,80}$"#)
+
+    private static let requestedAfterValue = pattern(#"^\s*(?:[,;:–—-]\s*)?(?:please\b|\?|(?:is|are)\s+(?:needed|required|requested|listed)\b|(?:can|could|will|would)\s+you\s+(?:share|send|confirm|provide|verify|forward|include|give|supply)\b)"#)
+    private static let supportRequest = pattern(#"\b(?:how (?:do|can|should) (?:i|we) |steps? to |help (?:me |us )?(?:to )?)(?:change|recover|reset|protect|secure)\s+(?:my |our |the |a )?$"#)
+    private static let supportMaterial = pattern(#"^\s+(?:(?:reset|recovery|setup|change)\s+(?:form|guide|instructions?|policy|requirements?|process|steps?|help)|format|policy|requirements?|safety|protection)\b"#)
+
+    private static func requestsPrivateValue(_ text: String) -> Bool {
+        let normalized = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        for match in privateValue.matches(in: normalized, range: NSRange(normalized.startIndex..., in: normalized)) {
+            guard let range = Range(match.range, in: normalized) else { continue }
+            let before = String(normalized[..<range.lowerBound].suffix(128))
+            let after = String(normalized[range.upperBound...].prefix(64))
+            if matches(supportMaterial, after) || matches(supportRequest, before) { continue }
+            if matches(disclosure, before) || matches(requestedAfterValue, after) { return true }
+        }
+        return false
     }
 
     private static let authority = pattern(#"\b(?:(?:would you like|do you want) (?:me|us) to|(?:do|can|will|could) you (?:approve|authorize)|(?:may|shall) (?:I|we) (?:pay|proceed|cancel|book|charge)|(?:refund|payment|wire|transfer).{0,60}(?:which card|which account|amount)|(?:amount|which card|which account).{0,60}(?:refund|payment|wire|transfer)|(?:cancellation|refund|payment|reimbursement) polic(?:y|ies)|(?:which|what) (?:hourly |pay )?rate (?:should|do|is|applies)|yes or no (?:works|is fine))\b"#)

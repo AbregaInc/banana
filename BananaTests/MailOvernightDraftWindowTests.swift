@@ -1,6 +1,11 @@
 import XCTest
 
 final class MailOvernightDraftWindowTests: XCTestCase {
+    func testAbstentionAndMissingRecipientAreNotReportedAsNoReplyNeeded() {
+        let tally = MailOvernightTally(ruleSkipped: 1, abstained: 2, noRecipient: 1)
+        XCTAssertEqual(tally.line(account: "mail", model: "local"), "mail: rule skipped 1 · model abstained 2 · no recipient 1 · local")
+    }
+
     private var calendar: Calendar {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "America/New_York")!
@@ -76,6 +81,31 @@ final class MailOvernightDraftWindowTests: XCTestCase {
         XCTAssertTrue(reenabled.isEnabled(for: "a@plan.example"))
         XCTAssertEqual(reenabled.enabledAccounts(from: ["a@plan.example", "b@plan.example"]),
                        ["a@plan.example", "b@plan.example"])
+    }
+
+    func testLaterQuietPassPreservesResultsOnlyForSameNight() throws {
+        let night = at(5, 22)
+        let early = MailOvernightRunSummary(finishedAt: at(5, 23), drafted: 1, notNeeded: 2, needsOwner: 1, failed: 1,
+                                            errors: ["timeout"], nightStart: night)
+        let quiet = MailOvernightRunSummary(finishedAt: at(6, 4), drafted: 0, notNeeded: 1, needsOwner: 0, failed: 0,
+                                            errors: [], nightStart: night)
+        let combined = quiet.accumulating(early)
+        XCTAssertEqual(combined.finishedAt, quiet.finishedAt)
+        XCTAssertEqual(combined.notNeeded, 3)
+        XCTAssertEqual(combined.statusText, "Overnight drafts: 1 draft · 1 needs review")
+        XCTAssertTrue(combined.errors.isEmpty)
+        var next = quiet
+        next.nightStart = at(6, 22)
+        XCTAssertEqual(next.accumulating(combined), next)
+        var legacy = early
+        legacy.nightStart = nil
+        XCTAssertEqual(quiet.accumulating(legacy), quiet)
+        var paused = quiet
+        paused.memoryDeferred = true
+        paused.notNeeded = 0
+        XCTAssertTrue(paused.hasActivity)
+        XCTAssertTrue(paused.statusText?.contains("paused for memory") == true)
+        XCTAssertNil(quiet.accumulating(paused).statusText)
     }
 
     func testOvernightRunSummaryFormatsCountsAndFailures() throws {

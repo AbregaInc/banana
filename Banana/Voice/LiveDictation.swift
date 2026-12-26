@@ -19,9 +19,11 @@ struct DictationReport: Equatable, Sendable {
     var source: Source
     var stopToTextMs: Int
     var stages: DictationStages
+    var captureFinishMs = 0
+    var finalWaitMs: Int { max(0, stopToTextMs - captureFinishMs) }
 
     var line: String {
-        "\(source.rawValue) stop→text \(stopToTextMs) ms · load \(stages.loadMs) · recognize \(stages.recognizeMs) · refine \(stages.refineMs)"
+        "\(source.rawValue) stop→text \(stopToTextMs) ms · load \(stages.loadMs) · recognize \(stages.recognizeMs) · refine \(stages.refineMs) · capture finish \(captureFinishMs) · final wait \(finalWaitMs) · decoder slot \(stages.slotWaitMs)"
     }
 }
 
@@ -96,6 +98,7 @@ final class LiveDictation {
     }
 
     func finalText(samples: [Float]?, chunkedRemaining: [Float]?, stoppedAt: ContinuousClock.Instant) async throws -> LiveDictationResult? {
+        let captureFinishMs = Self.milliseconds(since: stoppedAt)
         partialTask?.cancel()
         partialTask = nil
         if chunkTask != nil || chunkedRemaining != nil {
@@ -108,7 +111,7 @@ final class LiveDictation {
             }
             return LiveDictationResult(
                 text: CohereChunkJoiner.join(parts),
-                report: DictationReport(source: .chunked, stopToTextMs: Self.milliseconds(since: stoppedAt), stages: DictationStages())
+                report: DictationReport(source: .chunked, stopToTextMs: Self.milliseconds(since: stoppedAt), stages: DictationStages(), captureFinishMs: captureFinishMs)
             )
         }
         guard let samples else { return nil }
@@ -125,7 +128,7 @@ final class LiveDictation {
         speculation = nil
         return LiveDictationResult(
             text: outcome.text,
-            report: DictationReport(source: source, stopToTextMs: Self.milliseconds(since: stoppedAt), stages: outcome.stages)
+            report: DictationReport(source: source, stopToTextMs: Self.milliseconds(since: stoppedAt), stages: outcome.stages, captureFinishMs: captureFinishMs)
         )
     }
 

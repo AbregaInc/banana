@@ -5,7 +5,9 @@ import Foundation
 @MainActor
 enum MeetingIntelligenceRunner {
     static func summarize(note: VoiceNote) async throws -> MeetingSummary {
-        try await MeetingIntelligence.summarize(note: note, generate: generate)
+        try await PerformanceTelemetry.shared.measure(.meetingSummary) {
+            try await MeetingIntelligence.summarize(note: note, generate: generate)
+        }
     }
 
     static func answer(question: String, priorQuestion: String? = nil, note: VoiceNote) async throws -> MeetingIntelligence.GroundedAnswer {
@@ -14,13 +16,17 @@ enum MeetingIntelligenceRunner {
         #else
         let usingLocalMLX = false
         #endif
-        return try await MeetingIntelligence.answer(
-            question: question,
-            priorQuestion: priorQuestion,
-            note: note,
-            verifyWithGate: !usingLocalMLX,
-            generate: generate
-        )
+        return try await PerformanceTelemetry.shared.measure(.meetingAnswer, success: { result in
+            result.isUnsupported ? "abstained" : "success"
+        }) {
+            try await MeetingIntelligence.answer(
+                question: question,
+                priorQuestion: priorQuestion,
+                note: note,
+                verifyWithGate: !usingLocalMLX,
+                generate: generate
+            )
+        }
     }
 
     private static func generate(_ request: String) async throws -> String {

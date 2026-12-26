@@ -42,6 +42,8 @@ private struct IntentOnlyTool: Tool {
 }
 
 enum AppleFoundationModel {
+    @MainActor static var report: ((String, Double, Bool, Int?) -> Void)?
+
     static func availability() -> [String: Any] {
         let model = SystemLanguageModel.default
         guard #available(iOS 27.0, macOS 27.0, *) else {
@@ -111,6 +113,36 @@ enum AppleFoundationModel {
     static func generate(_ request: String,
                          makeSession: (([any Tool], FoundationModels.Transcript) -> LanguageModelSession)? = nil,
                          onTextDelta: (@MainActor (String) -> Void)? = nil) async throws -> String {
+        let started = ContinuousClock.now
+        var first: Int?
+        var streamed = false
+        var outcome = "failure"
+        defer {
+            if makeSession == nil {
+                let elapsed = started.duration(to: .now).components
+                report?(outcome, Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15, streamed, first)
+            }
+        }
+        do {
+            let output = try await response(request, makeSession: makeSession, onTextDelta: onTextDelta,
+                                            streaming: { streamed = true }, firstText: {
+                let elapsed = started.duration(to: .now).components
+                first = Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
+            })
+            outcome = Task.isCancelled ? "cancelled" : "success"
+            return output
+        } catch {
+            if Task.isCancelled || error is CancellationError { outcome = "cancelled" }
+            else if SystemLanguageModel.default.availability != .available { outcome = "unavailable" }
+            throw error
+        }
+    }
+
+    @MainActor
+    private static func response(_ request: String,
+                                 makeSession: (([any Tool], FoundationModels.Transcript) -> LanguageModelSession)?,
+                                 onTextDelta: (@MainActor (String) -> Void)?,
+                                 streaming: () -> Void, firstText: () -> Void) async throws -> String {
         try Task.checkCancellation()
         guard makeSession != nil || SystemLanguageModel.default.availability == .available else {
             throw AppleProviderFailure("On-device model unavailable: \(SystemLanguageModel.default.availability)")
@@ -185,12 +217,14 @@ enum AppleFoundationModel {
                 var finalText = ""
                 var emittedText = ""
                 var lastEmit: ContinuousClock.Instant?
+                streaming()
                 let stream = session.streamResponse(to: prompt, options: options)
                 for try await snapshot in stream {
                     try Task.checkCancellation()
                     finalText = snapshot.content
                     let now = ContinuousClock.now
                     if finalText != emittedText && (lastEmit == nil || lastEmit!.duration(to: now) >= .milliseconds(33)) {
+                        if lastEmit == nil { firstText() }
                         emittedText = finalText
                         lastEmit = now
                         onTextDelta(finalText)

@@ -4,6 +4,8 @@ import Foundation
 import Combine
 import os
 
+extension MacLocalInference.MemoryUnavailable: MailModelResourceFailure {}
+
 @MainActor
 final class MailOvernightDraftScheduler: ObservableObject {
     static let shared = MailOvernightDraftScheduler()
@@ -39,13 +41,15 @@ final class MailOvernightDraftScheduler: ObservableObject {
     }
 
     func recordRunSummary(_ summary: MailOvernightRunSummary?) {
-        guard let summary, summary.hasActivity else { return }
+        guard let pass = summary, pass.hasActivity else { return }
+        let summary = pass.accumulating(lastRunSummary)
+        let preserveDismissal = isRunSummaryDismissed && pass.statusText == nil
         lastRunSummary = summary
-        isRunSummaryDismissed = false
+        isRunSummaryDismissed = preserveDismissal
         if let data = try? JSONEncoder().encode(summary) {
             defaults.set(data, forKey: Self.lastRunKey)
         }
-        defaults.set(false, forKey: Self.dismissedRunKey)
+        defaults.set(preserveDismissal, forKey: Self.dismissedRunKey)
     }
 
     func dismissRunSummary() {
@@ -117,20 +121,31 @@ final class MailOvernightDraftScheduler: ObservableObject {
     }
 
     private func run(night: MailDraftNight) async {
-        guard enabled, ModuleStore.shared.includes(.email),
-              let session = await MailApplication.shared.readySession(), let source = session.source.liveMailSource else { return }
+        guard enabled, ModuleStore.shared.includes(.email) else { return }
+        let started = ContinuousClock.now
+        guard let session = await MailApplication.shared.readySession(), let source = session.source.liveMailSource else {
+            PerformanceTelemetry.shared.timed(.overnightPass, since: started, outcome: Task.isCancelled ? "cancelled" : "unavailable")
+            return
+        }
         let changes = ModuleStore.shared.objectWillChange
             .merge(with: session.navigation.$composer.dropFirst().map { _ in () }).eraseToAnyPublisher()
         let summary = await pass(for: source).run(night: night, source: source, isEditing: { session.composer?.host == $0 },
-            invalidations: changes, moduleEnabled: { ModuleStore.shared.includes(.email) }, makeProvider: MailDraftAssistant.provider,
-            makeWriter: MailAIModel.current, calendarAuthorized: Self.defaultCalendarAuthorized,
+            invalidations: changes, moduleEnabled: { ModuleStore.shared.includes(.email) },
+            makeWriter: { MailAIModel.current(overnight: true) }, calendarAuthorized: Self.defaultCalendarAuthorized,
             reply: { context, writer, voice, retryHint in
                 try await MailDraftAssistant.replyRun(instruction: "Draft a reply to the selected message.", context: context, body: "",
                     source: source, thinking: .low, model: writer, voiceContext: .resolved(voice), voiceRetryHint: retryHint)
             },
             onVoiceFeedback: MailVoiceFeedbackStore.writer(for: session.source),
             log: { PlaybackDiagnostics.shared.log("✉️ overnight", $0) })
+        let outcome: String
+        if Task.isCancelled { outcome = "cancelled" }
+        else if summary?.memoryDeferred == true { outcome = "memoryDeferred" }
+        else if summary?.hasFailures == true { outcome = "partial" }
+        else { outcome = summary == nil ? "noActivity" : "success" }
+        PerformanceTelemetry.shared.timed(.overnightPass, since: started, outcome: outcome)
         recordRunSummary(summary)
+        guard summary?.memoryDeferred != true else { return }
         let active = targetAccounts(in: source)
         guard !Task.isCancelled, enabled, !active.isEmpty, clock() < night.end, ModuleStore.shared.includes(.email) else { return }
         await MailVoiceAdapterManager.shared.runOvernightMaintenanceIfNeeded(source: source, accounts: active, now: clock())
@@ -138,7 +153,8 @@ final class MailOvernightDraftScheduler: ObservableObject {
 
     func pass(for source: MailLiveSource) -> MailOvernightPass {
         MailOvernightPass(suiteName: suiteName, clock: clock, accounts: targetAccounts(in: source),
-                          isEnabled: { [weak self] in self?.isEnabled(for: $0) ?? false })
+                          isEnabled: { [weak self] in self?.isEnabled(for: $0) ?? false },
+                          report: { PerformanceTelemetry.shared.feature(.overnightDraft, outcome: $0) })
     }
 
     static func defaultCalendarAuthorized(account: String) -> Bool {

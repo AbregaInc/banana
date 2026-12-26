@@ -2,6 +2,7 @@
 import CoreML
 import Foundation
 import FluidAudio
+import os
 
 struct DictationAssets: Decodable, PinnedModelManifest {
     let repo: String
@@ -86,6 +87,57 @@ struct DictationModelConfiguration: Equatable, Sendable {
 
 enum DictationResidency {
     static let idleUnload: Duration = .seconds(600)
+
+    static let optimizedModelKey = "dictationOptimizedModel"
+
+    static func specialization(revision: String, variant: String, system: String) -> String {
+        [revision, variant, system].joined(separator: "/")
+    }
+
+    static var installedSpecialization: String? {
+        guard let assets = try? DictationAssets.load() else { return nil }
+        return specialization(revision: assets.revision, variant: DictationModelConfiguration.fastPath.variant,
+                              system: ProcessInfo.processInfo.operatingSystemVersionString)
+    }
+
+    static var parallelDownloads: Bool {
+        #if os(iOS)
+        let process = ProcessInfo.processInfo
+        return canPrepare(lowPower: process.isLowPowerModeEnabled, thermal: process.thermalState,
+                          availableMB: Double(os_proc_available_memory()) / 1_048_576)
+        #else
+        return false
+        #endif
+    }
+
+    static func canPrepare(lowPower: Bool, thermal: ProcessInfo.ThermalState, availableMB: Double?) -> Bool {
+        guard !lowPower, thermal == .nominal || thermal == .fair, let availableMB else { return false }
+        return availableMB >= 2_048
+    }
+
+    static func canPrewarm(active: Bool, authorized: Bool, lowPower: Bool, thermal: ProcessInfo.ThermalState,
+                           availableMB: Double?, lastPressure: ContinuousClock.Instant?, now: ContinuousClock.Instant = .now) -> Bool {
+        guard active, authorized, canPrepare(lowPower: lowPower, thermal: thermal, availableMB: availableMB) else { return false }
+        return lastPressure.map { $0.duration(to: now) >= idleUnload } ?? true
+    }
+}
+
+struct DictationInstallProgress: Sendable {
+    let modelBytes: Int64
+    let vocabularyBytes: Int64
+    private(set) var modelDone: Int64 = 0
+    private(set) var vocabularyDone: Int64 = 0
+
+    mutating func update(model: Int64? = nil, vocabulary: Double? = nil) -> Int64? {
+        let previous = modelDone + vocabularyDone
+        if let model { modelDone = max(modelDone, min(modelBytes, model)) }
+        if let vocabulary, vocabulary.isFinite {
+            let fraction = max(0, min(1, vocabulary))
+            vocabularyDone = max(vocabularyDone, Int64(Double(vocabularyBytes) * fraction))
+        }
+        let reported = min(modelDone + vocabularyDone, max(0, modelBytes + vocabularyBytes - 1))
+        return reported > previous ? reported : nil
+    }
 }
 
 struct DictationRecognition: Sendable {
@@ -139,6 +191,7 @@ struct DictationStages: Equatable, Sendable {
     var loadMs = 0
     var recognizeMs = 0
     var refineMs = 0
+    var slotWaitMs = 0
 }
 
 struct DictationOutcome: Equatable, Sendable {
@@ -147,7 +200,15 @@ struct DictationOutcome: Equatable, Sendable {
 }
 
 actor DictationModel {
-    static let shared = DictationModel()
+    static let shared = DictationModel(reportLoad: { outcome, milliseconds, source, engineMs in
+        if outcome == "success", let key = DictationResidency.installedSpecialization {
+            UserDefaults.standard.set(key, forKey: DictationResidency.optimizedModelKey)
+        }
+        Task { @MainActor in
+            VoiceSession.diagnostics("🎙 dictation startup", "\(outcome) · \(source.rawValue) · load and warmup \(milliseconds) ms · engine \(engineMs) ms")
+            PerformanceTelemetry.shared.feature(.dictationLoad, outcome: outcome, durationMs: milliseconds, source: source)
+        }
+    })
     static let warmUpSamples = [Float](repeating: 0, count: 16_000)
 
     private let slot = TranscriptionSlot()
@@ -159,9 +220,11 @@ actor DictationModel {
     private var recognizer: DictationRecognizer?
     private(set) var loadCount = 0
     private var loadMs = 0
+    private let reportLoad: @Sendable (String, Int, PerformanceTelemetry.Source, Int) -> Void
 
     init(
         engine: DictationEngine = .cohereNano,
+        reportLoad: @escaping @Sendable (String, Int, PerformanceTelemetry.Source, Int) -> Void = { _, _, _, _ in },
         idleUnload: Duration = DictationResidency.idleUnload,
         prepareCompanions: @escaping @Sendable (_ hints: [String]) async -> Void = { hints in
             async let vad: Void = SpeechVadEngine.shared.prepareIfCached()
@@ -177,6 +240,7 @@ actor DictationModel {
         }
     ) {
         self.engine = engine
+        self.reportLoad = reportLoad
         self.idleUnload = idleUnload
         self.prepareCompanions = prepareCompanions
         self.unloadCompanions = unloadCompanions
@@ -199,24 +263,36 @@ actor DictationModel {
         return .missing(assets.totalBytes + ctcBytes)
     }
 
-    func install(report: @escaping @Sendable (Int64) -> Void) async throws {
+    func install(allowParallelDownloads: Bool = true, report: @escaping @Sendable (Int64) -> Void) async throws {
         try await slot.perform {
             let assets = try DictationAssets.load()
             let folder = PinnedModelFiles.folder(for: assets)
             let needCtc = !ParakeetVocabularyBooster.isCachedLocally()
             let ctcBytes = needCtc ? ParakeetVocabularyBooster.estimatedBytes : 0
-            let totalBytes = assets.totalBytes + ctcBytes
-            try await assets.install(in: folder) { done in
-                report(min(done, assets.totalBytes))
-            }
-            if needCtc {
-                _ = await ParakeetVocabularyBooster.shared.ensureAvailable(forceRetry: true) { fraction in
-                    let clamped = max(0, min(1, fraction))
-                    let scaled = assets.totalBytes + Int64(Double(ctcBytes) * clamped)
-                    report(min(max(0, totalBytes - 1), scaled))
+            let progress = OSAllocatedUnfairLock(initialState: DictationInstallProgress(
+                modelBytes: assets.totalBytes, vocabularyBytes: ctcBytes
+            ))
+            let downloadModel: @Sendable () async throws -> Void = {
+                try await assets.install(in: folder) { done in
+                    if let value = progress.withLock({ $0.update(model: done) }) { report(value) }
                 }
             }
-            report(totalBytes)
+            let downloadVocabulary: @Sendable () async -> Void = {
+                guard needCtc, !Task.isCancelled else { return }
+                _ = await ParakeetVocabularyBooster.shared.ensureAvailable(forceRetry: true) { fraction in
+                    if let value = progress.withLock({ $0.update(vocabulary: fraction) }) { report(value) }
+                }
+            }
+            if needCtc && allowParallelDownloads && DictationResidency.parallelDownloads {
+                async let vocabulary: Void = downloadVocabulary()
+                try await downloadModel()
+                await vocabulary
+            } else {
+                try await downloadModel()
+                await downloadVocabulary()
+            }
+            try Task.checkCancellation()
+            report(assets.totalBytes + ctcBytes)
         }
     }
 
@@ -229,6 +305,7 @@ actor DictationModel {
 
     private func deleteFiles() throws {
         unload()
+        UserDefaults.standard.removeObject(forKey: DictationResidency.optimizedModelKey)
         let folder = PinnedModelFiles.folder(for: try DictationAssets.load())
         if FileManager.default.fileExists(atPath: folder.decodedPathWithoutTrailingSlashes) {
             try FileManager.default.removeItem(at: folder)
@@ -243,10 +320,30 @@ actor DictationModel {
         Task { await companions() }
     }
 
+    func prepareUpgradeIfNeeded() async throws {
+        guard recognizer == nil, let expected = DictationResidency.installedSpecialization,
+              UserDefaults.standard.string(forKey: DictationResidency.optimizedModelKey) != expected else { return }
+        try await prewarmIfInstalled()
+    }
+
+    func prewarmIfInstalled(installed: @Sendable () throws -> Bool = {
+        let assets = try DictationAssets.load()
+        return PinnedModelFiles.isChecked(assets, in: PinnedModelFiles.folder(for: assets))
+    }) async throws {
+        guard recognizer == nil, !Task.isCancelled, try installed() else { return }
+        try await slot.perform { try await self.prewarmOnce() }
+    }
+
+    private func prewarmOnce() async throws {
+        guard recognizer == nil else { return }
+        try Task.checkCancellation()
+        _ = try await loadedRecognizer(source: .prewarm)
+    }
+
     func prepare(hints: [String] = []) async throws {
         let companions = prepareCompanions
         async let prepared: Void = companions(hints)
-        try await slot.perform { _ = try await self.loadedRecognizer() }
+        try await slot.perform { _ = try await self.loadedRecognizer(source: .prepare) }
         await prepared
     }
 
@@ -256,28 +353,42 @@ actor DictationModel {
     }
 
     func transcribeDetailed(_ samples: [Float], hints: [String] = []) async throws -> DictationOutcome {
-        try await slot.perform { try await self.decodeSamples(samples, hints: hints) }
+        let submitted = ContinuousClock.now
+        return try await slot.perform {
+            let wait = Self.milliseconds(since: submitted)
+            var result = try await self.decodeSamples(samples, hints: hints)
+            result.stages.slotWaitMs = wait
+            return result
+        }
     }
 
     func transcribePartial(_ samples: [Float], hints: [String] = []) async throws -> String {
         try await slot.perform { try await self.decodeSamples(samples, hints: hints, partial: true) }.text
     }
 
-    private func loadedRecognizer() async throws -> DictationRecognizer {
+    private func loadedRecognizer(source: PerformanceTelemetry.Source = .demand) async throws -> DictationRecognizer {
         keepResident()
         if let recognizer { return recognizer }
         let started = ContinuousClock.now
+        var outcome = "failure"
+        var engineMs = 0
+        defer { reportLoad(Task.isCancelled ? "cancelled" : outcome, Self.milliseconds(since: started), source, engineMs) }
         let loaded = try await engine.load()
+        engineMs = Self.milliseconds(since: started)
+        if source == .prewarm { try Task.checkCancellation() }
         _ = try await loaded.recognize(Self.warmUpSamples, false)
+        if source == .prewarm { try Task.checkCancellation() }
+        outcome = "success"
         recognizer = loaded
         loadCount += 1
         loadMs = Self.milliseconds(since: started)
+        if source == .prewarm { keepResident(for: .seconds(60)) }
         return loaded
     }
 
-    private func keepResident() {
+    private func keepResident(for duration: Duration? = nil) {
         eviction?.cancel()
-        let idle = idleUnload
+        let idle = duration.map { min($0, idleUnload) } ?? idleUnload
         eviction = Task { [weak self] in
             try? await Task.sleep(for: idle)
             guard !Task.isCancelled else { return }

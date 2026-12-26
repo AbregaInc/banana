@@ -151,6 +151,7 @@ final class Telemetry {
     }
 
     func turnedOff() {
+        PerformanceTelemetry.shared.removeUsageSummaries()
         let pending = defaults.dictionary(forKey: TelemetryBatch.pendingKey) as? [String: Int] ?? [:]
         let total = pending.values.reduce(0) { $0 + max(0, $1) }
         defaults.removeObject(forKey: TelemetryBatch.pendingKey)

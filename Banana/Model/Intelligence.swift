@@ -131,10 +131,25 @@ extension Intelligence {
     }
 
     static func guardingCloud<T>(_ route: Route, _ call: () async throws -> T) async rethrows -> T {
-        guard route == .cloud else { return try await call() }
-        CloudModelGuard.begin()
-        defer { CloudModelGuard.end() }
-        return try await call()
+        let start = ContinuousClock.now
+        do {
+            if route == .cloud { CloudModelGuard.begin() }
+            defer { if route == .cloud { CloudModelGuard.end() } }
+            let result = try await call()
+            recordGeneration(route, since: start, outcome: Task.isCancelled ? "cancelled" : "success")
+            return result
+        } catch {
+            recordGeneration(route, since: start, outcome: Task.isCancelled || error is CancellationError ? "cancelled" : "failure")
+            throw error
+        }
+    }
+
+    private static func recordGeneration(_ route: Route, since start: ContinuousClock.Instant, outcome: String) {
+        let elapsed = Int(PerformanceSummary.elapsed(start))
+        Task { @MainActor in
+            PerformanceTelemetry.shared.feature(.structuredGeneration, outcome: outcome, durationMs: elapsed,
+                                                source: route == .cloud ? .appleCloud : .appleDevice)
+        }
     }
 
     private static func withTimeout<T: Sendable>(

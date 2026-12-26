@@ -414,6 +414,39 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(supported, .candidate(message.id))
         let unsupported = try await result(quote: "a previous correspondent requested an update")
         XCTAssertEqual(unsupported, .abstain)
+        for phrase in [
+            "What is the PIN for your debit card?",
+            "Check the attached statement. Which bank account number is listed?",
+            "Your PIN, please.",
+            "The verification code is required for delivery.",
+            "Your IBAN?",
+            "Your passport number, could you share it?",
+            "For payment, we require your account number.",
+            "Could you text the OTP from your phone?",
+            "Please provide your password reset instructions and your password.",
+            "Can you send me your passport number for the audit?",
+            "Reply with the one-time code from your bank.",
+            "What’s your social security number?",
+            "Please share our private key.",
+            "Can you confirm the card number and CVV?",
+            "Where is the office? Also, please email your bank account details.",
+            "Please provide the\nverification code."
+        ] {
+            let other = MailBody.text(MailPlainText.text(phrase), quoteStartsAt: nil, notices: [])
+            let callsBefore = calls
+            let verdict = try await result(quote: phrase, selectedBody: other)
+            XCTAssertEqual(verdict, .abstain, phrase)
+            XCTAssertEqual(calls, callsBefore)
+            XCTAssertFalse(MailAutomaticReplyEligibility.canRevalidate(thread, ownerAddresses: [owner.address],
+                                                                        body: other, for: message.id))
+        }
+        for phrase in ["Can you send the password reset instructions?", "Can you share the password policy?",
+                       "How can I reset my password?", "Where is the passport application form?",
+                       "Can you confirm the order number?", "Where is the account recovery guide?"] {
+            let other = MailBody.text(MailPlainText.text(phrase), quoteStartsAt: nil, notices: [])
+            let verdict = try await result(quote: phrase, selectedBody: other)
+            XCTAssertEqual(verdict, .candidate(message.id), phrase)
+        }
         for risky in ["Can you approve the expense?", "Could you remind the vendor to complete the application?",
                       "The payment was received. Please let me know if you have questions."] {
             let riskyBody = MailBody.text(MailPlainText.text(risky), quoteStartsAt: nil, notices: [])

@@ -38,6 +38,31 @@ enum MailDraftAssistant {
                          voiceContext: MailVoiceContext = .automatic,
                          voiceRetryHint: String? = nil,
                          generate selectedProvider: (([String: Any]) async throws -> String)? = nil) async throws -> MailAIRun {
+        try await PerformanceTelemetry.shared.measure(.mailReply, success: { (run: MailAIRun) in
+            switch run.outcome {
+            case .draft: return "drafted"
+            case .questions: return "questions"
+            case .note: return "note"
+            case .noReply: return "noReply"
+            }
+        }, failure: { error in
+            if error is MailModelResourceFailure { return "memoryDeferred" }
+            if error is NeedsInput { return "needsOwner" }
+            return error is Unavailable ? "unavailable" : "failure"
+        }) {
+            try await generateReply(instruction: instruction, context: context, body: body, source: source,
+                                    thinking: thinking, model: model, voiceContext: voiceContext,
+                                    voiceRetryHint: voiceRetryHint, generate: selectedProvider)
+        }
+    }
+
+    @MainActor
+    private static func generateReply(instruction: String, context: MailComposerModel.AssistantDraftContext,
+                         body: String, source: MailLiveSource? = nil, thinking: MailAIThinking = .off,
+                         model: MailAIModel? = nil,
+                         voiceContext: MailVoiceContext = .automatic,
+                         voiceRetryHint: String? = nil,
+                         generate selectedProvider: (([String: Any]) async throws -> String)? = nil) async throws -> MailAIRun {
         #if BANANA_AI
         guard !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               instruction.count <= 1000, body.count <= 3000 else { throw Unavailable() }
@@ -267,18 +292,13 @@ enum MailDraftAssistant {
             compact: chosen.provider == "apple-foundation",
             includeExemplars: chosen.includeVoiceExemplars
         )
-        let outcome: MailAIOutcome
-        do {
-            outcome = try await MailPiReply.run(task: task, email: email, tools: tools, model: chosen, thinking: thinking,
-                reasoningBudget: thinking == .off ? nil : 1024, picker: isBareReply, checkAccess: {
-                    guard let source, let conversation = context.conversation else { return }
-                    do { try source.checkComposerEvidenceAccess(for: conversation) }
-                    catch is CancellationError { throw CancellationError() }
-                    catch { throw NeedsInput(message: "Reconnect the email account before writing this reply.") }
-                })
-        } catch let failure as MailAIFailure {
-            throw NeedsInput(message: failure.message)
-        }
+        let outcome = try await MailPiReply.run(task: task, email: email, tools: tools, model: chosen, thinking: thinking,
+            reasoningBudget: thinking == .off ? nil : 1024, picker: isBareReply, checkAccess: {
+                guard let source, let conversation = context.conversation else { return }
+                do { try source.checkComposerEvidenceAccess(for: conversation) }
+                catch is CancellationError { throw CancellationError() }
+                catch { throw NeedsInput(message: "Reconnect the email account before writing this reply.") }
+            })
         if case .draft(let text) = outcome, MailOutgoingFileClaim.contradicts(body: text, outgoingCount: context.outgoingAttachmentCount) {
             throw NeedsInput(message: "The generated reply refers to a file on this email. Attach it or ask for a reply without it.")
         }
@@ -290,22 +310,6 @@ enum MailDraftAssistant {
     }
 
     #if BANANA_AI
-    @MainActor
-    static func provider() -> ([String: Any]) async throws -> String {
-        #if os(macOS)
-        LocalModel.shared.refreshStatus()
-        if let config = MacLocalInference.shared.resolvedConfiguration(), MacLocalInference.shared.memoryAllows(config) {
-            return { request in
-                var local = request
-                local["backend"] = "mac-local"
-                local["modelId"] = config.modelId
-                return try await MacLocalInference.shared.generate(encode(local))
-            }
-        }
-        #endif
-        return { try await AppleFoundationModel.generate(encode($0)) }
-    }
-
     private static func encode(_ request: [String: Any]) throws -> String {
         String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
     }

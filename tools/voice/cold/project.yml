@@ -1,0 +1,48 @@
+name: DictationBench
+options:
+  deploymentTarget:
+    iOS: "27.0"
+packages:
+  FluidAudio:
+    url: https://github.com/FluidInference/FluidAudio.git
+    revision: a4a2679591e9c9c2fa73c417f60c5cdc1930bdfb
+configFiles:
+  Debug: ../../../Config/Local.xcconfig
+  Release: ../../../Config/Local.xcconfig
+settings:
+  base:
+    PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).pi-model-bench
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_FEATURE_VOICE"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  DictationBench:
+    type: application
+    platform: iOS
+    sources:
+      - App.swift
+      - IsolatedEnvironment.swift
+      - ../../../Banana/Pi/PinnedModelFiles.swift
+      - ../../../Shared/URLPath.swift
+      - ../../../Banana/Model/TranscriptionSlot.swift
+      - ../../../Banana/Voice/DictationModel.swift
+      - ../../../Banana/Voice/SmoothedVad.swift
+      - ../../../Banana/Voice/ParakeetVocabularyBooster.swift
+      - ../../../Banana/Voice/LiveDictation.swift
+      - path: ../../../Banana/Voice/dictation-model.json
+        buildPhase: resources
+    dependencies:
+      - package: FluidAudio
+    info:
+      path: ../../../.build/test-scratch/cold/Info.plist
+      properties:
+        CFBundleDisplayName: Pi Model Bench
+        UILaunchScreen: {}
+        UIRequiredDeviceCapabilities: [arm64]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+schemes:
+  DictationBench:
+    build:
+      targets:
+        DictationBench: all

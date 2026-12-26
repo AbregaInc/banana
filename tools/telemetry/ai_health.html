@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Banana · Beta AI health</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#122d31;--muted:#52676a;--line:#d8e3e1;--green:#07655b;--warn:#a33924;--paper:white}
+body{margin:auto;max-width:1240px;padding:clamp(16px,4vw,54px);background:#f5f7f6;color:var(--ink);font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+header,.head,.line,nav{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1,h2,h3,p,figure{margin:0}h1{font-size:clamp(28px,4.5vw,42px);letter-spacing:-.045em;line-height:1.15}h2{font-size:20px;letter-spacing:-.025em}
+h3{font-size:15px}p,small,label,figcaption{color:var(--muted);font-size:14px}
+header p{margin-top:6px}header span{font-weight:600;color:var(--green)}.head{margin:28px 0 10px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:12px;margin:22px 0}
+select,button{background:var(--paper);border:1px solid #b2c4c3;border-radius:8px;min-height:44px;font:inherit;padding:8px 12px;color:var(--ink)}
+select{display:block;margin-top:4px;width:100%;text-overflow:ellipsis}button{cursor:pointer}button:hover{border-color:var(--green)}
+:focus-visible{outline:3px solid #087eaa;outline-offset:3px}
+#hero{padding:22px;border-radius:15px;background:#123f40;color:white;display:grid;gap:20px;grid-template-columns:repeat(3,1fr)}
+#hero b{display:block;font-size:clamp(24px,3.4vw,36px);letter-spacing:-.03em;line-height:1.2}
+#hero span{color:#d4ebe5;font-size:14px;display:block;margin-top:5px}
+#hero .absent{grid-column:1/-1;font-weight:550;font-size:18px}
+nav{justify-content:flex-start;gap:6px;margin-top:22px}nav button{border-color:transparent;background:transparent;font-weight:550}
+nav button[aria-pressed=true]{background:var(--ink);color:white}
+.panel,article{background:var(--paper);border:1px solid var(--line);border-radius:14px}
+.panel{overflow:auto}
+#outcomes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
+article{padding:16px}article .line{margin-top:9px}article em{display:block;margin-top:6px}
+table{border-collapse:collapse;text-align:right;width:100%}th,td{padding:12px 14px;white-space:nowrap;border-bottom:1px solid #e6efed;font-weight:450}
+tr:last-child td,tr:last-child th{border-bottom:0}th:first-child{text-align:left}
+thead th{font-size:13px;color:var(--muted);border-bottom:1px solid var(--line);background:#fbfcfc}tbody th{font-weight:600}
+strong{color:var(--warn)}em{color:var(--muted);font-style:normal}
+#distribution{padding:18px}.bar{display:grid;grid-template-columns:100px 1fr 5ch;align-items:center;gap:12px;font-size:14px;margin:6px 0;text-align:right}
+.track{background:#edf3f2;border-radius:3px;height:12px;overflow:hidden}.mark{height:100%;background:#0e796e}.mark.slow{background:#b45028}
+figcaption,p.note{margin-top:12px}#distribution label{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#distribution select{width:auto;margin-top:0;max-width:100%}footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--line)}
+#coverage{margin-top:14px}#coverage b{color:var(--ink)}
+@media(max-width:640px){form{grid-template-columns:1fr 1fr;gap:10px}label{min-width:0}#hero{grid-template-columns:1fr;padding:16px;gap:11px}#hero div{display:flex;justify-content:space-between;gap:16px;align-items:center}#hero span{text-align:right;margin:0}th,td{padding:10px 9px;font-size:14px}nav{gap:2px}nav button{padding-inline:10px}.bar{grid-template-columns:90px 1fr 4ch;gap:9px}#distribution{padding:14px}#outcomes{grid-template-columns:1fr}
+header{position:relative}#clear{position:absolute;right:0;top:0;font-size:14px}header p{font-size:13px}
+form{margin-top:14px;margin-bottom:14px}#source{min-width:0}form label:last-child{grid-column:1/-1}
+#more{grid-column:1/-1}form:not(.expanded) label:nth-of-type(n+3){display:none}
+nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}nav button{font-size:14px}
+}
+@media(min-width:641px){#more{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header><div><span>Banana · Beta</span><h1>AI health</h1><p id="dates"></p></div><button type="button" id="clear">Reset filters</button></header>
+<form>
+<label>Platform<select id="platform"></select></label>
+<label>Build<select id="version"></select></label>
+<button type="button" id="more" aria-expanded="false">More filters</button>
+<label>Chip<select id="hardware"></select></label>
+<label>Memory<select id="memory"></select></label>
+<label>Distribution<select id="channel"></select></label>
+<label>Engine<select id="engine"></select></label>
+<label>Source or model<select id="source"></select></label>
+</form>
+<div id="hero" role="status" aria-live="polite"></div>
+<nav aria-label="Workload" id="workloads"></nav>
+<div class="head"><h2 id="stage-title">Operations</h2><p>Success latency in milliseconds</p></div>
+<div class="panel" tabindex="0" role="region" aria-labelledby="stage-title">
+<table><thead><tr><th>Stage</th><th>Events</th><th>Failed</th><th>Timed completions</th><th>Median</th><th>P95</th><th>≥5 s</th></tr></thead><tbody id="stages"></tbody></table>
+</div>
+<p id="coverage"></p>
+<div class="head"><h2>Latency distribution</h2><p id="timed"></p></div>
+<figure class="panel" id="distribution"><label>Stage<select id="detail"></select></label><div id="bars"></div><figcaption id="legend"></figcaption></figure>
+<div class="head"><h2>Outcomes</h2></div>
+<div id="outcomes"></div>
+<p class="note" id="scope"></p>
+<footer><p>Anonymous counts by UTC receipt date. An operation can repeat, overlap another stage or finish after a retry. Counts cannot identify users, prove answer quality or establish a conversion rate. Missing reports can reflect build coverage, sharing preferences or inactivity. Feature outcomes require usage sharing. Engine and source filters include only operations that carry those fields.</p></footer>
+</main>
+<script>
+const data=__DATA__
+const el=id=>document.getElementById(id)
+const names={load:'Model load',queue:'Queue',inference:'Local inference',model:'Model call',tool:'Tool call',turn:'Full turn',assistantSubmit:'Submission',overnightPass:'Overnight pass',overnightDraft:'Overnight mail',mailReply:'Reply generation',mailComposer:'Composer',dictationLoad:'Load and warmup',dictationReady:'Microphone ready',dictationInstall:'Download',dictationSetup:'Setup to ready',dictationFallback:'WAV retry',dictationStop:'Stop to text',dictationCapture:'Finish capture',dictationFinalWait:'Final result wait',dictationSlot:'Decoder queue',dictationRecognize:'Recognition',dictationRefine:'Vocabulary',dictationRecovery:'Recovery',speechStart:'First speech',speechPlayback:'Playback',voiceDelivery:'Voice delivery',transcription:'Transcription',meetingSummary:'Meeting summary',meetingAnswer:'Meeting question',structuredGeneration:'Structured generation'}
+const groups={
+ Assistant:['turn','assistantSubmit','load','queue','inference','model','tool','structuredGeneration'],
+ Mail:['overnightPass','overnightDraft','mailReply','mailComposer'],
+ Dictation:['dictationStop','dictationReady','dictationSetup','dictationInstall','dictationFallback','dictationLoad','dictationCapture','dictationFinalWait','dictationSlot','dictationRecognize','dictationRefine','dictationRecovery'],
+ Speech:['speechStart','speechPlayback','voiceDelivery'],
+ Meetings:['transcription','meetingSummary','meetingAnswer']
+}
+const notes={
+ Assistant:'An accepted submission means the app accepted the request. Full turns measure the assistant’s busy interval. Buffered replies have no observed first-token time.',
+ Mail:'An overnight draft counts a saved draft. Reply generation counts candidate outputs, including retries. Views count each display of a draft. Questions and notes count separately. A memory deferral leaves the message eligible for another attempt.',
+ Dictation:'Stop to text starts when capture detects the stop. Preparation and partial recognition can overlap recording. The component times cannot be added together.',
+ Speech:'First speech starts when the player is asked to speak and ends when the synthesizer starts its first utterance. Playback includes the spoken duration.',
+ Meetings:'A completed transcription or summary says nothing about its accuracy. A grounded answer can also abstain.'
+}
+const labels={mac:'Mac',iphone:'iPhone',ipad:'iPad',direct:'Direct',dev:'Development',testflight:'TestFlight',appstore:'App Store',other:'Unreported or other',lt8:'Under 8 GiB',overnightPresented:'Overnight result shown',manualPresented:'Manual result shown',memoryDeferred:'Deferred for memory',needsOwner:'Needs owner',skipped:'Model skipped',abstained:'Model abstained',noRecipient:'No recipient',drafted:'Drafted',failure:'Failed',noActivity:'No activity',ruleAbstained:'Rule abstained',ruleSkipped:'Rule skipped',noReply:'No reply',inApp:'In app'}
+const label=(v,k)=>labels[v]||(k==='memory'?v+' GiB':k==='hardware'?v.replace(/ (\w)/,(_,c)=>' '+c.toUpperCase()):v.replace(/([a-z])([A-Z])/g,'$1 $2').replaceAll('_',' ').replace(/^[a-z]/,c=>c.toUpperCase()))
+const filters=['platform','version','hardware','memory','channel','engine','source']
+const ranges=['<10','10–49','50–99','100–499','500–999','1,000–4,999','5,000–14,999','15,000–59,999','60,000+']
+const total=(rows,key='events')=>rows.reduce((n,r)=>n+r[key],0)
+const histogram=rows=>ranges.map((_,i)=>rows.reduce((n,r)=>n+r.histogram[i],0))
+const sum=values=>values.reduce((a,b)=>a+b,0)
+const q=(h,p)=>{let target=Math.ceil(sum(h)*p);if(!target)return '—';return ranges[h.findIndex(n=>(target-=n)<=0)]}
+const text=(tag,value,parent)=>{const node=document.createElement(tag);node.textContent=value;parent.append(node);return node}
+const slice=(rows,stage)=>rows.filter(r=>r.stage===stage)
+const completions=rows=>rows.filter(r=>r.completed)
+let selected='Assistant'
+let subset=[]
+el('dates').textContent=data.start+' to '+data.end+' exclusive · Retrieved '+data.observed.slice(0,16).replace('T',' ')+' UTC'
+for(const key of filters){
+ const node=el(key)
+ node.add(new Option('All',''))
+ const values=new Set([...(key==='platform'?['mac','iphone','ipad']:[]),...data.rows.map(r=>r[key])])
+ for(const v of [...values].sort((a,b)=>a.localeCompare(b,'en',{numeric:true})))node.add(new Option(label(v,key),v))
+ node.onchange=render
+}
+for(const group of Object.keys(groups)){
+ const button=text('button',group,el('workloads'))
+ button.onclick=()=>{selected=group;render()}
+}
+el('more').onclick=()=>{
+ const open=document.querySelector('form').classList.toggle('expanded')
+ el('more').setAttribute('aria-expanded',open)
+ updateMore()
+}
+function updateMore(){
+ const count=filters.filter(k=>!['platform','version'].includes(k)&&el(k).value).length
+ el('more').textContent=(el('more').getAttribute('aria-expanded')==='true'?'Hide filters':'More filters')+(count?' ('+count+')':'')
+}
+el('clear').onclick=()=>{for(const key of filters)el(key).value='';render()}
+function distribution(){
+ const rows=completions(slice(subset,el('detail').value)),h=histogram(rows),peak=Math.max(1,...h)
+ el('bars').replaceChildren()
+ el('timed').textContent=sum(h)+' timed completions'
+ el('legend').textContent=sum(h)?'Counts per millisecond range for completed stages, including abstentions and questions. Median and P95 use the nearest rank in these same ranges.':'No completion timings in this selection.'
+ if(!sum(h))return
+ h.forEach((count,i)=>{
+  const line=text('div','',el('bars'));line.className='bar'
+  text('span',ranges[i],line)
+  const track=text('div','',line);track.className='track'
+  const mark=text('div','',track);mark.className='mark'+(i>5?' slow':'');mark.style.width=100*count/peak+'%'
+  text('span',count,line)
+ })
+}
+el('detail').onchange=distribution
+function render(){
+ updateMore()
+ subset=data.rows.filter(r=>filters.every(k=>!el(k).value||el(k).value===r[k]))
+ const stages=groups[selected],section=subset.filter(r=>stages.includes(r.stage))
+ for(const button of el('workloads').children)button.setAttribute('aria-pressed',String(button.textContent===selected))
+ el('stage-title').textContent=selected+' operations'
+ const prior=el('detail').value
+ for(const id of ['stages','outcomes','hero','detail','coverage'])el(id).replaceChildren()
+ const rowsWithTimings=[]
+ for(const stage of stages){
+  const rows=slice(section,stage),good=completions(rows),h=histogram(good)
+  const failures=total(rows.filter(r=>['failed','failure'].includes(r.outcome)))
+  const tr=text('tr','',el('stages'))
+  text('th',names[stage],tr).scope='row'
+  if(!rows.length){const td=text('td','Not reported',tr);td.colSpan=6;continue}
+  text('td',total(rows),tr)
+  const failCell=text('td','',tr);text(failures?'strong':'span',failures,failCell)
+  for(const n of [sum(h)||'—',q(h,.5),q(h,.95),sum(h)?total(good,'slow'):'—'])text('td',n,tr)
+  if(sum(h))rowsWithTimings.push(stage)
+  const card=text('article','',el('outcomes'))
+  text('h3',names[stage],card)
+  for(const outcome of new Set(rows.map(r=>r.outcome))){
+   const line=text('div','',card);line.className='line'
+   text('span',stage==='mailReply'&&outcome==='drafted'?'Candidate generated':label(outcome),line)
+   text('b',total(rows.filter(r=>r.outcome===outcome)),line)
+  }
+  if(total(rows,'stops'))text('em',total(rows,'stops')+' memory stops',card)
+ }
+ for(const s of rowsWithTimings)el('detail').add(new Option(names[s],s))
+ el('detail').disabled=!rowsWithTimings.length
+ if(rowsWithTimings.includes(prior))el('detail').value=prior
+ else if(rowsWithTimings.includes('inference'))el('detail').value='inference'
+ if(!rowsWithTimings.length)el('detail').add(new Option('No timings',''))
+ const kpi=(n,title)=>{const box=text('div','',el('hero'));text('b',n,box);text('span',title,box)}
+ if(section.length){
+  const headers={
+   Assistant:[['load','failure','Load failures'],['inference','success','Successful inferences'],['turn','success','Completed turns']],
+   Mail:[['overnightDraft','drafted','Saved overnight'],['mailComposer','overnightDraftShown','Overnight draft views'],['overnightDraft','memoryDeferred','Memory deferrals']],
+   Dictation:[['dictationStop','success','Successful dictations'],['dictationStop','empty','Empty results'],['dictationLoad','failure','Load failures']],
+   Speech:[['speechStart','success','Speech starts'],['speechPlayback','interrupted','Interruptions'],['voiceDelivery','failure','Delivery failures']],
+   Meetings:[['transcription','success','Transcriptions'],['meetingSummary','success','Summaries'],['meetingAnswer','abstained','Abstentions']]
+  }
+  for(const [stage,outcome,title] of headers[selected]){
+   const events=slice(section,stage),hits=total(events.filter(r=>r.outcome===outcome))
+   kpi(!events.length?'—':outcome==='failure'?hits+' / '+total(events):hits,title)
+  }
+ }else{
+  text('div','No '+selected.toLowerCase()+' reports for this selection.',el('hero')).className='absent'
+  text('p','Not reported',el('outcomes'))
+ }
+ const inf=completions(slice(section,'inference'))
+ if(inf.length)el('coverage').textContent='Across '+total(inf)+' successful inferences, '+total(inf,'first')+' have first-token timing, '+total(inf,'buffered')+' are marked buffered, '+total(inf,'prefilled')+' have prefill timing and '+total(inf,'decoded')+' have decode timing.'
+ el('scope').textContent=notes[selected]
+ distribution()
+}
+render()
+</script>
+</body>
+</html>

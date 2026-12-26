@@ -4,6 +4,102 @@ export function hideQuotedData(value: string): string {
   return value.replace(quoted, '[quoted text]');
 }
 
+export function userInstruction(value: string): string {
+  return value.replace(/\n\nSelected (?:meeting note id: [0-9a-f-]{36}\b|calendar event: ")[\s\S]*$/i, '').trim();
+}
+
+const stopInstruction = /^(?:stop(?: now| here| that| this| working)?|never ?mind|nvm|forget (?:it|that)|(?:cancel|drop)(?: (?:it|that|this|(?:the|that|this|my) request))?|(?:let's )?leave (?:it|that|this) (?:there|alone)|(?:that is|that's) (?:all|enough)|(?:do not|don't) (?:continue|proceed|do anything(?: else| more)?|take (?:any )?(?:further |more )?actions?)|(?:leave|keep) (?:it|that|this) (?:cancelled|canceled|dismissed))$/;
+const dismissedAction = /^i (?:already )?(?:dismissed|rejected|cancelled|canceled) (?:it|(?:the|that|this) (?:draft|proposal|suggestion|request|reminder|task))$/;
+const closedRequest = /^(?:i(?: have|'ve)? (?:already )?(?:handled|did|resolved|taken care of|took care of) (?:it|that|this)(?: myself)?|that(?:'s| is) (?:enough|all)|no (?:further |more )?(?:actions?|steps?) (?:is |are )?(?:needed|required))$/;
+const noWriteInstruction = /\b(?:don't|do not|never)\s+(?:create|make|save|prepare|draft|add|log|set|modify|change|write|propose)\b[^.!?\n]{0,30}\b(?:anything|any\s+(?:changes?|records?|drafts?|proposals?))\b/;
+const noReadInstruction = /\b(?:don't|do not|never) (?:look (?:anything |it |that )?up|search(?: again)?|read (?:anything|it|that)(?: else| again)?|use (?:any )?(?:lookups?|searches?))(?=$|[, ])/;
+const noMore = /^no (?:(?:more|further) )?((?:lookups?|searches|reads?|drafts?|actions?|steps?|changes?|tools?|proposals?)(?: (?:and|or) (?:lookups?|searches|reads?|drafts?|actions?|steps?|changes?|tools?|proposals?))*)$/;
+
+const trailingWithdrawal = /\b(?:(?:wait|actually|on second thought|hang on)[\s,–—-]+no|(?:no[\s,–—-]+)?(?:don't|do not|never ?mind|nvm|forget it|cancel that|leave it alone)|(?:wait|actually|please|no)[, ]+stop)(?:[\s,]+(?:thanks|please|don't|do not))*[\s.!?]*$/;
+const unresolvedCorrection = /\b(?:wait|hang on|hold on|i (?:mean|meant)|or rather|i(?:'m| am) (?:not sure|unsure|confused)|what (?:was|is) (?:it|that) (?:called|again))\b/;
+
+export function turnRestrictions(value: string) {
+  const clauses = hideQuotedData(value)
+    .toLowerCase().replace(/’/g, "'")
+    .split(/[.!?;\n]+|,\s*(?=(?:i |i've |just |please |(?:do not|don't) |no (?:more|further) ))/)
+    .map(clause => clause.trim().replace(/\s+/g, ' ').replace(/^(?:(?:actually|please|okay|ok)[ ,]+)+|[ ,]+(?:please|thanks|thank you)$/g, ''))
+    .filter(Boolean);
+  let stop = false;
+  let withdrawn = false;
+  let otherRequest = false;
+  let noReads = false;
+  let noWrites = false;
+  for (const clause of clauses) {
+    if (/^(?:thank you|please|thanks|ok|okay)$/.test(clause)) continue;
+    if (closedRequest.test(clause)) {
+      stop = true;
+      continue;
+    }
+    noWrites ||= noWriteInstruction.test(clause);
+    noReads ||= noReadInstruction.test(clause);
+    const limits = noMore.exec(clause.replace(/,\s*(?:(?:or|and) )?/g, ' or '))?.[1];
+    if (limits) {
+      const all = /\b(?:tools?|steps?|actions?)\b/.test(limits);
+      noReads ||= all || /\b(?:lookups?|searches|reads?)\b/.test(limits);
+      noWrites ||= all || /\b(?:drafts?|changes?|proposals?)\b/.test(limits);
+      stop = true;
+    } else if (stopInstruction.test(clause) || dismissedAction.test(clause)) {
+      withdrawn = true;
+      otherRequest = false;
+      stop = true;
+    } else {
+      otherRequest = true;
+    }
+  }
+  const tail = hideQuotedData(value).toLowerCase().replace(/’/g, "'");
+  const revoked = trailingWithdrawal.test(tail) && readAction.test(tail);
+  return { stopped: revoked || (stop && !otherRequest), withdrawn: withdrawn || revoked, noReads, noWrites };
+}
+
+const mailReference = /\b(?:e-?mail(?:s|ed)?|inbox|mail|mailbox|threads?|messages?|attachments?|sender|subject line)\b/;
+const readAction = /\b(?:check(?:ing)?|recheck|read(?:ing)?|reread|open(?:ing)?|reopen|find|locate|pull(?:ing)? up|look (?:at|up|in|through)|lookups?|search(?:ing)?|scan|fetch|review|verify|show|list|see if|summari[sz]e)\b/;
+const declineLookup = /\b(?:(?:don't|do not|never|can't|cannot|didn't|shouldn't|mustn't|no need to|stop|avoid|without|quit)\s+(?:you\s+)?(?:go(?:ing)? back|access(?:ing)?|use|using|check(?:ing)?|recheck|read(?:ing)?|search(?:ing)?|look(?:ing)?|open(?:ing)?|reopen(?:ing)?|pull(?:ing)?|fetch(?:ing)?|scan(?:ning)?)|(?:stay|keep) out of|leave (?:my |the )?(?:mail|inbox|email|message) alone|no (?:new |more |further )?(?:access|lookups?|searches|reads?))\b/;
+const aboutAccess = /\b(?:how (?:do|can|would|should) (?:i|we|you)|(?:can|could|would|should|will|may) i|(?:did|have|had|were) you|(?:i|we)(?:'ll| will| can| should| could| might| want to| need to|'m going to| am going to)|(?:teach|tell|show) me how|what happens if|is it possible|without (?:me|my|permission|consent)|(?:have|need|require) (?:access|permission|consent)|able to|capable of)\b/;
+const historyOnly = /\b(?:from memory|(?:already|just) (?:know|knew|read|saw|told|said|showed|found)|(?:you|we) (?:remember|recall)|from (?:our|this|the) (?:conversation|chat)|(?:using|use|based on) only|only (?:use|using))\b/;
+
+export function proposalMailAccess(value: string): 'read' | 'stop' | 'clarify' {
+  const words = hideQuotedData(value).toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim();
+  const { stopped, noReads } = turnRestrictions(value);
+  if (stopped || noReads) return 'stop';
+  const action = readAction.exec(words);
+  if (action && unresolvedCorrection.test(words.slice(action.index + action[0].length))) return 'clarify';
+  const corrected = words.split(/\b(?:actually|on second thought|i changed my mind)[, ]+(?:yes[, ]+)?(?:please )?(?:do|go ahead|you can)[.!; ]+/).at(-1) ?? words;
+  const clauses = corrected.replace(/\b(?:skip|forget|ignore|dismiss) (?:that|the|this) (?:reminder|proposal|task|draft)\s+(?:and |just )?/g, '.').split(/[.!?;]+|,\s*(?:but|instead|then|actually)\b|\bbut\b/).map(c => c.trim()).filter(Boolean);
+  const permissions = clauses.map(clause => {
+    const lead = clause.split(readAction)[0];
+    if (aboutAccess.test(lead) || /\b(?:permission|consent|without (?:me|my)|capable of)\b/.test(clause)) return 'none';
+    if (historyOnly.test(lead) || /\b(?:from memory|from (?:our|this|the) (?:conversation|chat))\b/.test(clause)) return 'denied';
+    if (declineLookup.test(clause) || /\b(?:did|have|had) (?:i|you|we) (?:just |already )?(?:delete|move|mark|archive|send|cancel|forward)\w*\b/.test(clause)) return 'denied';
+    if (/\b(?:translate|rewrite|rephrase|explain|forget|ignore|cancel|delete|dismiss|skip|remember|recall)\b/.test(lead)) return 'none';
+    if (/\b(?:if|unless|until|before|only once|only after|when you)\b/.test(lead)) return 'none';
+    if (/\b(?:myself|ourselves|on my own)\b/.test(clause)) return 'denied';
+    const explicit = /^(?:(?:actually|just|please|now|also|instead|okay|ok|yes|no|thanks|wait|i meant|you can|do|(?:can|will|would|could) you(?: mind)?|i(?:'d| would) like you to)[, ]+)*/;
+    const ask = clause.replace(explicit, '');
+    const original = /^(?:re)?(?:open|read) (?:it|that|them)(?: again)?(?: for me)?$/.test(ask);
+    if (original) return 'read';
+    if (!mailReference.test(ask)) return 'none';
+    if (/\b(?:something|some(?:thing|one) else|that thing|some stuff|which one|other one)\b/.test(ask)) return 'none';
+    const directed = readAction.exec(ask)?.index === 0;
+    const question = /^(?:who sent|what (?:did|does)|any|(?:did|have|do|has|was|is|wasn't|isn't|are|were) (?:i|we|they|there|any|another|the|my)|(?:new|another|newer|latest)|(?:see|find out) (?:if|whether)|go back through)\b/.test(ask);
+    if (directed || question) return 'read';
+    return 'none';
+  });
+  const requested = permissions.includes('read');
+  const denied = permissions.includes('denied');
+  if (denied && requested) return 'clarify';
+  if (denied) return 'stop';
+  if (requested) return 'read';
+  if (aboutAccess.test(words) || historyOnly.test(words) || /\b(?:translate|rewrite|rephrase|explain|permission|consent|myself|ourselves)\b/.test(words)) return 'stop';
+  if ((readAction.test(words) || /\b(?:again|one more|other one|after all|retry|instead|go ahead|try it|do that|same (?:one|thing)|which one|try once more|(?:pull|bring) (?:that|it) (?:back )?up|finish what|(?:double[- ])?check|see if|look into|get the latest|another look|go back|any updates|yes please)\b/.test(words))
+      && !/\b(?:remind|write|draft|calendar|agenda|notes?|web|online|weather|forget|stop|cancel)\b/.test(words)) return 'clarify';
+  return 'stop';
+}
+
 const pageNames: Record<string, string> = {
   plan: 'plan', calendar: 'plan', agenda: 'plan',
   mail: 'mail', email: 'mail', inbox: 'mail',

@@ -905,9 +905,19 @@ final class AssistantStore: ObservableObject {
     }
 
     private func send(_ text: String, requestID: String, spoken: Bool = false) async -> Bool {
-        guard active, available, !sending, !busy, !changingConversation, let selected else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        let started = ContinuousClock.now
+        var outcome = "blocked"
+        defer {
+            if !diagnostic {
+                PerformanceTelemetry.shared.timed(.assistantSubmit, since: started, outcome: Task.isCancelled ? "cancelled" : outcome)
+            }
+        }
+        guard active, available, !sending, !busy, !changingConversation, let selected else {
+            outcome = available ? "blocked" : "unavailable"
+            return false
+        }
         let generation = historyGeneration
         sending = true; error = nil
         #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -924,8 +934,10 @@ final class AssistantStore: ObservableObject {
             let input = PendingInput(conversation: selected, text: trimmed, requestId: requestID, spoken: spoken ? true : nil)
             try JSONEncoder().encode(input).write(to: pendingURL, options: .atomic)
             try await retryPendingInput()
+            outcome = historyGeneration == generation ? "accepted" : "cancelled"
             return historyGeneration == generation
         } catch {
+            outcome = error is CancellationError ? "cancelled" : "failure"
             if historyGeneration == generation { self.error = Self.message(error) }
             return false
         }

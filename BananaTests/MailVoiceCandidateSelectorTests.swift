@@ -75,6 +75,21 @@ final class MailVoiceCandidateSelectorTests: XCTestCase {
         XCTAssertEqual(chosen, .draft("Tuesday works for me."))
     }
 
+    func testNeverReturnsAnInvalidFirstDraftAfterARetryFails() async throws {
+        do {
+            _ = try await MailVoiceCandidateSelector.choose(
+                inboundText: "When?",
+                profile: nil,
+                draftText: { (text: String) in text },
+                generate: { attempt, _ in
+                    if attempt == 0 { return "Dear [Name], see you soon." }
+                    throw URLError(.timedOut)
+                }
+            )
+            XCTFail("Returned a rejected draft")
+        } catch is MailVoiceCandidateSelector.InvalidDraft {}
+    }
+
     func testPreservesAttemptZeroIfRetryThrowsTransientError() async throws {
         enum DummyError: Error { case transient }
         var attempts = 0

@@ -122,6 +122,17 @@ test('createBananaPolicyExtension blocks Spam/Trash and enforces untrusted write
         step++;
         return mod.fauxAssistantMessage('Prepared reminder draft.');
       },
+      () => mod.fauxAssistantMessage([mod.fauxToolCall('prepare_task', { title: 'Submit form' })], { stopReason: 'toolUse' }),
+      (ctx) => {
+        assert.equal((ctx.messages.at(-1) as any).isError, true);
+        return mod.fauxAssistantMessage('Stopped.');
+      },
+      () => mod.fauxAssistantMessage([mod.fauxToolCall('read_mail_thread', { query: 'ticket' })], { stopReason: 'toolUse' }),
+      () => mod.fauxAssistantMessage([mod.fauxToolCall('prepare_task', { title: 'Renew ticket' })], { stopReason: 'toolUse' }),
+      () => mod.fauxAssistantMessage('Stopped.'),
+      () => mod.fauxAssistantMessage([mod.fauxToolCall('prepare_task', { title: 'Renew ticket' })], { stopReason: 'toolUse' }),
+      () => mod.fauxAssistantMessage([mod.fauxToolCall('read_mail_thread', { query: 'ticket' })], { stopReason: 'toolUse' }),
+      () => mod.fauxAssistantMessage('Read the message.'),
     ]);
 
     const models = mod.createModels();
@@ -184,6 +195,17 @@ test('createBananaPolicyExtension blocks Spam/Trash and enforces untrusted write
         executed.filter((e) => e.name === 'prepare_task'),
         [{ name: 'prepare_task', args: { title: 'Submit form' } }],
       );
+      const count = executed.length;
+      for (const [requestId, content, expected] of [
+        ['changed', 'Remind me on Sunday to return the books.', count],
+        ['p4', 'I rejected the suggestion. No further searches or drafts.', count],
+        ['p5', 'Read the ticket email again. Do not draft anything.', count + 1],
+      ] as const) {
+        const sub = await root.submit({ type: 'input', requestId, content }, mod.BACKGROUND_CONTEXT);
+        assert.equal((await sub.wait(mod.BACKGROUND_CONTEXT)).status, 'done');
+        assert.equal(executed.length, expected);
+      }
+      assert.equal(executed.at(-1)?.name, 'read_mail_thread');
     } finally {
       await harness.close(mod.BACKGROUND_CONTEXT);
     }

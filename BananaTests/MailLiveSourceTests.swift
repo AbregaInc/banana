@@ -335,16 +335,18 @@ import CoreText
         var replies = 0
         var lastSummary: MailOvernightRunSummary?
 
-        func pass(minute: Int, model: @escaping ([String: Any]) async throws -> String, reply: String = "Yes, the room is Oak.") async {
+        func pass(minute: Int, model: @escaping ([String: Any]) async throws -> String, reply: String = "Yes, the room is Oak.",
+                  selected: MailAIModel? = nil, result: MailAIOutcome? = nil, beforeReply: (Int) throws -> Void = { _ in }) async {
             let date = start.addingTimeInterval(Double(minute * 60))
             let pass = MailOvernightPass(suiteName: suite, clock: { date }, accounts: [account], isEnabled: { _ in true })
             lastSummary = await pass.run(night: night, source: source, isEditing: { _ in false },
                 invalidations: Empty<Void, Never>().eraseToAnyPublisher(), moduleEnabled: { true },
-                makeProvider: { model }, makeWriter: { .wrapping(model) }, calendarAuthorized: { _ in true },
+                makeWriter: { selected ?? .wrapping(model) }, calendarAuthorized: { _ in true },
                 reply: { context, _, _, _ in
                     self.replies += 1
+                    try beforeReply(self.replies)
                     XCTAssertEqual(context.selectedMessageID?.account, self.account)
-                    return MailAIRun(outcome: .draft(reply), model: "fixture", thinking: .low)
+                    return MailAIRun(outcome: result ?? .draft(reply), model: "fixture", thinking: .low)
                 },
                 onVoiceFeedback: nil, log: { self.lines.append($0) })
         }
@@ -397,6 +399,100 @@ import CoreText
         XCTAssertFalse(classified.contains { $0.contains("Big savings") }, "promotions are never classified")
         XCTAssertEqual(rig.lines, ["\(rig.account): drafted 1 · apple-foundation"])
         XCTAssertEqual(rig.replies, 1)
+    }
+
+    func testOvernightAdmissionAndRetryPressureNeverSaveAnEarlierCandidate() async throws {
+        struct Pressure: MailModelResourceFailure {}
+        let rig = try await overnightRig()
+        let question = "Can you confirm the room is Oak?"
+        try await rig.receive("room", "The venue lists the room as Oak. " + question, minute: 1)
+        let model = OvernightRig.model(asking: question)
+        let blocked = MailAIModel.selecting(local: .wrapping(model), denied: Pressure(), overnight: true,
+                                           fallback: .wrapping { _ in XCTFail(); return "" })
+        await rig.pass(minute: 5, model: model, selected: blocked)
+        XCTAssertEqual(rig.lastSummary?.memoryDeferred, true)
+        XCTAssertEqual(rig.replies, 0)
+        await rig.pass(minute: 25, model: model, reply: "Dear [Name], here is my reply.", beforeReply: { attempt in
+            if attempt == 2 { throw Pressure() }
+        })
+        XCTAssertEqual(rig.replies, 2)
+        XCTAssertEqual(rig.lastSummary?.memoryDeferred, true)
+        let beforeRetry = try await rig.drafts()
+        XCTAssertTrue(beforeRetry.isEmpty)
+        await rig.pass(minute: 45, model: model)
+        XCTAssertEqual(rig.lastSummary?.drafted, 1)
+    }
+
+    func testOvernightWriterFailuresRetryWithoutSavingInvalidDraftsOrClaimingReview() async throws {
+        let rig = try await overnightRig()
+        let question = "Can you confirm the room is Oak?"
+        try await rig.receive("room", "The venue lists the room as Oak. " + question, minute: 1)
+        let model = OvernightRig.model(asking: question)
+        await rig.pass(minute: 5, model: model, beforeReply: { _ in
+            _ = try MailPiReply.decode(["error": "The reply took too long."])
+        })
+        XCTAssertEqual(rig.lastSummary?.failed, 1)
+        XCTAssertEqual(rig.lastSummary?.needsOwner, 0)
+        await rig.pass(minute: 25, model: model, reply: "Hi [Name], it is Oak.")
+        XCTAssertEqual(rig.replies, 1 + MailVoiceCandidateSelector.defaultMaxCandidates)
+        XCTAssertEqual(rig.lastSummary?.failed, 1)
+        let drafts = try await rig.drafts()
+        XCTAssertTrue(drafts.isEmpty)
+        await rig.pass(minute: 45, model: model, result: .noReply("Already resolved."))
+        XCTAssertEqual(rig.lastSummary?.notNeeded, 1)
+        XCTAssertEqual(rig.lastSummary?.needsOwner, 0)
+        XCTAssertEqual(rig.lastSummary?.failed, 0)
+    }
+
+    func testOvernightSaveRetryExhaustionRemainsVisible() {
+        let message = MailMessageID(account: "mail", message: "anchor")
+        var scan = MailOvernightScan(nightStart: Date())
+        for _ in 0..<MailOvernightPass.attemptsPerMessage {
+            scan.attempted(message, failed: false, limit: MailOvernightPass.attemptsPerMessage)
+        }
+        XCTAssertTrue(scan.processed.contains(message))
+        XCTAssertEqual(scan.failedMessages, [message])
+        scan.completed(message)
+        XCTAssertFalse(scan.failedMessages?.contains(message) == true)
+    }
+
+    func testOvernightRecoveredMessageClearsOneFailureAcrossRetries() async throws {
+        let rig = try await overnightRig()
+        let question = "Can you confirm the room is Oak?"
+        try await rig.receive("room", "The venue lists the room as Oak. " + question, minute: 1)
+        for minute in [5, 25] {
+            await rig.pass(minute: minute, model: { _ in throw URLError(.timedOut) })
+            XCTAssertEqual(rig.lastSummary?.failed, 1)
+        }
+        let previous = rig.lastSummary
+        await rig.pass(minute: 45, model: OvernightRig.model(asking: question))
+        let recovered = try XCTUnwrap(rig.lastSummary).accumulating(previous)
+        XCTAssertEqual(recovered.drafted, 1)
+        XCTAssertEqual(recovered.failed, 0)
+        XCTAssertFalse(recovered.hasFailures)
+    }
+
+    func testMemoryDefersWholePassWithoutConsumingMessageAttempts() async throws {
+        struct Pressure: MailModelResourceFailure {}
+        let rig = try await overnightRig()
+        let question = "Can you confirm the room is Oak?"
+        for minute in 1...2 {
+            try await rig.receive("message-\(minute)", "The venue lists the room as Oak. " + question, minute: minute)
+        }
+        var calls = 0
+        for minute in [5, 25, 45] {
+            await rig.pass(minute: minute, model: { _ in
+                calls += 1
+                throw Pressure()
+            })
+            XCTAssertEqual(rig.lastSummary?.memoryDeferred, true)
+            XCTAssertEqual(rig.lastSummary?.failed, 0)
+        }
+        XCTAssertEqual(calls, 3)
+        await rig.pass(minute: 65, model: OvernightRig.model(asking: question))
+        XCTAssertEqual(rig.lastSummary?.drafted, 2)
+        let saved = try await rig.drafts()
+        XCTAssertEqual(saved.count, 2)
     }
 
     func testOneFailingEmailNeitherStopsTheRestNorRepeatsAllNight() async throws {

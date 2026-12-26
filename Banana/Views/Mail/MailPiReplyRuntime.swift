@@ -4,40 +4,24 @@ import Foundation
 #if BANANA_AI
 extension MailAIModel {
     @MainActor
-    static func current() -> MailAIModel {
+    static func current(overnight: Bool = false) -> MailAIModel {
+        let apple = MailAIModel(provider: "apple-foundation", includeVoiceExemplars: false,
+                                generate: { try await AppleFoundationModel.generate($0) })
         #if os(macOS)
         LocalModel.shared.refreshStatus()
-        if let config = MacLocalInference.shared.resolvedConfiguration(), MacLocalInference.shared.memoryAllows(config) {
-            return MailAIModel(provider: "mac-local", modelId: config.modelId, contextWindow: config.contextWindow,
-                         maxTokens: config.maxTokens, includeVoiceExemplars: LocalModel.shared.tier != .compact && config.loraAdapterDirectory == nil,
-                         generate: { try await MacLocalInference.shared.generate($0) })
+        if let config = MacLocalInference.shared.resolvedConfiguration() {
+            let local = MailAIModel(provider: "mac-local", modelId: config.modelId, contextWindow: config.contextWindow,
+                                   maxTokens: config.maxTokens, includeVoiceExemplars: LocalModel.shared.tier != .compact && config.loraAdapterDirectory == nil,
+                                   generate: { try await MacLocalInference.shared.generate($0) })
+            let denial = MacLocalInference.shared.memoryAllows(config) ? nil : MacLocalInference.MemoryUnavailable()
+            return selecting(local: local, denied: denial, overnight: overnight, fallback: apple)
         }
         #endif
-        return MailAIModel(provider: "apple-foundation", includeVoiceExemplars: false,
-                           generate: { try await AppleFoundationModel.generate($0) })
+        return apple
     }
 }
 
 extension MailPiReply {
-    @MainActor
-    private final class AccessGate {
-        private(set) var denied: Error?
-        private let check: @MainActor () throws -> Void
-
-        init(_ check: @escaping @MainActor () throws -> Void) {
-            self.check = check
-        }
-
-        func verify() throws {
-            do {
-                try check()
-            } catch {
-                denied = error
-                throw error
-            }
-        }
-    }
-
     @MainActor
     static func ownerCalendar(_ name: String, _ arguments: [String: Any]) async throws -> String {
         switch name {
@@ -70,10 +54,7 @@ extension MailPiReply {
                 return String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self)
             },
             modelHandler: { raw in
-                try await access.verify()
-                let answer = try await model.generate(raw)
-                try await access.verify()
-                return answer
+                try await access.generate(raw, using: model)
             },
             completion: { _, _ in }
         )

@@ -135,7 +135,8 @@ struct LocalModelSettingsSection: View {
         LocalModelSettingsPresentation.metricsSummary(
             decodeTokensPerSecond: metrics.decodeTokensPerSecond,
             ttftMs: metrics.ttftMs,
-            cachedPromptTokens: metrics.cachedPromptTokens
+            cachedPromptTokens: metrics.cachedPromptTokens,
+            totalMs: metrics.totalMs
         )
     }
 

@@ -17,6 +17,19 @@ enum AppleFoundationModel {
     let manifest: PinnedModelFiles.Manifest? = nil
 }
 
+@MainActor final class PerformanceTelemetry {
+    static let shared = PerformanceTelemetry()
+    private(set) var events: [[String: String]] = []
+    func begin(_ operation: String) -> String? { operation }
+    func finish(_ operation: String?, name: String, outcome: String, memoryDenied: Bool = false) {
+        guard let operation else { return }
+        var fields = ["operation": operation, "name": name, "outcome": outcome]
+        if memoryDenied { fields["recovery"] = "memoryStop" }
+        record(fields)
+    }
+    func record(_ fields: [String: String]) { events.append(fields) }
+}
+
 @main struct VerifyMemoryGuard {
     @MainActor static func main() async throws {
         let unavailable = MacLocalInference.MemoryUnavailable()
@@ -182,6 +195,13 @@ enum AppleFoundationModel {
         do { try await host.startIfConfigured(); fatalError("Second admission should still fail") }
         catch is MacLocalInference.MemoryUnavailable {}
         precondition(memoryStops == 1)
+        let request = #"{"backend":"mac-local","modelId":"test","instructions":"test","messages":[],"tools":[]}"#
+        do {
+            _ = try await host.generate(request)
+            fatalError("Generation should fail without memory")
+        } catch is MacLocalInference.MemoryUnavailable {}
+        let denial = PerformanceTelemetry.shared.events.last
+        precondition(denial?["operation"] == "load" && denial?["outcome"] == "failure" && denial?["recovery"] == "memoryStop")
         let apple = try await host.generate("{}")
         precondition(apple == "Apple selected")
         let directory = URL(fileURLWithPath: config.modelDirectory)
@@ -200,7 +220,6 @@ enum AppleFoundationModel {
         let usedCache = try String(contentsOf: directory.appendingPathComponent("cache-argument"), encoding: .utf8)
         precondition(usedCache == expectedCache)
         let pid = Int32(try String(contentsOf: pidFile, encoding: .utf8))!
-        let request = #"{"backend":"mac-local","modelId":"test","instructions":"test","messages":[],"tools":[]}"#
         let pending = Task { try await host.generate(request) }
         let marker = directory.appendingPathComponent("request")
         let deadline = ContinuousClock.now.advanced(by: .seconds(4))

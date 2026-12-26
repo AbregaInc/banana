@@ -18,9 +18,3 @@ enum BananaService {
         return request
     }
 }
-enum DiagnosticReports {
-    struct Report { let kind: String; let signature: String?; let payload: Data }
-    static func body(_ reports: [Report], platform: String, channel: String, version: String, os: String) -> Data? {
-        try? JSONSerialization.data(withJSONObject: ["reports": reports.map { ["kind": $0.kind, "payload": (try? JSONSerialization.jsonObject(with: $0.payload)) ?? [:]] }, "platform": platform, "channel": channel, "version": version, "os": os])
-    }
-}

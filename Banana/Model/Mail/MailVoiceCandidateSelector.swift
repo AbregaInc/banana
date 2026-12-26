@@ -7,6 +7,10 @@ enum MailVoiceContext: Equatable, Sendable {
 }
 
 enum MailVoiceCandidateSelector {
+    struct InvalidDraft: LocalizedError {
+        var errorDescription: String? { "Banana couldn’t write a complete reply." }
+    }
+
     static let defaultMaxCandidates = 3
     static let earlyAcceptScore = 0.92
 
@@ -81,6 +85,8 @@ enum MailVoiceCandidateSelector {
             let nextRun: Run
             do {
                 nextRun = try await generate(attempt, hint)
+            } catch let error as MailModelResourceFailure {
+                throw error
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -109,6 +115,10 @@ enum MailVoiceCandidateSelector {
             }
         }
 
+        guard bestEvaluation.passedHardChecks else {
+            onRejected?(bestDraft, bestEvaluation)
+            throw InvalidDraft()
+        }
         return bestRun
     }
 }
