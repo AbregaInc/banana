@@ -218,6 +218,7 @@ actor DictationModel {
     private let prepareCompanions: @Sendable (_ hints: [String]) async -> Void
     private var eviction: Task<Void, Never>?
     private var recognizer: DictationRecognizer?
+    private var residencyGeneration: UInt64 = 0
     private(set) var loadCount = 0
     private var loadMs = 0
     private let reportLoad: @Sendable (String, Int, PerformanceTelemetry.Source, Int) -> Void
@@ -313,6 +314,7 @@ actor DictationModel {
     }
 
     func unload() {
+        residencyGeneration &+= 1
         eviction?.cancel()
         eviction = nil
         recognizer = nil
@@ -331,19 +333,21 @@ actor DictationModel {
         return PinnedModelFiles.isChecked(assets, in: PinnedModelFiles.folder(for: assets))
     }) async throws {
         guard recognizer == nil, !Task.isCancelled, try installed() else { return }
-        try await slot.perform { try await self.prewarmOnce() }
+        let generation = residencyGeneration
+        try await slot.perform { try await self.prewarmOnce(generation: generation) }
     }
 
-    private func prewarmOnce() async throws {
+    private func prewarmOnce(generation: UInt64) async throws {
         guard recognizer == nil else { return }
         try Task.checkCancellation()
-        _ = try await loadedRecognizer(source: .prewarm)
+        _ = try await loadedRecognizer(source: .prewarm, requestedGeneration: generation)
     }
 
     func prepare(hints: [String] = []) async throws {
+        let generation = residencyGeneration
         let companions = prepareCompanions
         async let prepared: Void = companions(hints)
-        try await slot.perform { _ = try await self.loadedRecognizer(source: .prepare) }
+        try await slot.perform { _ = try await self.loadedRecognizer(source: .prepare, requestedGeneration: generation) }
         await prepared
     }
 
@@ -366,7 +370,12 @@ actor DictationModel {
         try await slot.perform { try await self.decodeSamples(samples, hints: hints, partial: true) }.text
     }
 
-    private func loadedRecognizer(source: PerformanceTelemetry.Source = .demand) async throws -> DictationRecognizer {
+    private func loadedRecognizer(
+        source: PerformanceTelemetry.Source = .demand,
+        requestedGeneration: UInt64? = nil
+    ) async throws -> DictationRecognizer {
+        let generation = residencyGeneration
+        if let requestedGeneration, requestedGeneration != generation { throw CancellationError() }
         keepResident()
         if let recognizer { return recognizer }
         let started = ContinuousClock.now
@@ -375,13 +384,22 @@ actor DictationModel {
         defer { reportLoad(Task.isCancelled ? "cancelled" : outcome, Self.milliseconds(since: started), source, engineMs) }
         let loaded = try await engine.load()
         engineMs = Self.milliseconds(since: started)
+        if source != .demand && generation != residencyGeneration {
+            outcome = "cancelled"
+            throw CancellationError()
+        }
         if source == .prewarm { try Task.checkCancellation() }
         _ = try await loaded.recognize(Self.warmUpSamples, false)
         if source == .prewarm { try Task.checkCancellation() }
+        if source != .demand && generation != residencyGeneration {
+            outcome = "cancelled"
+            throw CancellationError()
+        }
         outcome = "success"
-        recognizer = loaded
         loadCount += 1
         loadMs = Self.milliseconds(since: started)
+        guard generation == residencyGeneration else { return loaded }
+        recognizer = loaded
         if source == .prewarm { keepResident(for: .seconds(60)) }
         return loaded
     }
@@ -391,9 +409,13 @@ actor DictationModel {
         let idle = duration.map { min($0, idleUnload) } ?? idleUnload
         eviction = Task { [weak self] in
             try? await Task.sleep(for: idle)
-            guard !Task.isCancelled else { return }
-            await self?.unload()
+            await self?.unloadIfIdle()
         }
+    }
+
+    private func unloadIfIdle() {
+        guard !Task.isCancelled else { return }
+        unload()
     }
 
     private static func milliseconds(since start: ContinuousClock.Instant) -> Int {

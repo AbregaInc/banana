@@ -211,6 +211,59 @@ final class VoiceEntrySpeedTests: XCTestCase {
         XCTAssertEqual(probe.loads, 2)
     }
 
+    func testUnloadDuringEngineLoadOrWarmupCannotRestoreResidency() async throws {
+        for source in [PerformanceTelemetry.Source.demand, .prepare, .prewarm] {
+            for pauseInWarmup in [false, true] {
+                let probe = EngineProbe()
+                let base = probe.engine()
+                let entered = AsyncStream<Void>.makeStream()
+                let resume = AsyncStream<Void>.makeStream()
+                let suspend: @Sendable () async -> Void = {
+                    entered.continuation.yield(())
+                    for await _ in resume.stream { break }
+                }
+                let engine = DictationEngine {
+                    let recognizer = try await base.load()
+                    if !pauseInWarmup { await suspend() }
+                    return DictationRecognizer { samples, skipSilent in
+                        if pauseInWarmup && !skipSilent { await suspend() }
+                        return try await recognizer.recognize(samples, skipSilent)
+                    }
+                }
+                let model = DictationModel(
+                    engine: engine,
+                    reportLoad: { state, elapsed, _, _ in probe.report(state, elapsed) },
+                    prepareCompanions: { _ in },
+                    unloadCompanions: {}
+                )
+                let loading = Task {
+                    if source == .demand { return try await model.transcribeDetailed(Self.speech).text }
+                    if source == .prepare { try await model.prepare() }
+                    else { try await model.prewarmIfInstalled { true } }
+                    return ""
+                }
+                for await _ in entered.stream { break }
+                await model.unload()
+                resume.continuation.finish()
+                do {
+                    let text = try await loading.value
+                    XCTAssertEqual(source, .demand)
+                    XCTAssertEqual(text, "words 16000")
+                } catch is CancellationError {
+                    XCTAssertNotEqual(source, .demand)
+                }
+                let resident = await model.isLoaded
+                XCTAssertFalse(resident)
+                XCTAssertEqual(probe.outcomes, [source == .demand ? "success" : "cancelled"])
+                let recovered = try await model.transcribeDetailed(Self.speech)
+                XCTAssertEqual(recovered.text, "words 16000")
+                XCTAssertEqual(probe.loads, 2)
+                let restored = await model.isLoaded
+                XCTAssertTrue(restored)
+            }
+        }
+    }
+
     func testPrepareLoadsCompanionsAlongsideTheModel() async throws {
         let probe = EngineProbe()
         let companions = EngineProbe()
@@ -463,6 +516,28 @@ final class VoiceEntrySpeedTests: XCTestCase {
         continuations[1].resume()
         try await waitUntil { session.phase == .installed }
         session.cancel()
+    }
+
+    @MainActor
+    func testInterruptedPreparationCanRetryWithoutClaimingReadiness() async throws {
+        let log = EventLog()
+        let session = VoiceSession()
+        session.environment = VoiceEnvironment(
+            status: { .missing(10) },
+            install: { report in report(10) },
+            prepare: { _ in
+                log.events.append("prepare")
+                if log.events.count == 1 { throw CancellationError() }
+            },
+            requestPermission: { XCTFail(); return false },
+            canRecord: { true },
+            record: { _ in XCTFail(); return "" }
+        )
+        session.install(bytes: 10)
+        try await waitUntil { session.phase == .failed("Dictation setup was interrupted. Try again.") }
+        session.install(bytes: 10)
+        try await waitUntil { session.phase == .installed }
+        XCTAssertEqual(log.events, ["prepare", "prepare"])
     }
 
     @MainActor
