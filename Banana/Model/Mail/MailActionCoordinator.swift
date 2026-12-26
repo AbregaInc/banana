@@ -90,23 +90,32 @@ actor MailActionCoordinator {
             let stage = UUID().uuidString
             do {
                 try await stores.withIndexSnapshot { snapshot in
-                    var cursor: MailOrderKey?, first = true
+                    try Task.checkCancellation()
+                    let fetch: @Sendable (Database, MailOrderKey?) throws -> [IndexRow]
+                    switch selection {
+                    case .list(let view, let account, let filters, let from):
+                        let request = PageRequest(view: view, account: account, filters: filters, before: from, limit: 100)
+                        guard let list = try await snapshot.read({ try MailIndexReader.ResolvedList(request, in: $0) }) else { return }
+                        fetch = { db, cursor in
+                            try list.page(after: cursor, in: db, includingBoundary: cursor == nil).rows
+                        }
+                    case .search(let search):
+                        fetch = { db, cursor in
+                            var query = search
+                            query.before = cursor ?? query.before
+                            query.limit = 100
+                            return try MailIndexReader.search(query, in: db, includingBoundary: cursor == nil)
+                        }
+                    }
+                    var cursor: MailOrderKey?
                     var bananaCache: [String: [String: String]] = [:]
                     var buffered: [MailIntentStore.StagedAssertion] = []
                     buffered.reserveCapacity(500)
                     while true {
                         try Task.checkCancellation()
-                        let boundary = cursor, inclusive = first, knownLabels = bananaCache
+                        let boundary = cursor, knownLabels = bananaCache
                         let page = try await snapshot.read { db -> (last: IndexRow?, prepared: [MailIntentStore.StagedAssertion], addedLabels: [String: [String: String]]) in
-                            let rows: [IndexRow]
-                            switch selection {
-                            case .list(let view, let account, let filters, let from):
-                                rows = try MailIndexReader.page(PageRequest(view: view, account: account, filters: filters,
-                                    before: boundary ?? from, limit: 100), in: db, includingBoundary: inclusive)
-                            case .search(var query):
-                                query.before = boundary ?? query.before; query.limit = 100
-                                rows = try MailIndexReader.search(query, in: db, includingBoundary: inclusive)
-                            }
+                            let rows = try fetch(db, boundary)
                             guard let last = rows.last else { return (nil, [], [:]) }
                             var addedLabels: [String: [String: String]] = [:]
                             for row in rows where knownLabels[row.account] == nil && addedLabels[row.account] == nil {
@@ -136,7 +145,6 @@ actor MailActionCoordinator {
                             }
                         }
                         cursor = MailOrderKey(group: 0, sortKey: last.sortKey, tie: last.tie)
-                        first = false
                     }
                     if !buffered.isEmpty { try await intent.appendStage(stage, values: buffered) }
                 }
