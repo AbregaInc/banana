@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.1.0 (259)</title>
-      <description>Calendar makes it easier to review guests, alerts and unsaved changes before you close an event.</description>
+      <title>Banana Beta 1.1.0 (264)</title>
+      <description>Faster dictation setup, safer retries and clearer overnight draft status.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-259/Banana.dmg" length="422814475" type="application/octet-stream" sparkle:version="259" sparkle:shortVersionString="1.1.0" sparkle:edSignature="937svUDt8GrU4k29euTLKH+zSOAHYs2PvQTYyAyfogeslVPDUV6vUoVZiCw+nUXwEgcHw4mi+xsPnt9azh6lAw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-264/Banana.dmg" length="423052276" type="application/octet-stream" sparkle:version="264" sparkle:shortVersionString="1.1.0" sparkle:edSignature="tBXAG5Tlb9uF17arZFVoxcMT7toOoRklMNBmxFWRdmCAw8dKx/2wWCSLCoYYCPJzdcQp5DIiy9l+t4cbROseCw==" />
     </item>
   </channel>
 </rss>
