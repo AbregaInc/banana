@@ -8,13 +8,14 @@ struct PlacePickerView: View {
 
     @ObservedObject private var smart = SmartScheduleStore.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
     @State private var results: [PlaceCandidate] = []
     @State private var searching = false
     @State private var searched = false
     @State private var mode: TransitMode?
     @State private var searchTask: Task<Void, Never>?
-    @State private var settingHome = false
+    @State private var settingLocation: LocationKind?
 
     private var current: SavedPlace? { smart.settings.savedPlaces.place(for: locationText) }
 
@@ -47,25 +48,18 @@ struct PlacePickerView: View {
                         Button { choose(candidate) } label: { row(candidate) }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("placePicker.result")
+                            .accessibilityAddTraits(isCurrent(candidate) ? .isSelected : [])
                     }
                     if smart.travelSearchCenter == nil {
-                        Button { settingHome = true } label: {
-                            HStack(spacing: DS.Space.m) {
-                                IconTile(systemImage: "house.fill", tint: DS.Palette.travel, style: .soft)
-                                Text("Set home").foregroundStyle(.primary)
-                                Spacer(minLength: DS.Space.s)
-                                Image(systemName: "chevron.forward")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .frame(minHeight: DS.Row.minHeight)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("placePicker.setHome")
+                        setLocationButton(.home).accessibilityIdentifier("placePicker.setHome")
+                        setLocationButton(.work).accessibilityIdentifier("placePicker.setWork")
                     }
                 } header: {
-                    Text(query == locationText && smart.travelSearchCenter != nil ? "Near home" : "Places")
+                    if query == locationText, let start = smart.settings.travelStart {
+                        Text(start == .home ? "Near home" : "Near work")
+                    } else {
+                        Text("Places")
+                    }
                 }
 
                 Section {
@@ -93,8 +87,8 @@ struct PlacePickerView: View {
                 startSearch()
             }
             .onDisappear { searchTask?.cancel() }
-            .sheet(isPresented: $settingHome, onDismiss: { startSearch() }) {
-                HomeLocationPicker().environmentObject(smart)
+            .sheet(item: $settingLocation, onDismiss: { startSearch() }) { kind in
+                HomeLocationPicker(kind: kind).environmentObject(smart)
             }
         }
         #if os(macOS)
@@ -102,24 +96,33 @@ struct PlacePickerView: View {
         #endif
     }
 
+    private func setLocationButton(_ kind: LocationKind) -> some View {
+        Button { settingLocation = kind } label: {
+            Label("Set \(kind.rawValue) address", systemImage: kind == .home ? "house" : "briefcase")
+                .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func row(_ candidate: PlaceCandidate) -> some View {
-        HStack(spacing: DS.Space.m) {
-            IconTile(systemImage: "mappin", tint: DS.Palette.travel, style: .soft)
-            VStack(alignment: .leading, spacing: DS.Space.hair) {
-                Text(candidate.name)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if let subtitle = candidate.subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+        let distance = Text(PlaceDistance.text(candidate.distanceMeters))
+            .font(.subheadline.monospacedDigit())
+            .foregroundStyle(.secondary)
+        return HStack(spacing: DS.Space.m) {
+            if !typeSize.isAccessibilitySize {
+                IconTile(systemImage: "mappin", tint: DS.Palette.travel, style: .soft)
             }
+            VStack(alignment: .leading, spacing: DS.Space.hair) {
+                Text(candidate.name).foregroundStyle(.primary)
+                if let subtitle = candidate.subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+                if typeSize.isAccessibilitySize { distance }
+            }
+            .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: DS.Space.s)
-            Text(PlaceDistance.text(candidate.distanceMeters))
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
+            if !typeSize.isAccessibilitySize { distance.fixedSize(horizontal: true, vertical: false) }
             if isCurrent(candidate) {
                 Image(systemName: "checkmark").foregroundStyle(DS.Palette.accent)
             }

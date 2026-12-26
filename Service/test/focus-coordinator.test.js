@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { calendarSettingsHTML } from '../public/app/assets/calendar-settings.js';
 import { captureFocus, elementSelectors, isDialogOpen, restoreFocus } from '../public/app/assets/focus-coordinator.js';
 import { confirmFallbackSelectors, focusAfterConfirm } from '../public/app/assets/row-confirm.js';
 
@@ -246,4 +247,20 @@ test('confirmFallbackSelectors and focusAfterConfirm move focus to same-row acti
   assert.equal(heading, root.querySelector('#list-heading'));
   assert.equal(heading.getAttribute('tabindex'), '-1');
   assert.equal(getActiveElement(), heading);
+}));
+
+test('calendar focus follows the exact choice after regrouping and returns to search if it becomes disabled', withFakeDOM(({ root, getActiveElement }) => {
+  const account = { email:'noor@plan.example', calendars:[{ id:'home', title:'Home', included:true, notifications:true }, { id:'work', title:'Work', included:true, notifications:true }] };
+  const paint = accounts => { root.innerHTML = calendarSettingsHTML({ ready:true, accounts }, value => value); };
+  paint([account]);
+  const selector = '[data-calendar-choice="notifications"][data-calendar-id="work"]';
+  root.querySelector(selector).focus();
+  const snapshot = captureFocus(root, { fallbackSelectors:['#calendar-search'] });
+  paint([account, { email:'noor+guest@plan.example', calendars:[account.calendars[1]] }]);
+  restoreFocus(root, snapshot);
+  assert.equal(getActiveElement(), root.querySelector(selector));
+  account.calendars[1].included = false;
+  paint([account]);
+  restoreFocus(root, snapshot);
+  assert.equal(getActiveElement(), root.querySelector('#calendar-search'));
 }));

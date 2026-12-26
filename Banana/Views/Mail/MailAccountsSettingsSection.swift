@@ -26,6 +26,7 @@ struct MailAccountsSettingsSection: View {
 }
 
 private struct MailAccountsSettingsRows: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let source: any MailSource
     @StateObject private var feed: MailAccountsFeed
     @ObservedObject private var actions = MailAccountActions.shared
@@ -42,9 +43,14 @@ private struct MailAccountsSettingsRows: View {
         let isOnline = live != nil ? network.isOnline : source.status.value.isOnline
         Section("Email accounts") {
             ForEach(feed.accounts, id: \.id) { account in
-                HStack(spacing: DS.Space.m) {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
+                    : AnyLayout(HStackLayout(spacing: DS.Space.m))
+                layout {
                     VStack(alignment: .leading, spacing: DS.Space.hair) {
-                        Text(account.id).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: TaskCalendarChoice.wrappingLabel(account.id))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityLabel(Text(verbatim: account.id))
                         if account.state == .connected {
                             Group {
                                 Text(MailAccountStatus.checked(account))
@@ -54,11 +60,12 @@ private struct MailAccountsSettingsRows: View {
                             .foregroundStyle(.secondary)
                         }
                     }
-                    Spacer(minLength: DS.Space.s)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     if account.state != .connected, let live {
                         Button("Connect") { MailAccountActions.shared.allow(account.id, source: live) }
                             .buttonStyle(.secondary)
                             .disabled(actions.busy)
+                            .accessibilityLabel("Connect \(account.id)")
                     }
                 }
                 .accessibilityIdentifier("settings.mail.account")

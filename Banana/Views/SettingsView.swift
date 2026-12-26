@@ -101,7 +101,9 @@ struct SettingsView: View {
     private var transcriptionEngine: LocalTranscriptionEngine = .apple
     @State private var labelsSpeakers = SpeakerLabelling.enabled
     #endif
-    @State private var showingHomePicker = false
+    @State private var searchPresented = false
+    @State private var searchAnchor: String?
+    @State private var searchSelection = 0
     @State private var settingsSearch = ""
 
     @State private var purgedCount = 0
@@ -132,145 +134,152 @@ struct SettingsView: View {
 
     var body: some View {
         let _ = RenderStats.note("SettingsView")
-        #if os(macOS)
-        macBody
-        #else
-        if usesTwoPanes {
-            padBody
-        } else {
-            phoneBody
+        Group {
+            #if os(macOS)
+            macBody
+            #else
+            if usesTwoPanes { padBody } else { phoneBody }
+            #endif
         }
-        #endif
+        .task { refreshWriteBack() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshWriteBack() }
+        }
+        .onChange(of: visiblePages) { leaveHiddenPage() }
+        .onChange(of: selectedPage) { _, destination in
+            if destination == nil { searchAnchor = nil }
+        }
     }
 
     #if os(macOS)
+    @State private var columns: NavigationSplitViewVisibility = .all
     @AppStorage("macSettingsPage") private var storedMacPage: SettingsPage = .accounts
 
     private var selectedPage: SettingsPage? {
         get { isShown(storedMacPage) ? storedMacPage : .accounts }
         nonmutating set { if let newValue { storedMacPage = newValue } }
     }
-    #elseif DEBUG
-    @State private var selectedPage: SettingsPage? = Self.previewPage ?? .accounts
     #else
-    @State private var selectedPage: SettingsPage? = .accounts
+    #if DEBUG
+    @State private var phonePath = Self.previewPage.map { [$0] } ?? []
+    #else
+    @State private var phonePath: [SettingsPage] = []
     #endif
 
+    private var selectedPage: SettingsPage? {
+        get { phonePath.first ?? (usesTwoPanes ? .accounts : nil) }
+        nonmutating set { phonePath = newValue.map { [$0] } ?? [] }
+    }
+    #endif
+
+    private var visiblePages: Set<SettingsPage> {
+        Set(SettingsPage.allCases.filter(isShown))
+    }
+
+    private var searching: Bool { !settingsSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var sidebarSelection: Binding<SettingsPage?> {
+        Binding(
+            get: { searching ? nil : selectedPage },
+            set: { destination in
+                guard let destination, !searching else { return }
+                searchAnchor = nil
+                selectedPage = destination
+            }
+        )
+    }
+
     @ViewBuilder private var pageRows: some View {
-        Section {
-            #if os(macOS)
-            sidebarRow(.accounts)
-            #else
-            HStack(spacing: DS.Space.s) {
-                Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: 26))
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(accountTitle).lineLimit(googleCalendar.accounts.isEmpty ? nil : 1)
-                    HStack(spacing: DS.Space.xs) {
-                        StatusDot(status: accountStatus.status)
-                        Text(accountStatus.word).font(.caption).foregroundStyle(.secondary)
+        if searching {
+            searchResults
+        } else {
+            let visible = visiblePages
+            ForEach(SettingsGroup.allCases) { group in
+                let pages = group.pages(in: visible)
+                if !pages.isEmpty {
+                    Section {
+                        ForEach(pages, id: \.self) { destination in
+                            if usesTwoPanes {
+                                sidebarRow(destination)
+                            } else {
+                                NavigationLink(value: destination) {
+                                    settingsRow(destination)
+                                }
+                                .accessibilityIdentifier(destination == .accounts ? "settings.accounts" : "settings.page." + destination.rawValue)
+                            }
+                        }
+                    } header: {
+                        if let heading = group.heading { Text(heading) }
                     }
                 }
             }
-            .padding(.vertical, DS.Space.xs)
-            .tag(SettingsPage.accounts)
-            #endif
         }
-        Section("Features") {
-            #if !BANANA_PUBLIC
-            ForEach([SettingsPage.modules, .calendar, .booking, .travel, .wake, .mail, .podcasts, .workouts, .food].filter(isShown), id: \.self) { sidebarRow($0) }
-            #else
-            ForEach([SettingsPage.modules, .calendar, .booking, .travel, .wake, .podcasts, .workouts, .food].filter(isShown), id: \.self) { sidebarRow($0) }
-            #endif
-        }
-        Section("General") {
-            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-            sidebarRow(.desktopLink)
-            #endif
-            ForEach([SettingsPage.appIcon, .watch, .permissions].filter(isShown), id: \.self) { sidebarRow($0) }
-        }
-        Section { sidebarRow(.about) }
     }
 
     private var pagePane: some View {
         NavigationStack {
-            if !settingsSearch.isEmpty {
-                Form { searchResults }.settingsFormStyle()
-                    #if os(macOS)
-                    .navigationTitle("Search")
-                    #endif
-            } else if let selectedPage {
-                #if os(macOS)
-                page(selectedPage)
-                #else
-                page(selectedPage).toolbar(removing: .title)
-                #endif
+            if let selectedPage {
+                linkedPage(selectedPage)
             }
         }
-        .id(settingsSearch.isEmpty ? selectedPage?.rawValue ?? "" : "search")
+        .id("\(selectedPage?.rawValue ?? "")-\(searchSelection)")
+    }
+
+    private func linkedPage(_ destination: SettingsPage) -> some View {
+        ScrollViewReader { proxy in
+            page(destination)
+                .task(id: searchAnchor) {
+                    guard let anchor = searchAnchor else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(anchor, anchor: .center)
+                }
+        }
     }
 
     #if os(iOS)
     private var padBody: some View {
-        NavigationSplitView(columnVisibility: .constant(.all)) {
-            List(selection: $selectedPage) { pageRows }
+        NavigationSplitView {
+            List(selection: sidebarSelection) { pageRows }
                 .listStyle(.insetGrouped)
+                .accessibilityIdentifier("settings.sidebar")
                 .pageNavigationTitle("Settings", presented: showsDoneButton)
-                .searchable(text: $settingsSearch, placement: .navigationBarDrawer(displayMode: .always),
-                            prompt: "Search settings")
-                .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 400)
-                .toolbar(removing: .sidebarToggle)
+                .searchable(text: $settingsSearch, isPresented: $searchPresented,
+                            placement: .navigationBarDrawer(displayMode: .always), prompt: "Search settings")
+                .onSubmit(of: .search) { openFirstResult() }
+                .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 370)
         } detail: {
             pagePane
         }
         .navigationSplitViewStyle(.balanced)
-        .onChange(of: modules.effectiveChoice) { leaveHiddenPage() }
-        .task { refreshWriteBack() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refreshWriteBack() }
-        }
-        .sheet(isPresented: $showingHomePicker) {
-            HomeLocationPicker()
-        }
     }
     #endif
 
     #if os(macOS)
     private var macBody: some View {
-        NavigationSplitView(columnVisibility: .constant(.all)) {
-            List(selection: Binding(
-                get: { selectedPage },
-                set: { selection in
-                    guard let selection else { return }
-                    selectedPage = selection
-                    settingsSearch = ""
-                }
-            )) {
-                pageRows
-            }
-            .listStyle(.sidebar)
-            .accessibilityIdentifier("settings.sidebar")
-            .navigationSplitViewColumnWidth(min: 200, ideal: 224, max: 264)
-            .toolbar(removing: .sidebarToggle)
+        NavigationSplitView(columnVisibility: $columns) {
+            List(selection: sidebarSelection) { pageRows }
+                .listStyle(.sidebar)
+                .accessibilityIdentifier("settings.sidebar")
+                .navigationSplitViewColumnWidth(min: 220, ideal: 242, max: 290)
         } detail: {
             pagePane
         }
         .navigationSplitViewStyle(.balanced)
-        .searchable(text: $settingsSearch, placement: .toolbar, prompt: "Search settings")
-        .frame(minWidth: 760, idealWidth: 860, minHeight: 520, idealHeight: 660)
-        .task { refreshWriteBack() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refreshWriteBack() }
+        .searchable(text: $settingsSearch, isPresented: $searchPresented, placement: .toolbar, prompt: "Search settings")
+        .onSubmit(of: .search) { openFirstResult() }
+        .onChange(of: searching) { _, active in
+            if active { columns = .all }
         }
-        .sheet(isPresented: $showingHomePicker) {
-            HomeLocationPicker()
-        }
+        .frame(minWidth: 760, idealWidth: 880, minHeight: 520, idealHeight: 680)
     }
     #endif
 
     private func isShown(_ page: SettingsPage) -> Bool {
         if page == .appIcon { return PlatformAppIcon.isSupported }
+        #if !BANANA_FEATURE_VOICE
+        if page == .dictation { return false }
+        #endif
         if page == .modules, modules.selectable.isEmpty { return false }
         #if BANANA_PUBLIC
         if page == .mail { return false }
@@ -283,62 +292,39 @@ struct SettingsView: View {
     }
 
     private func leaveHiddenPage() {
-        if let selectedPage, !isShown(selectedPage) { self.selectedPage = .accounts }
+        if let selectedPage, !isShown(selectedPage) {
+            searchAnchor = nil
+            self.selectedPage = usesTwoPanes ? .accounts : nil
+        }
     }
 
     private func sidebarRow(_ page: SettingsPage) -> some View {
-        #if os(macOS)
-        let label = Label(page.title, systemImage: page.symbol)
-        #else
-        let label = HStack(spacing: DS.Space.s) {
-            IconTile(systemImage: page.symbol, tint: page.tint, size: 22)
-            Text(page.title)
-        }
-        #endif
-        return label
+        Label(page.title, systemImage: page.symbol)
+            .fixedSize(horizontal: false, vertical: true)
             .tag(page)
-            .accessibilityIdentifier("settings.page.\(page.rawValue)")
+            .accessibilityIdentifier(page == .accounts ? "settings.accounts" : "settings.page." + page.rawValue)
     }
 
     #if os(iOS)
     private var phoneBody: some View {
-        NavigationStack {
-            Form {
-                if !settingsSearch.isEmpty {
-                    searchResults
-                } else {
-                    accountSection
-                    featuresSection
-                    generalSection
-                    aboutSection
+        NavigationStack(path: $phonePath) {
+            Form { pageRows }
+                .searchable(text: $settingsSearch, isPresented: $searchPresented, prompt: "Search settings")
+                .onSubmit(of: .search) { openFirstResult() }
+                .settingsFormStyle()
+                .shellBottomBarClearance()
+                .pageNavigationTitle("Settings", presented: showsDoneButton)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if showsDoneButton {
+                        SheetClose { dismiss() }
+                    }
                 }
-            }
-            .searchable(text: $settingsSearch, prompt: "Search settings")
-            .settingsFormStyle()
-            .shellBottomBarClearance()
-            .pageNavigationTitle("Settings", presented: showsDoneButton)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if showsDoneButton {
-                    SheetClose { dismiss() }
-                }
-            }
-            .task {
-                refreshWriteBack()
-            }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { refreshWriteBack() }
-            }
-            .sheet(isPresented: $showingHomePicker) {
-                HomeLocationPicker()
-            }
-            .navigationDestination(item: $phoneDestination) { page($0) }
+                .navigationDestination(for: SettingsPage.self) { linkedPage($0) }
         }
         .environment(\.bottomBarShell, showsDoneButton ? false : bottomBarShell)
     }
     #if DEBUG
-    @State private var phoneDestination: SettingsPage? = Self.previewPage
-
     private static var previewPage: SettingsPage? {
         let arguments = ProcessInfo.processInfo.arguments
         if let flag = arguments.firstIndex(of: "--settings-page"), arguments.indices.contains(flag + 1) {
@@ -350,8 +336,6 @@ struct SettingsView: View {
         #endif
         return nil
     }
-    #else
-    @State private var phoneDestination: SettingsPage?
     #endif
     #endif
 
@@ -362,6 +346,7 @@ struct SettingsView: View {
         if page == .wake {
             return AnyView(SmartScheduleView().navigationTitle(page.title))
         }
+        if page == .travel { return AnyView(TravelSettingsView()) }
         if page == .booking {
             return AnyView(BookingSettingsView())
         }
@@ -383,35 +368,39 @@ struct SettingsView: View {
         case .accounts:
             AnyView(Group {
                 googleCalendarSection
+                Section {
+                    if !usesTwoPanes { NavigationLink("Calendar settings") { pageForm(.calendar) } }
+                    NavigationLink("Calendar diagnostics") { CalendarDiagnosticsView() }
+                        .id("accounts.diagnostics")
+                }
                 #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
                 WhatsAppSettingsSection(showsHistoryNotice: false)
+                    .id("accounts.whatsapp")
                 #elseif os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
                 MobileWhatsAppSettings(showsHistoryNotice: false)
+                    .id("accounts.whatsapp")
                 #endif
-                bananaAccountSection
-                calendarCoverageSection
+                bananaAccountSection.id("accounts.banana")
             })
         case .calendar:
             AnyView(Group {
-                availabilitySection
-                eventRemindersSection
                 plannerSection
-                meetingsSection
-                macMenuBarSection
-                tripTimeZoneSection
+                calendarCoverageSection
+                eventRemindersSection.id("calendar.reminders")
+                availabilitySection.id("calendar.busy")
+                macMenuBarSection.id("calendar.menu")
+                tripTimeZoneSection.id("calendar.zone")
             })
         case .appIcon:
             AnyView(AppIconChoices())
         case .modules:
             AnyView(modulesSection)
-        case .travel:
-            AnyView(travelSection)
         #if BANANA_MODULE_PODCASTS
         case .podcasts:
             AnyView(Group {
                 podcastsSection
-                transcriptsSection
-                autoSleepSection
+                transcriptsSection.id("podcasts.transcripts")
+                autoSleepSection.id("podcasts.sleep")
             })
         case .watch:
             AnyView(watchSection)
@@ -423,7 +412,7 @@ struct SettingsView: View {
         case .workouts:
             AnyView(Group {
                 fitnessUnitsSection
-                appleHealthSection
+                appleHealthSection.id("workouts.health")
             })
         #else
         case .workouts:
@@ -449,12 +438,13 @@ struct SettingsView: View {
             AnyView(EmptyView())
         #endif
         case .permissions:
-            AnyView(Group {
-                permissionsSection
-                #if BANANA_FEATURE_VOICE
-                DictationSettings()
-                #endif
-            })
+            AnyView(permissionsSection)
+        case .dictation:
+            #if BANANA_FEATURE_VOICE
+            AnyView(DictationSettings())
+            #else
+            AnyView(EmptyView())
+            #endif
         case .about:
             AnyView(Group {
                 #if DEBUG
@@ -462,13 +452,20 @@ struct SettingsView: View {
                 #endif
                 versionsSection
                 #if os(macOS) && BANANA_DIRECT
-                DirectMacUpdateSettings()
+                DirectMacUpdateSettings().id("about.updates")
                 #endif
-                privacySection
-                diagnosticsSection
-                creditsSection
+                privacySection.id("about.privacy")
+                diagnosticsSection.id("about.diagnostics")
+                Section {
+                    NavigationLink("Credits") {
+                        Form { creditsSection }
+                            .settingsFormStyle()
+                            .navigationTitle("Credits")
+                    }
+                    .id("about.credits")
+                }
             })
-        case .wake, .booking, .desktopLink:
+        case .wake, .booking, .desktopLink, .travel:
             AnyView(EmptyView())
         }
     }
@@ -485,106 +482,64 @@ struct SettingsView: View {
             #endif
         }()
         return SettingsSearchCatalog.Context(
-            shownPages: Set(SettingsPage.allCases.filter(isShown)),
+            shownPages: visiblePages,
             whatsAppAvailable: featureAccess.whatsAppAvailable,
             canShareUsage: Telemetry.shared.canSend,
             isBananaAccountSignedIn: isSignedIn,
             canSyncHealth: canSyncHealth,
             canSyncDevice: canSyncDevice,
-            speakerLabellingAvailable: speakerLabellingAvailable
+            speakerLabellingAvailable: speakerLabellingAvailable,
+            isPhone: DeviceRole.current.isHub,
+            enabledWake: smart.settings.enabled,
+            recoveryAvailable: AppModule.workouts.isAvailable && modules.fitnessEligible,
+            hasBothLocations: smart.settings.hasHome && smart.settings.hasWork,
+            moduleNames: modules.selectable.map(\.title),
+            permissionNames: SetupItem.list(isHub: DeviceRole.current.isHub, modules: modules.effectiveChoice).map { permissionTitle(for: $0) },
+            hasUnsentReports: !problemReporter.pendingUserReports.isEmpty,
+            supportsMeetingCapture: SettingsSearchCatalog.BuildFlags.current.isMac && AppModule.carried.contains(.notes),
+            supportsSystemDictation: {
+                #if os(macOS) && BANANA_FEATURE_VOICE
+                MacVoiceCapabilities.supportsSystemWideDictation
+                #else
+                false
+                #endif
+            }()
         )
     }
 
+    private var destinations: [SettingsSearchResult] {
+        SettingsSearchCatalog.destinations(for: settingsSearch, in: searchContext)
+    }
+
+    private func openFirstResult() {
+        if let first = destinations.first { openSearchResult(first) }
+    }
+
+    private func openSearchResult(_ result: SettingsSearchResult) {
+        guard isShown(result.page) else { return }
+        settingsSearch = ""
+        searchPresented = false
+        searchAnchor = result.anchor
+        searchSelection += 1
+        selectedPage = result.page
+    }
+
     private var searchResults: some View {
-        let hits = SettingsSearchCatalog.results(for: settingsSearch, in: searchContext)
-        let grouped = Dictionary(grouping: hits, by: \.page)
-        let pages = hits.reduce(into: [SettingsPage]()) { pages, hit in
-            if !pages.contains(hit.page) { pages.append(hit.page) }
-        }
+        let results = destinations
         return Section {
-            if pages.isEmpty {
-                Text("No settings match \u{201C}\(settingsSearch)\u{201D}.")
-                    .foregroundStyle(.secondary)
+            if results.isEmpty {
+                ContentUnavailableView.search(text: settingsSearch)
             }
-            ForEach(pages, id: \.self) { destination in
-                let matches = grouped[destination, default: []].map(\.title).filter { $0 != destination.title }
-                Group {
-                    if usesTwoPanes {
-                        Button {
-                            selectedPage = destination
-                            settingsSearch = ""
-                        } label: { searchHitLabel(destination, matches: matches) }
-                        .buttonStyle(.plain)
-                    } else {
-                        Button {
-                            #if os(iOS)
-                            phoneDestination = destination
-                            #endif
-                            settingsSearch = ""
-                        } label: {
-                            HStack {
-                                searchHitLabel(destination, matches: matches)
-                                Image(systemName: "chevron.right")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
+            ForEach(results) { result in
+                Button {
+                    openSearchResult(result)
+                } label: {
+                    SettingsResultLabel(result: result)
                 }
-                .accessibilityIdentifier("settings.result." + destination.rawValue)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("settings.result." + result.page.rawValue)
             }
         }
-    }
-
-    private func searchHitLabel(_ destination: SettingsPage, matches: [String]) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.xs) {
-            Text(destination.title)
-            if !matches.isEmpty {
-                Text(matches.joined(separator: " · "))
-                    .font(.subheadline)
-                    .foregroundStyle(DS.Palette.quietText)
-                    .lineLimit(nil)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    private var accountSection: some View {
-        Section {
-            NavigationLink { page(.accounts) } label: {
-                HStack(spacing: DS.Space.m) {
-                    Image(systemName: "person.crop.circle.fill")
-                        .font(.system(size: DS.Row.avatar))
-                        .foregroundStyle(.secondary)
-                        .frame(width: DS.Row.glyphTile, height: DS.Row.glyphTile)
-                    VStack(alignment: .leading, spacing: DS.Space.hair) {
-                        Text(accountTitle)
-                            .font(.headline)
-                            .lineLimit(googleCalendar.accounts.isEmpty ? nil : 1)
-                        HStack(spacing: DS.Space.xs + 2) {
-                            StatusDot(status: accountStatus.status)
-                            Text(accountStatus.word)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(.vertical, DS.Space.xs)
-            }
-            .accessibilityIdentifier("settings.accounts")
-        }
-    }
-
-    private var accountTitle: String {
-        guard let first = googleCalendar.accounts.first else { return SettingsPage.accounts.title }
-        let others = googleCalendar.accounts.count - 1
-        return others > 0 ? "\(first.email) + \(others) more" : first.email
     }
 
     private var needsBananaSignIn: Bool {
@@ -594,14 +549,14 @@ struct SettingsView: View {
         return BananaService.isAvailable && !bananaAccount.isSignedIn && googleCalendar.isConnected
     }
 
-    private var accountStatus: (status: ConnectionStatus, word: String) {
-        if !bananaAccount.isSignedIn, bananaAccount.lastError != nil { return (.attention, "Couldn\u{2019}t sign in") }
-        if !googleCalendar.isConnected { return (.off, "Not connected") }
-        if needsBananaSignIn { return (.attention, "Signed out") }
-        if !googleCalendar.accountsToSignInAgain.isEmpty { return (.attention, "Reconnect needed") }
-        if googleCalendar.isWorking { return (.working, "Syncing") }
+    private var accountStatus: String {
+        if !bananaAccount.isSignedIn, bananaAccount.lastError != nil { return "Couldn\u{2019}t sign in" }
+        if !googleCalendar.isConnected { return "Calendar not connected" }
+        if needsBananaSignIn { return "Signed out" }
+        if !googleCalendar.accountsToSignInAgain.isEmpty { return "Reconnect needed" }
+        if googleCalendar.isWorking { return "Syncing" }
         let calendars = googleCalendar.calendars.count
-        return (.ok, "Live \u{00B7} \(calendars) calendar\(calendars == 1 ? "" : "s")")
+        return "Live \u{00B7} \(calendars) calendar\(calendars == 1 ? "" : "s")"
     }
 
     private var writeBackStatus: WriteBackStatus {
@@ -622,31 +577,21 @@ struct SettingsView: View {
         )
     }
 
-    private var featuresSection: some View {
-        Section("Features") {
-            if isShown(.modules) {
-                let onCount = modules.selectable.filter(modules.includes).count
-                featureRow(.modules, value: onCount == modules.selectable.count ? "All on" : "\(onCount) on")
-            }
-            featureRow(.calendar, value: writeBackStatus.featureSummary, status: writeBackStatus.connectionStatus)
-            featureRow(.booking, value: bookingSummary)
-            featureRow(.travel, value: travelSummary)
-            featureRow(.wake, value: smart.settings.enabled ? "On" : "Off")
-            if isShown(.podcasts) {
-                featureRow(.podcasts, value: settings.automaticAdSkip ? "Ad skip on" : "Ad skip off")
-            }
-            if isShown(.workouts) {
-                featureRow(.workouts, value: settings.poolLength.label)
-            }
-            if isShown(.food) {
-                featureRow(.food, value: settings.mealPhotoScanEnabled ? "Finding photos" : "Photos off")
-            }
-            #if !BANANA_PUBLIC
-            if isShown(.mail) {
-                featureRow(.mail, value: settings.mailNotificationsEnabled ? "Alerts on" : "Alerts off")
-            }
-            #endif
+    private func summary(for page: SettingsPage) -> String? {
+        switch page {
+        case .accounts: accountStatus
+        case .calendar: writeBackStatus.connectionStatus == .attention ? "Needs attention" : nil
+        case .booking: bookingSummary
+        case .travel: smart.settings.transitMode.label
+        case .wake: smart.settings.enabled ? "On" : "Off"
+        case .permissions: missingPermissions > 0 ? "\(missingPermissions) to review" : nil
+        case .about: Self.bundleVersion
+        default: nil
         }
+    }
+
+    private func settingsRow(_ page: SettingsPage) -> some View {
+        SettingsNavigationLabel(page: page, summary: summary(for: page))
     }
 
     #if !BANANA_PUBLIC
@@ -654,6 +599,7 @@ struct SettingsView: View {
         MailAccountsSettingsSection()
         Section {
             Toggle("New mail notifications", isOn: $settings.mailNotificationsEnabled)
+                .id("mail.notifications")
                 .accessibilityIdentifier("settings.mailNotifications")
                 .onChange(of: settings.mailNotificationsEnabled) { _, on in
                     if on { Task { await MailPushes.requestPermissionIfUndecided() } }
@@ -661,48 +607,57 @@ struct SettingsView: View {
                 .task { MailApplication.shared.start() }
         }
         #if os(macOS) && BANANA_AI
-        MailOvernightDraftSettingsSection(accounts: googleCalendar.accounts)
+        MailOvernightDraftSettingsSection(accounts: googleCalendar.accounts).id("mail.overnight")
         #endif
-        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        WhatsAppSettingsSection()
-        #elseif os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        MobileWhatsAppSettings()
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if featureAccess.whatsAppAvailable {
+            Section {
+                NavigationLink("WhatsApp") {
+                    Form {
+                        #if os(macOS)
+                        WhatsAppSettingsSection()
+                        #else
+                        MobileWhatsAppSettings()
+                        #endif
+                    }
+                    .settingsFormStyle()
+                    .navigationTitle("WhatsApp")
+                }
+            }
+        }
         #endif
     }
     #endif
 
-    private var modulesSection: some View {
-        Section {
-            HStack(spacing: DS.Space.m) {
-                IconTile(systemImage: AppSection.plan.symbol, tint: DS.Palette.Brand.yellow, glyph: DS.Palette.Brand.ink)
-                Text("Plan")
-                Spacer(minLength: DS.Space.s)
-                Text("Always on").foregroundStyle(.secondary)
-            }
+    @ViewBuilder private var modulesSection: some View {
+        Section("Always on") {
+            Label("Plan", systemImage: AppSection.plan.symbol)
+                .accessibilityValue("Always on")
             if modules.emailAlwaysOn {
-                HStack(spacing: DS.Space.m) {
-                    IconTile(systemImage: AppModule.email.symbol, tint: AppModule.email.tint)
-                    Text(AppModule.email.title)
-                    Spacer(minLength: DS.Space.s)
-                    Text("Always on").foregroundStyle(.secondary)
-                }
-                .accessibilityIdentifier("settings.module.email.alwaysOn")
+                Label(AppModule.email.title, systemImage: AppModule.email.symbol)
+                    .accessibilityValue("Always on")
+                    .accessibilityIdentifier("settings.module.email.alwaysOn")
             }
+        }
+        .tint(Color.secondary)
+
+        Section {
             ForEach(modules.selectable) { module in
                 Toggle(isOn: Binding(get: { modules.includes(module) },
                                      set: { modules.set(module, on: $0) })) {
-                    HStack(spacing: DS.Space.m) {
-                        IconTile(systemImage: module.symbol, tint: module.tint)
+                    Label {
                         Text(module.title)
-                        Spacer(minLength: DS.Space.s)
-                        if let status = module.statusLabel {
-                            Text(status).font(.caption).foregroundStyle(.secondary)
-                        }
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: module.symbol).foregroundStyle(.secondary)
                     }
                 }
                 .disabled(!module.isAvailable)
+                .id("module." + module.title)
                 .accessibilityIdentifier("settings.module.\(module.rawValue)")
             }
+        } header: {
+            Text(AppModule.isBetaBuild ? "Beta modules" : "Optional")
         }
     }
 
@@ -712,140 +667,6 @@ struct SettingsView: View {
 
     private var bookingSummary: String? {
         booking.handle.map { "/\($0)" }
-    }
-
-    private var travelSummary: String {
-        let places = smart.settings.savedPlaces.count
-        return smart.settings.transitMode.label + (places > 0 ? " \u{00B7} \(places) place\(places == 1 ? "" : "s")" : "")
-    }
-
-    private var generalSection: some View {
-        Section("General") {
-            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-            featureRow(.desktopLink, value: nil)
-            #endif
-            if isShown(.appIcon) { featureRow(.appIcon, value: nil) }
-            if isShown(.watch) { featureRow(.watch, value: settings.watchAudioQuality.label) }
-            featureRow(.permissions, value: missingPermissions == 0 ? "All allowed" : "\(missingPermissions) off")
-        }
-    }
-
-    private var aboutSection: some View {
-        Section {
-            featureRow(.about, value: Self.bundleVersion)
-        }
-    }
-
-    private func featureRow(_ page: SettingsPage, value: String?, status: ConnectionStatus? = nil) -> some View {
-        NavigationLink { self.page(page) } label: {
-            settingsRow(page.title, symbol: page.symbol, tint: page.tint, value: value, status: status)
-        }
-    }
-
-    private func settingsRow(_ title: String, symbol: String, tint: Color, value: String?, status: ConnectionStatus? = nil) -> some View {
-        HStack(spacing: DS.Space.m) {
-            IconTile(systemImage: symbol, tint: tint)
-            Text(title)
-                .layoutPriority(1)
-            Spacer(minLength: DS.Space.s)
-            if let value {
-                HStack(spacing: DS.Space.xs + 2) {
-                    if let status {
-                        StatusDot(status: status)
-                    }
-                    Text(value)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-        }
-    }
-
-    #if BANANA_FEATURE_TRIP_LEARNING
-    @ViewBuilder private var learnFromTripsRow: some View {
-        let wanted = smart.settings.learnFromTrips
-        VStack(alignment: .leading, spacing: DS.Space.xs) {
-            Toggle(isOn: Binding(
-                get: { wanted },
-                set: { on in
-                    smart.settings.learnFromTrips = on
-                    #if os(iOS)
-                    if DeviceRole.current.isHub { Task { await TripLearningService.shared.apply(prompting: true) } }
-                    #endif
-                }
-            )) {
-                Text("Learn from my trips")
-            }
-            if let caption = hubStatus.status.tripLearning.caption(wanted: wanted, onHub: DeviceRole.current.isHub) {
-                Text(caption)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    #endif
-
-    private var learnedSummary: String {
-        let learned = smart.settings.learnedTravel
-        var parts = ["Learned from \(learned.tripsLearned) trip\(learned.tripsLearned == 1 ? "" : "s")"]
-        for mode in TransitMode.allCases {
-            guard let factor = learned.factors[mode.rawValue],
-                  (learned.factorSamples[mode.rawValue] ?? 0) >= TripLearning.minimumFactorSamples else { continue }
-            parts.append("\(mode.label): \(String(format: "%.2g", factor))\u{00D7} Apple Maps")
-        }
-        return parts.joined(separator: " \u{00B7} ")
-    }
-
-    private var travelSection: some View {
-        Section {
-            Picker(selection: $smart.settings.transitMode) {
-                ForEach(TransitMode.allCases) { mode in
-                    Label(mode.label, systemImage: mode.systemImage).tag(mode)
-                }
-            } label: {
-                Text("Usually by")
-            }
-            Toggle(isOn: $smart.settings.walkShortTrips) {
-                Text("Walk short trips")
-            }
-            NavigationLink {
-                SavedPlacesView()
-            } label: {
-                HStack {
-                    Text("Places")
-                    Spacer()
-                    Text(smart.settings.savedPlaces.isEmpty ? "None yet" : "\(smart.settings.savedPlaces.count)")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Button {
-                showingHomePicker = true
-            } label: {
-                HStack {
-                    Text("Home")
-                    Spacer()
-                    Text(smart.settings.homeLabel ?? "Set\u{2026}").foregroundStyle(.secondary)
-                }
-            }
-            .tint(.primary)
-            Toggle(isOn: $smart.settings.blockTravelTime) {
-                Text("Block travel time")
-            }
-            .disabled(!calendarWriteBack.enabled)
-            #if BANANA_FEATURE_TRIP_LEARNING
-            learnFromTripsRow
-            if smart.settings.learnedTravel.tripsLearned > 0 {
-                Text(learnedSummary)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            #endif
-        } footer: {
-            Text(calendarWriteBack.enabled
-                 ? "Anything under \(PlaceDistance.text(Double(smart.settings.walkShortTripMeters))) is a walk."
-                 : "Block travel time needs Busy blocks, under Calendar.")
-        }
     }
 
     #if BANANA_MODULE_PODCASTS
@@ -858,6 +679,8 @@ struct SettingsView: View {
                     Text("Skip ads automatically")
                 }
                 .accessibilityIdentifier("settings.automaticAdSkip")
+            } header: {
+                Text("Listening")
             } footer: {
                 Text("Misses some ads. Rewind into a skip to hear it.")
             }
@@ -941,22 +764,14 @@ struct SettingsView: View {
                         Text(length.label).tag(length)
                     }
                 }
+                .id("workouts.pool")
+            } header: {
+                Text("Units")
             } footer: {
                 Text("Your Apple Watch uses these.")
             }
     }
     #endif
-    @ViewBuilder private var meetingsSection: some View {
-            Section {
-                Picker("Directions app", selection: $settings.mapsProvider) {
-                    Text("Ask the first time").tag(MapsProvider?.none)
-                    Text("Apple Maps").tag(MapsProvider?.some(.apple))
-                    Text("Google Maps").tag(MapsProvider?.some(.google))
-                }
-            } header: {
-                Text("Meetings")
-            }
-    }
     @ViewBuilder private var googleCalendarSection: some View {
             Section {
                 if googleCalendar.isConnected {
@@ -966,32 +781,42 @@ struct SettingsView: View {
                         }
                         let needsReconnect = googleCalendar.accountsToSignInAgain.contains(account.id)
                         let broken = needsReconnect || owned.isEmpty
-                        HStack(spacing: DS.Space.m) {
+                        let infoLayout = broken || dynamicTypeSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
+                            : AnyLayout(HStackLayout(spacing: DS.Space.m))
+                        HStack(alignment: .top, spacing: DS.Space.m) {
                             ZStack {
                                 Circle().fill(Color.primary.opacity(DS.Tint.soft))
                                 Text(String(account.email.prefix(1)).uppercased())
                                     .font(.subheadline.weight(.semibold))
                             }
                             .frame(width: DS.Row.avatar, height: DS.Row.avatar)
-                            VStack(alignment: .leading, spacing: DS.Space.hair) {
-                                Text(account.email).lineLimit(1)
-                                HStack(spacing: DS.Space.xs + 2) {
-                                    StatusDot(status: broken ? .attention : .ok)
-                                    Text(broken
-                                         ? (needsReconnect ? "Reconnect needed" : "No calendars")
-                                         : "Live \u{00B7} \(owned.count) calendar\(owned.count == 1 ? "" : "s")")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                            infoLayout {
+                                VStack(alignment: .leading, spacing: DS.Space.hair) {
+                                    Text(verbatim: TaskCalendarChoice.wrappingLabel(account.email))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .accessibilityLabel(Text(verbatim: account.email))
+                                    HStack(spacing: DS.Space.xs + 2) {
+                                        StatusDot(status: broken ? .attention : .ok)
+                                        Text(broken
+                                             ? (needsReconnect ? "Reconnect needed" : "No calendars")
+                                             : "Live \u{00B7} \(owned.count) calendar\(owned.count == 1 ? "" : "s")")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                if broken {
+                                    Button("Reconnect") { reconnect(account.email) }
+                                        .buttonStyle(.secondary)
                                 }
                             }
-                            Spacer(minLength: DS.Space.s)
-                            if broken {
-                                Button("Reconnect") { reconnect(account.email) }
-                                    .buttonStyle(.secondary)
-                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             Menu {
-                                Button { reconnect(account.email) } label: {
-                                    Label("Reconnect", systemImage: "arrow.clockwise")
+                                if !broken {
+                                    Button { reconnect(account.email) } label: {
+                                        Label("Reconnect", systemImage: "arrow.clockwise")
+                                    }
                                 }
                                 Button(role: .destructive) { accountPendingDisconnect = account.email } label: {
                                     Label("Disconnect", systemImage: "person.crop.circle.badge.minus")
@@ -1082,15 +907,8 @@ struct SettingsView: View {
                         Text("Your accounts are shared across your devices, so this signs Banana out of Google on your iPhone and Mac too. Banana stops reading your calendars and stops protecting your availability until you sign in again. Existing Busy copies remain in Google Calendar. Turn off busy copying and finish cleanup first if you want them removed.")
                     }
                 } else {
-                    if let email = googleCalendar.suggestedAccountEmail {
-                        HStack {
-                            Text("Used on another device")
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text(email)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+                    if googleCalendar.suggestedAccountEmail != nil {
+                        Text("Used on another device").font(.subheadline).foregroundStyle(.secondary)
                     }
                     Button {
                         Task {
@@ -1100,7 +918,7 @@ struct SettingsView: View {
                         }
                     } label: {
                         if let email = googleCalendar.suggestedAccountEmail {
-                            Text("Continue as \(email)")
+                            Text("Continue as \(email)").fixedSize(horizontal: false, vertical: true)
                         } else {
                             Text(GoogleScopes.connectTitle)
                         }
@@ -1128,35 +946,20 @@ struct SettingsView: View {
                 if googleCalendar.isConnected { Text("Google Calendar") }
             }
     }
-    @ViewBuilder private var calendarCoverageSection: some View {
-            Section {
-                NavigationLink {
-                    IndividualCalendarsView()
-                } label: {
-                    Text("Calendar visibility")
-                }
+    private var calendarCoverageSection: some View {
+        Section("Display") {
+            NavigationLink("Calendar visibility") { IndividualCalendarsView() }
+                .id("calendar.visibility")
                 .accessibilityIdentifier("settings.individualCalendars")
-                NavigationLink {
-                    AllDayCalendarsView()
-                } label: {
-                    Text("All-day events")
-                }
+            NavigationLink("All-day events") { AllDayCalendarsView() }
+                .id("calendar.allDay")
                 .accessibilityIdentifier("settings.allDayEvents")
-                NavigationLink {
-                    CalendarColorsView()
-                } label: {
-                    Text("Calendar colors")
-                }
+            NavigationLink("Calendar colors") { CalendarColorsView() }
+                .id("calendar.colors")
                 .accessibilityIdentifier("settings.calendarColors")
-                NavigationLink {
-                    CalendarDiagnosticsView()
-                } label: {
-                    Text("Calendar diagnostics")
-                }
-            } header: {
-                Text("Calendar coverage")
-            }
+        }
     }
+
     @ViewBuilder private var macMenuBarSection: some View {
         #if os(macOS)
             Section {
@@ -1198,8 +1001,10 @@ struct SettingsView: View {
                     Text("Saturday").tag(7)
                     Text("Sunday").tag(1)
                 }
+                .id("calendar.week")
                 #if os(macOS)
                 Toggle("Show morning briefing on Mac", isOn: $settings.macMorningBriefing)
+                    .id("calendar.briefing")
                 #endif
             } header: {
                 Text("Planner")
@@ -1270,67 +1075,54 @@ struct SettingsView: View {
     }
     #endif
     #if BANANA_MODULE_PODCASTS
-    @ViewBuilder private var watchSection: some View {
-            if !DeviceRole.current.isHub {
-                Section {
-                    Picker("Audio quality", selection: $settings.watchAudioQuality) {
-                        ForEach(WatchAudioQuality.allCases) { quality in
-                            Text(quality.label).tag(quality)
-                        }
-                    }
-                    LabeledContent("Status", value: phoneStatus.watchLine)
-                    Button {
-                        HubStatusStore.shared.request(.watchResync)
-                        ToastCenter.shared.notify("Your iPhone will send them to the Watch")
-                    } label: {
-                        watchDownloadsLabel
-                    }
-                } footer: {
-                    Text("Your iPhone sends downloads the next time you open Banana.")
+    private var watchSection: some View {
+        Section {
+            Picker("Audio quality", selection: $settings.watchAudioQuality) {
+                ForEach(WatchAudioQuality.allCases) { quality in
+                    Text(quality.label).tag(quality)
                 }
+            }
+            if !DeviceRole.current.isHub {
+                LabeledContent("Status", value: phoneStatus.watchLine)
+                Button {
+                    HubStatusStore.shared.request(.watchResync)
+                    ToastCenter.shared.notify("Watch transfer requested")
+                } label: {
+                    Label("Request transfer from iPhone", systemImage: "iphone")
+                }
+                .id("watch.transfer")
             }
             #if os(iOS)
-            if DeviceRole.current.isHub {
-            Section {
-                Picker("Audio quality", selection: $settings.watchAudioQuality) {
-                    ForEach(WatchAudioQuality.allCases) { quality in
-                        Text(quality.label).tag(quality)
-                    }
-                }
-                if connectivity.episodesInFlight > 0 {
-                    HStack {
-                        ProgressView()
-                        Text("Syncing \(connectivity.episodesInFlight) episode\(connectivity.episodesInFlight == 1 ? "" : "s") to Apple Watch…")
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    let pending = downloads.watchPendingCount
-                    if pending > 0 {
-                        Text("\(pending) episode\(pending == 1 ? "" : "s") not yet confirmed on the Watch")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    Button {
-                        downloads.resyncWatch()
-                        connectivity.refreshTransferCount()
-                    } label: {
-                        watchDownloadsLabel
-                    }
-                }
-            } footer: {
-                Text("Speech is fine at 32\u{2013}48 kbps.")
-            }
-            }
+            if DeviceRole.current.isHub { watchTransfer.id("watch.transfer") }
             #endif
-    }
-
-    private var watchDownloadsLabel: some View {
-        Label {
-            Text("Send downloads to Apple Watch").foregroundStyle(Color.primary)
-        } icon: {
-            Image(systemName: "arrow.up.circle")
+        } footer: {
+            if !DeviceRole.current.isHub {
+                Text("Open Banana on your iPhone to send downloads to Apple Watch.")
+            }
         }
     }
+
+    #if os(iOS)
+    @ViewBuilder private var watchTransfer: some View {
+        let count = connectivity.episodesInFlight
+        if count > 0 {
+            ProgressView("Syncing \(count) episode\(count == 1 ? "" : "s") to Apple Watch…")
+        } else {
+            let pending = downloads.watchPendingCount
+            if pending > 0 {
+                Text("Waiting for Apple Watch to confirm \(pending) episode\(pending == 1 ? "" : "s")")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                downloads.resyncWatch()
+                connectivity.refreshTransferCount()
+            } label: {
+                Label("Send downloads to Apple Watch", systemImage: "arrow.up.circle")
+            }
+        }
+    }
+    #endif
     #endif
     @ViewBuilder private var diagnosticsSection: some View {
             Section {
@@ -1347,7 +1139,7 @@ struct SettingsView: View {
             .task { await problemReporter.refreshPendingUserReports() }
     }
     @ViewBuilder private var privacySection: some View {
-        Section {
+        Section("Privacy & terms") {
             if Telemetry.shared.canSend {
                 Toggle("Share usage", isOn: $sharesUsage)
                     .onChange(of: sharesUsage) { _, on in if !on { Telemetry.shared.turnedOff(); DiagnosticReports.shared.turnedOff(); ProblemReporter.shared.turnedOff() } }
@@ -1406,7 +1198,7 @@ struct SettingsView: View {
     @ViewBuilder private var availabilitySection: some View {
         Section {
             if !calendarWriteBack.calendarAuthorized {
-                Text("Needs a Google account")
+                Text("Connect Google Calendar in Accounts & calendars.")
                     .foregroundStyle(.secondary)
             } else if calendarWriteBack.writableCalendars.isEmpty {
                 Text("No writable calendars available")
@@ -1618,6 +1410,7 @@ struct SettingsView: View {
         Section {
             ForEach(setup.checklist.rows) { row in
                 permissionRow(for: row)
+                    .id("permission." + permissionTitle(for: row.item))
             }
         } header: {
             if !DeviceRole.current.isHub { Text("This \(DeviceRole.current.name)") }
@@ -1644,7 +1437,7 @@ struct SettingsView: View {
 
     private enum PermissionIcon {
         case google
-        case symbol(String, Color)
+        case symbol(String)
     }
 
     @ViewBuilder
@@ -1669,8 +1462,10 @@ struct SettingsView: View {
                         .frame(width: DS.Row.iconTile, height: DS.Row.iconTile)
                         .background(.white, in: .rect(cornerRadius: DS.Radius.chip))
                         .accessibilityHidden(true)
-                case let .symbol(name, tint):
-                    IconTile(systemImage: name, tint: tint)
+                case let .symbol(name):
+                    Image(systemName: name)
+                        .foregroundStyle(.secondary)
+                        .frame(width: DS.Row.iconTile, height: DS.Row.iconTile)
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 1) {
@@ -1737,12 +1532,12 @@ struct SettingsView: View {
     private func permissionIcon(for item: SetupItem) -> PermissionIcon {
         switch item {
         case .calendar: .google
-        case .reminders: .symbol("checklist", .blue)
-        case .health: .symbol("heart.fill", .pink)
-        case .location: .symbol("location.fill", .blue)
-        case .notifications: .symbol("bell.badge.fill", .red)
-        case .music: .symbol("music.note", .pink)
-        case .alarms: .symbol("alarm.waves.left.and.right.fill", .orange)
+        case .reminders: .symbol("checklist")
+        case .health: .symbol("heart.fill")
+        case .location: .symbol("location.fill")
+        case .notifications: .symbol("bell.badge.fill")
+        case .music: .symbol("music.note")
+        case .alarms: .symbol("alarm.waves.left.and.right.fill")
         }
     }
 
@@ -1939,20 +1734,175 @@ private struct MailOvernightDraftSettingsSection: View {
 }
 #endif
 
-private extension SettingsPage {
-    var tint: Color {
-        switch self {
-        case .calendar: DS.Palette.Feature.calendar
-        case .booking: DS.Palette.Feature.booking
-        case .travel: DS.Palette.Feature.travel
-        case .wake: DS.Palette.Feature.wake
-        case .podcasts: DS.Palette.Feature.podcasts
-        case .workouts: DS.Palette.Feature.workouts
-        case .food: DS.Palette.Feature.food
-        case .mail: AppModule.email.tint
-        case .accounts, .modules, .appIcon, .watch, .permissions, .desktopLink, .about: DS.Palette.Feature.system
+struct SettingsValueLabel: View {
+    let title: String
+    let value: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Text(title).fixedSize()
+                Spacer(minLength: 0)
+                Text(value).foregroundStyle(.secondary).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(value).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .multilineTextAlignment(.leading)
+    }
+}
+
+struct SettingsNavigationLabel: View {
+    let page: SettingsPage
+    let summary: String?
+
+    var body: some View {
+        Label {
+            if let summary {
+                SettingsValueLabel(title: page.title, value: summary)
+            } else {
+                Text(page.title)
+            }
+        } icon: {
+            Image(systemName: page.symbol)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .labelStyle(.titleAndIcon)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct SettingsResultLabel: View {
+    let result: SettingsSearchResult
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(result.page.title)
+                if !result.matches.isEmpty {
+                    Text(result.preview)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } icon: {
+            Image(systemName: result.page.symbol)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .labelStyle(.titleAndIcon)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: ([result.page.title] + result.matches).joined(separator: ", ")))
+    }
+}
+
+struct TravelSettingsView: View {
+    @EnvironmentObject private var smart: SmartScheduleStore
+    @EnvironmentObject private var settings: AppSettings
+    @ObservedObject private var calendarWriteBack = CalendarWriteBack.shared
+    @ObservedObject private var hubStatus = HubStatusStore.shared
+
+    var body: some View {
+        Form {
+            TravelLocationsSection()
+            Section {
+                Picker("Usually by", selection: $smart.settings.transitMode) {
+                    ForEach(TransitMode.allCases) { mode in
+                        Label(mode.label, systemImage: mode.systemImage).tag(mode)
+                    }
+                }
+                .id("travel.mode")
+                Picker("Directions app", selection: $settings.mapsProvider) {
+                    Text("Ask the first time").tag(MapsProvider?.none)
+                    Text("Apple Maps").tag(MapsProvider?.some(.apple))
+                    Text("Google Maps").tag(MapsProvider?.some(.google))
+                }
+                .id("travel.directions")
+                Toggle("Walk short trips", isOn: $smart.settings.walkShortTrips)
+                    .id("travel.walk")
+            } header: {
+                Text("Directions")
+            } footer: {
+                if smart.settings.walkShortTrips {
+                    Text("Walk for trips under \(PlaceDistance.text(Double(smart.settings.walkShortTripMeters))).")
+                }
+            }
+            Section {
+                NavigationLink {
+                    SavedPlacesView()
+                } label: {
+                    LabeledContent("Saved places", value: smart.settings.savedPlaces.count.formatted())
+                }
+                .id("travel.places")
+            }
+            Section {
+                Toggle("Block travel time", isOn: $smart.settings.blockTravelTime)
+                    .disabled(!calendarWriteBack.enabled)
+                    .id("travel.block")
+            } footer: {
+                if !calendarWriteBack.enabled { Text("Turn on Busy blocks in Calendar to block travel time.") }
+            }
+            #if BANANA_FEATURE_TRIP_LEARNING
+            Section {
+                learnFromTripsRow.id("travel.learning")
+                if smart.settings.learnedTravel.tripsLearned > 0 {
+                    Text(learnedSummary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            #endif
+        }
+        .settingsFormStyle()
+        .shellBottomBarClearance()
+        .navigationTitle("Travel")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    #if BANANA_FEATURE_TRIP_LEARNING
+    @ViewBuilder private var learnFromTripsRow: some View {
+        let wanted = smart.settings.learnFromTrips
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            Toggle(isOn: Binding(
+                get: { wanted },
+                set: { on in
+                    smart.settings.learnFromTrips = on
+                    #if os(iOS)
+                    if DeviceRole.current.isHub { Task { await TripLearningService.shared.apply(prompting: true) } }
+                    #endif
+                }
+            )) {
+                Text("Learn from my trips")
+            }
+            if let caption = hubStatus.status.tripLearning.caption(wanted: wanted, onHub: DeviceRole.current.isHub) {
+                Text(caption)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
+
+    #endif
+
+    private var learnedSummary: String {
+        let learned = smart.settings.learnedTravel
+        var parts = ["Learned from \(learned.tripsLearned) trip\(learned.tripsLearned == 1 ? "" : "s")"]
+        for mode in TransitMode.allCases {
+            guard let factor = learned.factors[mode.rawValue],
+                  (learned.factorSamples[mode.rawValue] ?? 0) >= TripLearning.minimumFactorSamples else { continue }
+            parts.append("\(mode.label): \(String(format: "%.2g", factor))\u{00D7} Apple Maps")
+        }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
 }
 
 extension View {

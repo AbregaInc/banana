@@ -10,9 +10,12 @@ struct CalendarColorsView: View {
 
     var body: some View {
         Form {
+            let labels = TaskCalendarChoice.groupedLabels(smart.availableCalendars.map { ($0.id, $0.title, $0.sourceTitle) }) {
+                GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0
+            }
             ForEach(byAccount, id: \.account) { group in
                 Section(group.account) {
-                    ForEach(group.calendars) { row($0) }
+                    ForEach(group.calendars) { row($0, name: labels[$0.id] ?? $0.title) }
                 }
             }
             if smart.availableCalendars.isEmpty {
@@ -30,7 +33,7 @@ struct CalendarColorsView: View {
         #endif
     }
 
-    private func row(_ calendar: CalendarSourceInfo) -> some View {
+    private func row(_ calendar: CalendarSourceInfo, name: String) -> some View {
         let shown = smart.shownColor(calendar.id, google: calendar.colorHex)
         return Picker(selection: Binding<String?>(
             get: { smart.settings.calendarColorChoices[calendar.id] },
@@ -48,7 +51,7 @@ struct CalendarColorsView: View {
                 if smart.settings.calendarColorChoices[calendar.id] == nil {
                     Circle().fill(calendarTint(shown)).frame(width: 14, height: 14).accessibilityHidden(true)
                 }
-                Text(calendar.title).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                CalendarSettingsName(name: name).foregroundStyle(.primary)
             }
         }
         #if os(iOS)

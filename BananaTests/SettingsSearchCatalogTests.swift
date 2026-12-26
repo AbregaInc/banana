@@ -49,6 +49,98 @@ final class SettingsSearchCatalogTests: XCTestCase {
         )
     }
 
+    func testOneNavigationOrderAndOneOwnerPerDestination() {
+        let pages = SettingsGroup.allCases.flatMap(\.pages)
+        XCTAssertEqual(pages.count, allPages.count)
+        XCTAssertEqual(Set(pages), allPages)
+        let visible: Set<SettingsPage> = [.permissions, .accounts, .about, .travel, .mail]
+        XCTAssertEqual(SettingsGroup.allCases.flatMap { $0.pages(in: visible) }, [.accounts, .travel, .mail, .permissions, .about])
+        XCTAssertTrue(SettingsGroup.devices.pages(in: visible).isEmpty)
+    }
+
+    func testTravelSearchTargetsLocationsWithoutEnablingOtherFeatures() {
+        var context = iosContext()
+        context.moduleNames = ["Workouts and sleep"]
+        for (query, anchor) in [("Work", "travel.work"), ("office", "travel.work"), ("work address", "travel.work"),
+                                ("Home", "travel.home"), ("Maps", "travel.directions"), ("mode", "travel.mode")] {
+            let first = SettingsSearchCatalog.destinations(for: query, in: context).first
+            XCTAssertEqual(first?.page, .travel, query)
+            XCTAssertEqual(first?.anchor, anchor, query)
+        }
+        XCTAssertTrue(SettingsSearchCatalog.destinations(for: "default starting point", in: context).isEmpty)
+        context.hasBothLocations = true
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "default starting point", in: context).first?.anchor, "travel.start")
+    }
+
+    func testSearchGroupsWithoutHidingSeparateDestinationsOrFloodingThePageMatch() throws {
+        let context = fullMacContext()
+        let walk = SettingsSearchCatalog.destinations(for: " Walk ", in: context)
+        let result = try XCTUnwrap(walk.first)
+        XCTAssertEqual(walk.map(\.page), [.travel])
+        XCTAssertEqual(result.matches, ["Walk short trips", "Usually by"])
+        XCTAssertEqual(result.anchor, "travel.walk")
+        XCTAssertEqual(result.preview, "Walk short trips · Usually by")
+        let calendar = SettingsSearchCatalog.destinations(for: "calendar", in: context)
+        XCTAssertEqual(calendar.first?.page, .calendar)
+        XCTAssertEqual(calendar.first?.matches, [])
+        XCTAssertNil(calendar.first?.anchor)
+        XCTAssertTrue(calendar.contains { $0.page == .accounts })
+        XCTAssertEqual(Set(calendar.map(\.page)).count, calendar.count)
+        XCTAssertTrue(SettingsSearchCatalog.destinations(for: "  \n", in: context).isEmpty)
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "accounts colours", in: context).first?.anchor, "calendar.colors")
+    }
+
+    func testUnavailableFeaturesAndConditionalRowsNeverAdvertiseDeadLinks() {
+        var context = fullMacContext()
+        context.build.hasVoice = false
+        context.build.hasMail = false
+        context.build.hasDesktopLink = false
+        for title in ["Dictation", "Mail", "Desktop Link"] {
+            let pages = SettingsSearchCatalog.destinations(for: title, in: context).map(\.page)
+            XCTAssertTrue(Set(pages).isDisjoint(with: [.dictation, .mail, .desktopLink]))
+        }
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "WhatsApp", in: context).first?.page, .accounts)
+        XCTAssertTrue(SettingsSearchCatalog.destinations(for: "workout cleanup", in: context).isEmpty)
+        XCTAssertTrue(SettingsSearchCatalog.destinations(for: "sleep & recovery", in: context).isEmpty)
+        context.enabledWake = true
+        context.recoveryAvailable = true
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "sleep & recovery", in: context).first?.anchor, "wake.recovery")
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "commute nudges", in: context).first?.anchor, "wake.commute")
+        context.enabledWake = false
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "commute nudges", in: context).first?.anchor, "wake.enabled")
+        var phone = iosContext()
+        XCTAssertTrue(SettingsSearchCatalog.destinations(for: "workout cleanup", in: phone).isEmpty)
+        phone.isPhone = true
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "workout cleanup", in: phone).first?.page, .workouts)
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "spoken shortcuts", in: phone).first?.anchor, "voice.shortcuts")
+    }
+
+    func testSearchExplainsWhyAModuleOrPermissionMatchesTheQuery() {
+        var context = iosContext()
+        context.moduleNames = ["Workouts and sleep", "Notes"]
+        context.permissionNames = ["Reminders", "Apple Music"]
+        let matches = SettingsSearchCatalog.destinations(for: "work", in: context)
+        XCTAssertEqual(matches.first?.anchor, "travel.work")
+        XCTAssertEqual(matches.first { $0.page == .modules }?.preview, "Workouts and sleep")
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "Apple Music", in: context).first?.anchor, "permission.Apple Music")
+        XCTAssertTrue(SettingsSearchCatalog.destinations(for: "Health", in: context).allSatisfy { $0.page != .permissions })
+    }
+
+    func testWatchTransferNamesMatchWhichDeviceActuallySendsTheFiles() {
+        var context = iosContext()
+        for device in [context, fullMacContext()] {
+            let match = SettingsSearchCatalog.destinations(for: "send downloads", in: device).first
+            XCTAssertEqual(match?.matches.first, "Request transfer from iPhone")
+            XCTAssertEqual(match?.anchor, "watch.transfer")
+        }
+        context.isPhone = true
+        let match = SettingsSearchCatalog.destinations(for: "send downloads", in: context).first
+        XCTAssertEqual(match?.matches.first, "Send downloads to Apple Watch")
+        XCTAssertEqual(match?.page, .watch)
+        context.shownPages.remove(.watch)
+        XCTAssertTrue(SettingsSearchCatalog.destinations(for: "send downloads", in: context).isEmpty)
+    }
+
     func testTokenizedMultiWordMatchingAcrossFields() {
         let context = fullMacContext()
 
@@ -65,7 +157,7 @@ final class SettingsSearchCatalogTests: XCTestCase {
         XCTAssertTrue(crossPageHits.contains { $0.title == "Terms" && $0.page == .about })
 
         let accountsColorsHits = SettingsSearchCatalog.results(for: "accounts colors", in: context)
-        XCTAssertTrue(accountsColorsHits.contains { $0.title == "Calendar colors" && $0.page == .accounts })
+        XCTAssertTrue(accountsColorsHits.contains { $0.title == "Calendar colors" && $0.page == .calendar })
     }
 
     func testCaseDiacriticAndWhitespaceHandling() {
@@ -93,8 +185,8 @@ final class SettingsSearchCatalogTests: XCTestCase {
             ("sync health", "Sync Health", .accounts),
             ("sync this device", "Sync this device", .accounts),
             ("sign out", "Sign out", .accounts),
-            ("all-day events", "All-day events", .accounts),
-            ("calendar colors", "Calendar colors", .accounts),
+            ("all-day events", "All-day events", .calendar),
+            ("calendar colors", "Calendar colors", .calendar),
             ("menu bar", "Next meeting in the menu bar", .calendar),
             ("travel time zone", "Second time zone while traveling", .calendar),
             ("who's speaking", "Label who\u{2019}s speaking", .podcasts),
@@ -153,7 +245,7 @@ final class SettingsSearchCatalogTests: XCTestCase {
         XCTAssertFalse(playbackLogHits.contains { $0.title == "Playback log" })
 
         let britishColorHits = SettingsSearchCatalog.results(for: "calendar colours", in: context)
-        XCTAssertTrue(britishColorHits.contains { $0.title == "Calendar colors" && $0.page == .accounts })
+        XCTAssertTrue(britishColorHits.contains { $0.title == "Calendar colors" && $0.page == .calendar })
         XCTAssertFalse(britishColorHits.contains { $0.title == "Calendar colours" })
     }
 

@@ -107,8 +107,13 @@ final class ScreenAtlasUITest: XCTestCase {
             if app.buttons["shell.switcher"].exists { app.buttons["shell.switcher"].tap() }
             if tap(app, "shell.page.settings", label: "Settings", step: "Settings") {
                 keep("settings/settings")
-                for page in ["Accounts & calendars", "Modules", "Calendar", "Travel", "Wake & bedtime", "Podcasts",
-                             "Workouts", "Apple Watch", "iCloud", "Permissions", "About"] {
+                for page in ["Accounts & calendars", "Modules", "Calendar", "Booking", "Travel", "Wake & bedtime",
+                             "Mail", "Podcasts", "Workouts", "Food", "Desktop Link", "Apple Watch", "App icon",
+                             "Dictation", "Permissions", "About"] {
+                    if ["Mail", "Desktop Link", "App icon", "Dictation"].contains(page),
+                       !app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", page)).firstMatch.exists {
+                        continue
+                    }
                     let byID = element(app, "settings.accounts")
                     func find(clearOf share: CGFloat = 0.8) -> XCUIElement? {
                         if page == "Accounts & calendars" && byID.exists { return byID }
@@ -123,7 +128,7 @@ final class ScreenAtlasUITest: XCTestCase {
                     let name = page.lowercased().replacingOccurrences(of: " & ", with: "-").replacingOccurrences(of: " ", with: "-")
                     keep("settings/settings-\(name)")
                     let back = app.navigationBars.buttons.element(boundBy: 0)
-                    if back.exists && back.label != "Done" { back.tap(); usleep(700_000) }
+                    if !element(app, "settings.sidebar").exists && back.exists && back.label != "Done" { back.tap(); usleep(700_000) }
                 }
             }
         }

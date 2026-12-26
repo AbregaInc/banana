@@ -110,7 +110,7 @@ final class VoiceUITests: XCTestCase {
             throw XCTSkip("Only remove a model explicitly installed for this simulator test")
         }
         let app = XCUIApplication()
-        app.launchArguments = ["--settings", "--settings-page", "permissions", "--disable-icloud",
+        app.launchArguments = ["--settings", "--settings-page", "dictation", "--disable-icloud",
                                "-onboardingCompleted", "YES"]
         app.withoutSpaceSync()
         app.launch()
@@ -150,7 +150,7 @@ final class VoiceUITests: XCTestCase {
 
     func testPersonalVocabularyAddAndRemoveInSettings() {
         let app = XCUIApplication()
-        app.launchArguments = ["--settings", "--settings-page", "permissions", "--disable-icloud", "-onboardingCompleted", "YES"]
+        app.launchArguments = ["--settings", "--settings-page", "dictation", "--disable-icloud", "-onboardingCompleted", "YES"]
         app.withoutSpaceSync()
         app.launch()
 

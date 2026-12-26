@@ -362,6 +362,29 @@ final class SideBarShellUITest: XCTestCase {
         keep("settings-from-navigation")
     }
 
+    func testSettingsOfficeSearchOpensWorkWithoutEnteringWake() throws {
+        let app = try launch(["--tab", "plan"])
+        XCTAssertTrue(waitUntil(timeout: 15) { self.switcherButton(app, "Settings") != nil })
+        try XCTUnwrap(switcherButton(app, "Settings")).tap()
+        let field = app.searchFields["Search settings"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("office")
+        let result = app.buttons["settings.result.travel"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.label.contains("Work"))
+        field.typeText("\n")
+        let work = app.buttons["schedule.work"].firstMatch
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["schedule.home"].firstMatch.exists)
+        XCTAssertFalse(app.switches["Plan my wake and bedtime"].exists)
+        keep("settings-travel")
+        work.tap()
+        XCTAssertTrue(app.navigationBars["Work location"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["schedule.work.current"].exists)
+        keep("settings-travel-work")
+    }
+
     func testSettingsSearchGroupsMatchesByDestination() throws {
         let app = try launch(["--tab", "plan"])
         XCTAssertTrue(waitUntil(timeout: 15) { self.switcherButton(app, "Settings") != nil })

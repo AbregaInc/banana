@@ -4,8 +4,8 @@ final class ScreensOpenUITest: XCTestCase {
 
     private let sections = ["Plan", "Workouts", "Food", "Notes", "Library",
                             "Review", "Routines", "Settings"]
-    private let settingsPages = ["Accounts & calendars", "Calendar", "Travel", "Wake & bedtime",
-                                 "Podcasts", "Workouts", "Apple Watch", "iCloud", "Permissions", "About"]
+    private let settingsPages = ["Accounts & calendars", "Modules", "Calendar", "Booking", "Travel", "Wake & bedtime",
+                                 "Podcasts", "Workouts", "Food", "Apple Watch", "Permissions", "About"]
 
     private func rightmost(_ app: XCUIApplication, _ label: String) -> XCUIElement? {
         let matches = app.descendants(matching: .any)
@@ -25,6 +25,13 @@ final class ScreensOpenUITest: XCTestCase {
         if toggle.waitForExistence(timeout: 5) { toggle.tap() }
     }
 
+    private func selectCalendarControl(_ title: String, in app: XCUIApplication) {
+        let option = app.buttons[title].firstMatch
+        if !option.exists || !option.isHittable { app.buttons["calendars.control"].firstMatch.tap() }
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        option.tap()
+    }
+
     func testCalendarInclusionAndNotificationsAreIndependentAndPersist() {
         let app = XCUIApplication()
         app.launchArguments = ["--calendar-settings-preview", "--disable-icloud", "--no-space-sync", "-onboardingCompleted", "YES"]
@@ -34,34 +41,34 @@ final class ScreensOpenUITest: XCTestCase {
         XCTAssertTrue(include.waitForExistence(timeout: 20))
         XCTAssertTrue(app.navigationBars["Calendar visibility"].exists)
         XCTAssertEqual(include.value as? String, "Shown", "Shared calendars are visible by default")
-        app.buttons["Blocks my time"].tap()
+        selectCalendarControl("Blocks my time", in: app)
         let blocks = app.buttons["calendars.block.wife@example.com"]
         XCTAssertTrue(blocks.waitForExistence(timeout: 5))
         XCTAssertEqual(blocks.value as? String, "Does not block my time")
         blocks.tap()
         XCTAssertTrue(waitUntil { blocks.value as? String == "Blocks my time" })
-        app.buttons["Visibility"].tap()
+        selectCalendarControl("Visibility", in: app)
         if include.value as? String == "Hidden" { include.tap() }
-        app.buttons["Notifications"].tap()
+        selectCalendarControl("Notifications", in: app)
         XCTAssertTrue(notify.waitForExistence(timeout: 5))
         if notify.value as? String == "Notifications on" { notify.tap() }
         XCTAssertTrue(waitUntil { notify.value as? String == "Notifications off" })
-        app.buttons["Visibility"].tap()
+        selectCalendarControl("Visibility", in: app)
         XCTAssertEqual(include.value as? String, "Shown", "Muting must keep the calendar enabled")
         include.tap()
-        app.buttons["Notifications"].tap()
+        selectCalendarControl("Notifications", in: app)
         XCTAssertTrue(waitUntil { !notify.isEnabled })
-        app.buttons["Visibility"].tap()
+        selectCalendarControl("Visibility", in: app)
         include.tap()
-        app.buttons["Notifications"].tap()
+        selectCalendarControl("Notifications", in: app)
         XCTAssertTrue(waitUntil { notify.isEnabled })
         XCTAssertEqual(notify.value as? String, "Notifications off", "Re-enabling must retain the mute")
         app.terminate(); app.launch()
         XCTAssertTrue(include.waitForExistence(timeout: 20))
         XCTAssertEqual(include.value as? String, "Shown")
-        app.buttons["Notifications"].tap()
+        selectCalendarControl("Notifications", in: app)
         XCTAssertEqual(notify.value as? String, "Notifications off", "The setting must survive relaunch")
-        app.buttons["Blocks my time"].tap()
+        selectCalendarControl("Blocks my time", in: app)
         XCTAssertTrue(blocks.waitForExistence(timeout: 5))
         XCTAssertEqual(blocks.value as? String, "Blocks my time", "Blocking choice must survive relaunch")
         blocks.tap()
@@ -119,6 +126,7 @@ final class ScreensOpenUITest: XCTestCase {
             row.tap()
             sleep(2)
             assertAlive(app, "opening Settings › \(page)")
+            if app.descendants(matching: .any)["settings.sidebar"].firstMatch.exists { continue }
             let back = ["Settings", "BackButton"]
                 .flatMap { app.navigationBars.buttons.matching(identifier: $0).allElementsBoundByIndex }
                 .last { $0.isHittable }

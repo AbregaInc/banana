@@ -7,7 +7,17 @@ final class LocationSearchModel: NSObject, ObservableObject, MKLocalSearchComple
     @Published var query = "" {
         didSet { scheduleSearch() }
     }
-    @Published var results: [MKLocalSearchCompletion] = []
+    private struct Response {
+        let query: String
+        let results: [MKLocalSearchCompletion]
+        let message: String?
+    }
+
+    @Published private var response: Response?
+    private var cleanQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var currentResponse: Response? { response?.query == cleanQuery ? response : nil }
+    var results: [MKLocalSearchCompletion] { currentResponse?.results ?? [] }
+    var searchMessage: String? { currentResponse?.message }
 
     private let completer = MKLocalSearchCompleter()
     private var searchTask: Task<Void, Never>?
@@ -21,10 +31,20 @@ final class LocationSearchModel: NSObject, ObservableObject, MKLocalSearchComple
 
     nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
         let results = completer.results
-        Task { @MainActor in self.results = results }
+        let fragment = completer.queryFragment
+        Task { @MainActor in
+            guard !fragment.isEmpty, fragment == self.cleanQuery else { return }
+            self.response = Response(query: fragment, results: results, message: results.isEmpty ? "No matching addresses" : nil)
+        }
     }
 
-    nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {}
+    nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
+        let fragment = completer.queryFragment
+        Task { @MainActor in
+            guard !fragment.isEmpty, fragment == self.cleanQuery else { return }
+            self.response = Response(query: fragment, results: [], message: "Address search is unavailable. Try again.")
+        }
+    }
 
     private func scheduleSearch() {
         if suppressNextSearch {
@@ -32,10 +52,10 @@ final class LocationSearchModel: NSObject, ObservableObject, MKLocalSearchComple
             return
         }
         searchTask?.cancel()
-        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = cleanQuery
         guard clean.count >= 2 else {
             completer.queryFragment = ""
-            results = []
+            if response != nil { response = nil }
             return
         }
         searchTask = Task { @MainActor [weak self] in
@@ -47,7 +67,8 @@ final class LocationSearchModel: NSObject, ObservableObject, MKLocalSearchComple
 
     func resolve(_ completion: MKLocalSearchCompletion) async -> (CLLocationCoordinate2D, String)? {
         guard let item = await resolveItem(completion) else { return nil }
-        return (item.location.coordinate, completion.title)
+        let label = [completion.title, completion.subtitle].filter { !$0.isEmpty }.joined(separator: ", ")
+        return (item.location.coordinate, label)
     }
 
     func resolveItem(_ completion: MKLocalSearchCompletion) async -> MKMapItem? {
@@ -60,7 +81,7 @@ final class LocationSearchModel: NSObject, ObservableObject, MKLocalSearchComple
     func finish(with value: String) {
         searchTask?.cancel()
         completer.queryFragment = ""
-        results = []
+        response = nil
         suppressNextSearch = true
         query = value
     }
@@ -222,58 +243,64 @@ struct EventLocationField: View {
     }
 }
 
-enum LocationKind { case home, work }
-
 struct HomeLocationPicker: View {
     var kind: LocationKind = .home
     @EnvironmentObject var smart: SmartScheduleStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = LocationSearchModel()
-    @State private var working = false
+    @State private var lookup: Task<Void, Never>?
     @State private var lookupError: String?
+    @State private var confirmingClear = false
 
-    private var noun: String { kind == .work ? "work" : "home" }
+    private var clearTitle: String { "Clear \(kind.rawValue) address" }
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Button {
-                        Task {
-                            working = true
-                            lookupError = nil
-                            let ok = await smart.useCurrentLocation(for: kind)
-                            working = false
-                            if ok {
-                                dismiss()
-                            } else {
-                                lookupError = smart.errorMessage
-                                    ?? "Couldn't get your current location. Check Location Services in Privacy & Security, or search instead."
+                if let address = smart.settings.locationLabel(for: kind), model.query.isEmpty {
+                    Section {
+                        Text(address)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button(clearTitle, role: .destructive) { confirmingClear = true }
+                            .accessibilityIdentifier("schedule.\(kind.rawValue).clear")
+                            .confirmationDialog("\(clearTitle)?", isPresented: $confirmingClear, titleVisibility: .visible) {
+                                Button(clearTitle, role: .destructive) {
+                                    smart.settings.clearLocation(kind)
+                                    dismiss()
+                                }
+                                Button("Cancel", role: .cancel) {}
                             }
-                        }
-                    } label: {
+                    } header: {
+                        Text("Saved address")
+                    }
+                }
+                Section {
+                    Button { pick(nil) } label: {
                         Label("Use current location", systemImage: "location.fill")
                     }
-                    .tint(DS.Palette.accent)
-                    if let lookupError {
+                    .accessibilityIdentifier("schedule.\(kind.rawValue).current")
+                    if lookup != nil {
+                        ProgressView("Finding location…")
+                    } else if let lookupError {
                         Text(lookupError)
                             .font(.footnote)
                             .foregroundStyle(DS.Palette.danger)
                     }
                 }
-
-                if !model.results.isEmpty {
+                if let message = model.searchMessage {
+                    Text(message).foregroundStyle(.secondary)
+                } else if !model.results.isEmpty {
                     Section("Results") {
                         ForEach(model.results, id: \.self) { result in
                             Button { pick(result) } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(result.title).foregroundStyle(.primary)
+                                    Text(result.title)
                                     if !result.subtitle.isEmpty {
-                                        Text(result.subtitle).font(.subheadline).foregroundStyle(.primary)
-                                            .fixedSize(horizontal: false, vertical: true)
+                                        Text(result.subtitle).font(.subheadline).foregroundStyle(.secondary)
                                     }
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight, alignment: .leading)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -281,31 +308,45 @@ struct HomeLocationPicker: View {
                     }
                 }
             }
-            .searchable(text: $model.query, prompt: "Search your \(noun) address")
-            .navigationTitle(kind == .work ? "Work location" : "Home location")
+            .searchable(text: $model.query, prompt: "Search for an address")
+            .disabled(lookup != nil)
+            .onChange(of: model.query) { lookupError = nil }
+            .navigationTitle("\(kind.title) location")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                SheetCancel { dismiss() }
-            }
-            .overlay {
-                if working { ProgressView().controlSize(.large) }
+                SheetCancel {
+                    lookup?.cancel()
+                    dismiss()
+                }
             }
         }
+        .onDisappear { lookup?.cancel() }
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 520)
         #endif
     }
 
-    private func pick(_ result: MKLocalSearchCompletion) {
-        Task {
-            working = true
-            if let (coord, label) = await model.resolve(result) {
+    private func pick(_ result: MKLocalSearchCompletion?) {
+        guard lookup == nil else { return }
+        lookupError = nil
+        lookup = Task {
+            defer { lookup = nil }
+            if let result {
+                guard let (coord, label) = await model.resolve(result) else {
+                    if !Task.isCancelled { lookupError = "Couldn’t find this address. Try another result." }
+                    return
+                }
+                guard !Task.isCancelled else { return }
                 switch kind {
                 case .home: smart.setHome(latitude: coord.latitude, longitude: coord.longitude, label: label)
                 case .work: smart.setWork(latitude: coord.latitude, longitude: coord.longitude, label: label)
                 }
+            } else {
+                guard await smart.useCurrentLocation(for: kind) else {
+                    if !Task.isCancelled { lookupError = "Couldn’t get your location. Check Location Services or search instead." }
+                    return
+                }
             }
-            working = false
             dismiss()
         }
     }

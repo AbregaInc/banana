@@ -250,6 +250,15 @@ final class VoicePipelineTests: XCTestCase {
         XCTAssertTrue(guardState.begin(first))
     }
 
+    func testVocabularyDraftsRequireAnActionableChange() {
+        XCTAssertFalse(VoiceVocabulary.canAddAlias(observed: "North  end", target: "north end "))
+        XCTAssertFalse(VoiceVocabulary.canAddAlias(observed: "  x ", target: "Work"))
+        XCTAssertTrue(VoiceVocabulary.canAddAlias(observed: "nor hadad", target: "Noor Haddad"))
+        XCTAssertFalse(VoiceVocabulary.canAddShortcut(phrase: " x ", expansion: "Work"))
+        XCTAssertFalse(VoiceVocabulary.canAddShortcut(phrase: "My link", expansion: "  \n"))
+        XCTAssertTrue(VoiceVocabulary.canAddShortcut(phrase: "My link", expansion: "https://plan.example/"))
+    }
+
     func testVocabularyURLProtectionAliasesAndShortcuts() throws {
         let aliases = [
             VocabularyAlias(observed: "nor hadad", target: "Noor Haddad"),

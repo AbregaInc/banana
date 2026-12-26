@@ -1,3 +1,4 @@
+import { distinguishCalendars } from './calendar-settings.js';
 import { shareFeedControls } from './share-feeds.js';
 import { confirmFallbackSelectors, focusAfterConfirm, focusRowConfirm, focusRowTrigger, rowConfirmHTML } from './row-confirm.js';
 import { elementSelectors, isDialogOpen } from './focus-coordinator.js';
@@ -149,8 +150,8 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
     const checkbox = id => `<label class="share-section"><input type="checkbox" data-share-section="${id}" ${draft.policy.sections[id] ? 'checked' : ''}><span><strong>${sections[id][0]}</strong><small>${sections[id][1]}</small></span></label>`;
     const calendarHTML = accounts.map(a => `<fieldset class="share-account"><legend>${esc(a.email)}</legend>
       ${a.error ? `<p class="notice">${a.error === 'reconnect' ? 'Reconnect this account in Banana to choose its calendars.' : 'This account could not be read. Try Refresh.'}</p>` : ''}
-      ${a.calendars.length ? `<div class="share-bulk"><span>Set all in this account:</span>${[['none', 'Off'], ['busy', 'Busy only'], ['details', 'Full details']].map(([mode, label]) => `<button class="text-button" type="button" data-share-bulk="${mode}" data-share-sub="${esc(a.sub)}">${label}</button>`).join('')}</div>` : ''}
-      ${a.calendars.map(c => `<label class="share-calendar"><span>${esc(c.title)}</span><select data-share-calendar="${esc(c.id)}" data-share-sub="${esc(a.sub)}" aria-label="${esc(c.title)} access">
+      ${a.calendars.length ? `<div class="share-bulk"><span>Set all in this account</span>${[['none', 'Not shared'], ['busy', 'Busy only'], ['details', 'Full details']].map(([mode, label]) => `<button class="text-button" type="button" aria-label="${label} for all calendars in ${esc(a.email)}" data-share-bulk="${mode}" data-share-sub="${esc(a.sub)}">${label}</button>`).join('')}</div>` : ''}
+      ${distinguishCalendars(a.calendars).map(c => `<label class="share-calendar"><span>${esc(c.title)}${c.detail ? `<small>${esc(c.detail)}</small>` : ''}</span><select data-share-calendar="${esc(c.id)}" data-share-sub="${esc(a.sub)}" aria-label="${esc([c.title, c.detail, a.email].filter(Boolean).join(', '))} access">
         ${[['none', 'Not shared'], ['busy', 'Busy only'], ['details', 'Full details']].map(([value, label]) => `<option value="${value}" ${picked(a.sub, c.id) === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>`).join('')}
       </fieldset>`).join('');
     const available = new Set(accounts.flatMap(a => a.calendars.map(c => key(a.sub, c.id))));
@@ -160,7 +161,7 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
         const account = accounts.find(a => a.sub === c.sub);
         const reason = !account ? 'Account no longer connected' : account.error === 'reconnect' ? 'Account needs reconnecting' : account.error ? 'Calendar list could not be read' : 'Calendar is no longer listed';
         return `<label class="share-calendar"><span>${esc(c.id)}<small>${esc(account?.email || '')} · ${reason}</small></span>
-          <select data-share-calendar="${esc(c.id)}" data-share-sub="${esc(c.sub)}" aria-label="${esc(c.id)} unavailable calendar access">
+          <select data-share-calendar="${esc(c.id)}" data-share-sub="${esc(c.sub)}" aria-label="${esc([c.id, account?.email, reason].filter(Boolean).join(', '))} access">
             <option value="${c.access}" selected>Keep ${c.access === 'busy' ? 'busy only' : 'full details'}</option>
             <option value="none">Not shared</option></select></label>`;
       }).join('')}</fieldset>` : '';
@@ -169,15 +170,15 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
     const expiry = s => { const date = (s.policy || s.draftPolicy)?.expiresOn; return date ? `${Date.now() >= Date.parse(date) + 86400000 ? 'Expired' : 'Access through'} ${date} (UTC)` : 'No expiration date'; };
     const entries = current.map(s => `<article class="share-invitation" data-share-row="${esc(s.id)}"><div><h3>${esc(s.guestName || s.email)}</h3>${s.guestName ? `<p>${esc(s.email)}</p>` : ''}<span class="share-status">${s.status === 'draft' ? 'Draft · not sent' : s.sendStatus === 'failed' ? 'Email failed · permissions saved' : s.status === 'active' ? 'Connected' : 'Invited'}</span><p>${esc(expiry(s))}</p></div><div class="share-row-actions">${s.policy ? `<a class="text-button" href="/share/${s.id}?preview=published">Preview access ↗</a>` : ''}<a class="text-button" href="#sharing/${s.id}">${s.status === 'draft' ? 'Continue draft' : 'Edit access'}</a>${s.policy ? `<button class="text-button" type="button" data-share-revoke="${esc(s.id)}" aria-expanded="false">Remove access</button>` : ''}</div></article>`).join('');
     const body = ['workouts', 'health', 'nutrition', 'taken'];
-    return `<div class="sharing-intro">${personal ? '' : '<p>Invite someone to a read-only view of the parts of Banana you choose. They sign in with their own Google account.</p>'}<div class="share-actions"><a class="text-button" href="#sharing/personal">Your data feeds</a><button class="text-button" type="button" data-share-action="new">Add new guest</button></div></div>
+    return `<div class="sharing-intro">${personal ? '' : '<p>Guests have read-only access to what you share.</p>'}<div class="share-actions">${personal ? '<a class="text-button" href="#sharing">Guest access</a>' : '<a class="text-button" href="#sharing/personal">Your data feeds</a>'}${showEditor && !draft.id ? '' : '<button class="text-button" type="button" data-share-action="new">Add new guest</button>'}</div></div>
       ${showEditor ? `<section class="share-editor" aria-labelledby="share-editor-title"><div class="section-title"><h2 id="share-editor-title">${personal ? 'New personal feed' : draft.publishedVersion ? 'Edit guest access' : 'Invite a guest'}</h2><span class="share-status">${personal ? 'Read-only connections to your selected data' : draft.publishedVersion ? 'Changes stay private until you publish them' : 'Nothing has been sent'}</span></div>
-      ${!personal ? `<label class="share-email">Google sign-in email<input type="email" id="share-email" autocomplete="email" placeholder="trainer@example.com" value="${esc(draft.email)}" ${draft.publishedVersion ? 'disabled' : ''}><small>Use the email they sign in to Google with. The link alone does not grant access.</small></label>` : ''}
-      <label class="share-email">Access expiration date<input type="date" id="share-expiry" value="${esc(draft.policy.expiresOn || '')}" min="${new Date().toISOString().slice(0,10)}"><small>Optional. Access ends after this date at midnight UTC. Leave blank for no expiration.</small></label>
+      ${!personal ? `<label class="share-email">Guest’s Google email<input type="email" id="share-email" autocomplete="email" placeholder="trainer@example.com" value="${esc(draft.email)}" ${draft.publishedVersion ? 'disabled' : ''}><small>Only this Google account can open the invitation.</small></label>` : ''}
+      <label class="share-email">Access expiration date<input type="date" id="share-expiry" value="${esc(draft.policy.expiresOn || '')}" min="${new Date().toISOString().slice(0,10)}"><small>Access ends at midnight UTC after this date. Leave blank for no expiration.</small></label>
       ${!personal ? `<label class="share-section"><input type="checkbox" id="share-allow-feeds" ${draft.policy.allowFeeds ? 'checked' : ''}><span><strong>Allow external data feeds</strong></span></label>` : ''}
-      <h3>Calendars</h3><p class="subtle">Full details includes titles, notes, locations and meeting links. Busy only shares occupied time. New calendars are not shared automatically.</p>
+      <h3>Calendars</h3><p class="subtle">Full details include titles, notes, locations and meeting links. Busy only shows occupied time. New calendars stay private.</p>
       ${calendarHTML || '<p class="subtle">Connect Google Calendar in Banana to choose calendars here.</p>'}${unavailableHTML}
       <div class="share-extra">${checkbox('personalPlan')}</div>
-      <div class="share-section-heading"><h3>Body</h3><div><button class="text-button" type="button" data-share-body="all">Select all</button><button class="text-button" type="button" data-share-body="none">Clear</button></div></div>
+      <div class="share-section-heading"><h3>Body</h3><div><button class="text-button" type="button" data-share-body="all" aria-label="Select all Body sections">Select all</button><button class="text-button" type="button" data-share-body="none" aria-label="Clear Body sections">Clear</button></div></div>
       <div class="share-sections">${body.map(checkbox).join('')}</div>
       <h3>Other parts of Banana</h3><div class="share-sections">${['notes', 'listening'].map(checkbox).join('')}</div>
       <div class="share-review"><h3>${personal ? 'This connection can read' : 'This guest will see'}</h3><p id="share-scope-summary"></p>${!personal ? `<p class="subtle">Preview the complete guest view first. Changing any permission requires a new preview.</p>
@@ -186,7 +187,7 @@ export function sharingControls({ request, escape: esc, notice, rerender }) {
       <button class="button secondary" type="button" data-share-publish="send" ${dirty || !draft.previewed || busy || !emailEnabled ? 'disabled' : ''}>${draft.publishedVersion ? 'Send invitation again' : 'Send invitation'}</button></div>
       ${!emailEnabled ? '<p class="notice">Email delivery is not configured. You can prepare and preview a draft.</p>' : ''}` : '<section id="share-feed-controls"></section>'}</div></section>` : ''}
       ${!personal && showEditor && list.find(s => s.id === draft.id)?.policy?.allowFeeds ? '<section id="share-feed-controls"></section>' : ''}
-      <section><div class="section-title"><h2 id="share-guests-heading">Your guests</h2></div>${entries || '<p class="subtle">No guests yet. Add a guest and preview their access above.</p>'}</section>
+      <section><div class="section-title"><h2 id="share-guests-heading">Your guests</h2></div>${entries || '<p class="subtle">No guests yet.</p>'}</section>
       ${received.length ? `<section><div class="section-title"><h2>Shared with you</h2></div>${received.map(s => `<a class="record" href="/share/${s.id}"><strong>${esc(s.owner)}</strong><span>Open shared view ↗</span></a>`).join('')}</section>` : ''}
       <dialog id="share-preview-dialog" aria-labelledby="share-preview-title"><div class="dialog-top"><span class="eyebrow">GUEST PREVIEW</span><button class="text-button" type="button" data-share-preview-close aria-label="Close preview">Close ×</button></div><p class="notice error" id="share-preview-error" role="alert"></p><div id="share-preview-content"></div></dialog>`;
   }
