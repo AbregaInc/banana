@@ -141,11 +141,20 @@ final class VoiceVocabulary: ObservableObject {
         }
     }
 
+    nonisolated static func canAddAlias(observed: String, target: String) -> Bool {
+        let heard = cleanTerm(observed)
+        let replacement = cleanTerm(target)
+        return heard.count >= 2 && replacement.count >= 2 && heard.caseInsensitiveCompare(replacement) != .orderedSame
+    }
+
+    nonisolated static func canAddShortcut(phrase: String, expansion: String) -> Bool {
+        cleanTerm(phrase).count >= 2 && !expansion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     func addAlias(observed rawObserved: String, target rawTarget: String) {
+        guard Self.canAddAlias(observed: rawObserved, target: rawTarget) else { return }
         let observed = Self.cleanTerm(rawObserved)
         let target = Self.cleanTerm(rawTarget)
-        guard observed.count >= 2, target.count >= 2,
-              observed.caseInsensitiveCompare(target) != .orderedSame else { return }
         aliases.removeAll { $0.observed.caseInsensitiveCompare(observed) == .orderedSame }
         aliases.append(VocabularyAlias(observed: observed, target: target))
         aliases.sort { $0.observed.localizedCaseInsensitiveCompare($1.observed) == .orderedAscending }
@@ -160,7 +169,7 @@ final class VoiceVocabulary: ObservableObject {
     func addShortcut(phrase rawPhrase: String, expansion rawExpansion: String) {
         let phrase = Self.cleanTerm(rawPhrase)
         let expansion = rawExpansion.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard phrase.count >= 2, !expansion.isEmpty else { return }
+        guard Self.canAddShortcut(phrase: phrase, expansion: expansion) else { return }
         shortcuts.removeAll { $0.phrase.caseInsensitiveCompare(phrase) == .orderedSame }
         shortcuts.append(SpokenShortcut(phrase: phrase, expansion: expansion))
         shortcuts.sort { $0.phrase.localizedCaseInsensitiveCompare($1.phrase) == .orderedAscending }

@@ -1,0 +1,371 @@
+Banana settings • revised hierarchy
+iPhone, iPad, Mac, Apple Watch, widgets and web
+
+• Find something quickly
+  • Set an office → Settings → Travel → Work. Search for “office” or “work address” to get there.
+  • Choose a starting point → Travel → Default starting point, available with two saved addresses.
+  • Change availability → Calendar → Calendar visibility → Blocks my time.
+  • Change an account or resolve a sign-in problem → Accounts & calendars.
+  • Find a voice shortcut → Dictation → Spoken shortcuts in builds with dictation.
+
+• Using the map
+  • The hierarchy below follows the source. No personal settings, account data or device snapshots are used.
+  • Only eligible pages appear. An empty group disappears. Surrounding groups retain their order.
+  • Initial values can be replaced by onboarding, earlier choices or synced settings.
+  • A link from another screen reaches the same preference. Editing an individual item is scoped as described.
+  • Settings by account, device and feature are included. Individual records, diagnostics internals and build flags are excluded.
+
+• Entering Settings
+  • iPhone and compact layouts → one list, then a detail page. A presented sheet has a close action.
+  • Regular-width iPad → sidebar plus detail, starting at Accounts & calendars. Modal presentation can use the compact list.
+  • Mac → Settings window from the app menu, Command–Comma or Command–K → Open Settings
+    • Remembers the last available page and falls back to Accounts & calendars.
+  • Search settings
+    • Type a control, page or familiar term. Tap a result or press Return to open the first.
+    • Results group related controls on one page and show up to two matches plus a count.
+    • An exact page name opens that page. Control results target the relevant row or section where available.
+    • A disabled Wake plan leads to its switch. Searching never changes a preference or asks for a permission.
+    • Split layouts keep the current detail while filtering. Mac brings the sidebar back for a search.
+  • Calendar through Podcasts form one list in main navigation order. Hidden modules leave no gaps.
+  • Compact rows use stable names. Connection problems, active choices and pending permissions take priority.
+  • Split layouts use the same page names and order, with the current values in the detail pane.
+
+• Settings on iPhone, iPad and Mac
+  • Accounts & calendars
+    • Google Calendar
+      • Connect Google Calendar or continue with an account suggested by another device
+      • Connected accounts → read status, reconnect, disconnect one account across devices
+      • Add another Google account, refresh Google calendars, disconnect all Google accounts across devices
+      • Existing busy copies remain in Google Calendar after disconnecting.
+    • Compact layouts → Calendar settings shortcut
+    • Calendar diagnostics → account access, last read, calendar exclusions, refresh or share report
+    • WhatsApp when eligible
+      • Mac → add, reconnect, retry sync, enable Desktop history import if needed, disconnect
+      • iPhone and iPad → linked Mac status, account, refresh, sync key when needed, direct link by code or QR
+      • Direct mobile session → local connection status, relink, history backfill where available, disconnect
+      • Encrypted cloud sync (default on) in supported Mac and relayed mobile states
+    • Banana account
+      • Signed out with connected Google account → sign in again
+      • Signed in → Calendar changes status, pending history and migration progress when applicable
+        • Sync Health when supported and sync is running → consent for workouts, meals and Health data
+        • Sync this device after declining an account change → reopen the sync decision
+        • Sign out on every device with confirmation
+        • Delete account with confirmation and Google verification
+
+  • Modules → shown when there are selectable modules
+    • Always on → Plan and, when included and granted, Email
+    • Optional or Beta modules → Workouts and sleep, Food, Notes and Podcasts when eligible
+    • Workouts and sleep also governs Trends. Workouts and Food require Body access.
+    • Notes has a module switch without a separate Settings page.
+
+  • Calendar
+    • Planner
+      • Week starts on → Monday by default, Saturday or Sunday
+      • Mac → Show morning briefing on Mac (default on)
+    • Calendar visibility → select a control, then a calendar grouped by account
+      • Visibility → show or hide, plus Show private Busy entries for shared calendars
+      • Blocks my time and Notifications → per-calendar choices disabled when hidden
+      • Refresh calendars, loading or connection errors
+    • All-day events → personal, shared and subscribed calendars, birthdays, restore hidden items
+    • Calendar colors → Automatic or a per-calendar override in Banana
+    • Calendar lists keep account context. Identical names within a group add the calendar ID.
+    • Event reminders → independent Banana alerts at start or 5, 10, 15 or 30 minutes before
+      • Initially 5 minutes before and at start. Separate from provider alerts on a new event.
+    • Busy blocks → Google connection and writable calendar required
+      • Task details calendar → hide task titles everywhere or select one writable calendar
+      • Busy blocks → turn on, or confirm turn-off and removal across calendars
+        • On → Calendars receiving busy blocks, grouped by owner account and shared calendars
+        • On → Rebuild busy blocks with confirmation, Reserve time for tasks (default on)
+        • Off → remove remaining Banana busy copies, cleanup progress and retry information
+      • Conditional actions → take over or skip older blocks, review held removals
+      • Read/write status and error details
+    • Mac → Next meeting in the menu bar (default on), Control–Command–J to join
+    • Mac → Second time zone while traveling (default on), Home time zone, use current zone when different
+  • Booking
+    • Your link → claim a suggested or typed name, retry, copy or share
+    • Types → enable a type, open its editor or add a new type
+      • Title and Bookable
+      • Length → preset or custom minutes
+      • Hours → days, from and to, add or remove windows
+      • Places → one or more, with the last selected place locked on
+        • Google Meet
+        • Zoom → Zoom link
+        • Phone → I call them or They call me, with Your number for incoming calls
+        • In person → Address
+        • Other link → Link
+      • Notice, book ahead, gap before, gap after, bookings per day, Hours follow where I am
+      • Existing type → valid edits update immediately, Delete type available when another exists
+      • New type → Save, discard or keep editing
+  • Travel
+    • Locations → available independently of alarm, calendar and commute settings
+      • Home → search for an address, choose current location, replace or clear with confirmation
+      • Work → add, change or clear the work address using the same choices as Home
+      • Default starting point → Home or Work when both exist. Older settings start at Home.
+        • Only one address saved → use it. No saved address → no saved starting point.
+        • A trip arrival or lodging takes precedence. Subsequent legs can use the previous stop or a return home.
+        • This also centers nearby place searches. Wake calculations and return-home rules still use Home.
+    • Directions
+      • Usually by → Drive by default, Transit or Walk
+      • Directions app → Ask the first time by default, Apple Maps or Google Maps
+      • Walk short trips → on by default. The footer shows the configured threshold when enabled.
+    • Saved places → remembered event locations, transport override, edit, forget with Undo
+    • Block travel time → on by default. Requires Busy blocks under Calendar.
+    • Learn from my trips where supported → off by default, iPhone access and learned-trip summary
+  • Wake & bedtime
+    • Plan my wake and bedtime → off by default. When on, reveals the following
+      • Connect Google Calendar if needed or review This week
+      • Sleep → Sleep target (8 hours), Wake before meeting (60 minutes), Time to fall asleep (30 minutes)
+      • Wake window → earliest routine wake (5:30 AM), default wake without meetings (6:30 AM)
+      • Days without meetings → Usual time by default, No alarm or Later by 15–240 minutes
+      • Bedtime reminder → on by default. Wind-down nudge 30 minutes before, also on by default.
+      • Recovery with eligible Body access and workout support → Adapt to sleep & recovery (default on)
+      • Account for travel time → off by default. Requires Home for travel-adjusted wake times.
+        • Leave-by alerts → on by default, available with travel and Home when Commute nudges are off
+      • Commute nudges → off by default. When on, replaces leave-by alerts.
+        • Heads-up → 0–30 minutes, default 5 minutes
+      • Calendar visibility → same choices used throughout Banana, available with calendar access
+    • Travel settings → links to Travel even when Wake is off
+    • Routine editor → global changes persist immediately, including when the routine edit is canceled.
+  • Mail when included and eligible
+    • Email accounts → connect, check mail, add Google account, history status
+    • New mail notifications (default on)
+    • Mac with AI → Prepare reply drafts overnight, then per-account switches for multiple accounts
+      • Last run status and dismiss action
+    • WhatsApp when eligible → opens the same connection controls as Accounts & calendars
+  • Workouts
+    • Distance → miles or kilometers, initially based on locale
+    • Pool length → 25 yards by default, 25 meters, 33⅓ meters or 50 meters
+    • Apple Health
+      • iPhone → import status, workout count, connect or update access, open iOS Settings
+        • Workout cleanup → remove duplicate Banana copies, correct selected pool swims, review other apps
+      • iPad and Mac → phone status and synced count, access and cleanup stay on iPhone
+  • Food
+    • Meal photos → Find meal photos automatically (default off)
+      • Starting from → date
+      • Ask about new meal photos (default on), phone notifications
+      • Photo access, device scan status and system settings when needed
+  • Podcasts
+    • Record where I listen (default off), Skip ads automatically (default on)
+    • Podcast transcripts → local fallback per device, Apple by default or Parakeet
+      • Label who’s speaking when supported, with download size when needed
+    • Auto-sleep at night
+      • Fade-out after → 15, 30, 45, 60 or 90 minutes, default 45
+      • Auto-start at bedtime → default on
+        • Bedtime after → 8, 9, 10 or 11 PM, default 9 PM
+
+  • Devices
+    • Desktop Link in supported AI builds
+      • Mac → Local model
+        • Active model, capacity and status, download or resume, cancel, retry, remove model or partial files
+        • Engine, context and response metrics when available
+        • Personalize mail voice, status and reset when supported
+      • Mac → Share this Mac
+        • Connection status, Use Banana Cloud relay, Start Banana at login
+        • Connected or disconnected devices → disconnect, reconnect or remove
+        • Manual pairing → Tailscale address, QR code and copy pairing code
+      • Mobile → choose Mac, check connection, allow email with Mac model when supported, disconnect
+        • Away from home → save Tailscale address and use Tailscale
+        • Manual pairing → scan QR, choose screenshot or enter pairing code
+    • Apple Watch → available when the build includes podcast support
+      • Audio quality → Original by default, Medium at 48 kbps or Small at 32 kbps
+      • iPhone → transfer progress, pending count and Send downloads to Apple Watch
+      • iPad and Mac → phone status and Request transfer from iPhone
+
+  • General
+    • App icon on mobile or Dock icon on Mac when supported
+      • Gaze → Center by default or one of eight directions
+    • Dictation in voice builds
+      • Offline dictation → download, progress or remove the offline model
+      • Supported Mac → System-wide dictation, Accessibility access
+        • Shortcut → right Option, right Command, Option–Space or Control–Space
+      • Mac → system default or chosen microphone, avoid Bluetooth headset mic, mute while dictating
+      • Mac with Notes → detect meetings and capture meeting audio
+      • Failed dictations → retry or discard recordings
+      • Personal vocabulary → add or remove terms, review learned terms
+      • Spoken shortcuts → spoken phrase and expansion, add or remove
+      • Corrections → heard as and replacement, add or remove
+    • Permissions
+      • Current device → Google, Reminders, Notifications, Location
+        • iPhone → Alarms, plus Health with Workouts
+        • Apple Music with Podcasts
+        • Row actions vary → connect, allowed, open Health or open system settings
+      • iPad and Mac → Your iPhone status for Health when eligible, alarms, notifications and Watch
+    • About
+      • Versions for this device and paired Watch where available
+      • Direct Mac → check for updates, automatic checking and installation
+      • Share usage when allowed, Privacy Policy, Terms
+      • Diagnostics → view, copy, share or clear log
+      • Unsent Reports when present → retry, edit or delete
+      • Credits → source list
+      • Demo entry in eligible development builds
+
+• Contextual defaults and scoped controls outside the Settings window
+  • Plan and Calendar
+    • Plan mode → Day or Week. Mac week span → 2–6 days or full week.
+    • Week zoom and day scroll position where supported
+    • New event → Show as (initially Busy), Alert (10 minutes before), Second alert (off)
+      • Changes become defaults even on Cancel. Existing event edits apply on Save.
+      • Successful creation remembers calendar and timed duration, initially 60 minutes.
+    • Task or reminder → list, schedule a time, block time or duration, priority, repeat and anchor
+      • Last list is remembered on save. Duration uses a shared default of 30 minutes.
+      • Only successful creation of a timed reminder updates the duration default. Edits, canceled or failed saves and date-only tasks leave it alone.
+    • Share availability → meeting length, number of days, include weekends, start and end hours, gap
+      • Initially 30 minutes, 5 days, weekdays, 9 AM–6 PM, no gap
+    • Event location → remember place and transport override. First directions request can choose the maps app. If no address is saved, the place picker offers Home and Work.
+    • Routine → per-routine trigger, time and days, meeting or workout rules, duration and enabled state
+      • Sources → ordered podcast list or Apple Music. Sleep timer → fade interval.
+      • Appearance → part of day and color
+  • Mail and messages
+    • Focus → all or unread per source, save as default, restore defaults, reset to original defaults
+    • Reply composer → Send or Send and archive (default), shared reply preference
+      • Send later is a per-message choice. Formatting bar visibility is remembered by composer style.
+    • Message layout → reading pane and details visibility where supported
+    • Sender actions → block or unblock sender or domain
+    • WhatsApp conversation → disappearing messages for new messages, off or 24 hours, 7 days or 90 days
+  • Podcasts and Notes
+    • Podcast settings per show
+      • Play newest or oldest first, speed from 0.8× to 3×, skip opening from off to 5 minutes
+      • Skip ads → Use default, Always or Never
+      • Narrators and voice filters → include narrators, correct voice classification, skip selected narration
+      • Auto-download → off or latest 1, 3 or 5 unplayed, sync to Watch, use default or override Watch quality
+    • Player → playback speed and sleep timer
+    • Notes → Show archived or Hide archived across devices
+    • Add a note → include playback context for that note
+  • Body and Review
+    • Sleep → Baby duty at night (default off), label individual night wakes
+    • Workout plan builder → per-plan focus, experience, duration, equipment, avoided movements and other preferences
+    • Food → same meal photo controls as Settings, supplements have individual reminders
+    • Review → Week by default, Month or Year
+  • Shell and setup
+    • Sidebar visibility, Plan expansion and compact player expansion where supported
+    • Onboarding → modules, permissions, calendar choices and deferred setup prompts
+    • Account-change and Health sync consent prompts → sync or keep data on this device as applicable
+    • Contact card → remember a matching contact
+    • Problem report → choose screenshot and relevant page context for that report
+
+• Companion surfaces
+  • Apple Watch → health access and workout controls when eligible, agenda, audio and voice actions
+    • Connected phone supplies units, pool length and audio defaults. On-watch speed choices run up to 2×.
+    • Watch complication and iOS agenda widgets use static configurations. Live Activity follows an alarm.
+  • Web client → the full current hierarchy follows below. See settings-web.txt for the web comparison.
+
+• Native source anchors
+  • Banana/Views/SettingsView.swift, SmartScheduleView.swift and the linked feature views
+  • Banana/Model/SettingsSearchCatalog.swift, AppSettings.swift, SmartSchedule.swift, AppModules.swift and ModuleStore.swift
+  • BananaWatch, BananaWatchWidget, BananaWidget and Shared/PlaybackSpeeds.swift
+
+• Web app
+  • Account and navigation
+    • Sign in with Google → own space or an authorized shared view
+    • Refresh, last device sync, account email and Sign out
+    • The desktop sidebar becomes a scrollable strip on narrow screens. The selected page stays in view.
+    • Guests see only permitted destinations. Owners manage settings and guest permissions separately.
+
+  • Calendar → synced preferences
+    • Open Calendar from navigation or Calendar settings from Plans. Both use the existing #calendars route.
+    • Search by name or account when there is more than one calendar.
+      • The filter stays local to the page and survives a preference refresh.
+      • Matching ignores case and accents. The count tracks calendars, including matches by alias.
+    • Account → calendar
+      • Show → include this calendar’s events and eligible busy time in Banana.
+      • Alerts → Banana notifications for that calendar.
+        • Hiding a calendar pauses its alerts and retains the saved choice.
+        • An enabled preference on a hidden calendar is marked Alerts paused.
+      • Choices save individually. Synced settings become editable after the native settings record is ready.
+      • Same-name calendars within an account show their distinct identifiers.
+    • Multiple accounts → one control pair per shared calendar ID
+      • Account emails and alternate names remain visible. This grouping applies to settings only.
+    • Recovery
+      • No accounts → connect in Banana on iPhone or Mac.
+      • Connected but waiting for settings → finish syncing in Banana.
+      • Account requires authorization → reconnect in Banana.
+      • Temporary load failure → Try again. A connected empty list has a separate state.
+    • The web app reads week start, distance unit and Health consent from the signed-in account.
+      • Distance falls back to the browser region if the preference is missing.
+      • Change Home and Work in native Travel. Calendar blocking overrides and private Busy-entry visibility also remain native choices.
+
+  • Plans → browser and view choices
+    • Day or Week → stored by this browser, shared across its sessions until sign-out.
+    • Previous, Today, Next, date picker and day header → displayed period
+    • Filters → date, calendar, person, meeting, all-day, response status and text
+      • One picker option per included calendar ID. The parser still accepts names and account-qualified aliases.
+      • Editing a filter preserves its underlying ID. Enter confirms and Escape restores its prior value.
+
+  • Food, Taken and Workouts → shared browser period
+    • Day or Week, previous, Today, next and date picker
+    • Food and Taken → text search
+    • Workouts → text, date, duration and activity filters
+      • Activity choices include strength, running, walking, cycling, swimming and yoga.
+
+  • Health → browser display choices when Health sync is available
+    • Visible range → 7, 30, 90 or 365 days
+    • Group by → Day, Week or Month
+    • Through date, previous, next and latest complete window
+    • Choose metrics
+      • Sleep duration, Sleep timing & wake-ups, Sleep consistency
+      • Resting heart rate, Walking heart rate, Heart rate variability, VO₂ max, Respiratory rate
+      • Steps, Flights climbed, Walking speed, Active energy, Resting energy, Exercise
+      • Weight, Body fat, Lean body mass, BMI, Height
+      • Workout log when Workouts is available
+      • Height starts hidden. Metric visibility does not grant or withdraw Health access.
+
+  • Listening and Notes → view choices
+    • Listening → text search, History, Shows, Transcripts, Progress and pagination
+    • Notes → text, date and archive filters, pagination
+
+  • Sharing → guest access
+    • Your guests → connected guests, invitations and unsent drafts
+      • Preview access, Edit access or Continue draft
+      • Remove access → confirm or cancel
+    • Invite a guest or edit access
+      • Guest’s Google email → required for guest sign-in and locked after publication
+      • Access expiration date → end of selected date in UTC, blank for no expiration
+      • Allow external data feeds
+      • Calendars → account → calendar
+        • Not shared, Busy only or Full details per calendar or in bulk for one account
+        • Same names are distinguished. Permissions remain independent by account and calendar ID.
+        • Unavailable calendars retain their existing access choice or can be set to Not shared.
+        • New calendars start private.
+      • Routines & reminders → routines, alarms and day plans
+      • Body → Select all or Clear, or choose Workouts, Health trends, Food and Taken individually
+      • Other parts of Banana → Notes and Listening
+      • Scope summary → Preview as guest, review changes and save access or send the invitation when permitted
+        • Permission changes require a new preview. Email delivery depends on configuration.
+    • Shared with you → open an authorized read-only view
+
+  • Sharing → Your data feeds
+    • Personal feed → expiration and the same selectable calendars and sections as guest access
+    • Shared feeds → available only under the applicable sharing policy
+    • Create data feed → private URL, API URL and token copy actions
+    • Developer reference → schema, metadata when available, response preview, parameters and examples
+    • Download a copy → include meal photos, download or cancel
+    • Incomplete calendar response → retry or omit calendars for that request, then restore
+    • Manage feeds → active, expiration date or revoked status, revoke or delete with confirmation
+
+  • Storage boundaries
+    • Calendar preferences and published sharing policies use existing server records.
+    • Health visibility, trend range, grouping, dates, the Body period and saved filters are scoped to this browser, account and shared view.
+    • Plans mode is browser-wide. Explicit Sign out clears the stored view, metric and Plans mode keys.
+    • Calendar search, current page, temporary previews and feed credentials have no new persistent storage.
+    • Review scope includes source and isolated fixture renders. Live Google, device sync, delivery, assistive technology and external feed clients require separate verification.
+
+• Design decisions
+  • A person who wants to set Work should never need to enable a wake plan or a notification first.
+  • Group by the decision being made. Connect accounts in Accounts & calendars, manage event display in Calendar and choose directions in Travel.
+  • Keep local overrides next to the item they affect. Examples include the transport for one place and the playback speed for one podcast.
+  • Show which device performs an action. A request from a companion is distinct from a completed transfer.
+  • Keep status in words. Reserve prominent color for actual choices, problems, status and calendar swatches.
+  • On narrow rows the value moves below its label. The full name, two distinct alternatives and recovery actions must remain reachable.
+  • Preserve deliberate distinctions. Hiding a calendar keeps its notification choice. Guest visibility still belongs to each account and calendar pair.
+  • Prefer system navigation, forms, pickers and search. The existing command and Settings shortcuts remain available.
+
+• References for this design
+  • Superhuman’s searchable settings and mobile access patterns informed direct lookup and contextual routes.
+    • https://help.superhuman.com/hc/en-us/articles/46005619081101-Default-Split-Inbox
+    • https://help.superhuman.com/hc/en-us/articles/46005719737357-Mobile-Navigation
+  • Apple’s Settings and sidebar guidance informed grouping and compact navigation.
+    • https://developer.apple.com/design/human-interface-guidelines/settings
+    • https://developer.apple.com/design/human-interface-guidelines/sidebars
+  • Banana’s UX principles and performance contract apply to the resulting controls.
+    • docs/design/UX-PRINCIPLES.md
+    • docs/performance/ui-performance-contract.md

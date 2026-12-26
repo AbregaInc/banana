@@ -21,7 +21,7 @@ struct BookingSettingsView: View {
     var body: some View {
         Form {
             linkSection
-            typesSection
+            typesSection.id("booking.types")
         }
         .settingsFormStyle()
         .navigationTitle("Booking")
@@ -107,8 +107,7 @@ struct BookingSettingsView: View {
                 Text(center.sitePrefix)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: DS.Space.s) { handleField; useButton }
             }
         } else {
@@ -203,23 +202,19 @@ struct BookingSettingsView: View {
         Section("Types") {
             ForEach(store.types) { entry in
                 HStack(spacing: DS.Space.m) {
+                    let name = entry.type.title.isEmpty ? "Untitled" : entry.type.title
                     Button { editing = entry.id } label: {
-                        HStack(spacing: DS.Space.s) {
-                            Text(entry.type.title.isEmpty ? "Untitled" : entry.type.title)
-                                .foregroundStyle(entry.type.active ? .primary : .secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: DS.Space.s)
-                            Text(DS.duration(minutes: Double(entry.type.minutes)))
-                                .foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
+                        SettingsValueLabel(title: name, value: DS.duration(minutes: Double(entry.type.minutes)))
+                            .foregroundStyle(entry.type.active ? .primary : .secondary)
+                            .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Edit")
                     .accessibilityIdentifier("booking.type.\(entry.type.slug)")
                     Toggle(isOn: Binding(get: { entry.type.active },
                                          set: { on in store.update(entry.id) { $0.active = on } })) {
-                        Text(entry.type.title)
+                        Text("Bookable, \(name)")
                     }
                     .labelsHidden()
                     .accessibilityIdentifier("booking.type.\(entry.type.slug).active")

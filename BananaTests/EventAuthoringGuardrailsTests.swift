@@ -1,5 +1,70 @@
 import XCTest
 
+final class TaskDurationDraftTests: XCTestCase {
+    private let key = "taskAuthoringDurationMinutes"
+
+    private func isolatedDefaults() throws -> UserDefaults {
+        let name = "task-duration-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        return defaults
+    }
+
+    func testOpeningAndCancellingLeaveDurationLocalToTheDraft() throws {
+        let defaults = try isolatedDefaults()
+        var draft = TaskDurationDraft(defaultMinutes: 30, defaults: defaults)
+        XCTAssertEqual(draft.minutes, 30)
+        draft.minutes = 90
+        XCTAssertEqual(TaskDurationDraft(defaultMinutes: 30, defaults: defaults).minutes, 30)
+        XCTAssertNil(defaults.object(forKey: key))
+    }
+
+    @MainActor
+    func testSavingATimedReminderRemembersTheDurationOnlyAfterCreation() async throws {
+        let defaults = try isolatedDefaults()
+        defaults.set(45, forKey: key)
+        var draft = TaskDurationDraft(defaultMinutes: 30, defaults: defaults)
+        XCTAssertEqual(draft.minutes, 45)
+        draft.minutes = 90
+        await draft.save(isNew: true, hasTime: true, defaults: defaults) { minutes in
+            XCTAssertEqual(minutes, 90)
+            XCTAssertEqual(defaults.integer(forKey: self.key), 45)
+        }
+        XCTAssertEqual(TaskDurationDraft(defaultMinutes: 30, defaults: defaults).minutes, 90)
+    }
+
+    @MainActor
+    func testEditingAndDateOnlySavesPreservePerItemMinutesAndLeaveTheDefaultAlone() async throws {
+        let defaults = try isolatedDefaults()
+        defaults.set(45, forKey: key)
+        for (isNew, hasTime) in [(false, true), (false, false), (true, false)] {
+            var draft = TaskDurationDraft(defaultMinutes: 30, defaults: defaults)
+            draft.minutes = 120
+            XCTAssertEqual(defaults.integer(forKey: key), 45)
+            var saved: Int?
+            await draft.save(isNew: isNew, hasTime: hasTime, defaults: defaults) { saved = $0 }
+            XCTAssertEqual(saved, 120)
+            XCTAssertEqual(defaults.integer(forKey: key), 45)
+        }
+    }
+
+    @MainActor
+    func testFailedCreationRetainsDraftAndPreviousDefault() async throws {
+        enum Failure: Error { case rejected }
+        let defaults = try isolatedDefaults()
+        defaults.set(45, forKey: key)
+        var draft = TaskDurationDraft(defaultMinutes: 30, defaults: defaults)
+        draft.minutes = 15
+        do {
+            try await draft.save(isNew: true, hasTime: true, defaults: defaults) { _ in throw Failure.rejected }
+            XCTFail("Expected the save error")
+        } catch Failure.rejected {
+            XCTAssertEqual(draft.minutes, 15)
+            XCTAssertEqual(defaults.integer(forKey: key), 45)
+        }
+    }
+}
+
 final class EventAuthoringGuardrailsTests: XCTestCase {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private var end: Date { start.addingTimeInterval(3_600) }

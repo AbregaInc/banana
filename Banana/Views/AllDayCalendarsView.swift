@@ -1,5 +1,25 @@
 import SwiftUI
 
+struct CalendarSettingsName: View {
+    let name: String
+
+    var body: some View {
+        let parts = name.split(separator: "\n", maxSplits: 1)
+        VStack(alignment: .leading, spacing: DS.Space.hair) {
+            Text(verbatim: TaskCalendarChoice.wrappingLabel(parts.first.map(String.init) ?? name))
+            if parts.count > 1 {
+                Text(verbatim: TaskCalendarChoice.wrappingLabel(String(parts[1])))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: name))
+    }
+}
+
 struct IndividualCalendarsView: View {
     @EnvironmentObject private var smart: SmartScheduleStore
     @ObservedObject private var google = GoogleCalendarService.shared
@@ -10,33 +30,36 @@ struct IndividualCalendarsView: View {
         (previewCalendars ?? google.calendars).filter { !$0.isDeleted && !$0.isHidden }
     }
 
-    private var accounts: [String] {
-        Set(calendars.map(\.accountEmail)).sorted()
-    }
-
     private enum Control: String, CaseIterable { case visibility = "Visibility", blocking = "Blocks my time", notifications = "Notifications" }
     @State private var control: Control = .visibility
 
     var body: some View {
         Form {
+            let available = calendars
+            let byAccount = Dictionary(grouping: available, by: \.accountEmail)
+            let labels = TaskCalendarChoice.groupedLabels(available.map { ($0.id, $0.displayTitle, $0.accountEmail) }) { $0 }
             Section {
-                Picker("Calendar control", selection: $control) {
+                let picker = Picker("Calendar control", selection: $control) {
                     ForEach(Control.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                ViewThatFits(in: .horizontal) {
+                    picker.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+                    picker.pickerStyle(.menu)
+                }
                 .accessibilityIdentifier("calendars.control")
             }
-            if calendars.isEmpty {
+            if available.isEmpty {
                 Section {
                     Text(google.isConnected ? "No calendars loaded. Refresh to try again." : "Connect a Google account to choose its calendars.")
                         .foregroundStyle(.secondary)
                 }
             }
-            ForEach(accounts, id: \.self) { account in
+            ForEach(byAccount.keys.sorted(), id: \.self) { account in
                 Section {
-                    ForEach(calendars.filter { $0.accountEmail == account }
+                    ForEach((byAccount[account] ?? [])
                         .sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }) { calendar in
-                        calendarRow(calendar)
+                        let name = labels[calendar.id] ?? calendar.displayTitle
+                        calendarRow(calendar, name: name)
                         if control == .visibility && !calendar.isOwnedByAccount {
                             Toggle("Show private Busy entries", isOn: Binding(
                                 get: { !smart.settings.hiddenSharedAvailabilityCalendarIDs.contains(calendar.id) },
@@ -45,10 +68,13 @@ struct IndividualCalendarsView: View {
                                     else { smart.settings.hiddenSharedAvailabilityCalendarIDs.insert(calendar.id) }
                                 }))
                             .font(.subheadline)
+                            .accessibilityLabel("Show private Busy entries for \(name)")
                         }
                     }
                 } header: {
                     Text(verbatim: account.isEmpty ? "Calendars" : account)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textCase(nil)
                 }
             }
             if google.isConnected {
@@ -73,7 +99,7 @@ struct IndividualCalendarsView: View {
         #endif
     }
 
-    private func calendarRow(_ calendar: GoogleCalendar) -> some View {
+    private func calendarRow(_ calendar: GoogleCalendar, name: String) -> some View {
         let included = inclusion(calendar).wrappedValue
         let selected = control == .visibility ? included : included && (control == .blocking ? blocking(calendar).wrappedValue : notifications(calendar).wrappedValue)
         let disabled = control != .visibility && !included
@@ -84,7 +110,7 @@ struct IndividualCalendarsView: View {
         } label: {
             HStack(spacing: 12) {
                 Circle().fill(calendarColor(calendar)).frame(width: 12, height: 12)
-                Text(calendar.displayTitle).foregroundStyle(disabled ? .secondary : .primary)
+                CalendarSettingsName(name: name).foregroundStyle(disabled ? .secondary : .primary)
                 Spacer()
                 if disabled {
                     Text("Hidden").font(.subheadline).foregroundStyle(.secondary)
@@ -94,12 +120,12 @@ struct IndividualCalendarsView: View {
                     .opacity(selected ? 1 : 0)
                     .accessibilityHidden(true)
             }
-            .frame(minHeight: 30)
+            .frame(minHeight: DS.Row.minHeight)
             .contentShape(Rectangle())
         }
         .disabled(disabled)
-        .accessibilityLabel(calendar.displayTitle)
-        .accessibilityValue(control == .visibility ? (included ? "Shown" : "Hidden") : (control == .blocking ? (selected ? "Blocks my time" : "Does not block my time") : (selected ? "Notifications on" : "Notifications off")))
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityValue(disabled ? "Hidden" : control == .visibility ? (included ? "Shown" : "Hidden") : (control == .blocking ? (selected ? "Blocks my time" : "Does not block my time") : (selected ? "Notifications on" : "Notifications off")))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("calendars.\(control == .visibility ? "include" : control == .blocking ? "block" : "notify").\(calendar.id)")
     }
@@ -147,11 +173,13 @@ struct AllDayCalendarsView: View {
 
     var body: some View {
         Form {
-            let owned = readable.filter { $0.isOwnedByAccount }
-            let others = readable.filter { !$0.isOwnedByAccount }
+            let available = readable
+            let labels = TaskCalendarChoice.labels(available.map { ($0.id, $0.displayTitle, $0.accountEmail) }) { $0 }
+            let owned = available.filter { $0.isOwnedByAccount }
+            let others = available.filter { !$0.isOwnedByAccount }
             if !owned.isEmpty {
                 Section {
-                    ForEach(owned, id: \.id) { toggle($0, isOwner: true) }
+                    ForEach(owned, id: \.id) { toggle($0, name: labels[$0.id] ?? $0.displayTitle, isOwner: true) }
                 } header: {
                     Text("Your calendars")
                 } footer: {
@@ -160,11 +188,11 @@ struct AllDayCalendarsView: View {
             }
             if !others.isEmpty {
                 Section {
-                    ForEach(others, id: \.id) { toggle($0, isOwner: false) }
+                    ForEach(others, id: \.id) { toggle($0, name: labels[$0.id] ?? $0.displayTitle, isOwner: false) }
                 } header: {
                     Text("Shared and subscribed")
                 } footer: {
-                    Text("Shown by default. Showing an event does not make you unavailable; use Blocks my time in Calendar visibility to choose that.")
+                    Text("Shown by default. To change availability, choose Blocks my time in Calendar visibility.")
                 }
             }
             Section {
@@ -178,7 +206,7 @@ struct AllDayCalendarsView: View {
                 Section {
                     ForEach(hidden, id: \.self) { title in
                         HStack {
-                            Text(title.capitalizedFirst).lineLimit(1)
+                            Text(title.capitalizedFirst).fixedSize(horizontal: false, vertical: true)
                             Spacer()
                             Button("Show") { smart.settings.allDayHiddenTitles.remove(title) }
                                 .buttonStyle(.inline)
@@ -203,7 +231,7 @@ struct AllDayCalendarsView: View {
         #endif
     }
 
-    private func toggle(_ calendar: GoogleCalendar, isOwner: Bool) -> some View {
+    private func toggle(_ calendar: GoogleCalendar, name: String, isOwner: Bool) -> some View {
         Toggle(isOn: Binding(
             get: {
                 AllDayEvents.shows(calendarID: calendar.id, isOwner: isOwner,
@@ -219,12 +247,7 @@ struct AllDayCalendarsView: View {
                     smart.settings.allDayShownCalendarIDs.remove(calendar.id)
                 }
             })) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(calendar.displayTitle).lineLimit(1)
-                if !calendar.accountEmail.isEmpty, calendar.accountEmail != calendar.displayTitle {
-                    Text(calendar.accountEmail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
+            CalendarSettingsName(name: name)
         }
         .accessibilityIdentifier("allDay.calendar.\(calendar.id)")
     }

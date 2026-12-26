@@ -1,5 +1,22 @@
 import Foundation
 
+struct TaskDurationDraft {
+    private static let key = "taskAuthoringDurationMinutes"
+    var minutes: Int
+
+    init(defaultMinutes: Int, defaults: UserDefaults = .standard) {
+        let saved = defaults.integer(forKey: Self.key)
+        minutes = saved > 0 ? saved : defaultMinutes
+    }
+
+    @MainActor
+    func save(isNew: Bool, hasTime: Bool, defaults: UserDefaults = .standard,
+              write: (Int) async throws -> Void) async rethrows {
+        try await write(minutes)
+        if isNew && hasTime { defaults.set(minutes, forKey: Self.key) }
+    }
+}
+
 enum EventEditorAlert: Equatable, Sendable {
     case saveFailed(String)
     case deleteFailed(String)

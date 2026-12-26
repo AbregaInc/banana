@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 
 enum WeekendMode: String, Codable, CaseIterable, Identifiable {
@@ -8,11 +9,18 @@ enum WeekendMode: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .hold: return "Hold the same wake"
-        case .sleepIn: return "Let me sleep in"
-        case .later: return "A bit later"
+        case .hold: return "Usual time"
+        case .sleepIn: return "No alarm"
+        case .later: return "Later"
         }
     }
+}
+
+enum LocationKind: String, Codable, Identifiable, Sendable {
+    case home, work
+
+    var id: Self { self }
+    var title: String { self == .home ? "Home" : "Work" }
 }
 
 struct SmartScheduleSettings: Codable, Equatable {
@@ -71,9 +79,57 @@ struct SmartScheduleSettings: Codable, Equatable {
     var workLatitude: Double?
     var workLongitude: Double?
     var workLabel: String?
+    var defaultTravelStart: LocationKind = .home
 
-    var hasHome: Bool { homeLatitude != nil && homeLongitude != nil }
-    var hasWork: Bool { workLatitude != nil && workLongitude != nil }
+    var homeCoordinate: CLLocationCoordinate2D? {
+        guard let homeLatitude, let homeLongitude else { return nil }
+        return CLLocationCoordinate2D(latitude: homeLatitude, longitude: homeLongitude)
+    }
+
+    var workCoordinate: CLLocationCoordinate2D? {
+        guard let workLatitude, let workLongitude else { return nil }
+        return CLLocationCoordinate2D(latitude: workLatitude, longitude: workLongitude)
+    }
+
+    var hasHome: Bool { homeCoordinate != nil }
+    var hasWork: Bool { workCoordinate != nil }
+    var wakeTravelOrigin: CLLocationCoordinate2D? { accountForTravel ? homeCoordinate : nil }
+    var offersLeaveByAlerts: Bool { wakeTravelOrigin != nil && !commuteAlerts }
+
+    var travelStart: LocationKind? {
+        if hasHome && hasWork { return defaultTravelStart }
+        if hasHome { return .home }
+        return hasWork ? .work : nil
+    }
+
+    func initialTravelOrigin(arrival: CLLocationCoordinate2D? = nil, lodging: CLLocationCoordinate2D? = nil) -> CLLocationCoordinate2D? {
+        if let origin = arrival ?? lodging { return origin }
+        switch travelStart {
+        case .home: return homeCoordinate
+        case .work: return workCoordinate
+        case nil: return nil
+        }
+    }
+
+    func locationLabel(for kind: LocationKind) -> String? {
+        guard (kind == .home ? hasHome : hasWork) else { return nil }
+        let label = (kind == .home ? homeLabel : workLabel)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return label?.isEmpty == false ? label : "Saved location"
+    }
+
+    mutating func clearLocation(_ kind: LocationKind) {
+        switch kind {
+        case .home:
+            homeLatitude = nil
+            homeLongitude = nil
+            homeLabel = nil
+        case .work:
+            workLatitude = nil
+            workLongitude = nil
+            workLabel = nil
+            defaultTravelStart = .home
+        }
+    }
 }
 
 extension SmartScheduleSettings {
@@ -126,6 +182,7 @@ extension SmartScheduleSettings {
         workLatitude = try c.decodeIfPresent(Double.self, forKey: .workLatitude) ?? workLatitude
         workLongitude = try c.decodeIfPresent(Double.self, forKey: .workLongitude) ?? workLongitude
         workLabel = try c.decodeIfPresent(String.self, forKey: .workLabel) ?? workLabel
+        defaultTravelStart = (try? c.decode(LocationKind.self, forKey: .defaultTravelStart)) ?? .home
     }
 }
 
