@@ -735,11 +735,25 @@ final class BookingCenterTests: XCTestCase {
         XCTAssertNil(center.pendingHandle)
     }
 
-    func testPreviewClaimFailOnceFailsThenSucceedsOnRetry() async {
-        let center = BookingCenter(defaults: defaults, arguments: ["--booking-preview", "--booking-claim-fail-once"]) { _ in
-            XCTFail("Preview must never contact the service")
-            return nil
+    func testClaimRetryUsesPreviewOnlyInDebugBuilds() async {
+        var serviceAttempts = 0
+        let center = BookingCenter(defaults: defaults, arguments: ["--booking-preview", "--booking-claim-fail-once"]) { call in
+            guard case let .claimHandle(handle, _) = call else {
+                XCTFail("Only a handle claim is expected")
+                return nil
+            }
+            XCTAssertEqual(handle, "noor")
+            serviceAttempts += 1
+            if serviceAttempts == 1 { return nil }
+            return (Data(#"{"handle":"noor","link":"https://book.bananatheapp.com/noor"}"#.utf8), 200)
         }
+        #if DEBUG
+        XCTAssertTrue(center.isPreview)
+        let expectedAttempts = 0
+        #else
+        XCTAssertFalse(center.isPreview)
+        let expectedAttempts = 2
+        #endif
 
         XCTAssertTrue(center.claim("noor"))
         await center.waitForClaim()
@@ -751,5 +765,6 @@ final class BookingCenterTests: XCTestCase {
         XCTAssertEqual(center.claimStatus, .idle)
         XCTAssertNil(center.pendingHandle)
         XCTAssertEqual(center.state.handle, "noor")
+        XCTAssertEqual(serviceAttempts, expectedAttempts)
     }
 }
