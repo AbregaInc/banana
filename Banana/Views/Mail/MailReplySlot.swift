@@ -6,6 +6,7 @@ struct MailReplySlot: View {
     @ObservedObject var navigation: MailNavigation
     let conversation: MailConversationID
     let draft: MailDraftID?
+    let preview: MailDraft?
     let inline: Bool
     let reveal: () -> Void
     @Environment(\.bottomBarShell) private var bottomBarShell
@@ -16,7 +17,8 @@ struct MailReplySlot: View {
             MailReplySlotComposer(session: session, composer: composer, conversation: conversation,
                                   inline: inline, reveal: reveal)
         } else if let draft {
-            MailDraftMarker(session: session, conversation: conversation, draft: draft)
+            MailDraftMarker(session: session, navigation: session.navigation, conversation: conversation, draft: draft,
+                            loaded: preview?.id == draft ? preview : nil)
         }
     }
 }
@@ -41,11 +43,15 @@ private struct MailReplySlotComposer: View {
 
 private struct MailDraftMarker: View {
     let session: MailSession
+    @ObservedObject var navigation: MailNavigation
     let conversation: MailConversationID
     let draft: MailDraftID
-    @State private var loaded: MailDraft?
+    let loaded: MailDraft?
 
-    private var isOvernightAI: Bool { draft.isOvernightAI }
+    private var isOvernightAI: Bool {
+        guard let loaded, loaded.id == draft else { return false }
+        return loaded.receivedOvernight ?? (loaded.editToken == "local" && draft.isOvernightAI)
+    }
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
@@ -84,7 +90,10 @@ private struct MailDraftMarker: View {
             Spacer(minLength: DS.Space.s)
             Button("Continue") { resume() }
                 .accessibilityIdentifier(MailID.continueDraft)
-            Button("Discard") { session.discardKept(draft) }
+            Button("Discard") {
+                if let loaded { session.discardKept(loaded) }
+            }
+                .disabled(loaded?.format != .banana)
                 .accessibilityIdentifier(MailID.discard)
         }
         .padding(DS.Space.m)
@@ -92,8 +101,8 @@ private struct MailDraftMarker: View {
         .dsCard()
         .contentShape(Rectangle())
         .onTapGesture { resume() }
-        .task(id: draft) { loaded = await session.source.draft(draft) }
         .accessibilityElement(children: .contain)
+        .disabled(navigation.discardingDrafts.contains(draft))
         .accessibilityIdentifier(MailID.draftMarker)
     }
 
@@ -120,6 +129,7 @@ private struct MailDraftMarker: View {
     }
 
     private func resume() {
+        guard !session.discardPending(draft) else { return }
         let host: MailConversationID? = loaded.map { $0.isReply || $0.isForward ? $0.conversation : nil }
             ?? (conversation.thread.hasPrefix("local:") ? nil : conversation)
         let style = loaded.flatMap(MailComposerModel.replyStyle(for:))

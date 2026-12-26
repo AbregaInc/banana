@@ -221,6 +221,7 @@ struct MailConversationContent: View {
                         }
                         MailReplySlot(session: session, navigation: session.navigation,
                                       conversation: reader.id, draft: reader.conversation?.draft,
+                                      preview: reader.conversation?.draftPreview,
                                       inline: inlineComposer) {
                             proxy.scrollTo(Self.replySlot, anchor: .top)
                         }

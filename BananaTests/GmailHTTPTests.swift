@@ -19,6 +19,22 @@ final class GmailHTTPTests: XCTestCase {
         config.protocolClasses = [ResponseProtocol.self]
         return GmailHTTP(configuration: config, maximumBytes: cap, networkAllowed: { allowed })
     }
+    func testDraftOriginRequiresACloudReceiptForTheExactGmailRevision() async throws {
+        let raw = Data(#"{"id":"draft","confirmedOvernight":true,"message":{"id":"original","threadId":"thread","labelIds":["DRAFT"],"payload":{"mimeType":"text/plain","headers":[{"name":"X-Banana-Overnight-Revision","value":"original"}]}}}"#.utf8)
+        let untrusted = try JSONDecoder().decode(GmailDraftValue.self, from: raw)
+        XCTAssertFalse(untrusted.confirmedOvernight)
+        for revision: String? in [nil, "", "changed", "original"] {
+            let api = GmailHTTP(cloudTransport: { _, _, _, _, _ in
+                .init(data: raw, overnightRevision: revision)
+            }, networkAllowed: { true })
+            let result = try await api.draft(token: "opaque-route", id: "draft")
+            XCTAssertEqual(result.confirmedOvernight, revision == "original")
+            do {
+                _ = try await api.draft(token: "opaque-route", id: "different")
+                XCTFail("Another draft returned")
+            } catch { XCTAssertEqual(error as? GmailError, .malformed) }
+        }
+    }
     func testDraftWritesUseOnlyCloudTransportAndPreserveTheDurableIdentity() async throws {
         let request = GmailDraftMutation(operationID: "10000000-0000-4000-8000-000000000001", email: "noor@plan.example", action: .send, id: "draft", expectedMessageID: "version", content: nil)
         let api = GmailHTTP(draftTransport: { reference, body in
@@ -74,11 +90,11 @@ final class GmailHTTPTests: XCTestCase {
             XCTAssertEqual(path, ["labels"]); XCTAssertEqual(method, "POST"); XCTAssertTrue(query.isEmpty)
             let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(body)) as? [String: String])
             XCTAssertEqual(sent, ["name": "Banana/Returned", "labelListVisibility": "labelHide", "messageListVisibility": "hide"])
-            return Data(#"{"id":"Label_9","name":"Banana/Returned","type":"user"}"#.utf8)
+            return .init(data: Data(#"{"id":"Label_9","name":"Banana/Returned","type":"user"}"#.utf8))
         }, networkAllowed: { true })
         let label = try await api.createLabel(token: "opaque-route", name: "Banana/Returned")
         XCTAssertEqual(label.id, "Label_9")
-        let wrong = GmailHTTP(cloudTransport: { _, _, _, _, _ in Data(#"{"id":"Label_9","name":"Receipts"}"#.utf8) }, networkAllowed: { true })
+        let wrong = GmailHTTP(cloudTransport: { _, _, _, _, _ in .init(data: Data(#"{"id":"Label_9","name":"Receipts"}"#.utf8)) }, networkAllowed: { true })
         do { _ = try await wrong.createLabel(token: "opaque-route", name: "Banana/Returned"); XCTFail("another label accepted") }
         catch { XCTAssertEqual(error as? GmailError, .malformed) }
     }

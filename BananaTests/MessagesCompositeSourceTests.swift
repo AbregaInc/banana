@@ -1257,6 +1257,27 @@ final class MessagesCompositeSourceTests: XCTestCase {
         )
     }
 
+    func testSlowDraftDiscardKeepsItsReceiptAndUndoAcrossUnrelatedListActions() async throws {
+        let email = DelayedEmailArchiveSource(appliedThrough: 210)
+        let source = MessagesCompositeSource(email: email, controller: MessagesInboxController(defaults: nil),
+                                             whatsApp: MockWhatsAppFeed(chats: []), sortKeyScale: 1)
+        let draft = await email.newDraft(.new(account: nil))
+        var received: [MailReceipt] = []
+        let observation = source.observeEvents { event in
+            if case .applied(let receipt, _) = event { received.append(receipt) }
+        }
+        defer { withExtendedLifetime(observation) {} }
+        let receipt = source.discard(MailDraftDiscard(viewed: draft))
+        XCTAssertNil(receipt.count)
+        let raw = try XCTUnwrap(email.appliedSequences.last)
+        for _ in 0...MailUndoStack.depth * 2 {
+            _ = source.apply(.read(true), to: .conversations([draft.conversation]))
+        }
+        email.emitApplied(sequence: raw)
+        XCTAssertEqual(received, [receipt])
+        XCTAssertNotEqual(source.undo(receipt).sequence, 0)
+    }
+
     func testUndoRestoresTheRowBeforeRefreshWhenTheMailStoreHasPriorActions() throws {
         let email = DelayedEmailArchiveSource(appliedThrough: 210)
         let feed = MockWhatsAppFeed(chats: [])
@@ -1741,6 +1762,13 @@ private final class DelayedEmailArchiveSource: MailSource {
     private var eventObservers: [UUID: @MainActor (MailEvent) -> Void] = [:]
     private var nextSequence: UInt64 = 0
     private(set) var appliedSequences: [UInt64] = []
+
+    func newDraft(_ kind: MailDraftKind) async -> MailDraft { await backing.newDraft(kind) }
+    func discard(_ request: MailDraftDiscard) -> MailReceipt {
+        nextSequence += 1
+        appliedSequences.append(nextSequence)
+        return MailReceipt(sequence: nextSequence, count: nil)
+    }
 
     init(appliedThrough: UInt64 = 0) {
         nextSequence = appliedThrough

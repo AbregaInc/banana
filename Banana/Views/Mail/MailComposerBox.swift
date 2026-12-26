@@ -254,6 +254,7 @@ struct MailComposerBox: View {
         .composerShortcut(",", [.command, .shift])
         .accessibilityLabel("Discard draft")
         .accessibilityIdentifier(MailID.discard)
+        .disabled(!model.canDiscard)
         .help("Discard draft (\u{21E7}\u{2318},)")
     }
 
@@ -464,13 +465,28 @@ struct MailDiscardDraftItem: View {
 
     var body: some View {
         let state = commands.snapshot
-        if state.hasComposer || state.draft != nil {
-            Button(role: .destructive) {
-                if state.hasComposer { session.discardComposer() }
-                else if let draft = state.draft { session.discardKept(draft) }
-            } label: { Label("Discard draft", systemImage: "trash") }
-                .accessibilityIdentifier(MailID.discardDraft)
+        if state.hasComposer, let composer = session.composer {
+            MailDiscardEditorButton(session: session, model: composer)
+        } else if let preview = state.draftPreview {
+            Button(role: .destructive) { session.discardKept(preview) } label: {
+                Label("Discard draft", systemImage: "trash")
+            }
+            .disabled(preview.format != .banana)
+            .accessibilityIdentifier(MailID.discardDraft)
         }
+    }
+}
+
+private struct MailDiscardEditorButton: View {
+    let session: MailSession
+    @ObservedObject var model: MailComposerModel
+
+    var body: some View {
+        Button(role: .destructive) {
+            if session.composer === model { session.discardComposer() }
+        } label: { Label("Discard draft", systemImage: "trash") }
+            .disabled(!model.canDiscard)
+            .accessibilityIdentifier(MailID.discardDraft)
     }
 }
 

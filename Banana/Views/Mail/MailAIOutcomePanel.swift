@@ -1,6 +1,21 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
+struct MailDraftProvenance: View {
+    let overnight: Bool
+
+    var body: some View {
+        Label(overnight ? "AI overnight draft" : "AI draft", systemImage: "sparkles")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(DS.Palette.accent)
+            .padding(.horizontal, DS.Space.xs)
+            .padding(.vertical, DS.Space.hair)
+            .background(DS.Palette.accent.opacity(DS.Tint.soft), in: Capsule())
+            .accessibilityLabel(overnight ? "AI prepared overnight draft" : "AI prepared draft")
+            .accessibilityIdentifier(MailID.composerAssistantProvenance)
+    }
+}
+
 struct MailAIOutcomePanel: View {
     let display: MailAIDisplay
     let feedback: MailAIFeedback
@@ -56,14 +71,7 @@ struct MailAIOutcomePanel: View {
     }
 
     @ViewBuilder private var draftProvenanceLeading: some View {
-        Label(feedback.overnight ? "AI overnight draft" : "AI draft", systemImage: "sparkles")
-            .font(.caption.weight(.medium))
-            .foregroundStyle(DS.Palette.accent)
-            .padding(.horizontal, DS.Space.xs)
-            .padding(.vertical, DS.Space.hair)
-            .background(DS.Palette.accent.opacity(DS.Tint.soft), in: Capsule())
-            .accessibilityLabel(feedback.overnight ? "AI prepared overnight draft" : "AI prepared draft")
-            .accessibilityIdentifier(MailID.composerAssistantProvenance)
+        MailDraftProvenance(overnight: feedback.overnight)
         if canUndo, let undo {
             Button("Undo", action: undo)
                 .buttonStyle(.plain)

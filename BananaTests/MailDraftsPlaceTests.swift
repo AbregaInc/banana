@@ -156,7 +156,8 @@ final class MailDraftsPlaceTests: XCTestCase {
     func testDiscardingTheMarkInAConversationUpdatesDraftsToo() async throws {
         let h = MailWriteHarness()
         let ids = await threeDrafts(h)
-        h.session.discardKept(ids[1])
+        let preview = await h.source.draft(ids[1])
+        h.session.discardKept(try XCTUnwrap(preview))
         XCTAssertEqual(h.count(.drafts), 2)
         XCTAssertEqual(h.toasts.last, MailToastText.draftDiscarded)
     }

@@ -12,6 +12,9 @@ final class MailComposerAssistantCoordinator: ObservableObject {
         var conversation: MailConversationID?
         var selected: MailMessageID?
         var draft: MailDraftID?
+        var editToken: String?
+        var receivedOvernight: Bool?
+        var version: UUID
     }
 
     struct SuggestionMeta: Equatable {
@@ -34,14 +37,22 @@ final class MailComposerAssistantCoordinator: ObservableObject {
     private var assistantTask: Task<Void, Never>?
     private var suggestionMeta: SuggestionMeta?
     private var dismissedOvernight = false
+    private var overnightReview: MailComposerModel.AssistantReview?
 
     func currentKey(for model: MailComposerModel) -> AIKey {
         let context = model.assistantDraftContext
-        return AIKey(conversation: context.conversation, selected: context.selectedMessageID, draft: context.draftID)
+        return AIKey(conversation: context.conversation, selected: context.selectedMessageID, draft: context.draftID,
+                     editToken: context.editToken, receivedOvernight: context.receivedOvernight, version: model.openedVersion)
     }
 
     func isCurrent(for model: MailComposerModel) -> Bool {
-        aiKey == currentKey(for: model)
+        aiKey == currentKey(for: model) && (overnightReview == nil || overnightReview == model.assistantReview)
+    }
+
+    func discardOvernight(session: MailSession, model: MailComposerModel) {
+        guard session.composer === model, isCurrent(for: model), aiOvernight != nil, overnightReview != nil,
+              case .draft(let text) = aiDisplay, model.matchesOvernightReply(text) else { return }
+        session.discardComposer()
     }
 
     func canDraftReplyWithoutInstructions(for model: MailComposerModel) -> Bool {
@@ -83,6 +94,7 @@ final class MailComposerAssistantCoordinator: ObservableObject {
         aiDisplay = display
         aiFeedback = MailAIFeedback(run: run, instruction: instruction, answers: answers, overnight: overnight)
         if case .picker(let picker) = display { aiForm = MailPickerForm(picker) } else { aiForm = nil }
+        overnightReview = overnight ? model.assistantReview : nil
         aiKey = currentKey(for: model)
     }
 
@@ -90,6 +102,7 @@ final class MailComposerAssistantCoordinator: ObservableObject {
         aiDisplay = nil
         aiFeedback = nil
         aiForm = nil
+        overnightReview = nil
         aiKey = nil
         aiOvernight = nil
     }
@@ -143,7 +156,8 @@ final class MailComposerAssistantCoordinator: ObservableObject {
     }
 
     func writeFromPicker(session: MailSession, model: MailComposerModel, reply: @escaping ReplyRunner) {
-        guard let form = aiForm, form.canWrite, !thinking, model.isReady, !model.isEditingDisabled else { return }
+        guard session.composer === model, isCurrent(for: model), let form = aiForm, form.canWrite,
+              !thinking, model.isReady, !model.isEditingDisabled else { return }
         startAssistant(
             task: form.instruction(),
             instruction: aiFeedback?.instruction,
@@ -165,7 +179,10 @@ final class MailComposerAssistantCoordinator: ObservableObject {
         fetchOvernightOutcome: OvernightOutcomeFetcher? = nil
     ) async {
         let context = model.assistantDraftContext
-        guard aiDisplay == nil, !thinking, !dismissedOvernight else { return }
+        if let aiKey, aiKey != currentKey(for: model) { clearAIResult() }
+        guard session.composer === model, model.isReady, !model.isEditingDisabled, !model.isResolving,
+              aiDisplay == nil, !thinking, !dismissedOvernight, context.receivedOvernight == nil else { return }
+        let review = model.assistantReview
         if let conversation = context.conversation {
             let found: (anchor: MailMessageID, payload: Data)?
             if let fetchOvernightOutcome {
@@ -177,11 +194,13 @@ final class MailComposerAssistantCoordinator: ObservableObject {
             }
             if let found,
                let stored = MailAIStoredOutcome.decode(found.payload), let run = stored.run,
-               found.anchor.message == stored.anchor, !Task.isCancelled,
-               model.assistantDraftContext == context, aiDisplay == nil {
+               found.anchor.message == stored.anchor, !Task.isCancelled, !thinking, !dismissedOvernight,
+               session.composer === model, model.assistantReview == review, !model.isEditingDisabled,
+               !model.isResolving, aiDisplay == nil, found.anchor.account == conversation.account {
                 let matches: Bool
                 if stored.kind == .draft {
-                    matches = context.draftID == MailOvernightDrafts.draftID(for: conversation, anchor: found.anchor)
+                    matches = context.selectedMessageID == found.anchor && model.matchesOvernightReply(stored.text) &&
+                        context.draftID == MailOvernightDrafts.draftID(for: conversation, anchor: found.anchor)
                 } else {
                     matches = context.selectedMessageID == found.anchor
                 }
@@ -195,14 +214,6 @@ final class MailComposerAssistantCoordinator: ObservableObject {
                 }
             }
         }
-        guard !Task.isCancelled, model.assistantDraftContext == context, aiDisplay == nil,
-              context.draftID?.isOvernightAI == true else { return }
-        let text = model.body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        let fallback = MailAIRun(outcome: .draft(text), model: nil, thinking: .off)
-        show(fallback, instruction: nil, answers: nil, overnight: true, for: model)
-        aiOvernight = context.conversation
-        registerOvernightDraft(text, run: fallback, context: context, model: model)
     }
 
     private func registerOvernightDraft(
@@ -239,6 +250,7 @@ final class MailComposerAssistantCoordinator: ObservableObject {
         reply: @escaping ReplyRunner
     ) {
         let context = model.assistantDraftContext
+        let version = model.openedVersion
         let original = model.rich
         let body = model.body
         clearAssistantSuggestion()
@@ -253,7 +265,7 @@ final class MailComposerAssistantCoordinator: ObservableObject {
             do {
                 let run = try await reply(task, context, body, session.source.liveMailSource)
                 guard let self, !Task.isCancelled, session.composer === model else { return }
-                guard model.assistantDraftContext == context, !model.isEditingDisabled, !model.isResolving else {
+                guard model.openedVersion == version, model.assistantDraftContext == context, !model.isEditingDisabled, !model.isResolving else {
                     session.showToast(MailToast(text: "Draft changed. Try again.", action: nil, lasts: nil))
                     return
                 }

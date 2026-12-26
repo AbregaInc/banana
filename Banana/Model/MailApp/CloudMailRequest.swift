@@ -57,6 +57,7 @@ enum CloudMailRequest {
             default: throw GmailError.refused(.invalidArgument)
             }
             request["resource"] = resource
+            if resource == "draft" { request["includeDraftOrigin"] = true }
             request["query"] = query.map { ["name": $0.name, "value": $0.value ?? ""] }
         } else if method == "POST", path == ["labels"], query.isEmpty {
             guard let body, let label = try JSONSerialization.jsonObject(with: body) as? [String: Any],

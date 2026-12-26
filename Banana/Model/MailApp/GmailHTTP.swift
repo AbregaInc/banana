@@ -7,7 +7,11 @@ final class GmailHTTP: GmailAPI, GmailDraftAPI, @unchecked Sendable {
                         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                         completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     }
-    typealias CloudTransport = @Sendable ([String], String, [URLQueryItem], String, Data?) async throws -> Data
+    struct Reply: Sendable {
+        let data: Data
+        var overnightRevision: String? = nil
+    }
+    typealias CloudTransport = @Sendable ([String], String, [URLQueryItem], String, Data?) async throws -> Reply
     typealias DraftTransport = @Sendable (String, Data) async throws -> Data
     typealias PartTransport = @Sendable (String, String, String, Data) async throws -> Void
     private let partTransport: PartTransport?
@@ -91,7 +95,7 @@ final class GmailHTTP: GmailAPI, GmailDraftAPI, @unchecked Sendable {
     func createLabel(token: String, name: String) async throws -> GmailLabel {
         let body = try JSONSerialization.data(withJSONObject: ["name": name, "labelListVisibility": "labelHide",
                                                                "messageListVisibility": "hide"], options: .sortedKeys)
-        let data = try await send(["labels"], token: token, method: "POST", body: body)
+        let data = try await send(["labels"], token: token, method: "POST", body: body).data
         guard let label = try? JSONDecoder().decode(GmailLabel.self, from: data), label.id?.isEmpty == false,
               label.name == name else { throw GmailError.malformed }
         return label
@@ -103,7 +107,14 @@ final class GmailHTTP: GmailAPI, GmailDraftAPI, @unchecked Sendable {
         return try await get(["drafts"], token: token, query: query)
     }
     func draft(token: String, id: String) async throws -> GmailDraftValue {
-        try await get(["drafts", id], token: token, query: [.init(name: "format", value: "full")])
+        let reply = try await send(["drafts", id], token: token, query: [.init(name: "format", value: "full")])
+        guard var draft = try? JSONDecoder().decode(GmailDraftValue.self, from: reply.data), draft.id == id else {
+            throw GmailError.malformed
+        }
+        if let revision = reply.overnightRevision, !revision.isEmpty, revision == draft.message.id {
+            draft.confirmedOvernight = true
+        }
+        return draft
     }
     func uploadDraftPart(token: String, operationID: String, hash: String, data: Data) async throws {
         try Task.checkCancellation()
@@ -127,7 +138,7 @@ final class GmailHTTP: GmailAPI, GmailDraftAPI, @unchecked Sendable {
     }
 
     private func get<T: Decodable>(_ path: [String], token: String, query: [URLQueryItem] = []) async throws -> T {
-        let data = try await send(path, token: token, query: query)
+        let data = try await send(path, token: token, query: query).data
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch { throw GmailError.malformed }
     }
@@ -151,15 +162,15 @@ final class GmailHTTP: GmailAPI, GmailDraftAPI, @unchecked Sendable {
     }
 
     private func send(_ path: [String], token: String, query: [URLQueryItem] = [],
-                      method: String = "GET", body: Data? = nil) async throws -> Data {
+                      method: String = "GET", body: Data? = nil) async throws -> Reply {
         try Task.checkCancellation()
         guard allowed() else { throw GmailError.networkDisabled }
         if let cloudTransport {
-            let data = try await cloudTransport(path, token, query, method, body)
-            guard data.count <= maximumBytes else { throw GmailError.responseTooLarge }
+            let reply = try await cloudTransport(path, token, query, method, body)
+            guard reply.data.count <= maximumBytes else { throw GmailError.responseTooLarge }
             try Task.checkCancellation()
             guard allowed() else { throw GmailError.networkDisabled }
-            return data
+            return reply
         }
         let request = try Self.request(path, token: token, query: query, method: method, body: body)
         do {
@@ -181,7 +192,7 @@ final class GmailHTTP: GmailAPI, GmailDraftAPI, @unchecked Sendable {
                 let retry = http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
                 throw GmailHTTPRules.failure(status: http.statusCode, data: data, retryAfter: retry)
             }
-            return data
+            return Reply(data: data)
         } catch let error as GmailError { throw error }
         catch { throw GmailHTTPRules.transport(error) }
     }

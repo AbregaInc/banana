@@ -408,6 +408,7 @@ struct MailConversation: Equatable, Sendable {
     var invite: MailInvite?
     var unsubscribe: MailUnsubscribe?
     var draft: MailDraftID?
+    var draftPreview: MailDraft? = nil
     var newestIsMine: Bool
     var appliedThrough: UInt64
 }
@@ -455,12 +456,30 @@ struct MailSchedule: Equatable, Codable, Sendable {
     var isLate: Bool
 }
 
+struct MailDraftDiscard: Sendable {
+    let viewed: MailDraft
+    var unsaved: MailDraft? = nil
+    var onlyIfUnsubmitted = false
+}
+
 struct MailDraft: Identifiable, Equatable, Sendable {
     enum SyncState: Equatable, Sendable { case local, gmail }
+    var discardContent: MailDraft {
+        var copy = self
+        copy.editedAt = .distantPast
+        copy.syncState = nil
+        copy.receivedOvernight = nil
+        copy.delivery = nil
+        copy.encodedBytes = 0
+        for index in copy.attachments.indices { copy.attachments[index].file = nil }
+        return copy
+    }
+
     var syncState: SyncState? = nil
     var editToken: String = "local"
     var draftContext: String?
     var attachmentMessageID: String?
+    var receivedOvernight: Bool? = nil
     enum Format: String, Codable, Sendable {
         case banana, foreign
     }
@@ -1080,6 +1099,7 @@ typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
     func discard(_ receipt: MailReceipt)
 
     func newDraft(_ kind: MailDraftKind) async -> MailDraft
+    func freshDraft(_ kind: MailDraftKind) async -> MailDraft?
     func save(_ draft: MailDraft)
     func addAttachment(_ file: URL, to draft: MailDraftID) async -> MailDraftAttachment?
     func removeAttachment(_ id: String, from draft: MailDraftID)
@@ -1090,7 +1110,7 @@ typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
     func changeIdentity(of draft: MailDraftID, to address: String) async -> MailDraft?
     func resource(_ url: URL, forDraft draft: MailDraftID,
                   presentation: MailPresentation) async -> MailResource?
-    @discardableResult func discard(_ draft: MailDraftID) -> MailReceipt
+    @discardableResult func discard(_ request: MailDraftDiscard) -> MailReceipt
     @discardableResult func send(_ draft: MailDraftID, _ options: MailSendOptions) -> MailReceipt
     func cancelSend(_ draft: MailDraftID) async -> Bool
     func retrySend(_ draft: MailDraftID)

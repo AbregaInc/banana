@@ -375,9 +375,11 @@ export function createApp(deps) {
 
   app.post("/v1/mail/read", signedIn, async (c) => {
     c.header("Cache-Control","no-store");
-    const request = parseMailRead(await readJson(c,64 * 1024));
+    const input = await readJson(c,64 * 1024);
+    const request = parseMailRead(input);
     if (!request) return c.json({error:"bad_request"},400);
-    const answer = await mailRead(deps,vault,c.get("account"),request);
+    const answer = await mailRead(deps,vault,c.get("account"),request,input.includeDraftOrigin===true);
+    if(answer.overnightRevision)c.header("X-Banana-Overnight-Revision",answer.overnightRevision);
     if(answer.retryAfter)c.header("Retry-After",String(answer.retryAfter));
     return answer.stream ? c.body(answer.stream,answer.status,{"Content-Type":"application/json"}) : c.json(answer.body,answer.status);
   });

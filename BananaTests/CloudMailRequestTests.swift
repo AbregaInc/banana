@@ -24,6 +24,7 @@ final class CloudMailRequestTests: XCTestCase {
             let data = try CloudMailRequest.body(path: path, email: "noor@plan.example", query: [], method: "GET", body: nil)
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             XCTAssertEqual(body["resource"] as? String, resource)
+            XCTAssertEqual(body["includeDraftOrigin"] as? Bool, resource == "draft" ? true : nil)
         }
     }
     func testTheSendAsListIsTheServicesSendAsRead() throws {

@@ -398,6 +398,9 @@ final class MessagesCompositeSource: MailSource {
     private var nextSeq: UInt64 = 1
     private var highestSettledSeq: UInt64 = 0
     private var draftCompositeSeqs: Set<UInt64> = []
+    private var pendingDiscards: Set<UInt64> = []
+    private var confirmedDiscards: Set<UInt64> = []
+    private var discardHistory: [UInt64] = []
     private var emailToComposite: [UInt64: UInt64] = [:]
     private var compositeToEmail: [UInt64: MailReceipt] = [:]
     private struct Batch {
@@ -637,6 +640,7 @@ final class MessagesCompositeSource: MailSource {
     }
 
     func newDraft(_ kind: MailDraftKind) async -> MailDraft { await email.newDraft(kind) }
+    func freshDraft(_ kind: MailDraftKind) async -> MailDraft? { await email.freshDraft(kind) }
     func save(_ draft: MailDraft) { email.save(draft) }
     func addAttachment(_ file: URL, to draft: MailDraftID) async -> MailDraftAttachment? {
         await email.addAttachment(file, to: draft)
@@ -656,8 +660,12 @@ final class MessagesCompositeSource: MailSource {
     func resource(_ url: URL, forDraft draft: MailDraftID, presentation: MailPresentation) async -> MailResource? {
         await email.resource(url, forDraft: draft, presentation: presentation)
     }
-    @discardableResult func discard(_ draft: MailDraftID) -> MailReceipt {
-        mapOutgoingEmailReceipt(email.discard(draft))
+    @discardableResult func discard(_ request: MailDraftDiscard) -> MailReceipt {
+        bufferedEvents = []
+        defer { flushEmailEvents() }
+        let receipt = mapOutgoingEmailReceipt(email.discard(request))
+        if receipt.sequence > 0, receipt.count == nil { pendingDiscards.insert(receipt.sequence) }
+        return receipt
     }
     @discardableResult func send(_ draft: MailDraftID, _ options: MailSendOptions) -> MailReceipt {
         mapOutgoingEmailReceipt(email.send(draft, options))
@@ -718,13 +726,19 @@ final class MessagesCompositeSource: MailSource {
             let expired = current - retention
             batches[expired] = nil
             localUndo[expired] = nil
-            draftCompositeSeqs.remove(expired)
-            if let raw = compositeToEmail.removeValue(forKey: expired) {
-                emailToComposite[raw.sequence] = nil
-                emailListReceipts[raw.sequence] = nil
+            if !pendingDiscards.contains(expired), !confirmedDiscards.contains(expired) {
+                forgetEmailReceipt(expired)
             }
         }
         return current
+    }
+
+    private func forgetEmailReceipt(_ sequence: UInt64) {
+        draftCompositeSeqs.remove(sequence)
+        if let raw = compositeToEmail.removeValue(forKey: sequence) {
+            emailToComposite[raw.sequence] = nil
+            emailListReceipts[raw.sequence] = nil
+        }
     }
 
     private func mapOutgoingEmailReceipt(_ raw: MailReceipt, tracksListSnapshot: Bool = false) -> MailReceipt {
@@ -742,6 +756,15 @@ final class MessagesCompositeSource: MailSource {
 
     private func mapIncomingEmailReceipt(_ raw: MailReceipt) -> MailReceipt {
         if let mapped = emailToComposite[raw.sequence] {
+            if pendingDiscards.remove(mapped) != nil {
+                confirmedDiscards.insert(mapped)
+                discardHistory.append(mapped)
+                if discardHistory.count > MailUndoStack.depth * 2 {
+                    let expired = discardHistory.removeFirst()
+                    confirmedDiscards.remove(expired)
+                    if expired + UInt64(MailUndoStack.depth * 2) < nextSeq { forgetEmailReceipt(expired) }
+                }
+            }
             return MailReceipt(sequence: mapped, count: raw.count)
         }
         return mapOutgoingEmailReceipt(raw)

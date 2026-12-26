@@ -23,6 +23,12 @@ extension MailFixtureSource {
         var isLate = false
     }
 
+    func freshDraft(_ kind: MailDraftKind) async -> MailDraft? {
+        let existing = Set(drafts.keys)
+        let draft = await newDraft(kind)
+        return existing.contains(draft.id) ? nil : draft
+    }
+
     func newDraft(_ kind: MailDraftKind) async -> MailDraft {
         let replyTo: MailMessageID?
         switch kind {
@@ -101,6 +107,11 @@ extension MailFixtureSource {
             ? .draft(firstLine: MailPlainText.firstLine(MailPlainText.string(draft.body)),
                      isAI: MailOvernightDrafts.isOvernightDraft(draft.id)) : nil
         var changed = false
+        let preview = shown ? draft : nil
+        if stored.conversation.draftPreview?.discardContent != preview?.discardContent {
+            stored.conversation.draftPreview = preview
+            changed = true
+        }
         if stored.conversation.draft != id {
             stored.conversation.draft = id
             changed = true
@@ -121,11 +132,14 @@ extension MailFixtureSource {
     }
 
     @discardableResult
-    func discard(_ id: MailDraftID) -> MailReceipt {
+    func discard(_ request: MailDraftDiscard) -> MailReceipt {
+        let id = request.viewed.id
         sequence += 1
-        guard let draft = drafts[id], held[id] == nil else {
+        guard drafts[id]?.discardContent == request.viewed.discardContent, held[id] == nil,
+              !request.onlyIfUnsubmitted || !kept.contains(id) else {
             return MailReceipt(sequence: sequence, count: 0)
         }
+        let draft = request.unsaved ?? request.viewed
         if let stored = threads[draft.conversation] { before[sequence] = [stored] }
         discarded[sequence] = draft
         drafts[id] = nil

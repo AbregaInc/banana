@@ -46,9 +46,15 @@ struct MailComposerAIOutcomeSection: View {
                 canUndo: model.canUndoAssistantDraft,
                 write: { assistant.writeFromPicker(session: session, model: model, reply: MailComposerAssistantRunner.reply) },
                 dismiss: { assistant.dismissAIResult(session: session) },
-                undo: { model.undoAssistantDraft() },
-                discard: { session.discardComposer() }
+                undo: {
+                    guard session.composer === model, assistant.isCurrent(for: model) else { return }
+                    model.undoAssistantDraft()
+                },
+                discard: { assistant.discardOvernight(session: session, model: model) }
             )
+        } else if model.showsReceivedOvernightDraft {
+            MailDraftProvenance(overnight: true)
+                .onAppear { PerformanceTelemetry.shared.feature(.mailComposer, outcome: "overnightDraftShown") }
         } else if model.canUndoAssistantDraft {
             HStack(spacing: DS.Space.s) {
                 Button("Undo") { model.undoAssistantDraft() }

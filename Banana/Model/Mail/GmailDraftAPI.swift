@@ -5,10 +5,12 @@ struct GmailDraftReference: Codable, Equatable, Sendable {
     struct Message: Codable, Equatable, Sendable { var id: String; var threadId: String? }
     var id: String
     var message: Message
+    var requiresReview: Bool? = nil
 }
 struct GmailDraftValue: Decodable, Sendable {
     var id: String
     var message: GmailMessage
+    var confirmedOvernight = false
     init(id: String, message: GmailMessage) { self.id = id; self.message = message }
     private enum CodingKeys: String, CodingKey { case id, message }
     init(from decoder: Decoder) throws {
@@ -55,6 +57,7 @@ struct GmailDraftMutation: Codable, Equatable, Sendable {
     var id: String?
     var expectedMessageID: String?
     var content: GmailDraftComposition?
+    var overnight: Bool? = nil
 }
 enum GmailDraftValidationFailure: Error, Sendable {
     case requestTooLarge, badRequest

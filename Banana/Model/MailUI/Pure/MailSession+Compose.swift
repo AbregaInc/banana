@@ -94,6 +94,13 @@ extension MailSession {
 
     func begin(_ start: MailComposeStart, requestFocus: Bool = true, replyToMessage: MailMessageID? = nil, from account: String? = nil, recipient: MailPerson? = nil, host: MailConversationID? = nil, replyStyle: MailReplyStyle? = nil) {
         guard allowsComposing else { explainComposingUnavailable(); return }
+        switch start {
+        case .continuing(let id):
+            guard !discardPending(id) else { return }
+        case .reply(let id), .replyAll(let id), .forward(let id):
+            guard !pendingDraftDiscards.values.contains(where: { $0.conversation == id }) else { return }
+        case .new: break
+        }
         let preferredAccount: String?
         switch scope.place {
         case .label(let account, _), .heldRemoval(let account): preferredAccount = account
@@ -163,31 +170,62 @@ extension MailSession {
         }
     }
 
+    struct PendingDraftDiscard {
+        let entry: MailUndoEntry
+        let draft: MailDraftID
+        let conversation: MailConversationID
+        let editor: MailComposerModel?
+        let announce: Bool
+    }
+
     func discardComposer() {
-        guard let composer else { return }
-        let nowMillis = Int64(clock().timeIntervalSince1970 * 1_000)
-        if let event = composer.consumeVoiceDraftDiscarded(nowMillis: nowMillis) {
-            recordVoiceFeedback(event)
+        guard let composer, composer.canDiscard else { return }
+        if composer.failed, composer.draftID == nil {
+            navigation.setComposer(nil)
+            return
         }
-        let hadContent = composer.hasContent
-        if hadContent { composer.flush() }
-        let id = composer.discardNow()
-        navigation.setComposer(nil)
-        guard let id else { return }
-        if keptNewDraft == id { keptNewDraft = nil }
-        if hadContent {
-            discardKept(id)
+        guard let request = composer.beginDiscard() else { return }
+        discard(request, editor: composer, announce: composer.hasContent)
+    }
+
+    func discardPending(_ id: MailDraftID) -> Bool {
+        pendingDraftDiscards.values.contains { $0.draft == id }
+    }
+
+    func discardKept(_ viewed: MailDraft) {
+        guard composer?.draftID != viewed.id, !discardPending(viewed.id) else { return }
+        discard(MailDraftDiscard(viewed: viewed), editor: nil, announce: true)
+    }
+
+    private func discard(_ request: MailDraftDiscard, editor: MailComposerModel?, announce: Bool) {
+        let receipt = source.discard(request)
+        let entry = MailUndoEntry(kind: .discard(request.viewed.id), receipt: receipt, description: "Discarded draft",
+                                  count: 1, scope: scope)
+        let pending = PendingDraftDiscard(entry: entry, draft: request.viewed.id, conversation: request.viewed.conversation,
+                                          editor: editor, announce: announce)
+        if receipt.sequence != 0, receipt.count == nil {
+            pendingDraftDiscards[receipt] = pending
         } else {
-            source.discard(id)
+            finishDiscard(pending, saved: receipt.sequence != 0 && receipt.count == 1)
         }
     }
 
-    func discardKept(_ id: MailDraftID) {
-        let receipt = source.discard(id)
-        guard receipt.sequence != 0, receipt.count != 0 else { return }
-        undoStack.push(MailUndoEntry(kind: .discard(id), receipt: receipt, description: "Discarded draft",
-                                     count: 1, scope: scope), at: clock())
-        showToast(MailToastText.draftDiscarded)
+    func finishDiscard(_ pending: PendingDraftDiscard, saved: Bool) {
+        pending.editor?.finishDiscard(saved: saved)
+        guard saved else {
+            showToast(MailToast(text: "Couldn’t discard. Reopen the draft to check it.", action: nil))
+            return
+        }
+        if let editor = pending.editor {
+            let nowMillis = Int64(clock().timeIntervalSince1970 * 1_000)
+            if let event = editor.consumeVoiceDraftDiscarded(nowMillis: nowMillis) { recordVoiceFeedback(event) }
+            if composer === editor { navigation.setComposer(nil) }
+        }
+        if case .discard(let id) = pending.entry.kind, keptNewDraft == id { keptNewDraft = nil }
+        if pending.announce {
+            undoStack.push(pending.entry, at: clock())
+            showToast(MailToastText.draftDiscarded)
+        }
     }
 
     func flushComposer() {
@@ -209,7 +247,7 @@ extension MailSession {
     }
 
     func sendComposer(thenDone: Bool? = nil) {
-        guard let composer, composer.isReady else { return }
+        guard let composer, composer.isReady, !composer.isDiscarding, !composer.discardRefused else { return }
         if let problem = composer.sendProblem() {
             switch problem {
             case .nothing: showToast(MailToastText.nothingToSend)

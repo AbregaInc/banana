@@ -59,7 +59,7 @@ export async function providerOperation(deps,vault,options) {
  const {account,operationID,googleSub,provider,resource,request,enabled,prepare,prepareDispatch,dispatch,reconcile}=options;
  if(!await enabled())return operationFailure(403,'Feature access is unavailable.');
  const key=[account,operationID],aad='provider-operation:'+account;
- const hash=await sha256Hex(canonical({provider,request})),resourceKey=await sha256Hex(canonical({provider,resource}));
+ const hash=await sha256Hex(canonical({provider,request:options.identityRequest??request})),resourceKey=await sha256Hex(canonical({provider,resource}));
  const t=deps.now();
  const lookup=()=>deps.db.first("SELECT * FROM provider_operations WHERE account_id=? AND operation_id=?",...key);
  let row=await lookup();
@@ -122,7 +122,8 @@ export async function providerOperation(deps,vault,options) {
     await vault.seal(aad,JSON.stringify(dispatchContext)),...key,lease);
    if(!persisted.changes)return operationFailure(409,'Operation ownership changed before dispatch.');
   }
-  const answer=await dispatch(dispatchContext);
+  const admitted=options.identityRequest?JSON.parse(await vault.open(aad,row.request_cipher)):request;
+  const answer=await dispatch(dispatchContext,admitted);
   if(answer.status>=500||[408,429].includes(answer.status))throw new Error('provider outcome unknown');
   return await save(answer,lease);
  }catch{

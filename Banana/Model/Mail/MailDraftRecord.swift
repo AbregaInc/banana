@@ -25,6 +25,7 @@ struct MailDraftRecord: Codable, Equatable, Sendable {
         var originalHTML: String?
         var attachmentMessageID: String?
         var importRules: Int?
+        var receivedOvernight: Bool?
         var replyTo: [MailPerson]?
         var replyToMessage: MailMessageID?
         var editToken: String?
@@ -35,6 +36,7 @@ struct MailDraftRecord: Codable, Equatable, Sendable {
         var attachments: [MailDraftAttachment]; var format: MailDraft.Format
         var schedule: MailSchedule?; var remindIfNoReply: Date?; var encodedBytes: Int; var editedAt: Date
         init(_ draft: MailDraft) {
+            receivedOvernight = draft.receivedOvernight
             editToken = draft.editToken
             attachmentMessageID = draft.attachmentMessageID
             replyToMessage = draft.replyToMessage
@@ -51,6 +53,7 @@ struct MailDraftRecord: Codable, Equatable, Sendable {
                 signature: signature?.value, quote: quote?.value, attachments: attachments, format: format,
                 schedule: schedule, remindIfNoReply: remindIfNoReply, delivery: nil,
                 encodedBytes: encodedBytes, editedAt: editedAt)
+            draft.receivedOvernight = receivedOvernight
             draft.editToken = editToken ?? "local"
             draft.attachmentMessageID = attachmentMessageID
             draft.replyToMessage = replyToMessage ?? (isForward ? forwardMessageID.map { MailMessageID(account: account, message: $0) } : nil)
@@ -59,6 +62,23 @@ struct MailDraftRecord: Codable, Equatable, Sendable {
     }
     var scope: String
     var snapshot: Snapshot
+    var hasOvernightAttribution: Bool {
+        guard revision == 1, !conflict else { return false }
+        if let confirmed = snapshot.receivedOvernight { return confirmed }
+        return snapshot.id.isOvernightAI && snapshot.importRules == nil && (snapshot.editToken ?? "local") == "local"
+    }
+    var presentedDraft: MailDraft {
+        var draft = snapshot.value
+        if !hasOvernightAttribution, draft.receivedOvernight == true || draft.id.isOvernightAI {
+            draft.receivedOvernight = false
+        }
+        return draft
+    }
+    var initialOvernightReply: Bool {
+        state == .editing && hasOvernightAttribution && acknowledgedRevision == 0 && remote == nil &&
+            snapshot.id.isOvernightAI && snapshot.isReply && snapshot.inReplyTo != nil &&
+            snapshot.receivedOvernight == nil && snapshot.importRules == nil
+    }
     var revision: Int = 1
     var acknowledgedRevision: Int = 0
     var remote: GmailDraftReference?
@@ -72,6 +92,7 @@ struct MailDraftRecord: Codable, Equatable, Sendable {
     var state: State = .editing
     var sendAt: Date?
     var wantsDelete = false
+    var discardID: UUID?
     var thenDone = false
     var conflict = false
     var generation: Int = 0
