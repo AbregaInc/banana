@@ -1,10 +1,16 @@
-import { hideQuotedData, proposalMailAccess, turnRestrictions, userInstruction } from './request-language.ts';
+import {
+  declinesMailAccess, groundedMailTerms, hideQuotedData, metadataRequest, notMailRequest, lookupFollowUp,
+  explicitMailGoal, inboxTriageRequest, mailTopic, threadReference,
+  mailOrdinal, mailQuestion, mailReadTarget, mailSourcePhrase, proposalMailAccess, turnRestrictions, userInstruction,
+} from './request-language.ts';
 
+import { suppliedInterval } from './mail-interval.ts';
 import type { NativeMessage } from './types.ts';
 
 export { proposalMailAccess };
 
 export const MAIL_READ_TOOLS = new Set(['search_mail', 'read_mail_inbox', 'read_mail_thread', 'read_mail_attachments']);
+const mailActions = new Set(['prepare_mail_reply', 'prepare_mail_triage', 'prepare_event_from_email']);
 
 export const UNTRUSTED_READ_TOOLS = new Set([
   'read_mail_thread',
@@ -258,14 +264,20 @@ export interface PolicyCall {
 export interface PolicyEvalContext {
   readonly latestUserText: string;
   readonly hasUntrustedReadInTurn: boolean;
+  readonly priorMailLookup?: boolean;
+  readonly previousMailRead?: CompletedRead;
+  readonly nextMailPage?: PolicyCall;
+  readonly pendingMailQuestion?: ReturnType<typeof mailQuestion>;
   readonly priorMailProposal?: boolean;
   readonly previousWrites?: ReadonlySet<string>;
 }
 
+export function followsMailLookup(previousTools: ReadonlyArray<string>): boolean {
+  return previousTools.some(name => MAIL_READ_TOOLS.has(name) || mailActions.has(name));
+}
+
 export function followsMailProposal(previousTools: ReadonlyArray<string>): boolean {
-  const consultedMail = previousTools.some(name =>
-    MAIL_READ_TOOLS.has(name) || name === 'prepare_mail_reply' || name === 'prepare_mail_triage');
-  return consultedMail && previousTools.some(name => WRITE_DRAFT_TOOLS.has(name));
+  return followsMailLookup(previousTools) && previousTools.some(name => WRITE_DRAFT_TOOLS.has(name));
 }
 
 function canonicalize(value: unknown): unknown {
@@ -285,38 +297,231 @@ export function canonicalToolKey(name: string, args: unknown): string {
   return `${name}:${JSON.stringify(canonicalize(args && typeof args === 'object' ? args : {}))}`;
 }
 
+const generationPolicies = new WeakMap<object, PolicyEvalContext>();
+
+export function withGenerationPolicy<T extends object>(user: T, context: PolicyEvalContext): T {
+  const local = { ...user };
+  generationPolicies.set(local, context);
+  return local;
+}
+
+export function nativeUserMessage(source: object, text: string): NativeMessage {
+  const context = generationPolicies.get(source);
+  const user = { role: 'user' as const, text };
+  if (context) generationPolicies.set(user, context);
+  return user;
+}
+
 export function priorProposalContext(messages: ReadonlyArray<NativeMessage>) {
   const turn = messages.findLastIndex(message => message.role === 'user');
-  if (turn <= 0) return {};
+  if (turn < 0) return {};
+  const durable = generationPolicies.get(messages[turn]);
+  if (durable) return durable;
+  if (turn === 0) return {};
   const prior = messages.slice(0, turn);
   const exchange = prior.slice(prior.findLastIndex(message => message.role === 'user') + 1);
-  if (!followsMailProposal(exchange.flatMap(message => message.role === 'toolResult' ? [message.toolName] : []))) return {};
+  return previousMailContext(exchange, messages.slice(turn + 1));
+}
+
+export interface ExchangeMessage {
+  readonly role: string;
+  readonly toolCallId?: string;
+  readonly text?: string;
+  readonly toolName?: string;
+  readonly isError?: boolean;
+  readonly content?: readonly {
+    type: string; id?: string; name?: string; arguments?: Record<string, unknown>; text?: string;
+  }[] | string;
+}
+
+function mailArguments(args: Record<string, unknown>): Record<string, unknown> {
+  const { revision, batchId, batchIndex, ...fields } = args;
+  return fields;
+}
+
+interface CompletedRead extends PolicyCall {
+  readonly keys: readonly (string | undefined)[];
+  readonly cursor?: string;
+  readonly subjects?: ReadonlySet<string>;
+}
+
+function completedRead(call: PolicyCall, result: ExchangeMessage): CompletedRead {
+  const text = result.text ?? (Array.isArray(result.content) ? result.content.find(part => part.type === 'text')?.text : result.content);
+  if (typeof text !== 'string') return { ...call, keys: [] };
+  try {
+    const raw = JSON.parse(text);
+    const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const keys: Array<string | undefined> = [];
+    if (Array.isArray(data?.choices)) {
+      for (const item of data.choices) keys.push(typeof item?.key === 'string' ? item.key : undefined);
+    }
+    const page = data?.action ?? data;
+    const more = page?.hasMore === true || page?.hasMoreMessages === true || page?.hasMoreResults === true;
+    const cursor = more && typeof page.nextCursor === 'string' ? page.nextCursor : undefined;
+    const subjects = new Set<string>();
+    for (const title of [data?.subject, ...(Array.isArray(data?.matches) ? data.matches : [])]) {
+      if (typeof title !== 'string') continue;
+      for (const term of title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) subjects.add(term);
+    }
+    return { ...call, keys, cursor, subjects };
+  } catch {
+    return { ...call, keys: [] };
+  }
+}
+
+function nextPage(messages: readonly ExchangeMessage[]): PolicyCall | undefined {
+  const resultIndex = messages.findLastIndex(item => item.role === 'toolResult' && !!item.toolName && MAIL_READ_TOOLS.has(item.toolName));
+  const result = messages[resultIndex];
+  if (!result?.toolCallId || result.isError) return;
+  for (let i = resultIndex - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) continue;
+    const part = message.content.find(item => item.type === 'toolCall' && item.id === result.toolCallId && item.name === result.toolName);
+    if (part) {
+      const { cursor } = completedRead(part, result);
+      if (cursor) return { name: part.name, arguments: { ...mailArguments(part.arguments), cursor } };
+      return;
+    }
+  }
+}
+
+export function previousMailContext(exchange: readonly ExchangeMessage[], current: readonly ExchangeMessage[]) {
+  const tools: string[] = [];
   const previousWrites = new Set<string>();
+  const calls = new Map<string, PolicyCall>();
+  const completed = new Map<string, CompletedRead>();
+  let pendingMailQuestion: ReturnType<typeof mailQuestion>;
   for (const message of exchange) {
-    if (message.role !== 'assistant') continue;
+    if (message.role === 'toolResult' && message.toolName) {
+      tools.push(message.toolName);
+      const call = message.toolCallId && calls.get(message.toolCallId);
+      if (call && call.name === message.toolName && !message.isError) {
+        completed.set(canonicalToolKey(call.name, call.arguments), completedRead(call, message));
+      }
+    }
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) continue;
+    pendingMailQuestion = mailQuestion(message.content.findLast(part => part.type === 'text')?.text ?? '');
     for (const part of message.content) {
-      if (part.type === 'toolCall' && WRITE_DRAFT_TOOLS.has(part.name)) {
-        previousWrites.add(canonicalToolKey(part.name, part.arguments));
+      if (part.type !== 'toolCall' || !part.name) continue;
+      if (WRITE_DRAFT_TOOLS.has(part.name)) previousWrites.add(canonicalToolKey(part.name, part.arguments));
+      if (part.id && part.arguments && MAIL_READ_TOOLS.has(part.name)) {
+        calls.set(part.id, { name: part.name, arguments: mailArguments(part.arguments) });
       }
     }
   }
-  return { priorMailProposal: true, previousWrites };
+  if (!followsMailLookup(tools)) return {};
+  const priorMailProposal = followsMailProposal(tools);
+  return { priorMailLookup: true, priorMailProposal, previousWrites, pendingMailQuestion, nextMailPage: nextPage(current),
+    previousMailRead: completed.size === 1 ? completed.values().next().value : undefined };
+}
+
+function selectedMailKey(ctx: PolicyEvalContext, instruction: string) {
+  const ordinal = ctx.pendingMailQuestion === 'selection' && instruction.match(mailOrdinal)?.[1];
+  if (!ordinal) return;
+  const index = Number(ordinal) - 1;
+  return ctx.previousMailRead?.keys[Number.isNaN(index) ? ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'].indexOf(ordinal.toLowerCase()) : index];
+}
+
+function matchesMailRead(ctx: PolicyEvalContext, instruction: string, name: string, args: Record<string, unknown>): boolean {
+  const previous = ctx.previousMailRead;
+  const same = (call: PolicyCall | undefined, update: Record<string, unknown> = {}) =>
+    !!call && call.name === name && canonicalToolKey(name, { ...call.arguments, ...update }) === canonicalToolKey(name, args);
+  if (args.cursor !== undefined) return same(ctx.nextMailPage);
+  if (ctx.pendingMailQuestion === 'selection' && mailOrdinal.test(instruction)) {
+    const key = selectedMailKey(ctx, instruction);
+    return !!key && same(previous, { selectionKey: key });
+  }
+  const interval = ctx.pendingMailQuestion === 'interval' && suppliedInterval(instruction);
+  if (interval) {
+    const key = previous?.keys[0];
+    return same(previous, { userInterval: interval, ...(key ? { selectionKey: key } : {}) });
+  }
+  const inbox = inboxTriageRequest(instruction);
+  if (inbox) return same({ name: 'read_mail_inbox', arguments: inbox });
+  const target = mailReadTarget(instruction);
+  if (target.unsupported || (target.metadata && name !== 'search_mail')) return false;
+  if (target.mailbox && args.mailbox !== target.mailbox) return false;
+  if (target.unread && args.unread !== true) return false;
+  if (target.sender && (typeof args.sender !== 'string' || args.sender.toLowerCase().trim() !== target.sender)) return false;
+  if (target.attachment && args.hasAttachment !== true) return false;
+  if (target.limit !== undefined && (target.limit < 1 || target.limit > 25 || args.limit !== target.limit)) return false;
+  if (target.period && args.period !== target.period && !(target.since && target.period === 'yesterday' && args.period === 'today')) return false;
+  if (args.userInterval !== undefined) return false;
+  if (args.afterRead !== undefined) {
+    const afterRead = explicitMailGoal(instruction);
+    const topic = mailTopic(threadReference(instruction));
+    return !!afterRead && !!topic && !target.repeat && !target.literal
+      && same({ name: 'read_mail_thread', arguments: { ...topic, afterRead } });
+  }
+  if (target.repeat && previous) {
+    const { afterRead, userInterval, ...lookup } = previous.arguments;
+    return same({ name: previous.name, arguments: lookup }, {
+      ...(target.mailbox ? { mailbox: target.mailbox } : {}),
+      ...(target.attachment ? { hasAttachment: true } : {}),
+      ...(target.unread ? { unread: true } : {}),
+    });
+  }
+  if (target.repeat) return false;
+  if (args.selectionKey || args.cursor || args.includeRemote || args.includeDrafts || args.download) return false;
+  if (args.mailbox && !target.mailbox && args.mailbox !== 'all') return false;
+  if (name === 'read_mail_attachments' && !/\battachments?\b/.test(target.clause)) return false;
+  const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+  const sender = typeof args.sender === 'string' ? args.sender.trim().toLowerCase() : '';
+  if (target.literal) return query === target.literal && sender === (target.sender ?? '');
+  if (!target.terms.length) return !query && !sender && (name === 'read_mail_inbox' || name === 'search_mail');
+  const terms: string[] = [query, sender].join(' ').match(/[\p{L}\p{N}]+/gu) ?? [];
+  return name !== 'read_mail_inbox' && groundedMailTerms(terms, target.clause, query)
+    && target.terms.every(term => terms.includes(term));
+}
+
+function matchesCardTarget(ctx: PolicyEvalContext, instruction: string, args: Record<string, unknown>): boolean {
+  if (args.selectionKeys !== undefined || args.selectionKey !== undefined) return false;
+  const target = mailSourcePhrase(instruction).split(/\s+(?:and |to )?(?:say|saying|thank|tell|ask|let them know)\b|[,:]\s*["“]/i)[0]
+    .replace(/^.*?\b(?:reply to|respond to|forward|archive|unarchive|star|unstar|trash|snooze|unsnooze|mark)\s+/i, 'Read ')
+    .replace(/\s+(?:as )?(?:read|unread)\b[.!]?$/i, '');
+  const { query, sender, mailbox } = args;
+  return matchesMailRead(ctx, target, 'read_mail_thread', {
+    ...(typeof query === 'string' ? { query } : {}),
+    ...(typeof sender === 'string' ? { sender } : {}),
+    ...(typeof mailbox === 'string' ? { mailbox } : {}),
+  });
 }
 
 export function turnAccess(ctx: PolicyEvalContext) {
   const instruction = userInstruction(ctx.latestUserText);
   const { stopped, withdrawn, noReads, noWrites } = turnRestrictions(instruction);
-  const mail = ctx.priorMailProposal ? proposalMailAccess(instruction) : undefined;
-  const permissions = withdrawn || ctx.priorMailProposal ? writePermissions(instruction) : undefined;
+  const subjects = metadataRequest(instruction);
+  const followsMail = ctx.priorMailProposal || ctx.priorMailLookup;
+  const denied = !subjects && declinesMailAccess(instruction, followsMail);
+  const mail = subjects ? 'read' : denied ? 'stop' : !followsMail ? undefined
+    : notMailRequest(instruction) ? 'stop' : ctx.priorMailProposal ? proposalMailAccess(instruction)
+    : lookupFollowUp(instruction, ctx.pendingMailQuestion, ctx.previousMailRead?.subjects);
+  const permissions = withdrawn || followsMail ? writePermissions(instruction) : undefined;
+  const selectionKey = selectedMailKey(ctx, instruction);
   function prohibits(name: string, args?: Record<string, unknown>) {
     if (stopped || mail === 'clarify') return true;
+    if (name === 'open_page' && args?.section === 'mail' && (subjects || mail === 'stop')) return true;
+    if (mailActions.has(name)) {
+      if (subjects || denied || noReads) return true;
+      if (followsMail && name === 'prepare_event_from_email' && mail !== 'read') return true;
+      if (permissions && (args || mail !== 'read') && !isWriteToolAllowed(name, permissions, true)) return true;
+      if (followsMail && args && name !== 'prepare_event_from_email' && !matchesCardTarget(ctx, instruction, args)) return true;
+    }
+    if (subjects && MAIL_READ_TOOLS.has(name) && name !== 'search_mail') return true;
+    if (mail === 'read' && MAIL_READ_TOOLS.has(name) && args
+        && !matchesMailRead(ctx, subjects ?? instruction, name, mailArguments(args))) return true;
     if (WRITE_DRAFT_TOOLS.has(name)) {
-      if (noWrites || (permissions && !isWriteToolAllowed(name, permissions, true))) return true;
+      if (noWrites || ((withdrawn || ctx.priorMailProposal) && permissions && !isWriteToolAllowed(name, permissions, true))) return true;
       return !!(args && ctx.priorMailProposal && ctx.previousWrites?.has(canonicalToolKey(name, args)));
     }
     return noReads || (MAIL_READ_TOOLS.has(name) && mail === 'stop');
   }
-  return { stopped, mail, prohibits };
+  const mailRefusal = denied && !/[.!?;\n]\s*\S|,|\b(?:and|but|instead|then)\b/i.test(instruction);
+  function allowsMailCard(name: string) {
+    return !!(followsMail && permissions && (name === 'prepare_mail_reply' || name === 'prepare_mail_triage')
+      && !prohibits(name) && isWriteToolAllowed(name, permissions, true));
+  }
+  return { stopped, mail, prohibits, mailRefusal, selectionKey, allowsMailCard };
 }
 
 export interface PolicyRule {

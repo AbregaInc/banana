@@ -5,6 +5,8 @@ import type {
   NativeModelRequest,
 } from './types.ts';
 
+export const timeQuestion = 'What start and end time should I use? Include the date and UTC offset, for example 2026-12-01 09:00 to 10:00 UTC-05:00.';
+
 export interface TimeInterval {
   start: string;
   end: string;

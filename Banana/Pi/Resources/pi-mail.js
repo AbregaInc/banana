@@ -5419,15 +5419,15 @@
     };
   }
   var NO_LEAF = [0, void 0];
-  function listCheck(guard, min, max, prefix, rest) {
-    const n = prefix.length;
+  function listCheck(guard, min, max, prefix2, rest) {
+    const n = prefix2.length;
     const [code, arg] = (rest === void 0 ? void 0 : leafOf(rest)) ?? NO_LEAF;
     return (v) => {
       if (!Array.isArray(v)) return guard === GUARD_LOOSE;
       const length = v.length;
       if (length < min || length > max) return false;
       const m = length < n ? length : n;
-      for (let i = 0; i < m; i++) if (!prefix[i](v[i])) return false;
+      for (let i = 0; i < m; i++) if (!prefix2[i](v[i])) return false;
       if (rest === void 0) return true;
       if (code !== 0) {
         for (let i = n; i < length; i++) if (!leafOk(code, v[i], arg)) return false;
@@ -5437,8 +5437,8 @@
       return true;
     };
   }
-  function itemsCheck(prefix, rest) {
-    return listCheck(GUARD_NONE, 0, Number.POSITIVE_INFINITY, prefix, rest);
+  function itemsCheck(prefix2, rest) {
+    return listCheck(GUARD_NONE, 0, Number.POSITIVE_INFINITY, prefix2, rest);
   }
   function lengthCheck(min, max) {
     return (v) => v.length >= min && v.length <= max;
@@ -5923,12 +5923,12 @@
       return declares ? this.convertObject(node, base, value2) : value2;
     }
     convertArray(node, base, value2) {
-      const prefix = Array.isArray(node.items) ? node.items : Array.isArray(node.prefixItems) ? node.prefixItems : void 0;
-      if (prefix !== void 0) {
+      const prefix2 = Array.isArray(node.items) ? node.items : Array.isArray(node.prefixItems) ? node.prefixItems : void 0;
+      if (prefix2 !== void 0) {
         if (!Array.isArray(value2)) return value2;
         const rest = Array.isArray(node.items) ? void 0 : node.items;
         return mapItems(value2, (item2, i) => {
-          const schema = i < prefix.length ? prefix[i] : rest;
+          const schema = i < prefix2.length ? prefix2[i] : rest;
           return schema === void 0 ? item2 : this.convert(schema, base, item2);
         });
       }
@@ -6262,13 +6262,13 @@
       return true;
     };
   }
-  function annotateArray(prefix, rest, contains, minContains, maxContains) {
+  function annotateArray(prefix2, rest, contains, minContains, maxContains) {
     return (v, a) => {
       if (!Array.isArray(v)) return true;
-      const m = Math.min(v.length, prefix.length);
-      for (let i = 0; i < m; i++) if (!prefix[i](v[i])) return false;
+      const m = Math.min(v.length, prefix2.length);
+      for (let i = 0; i < m; i++) if (!prefix2[i](v[i])) return false;
       if (rest !== void 0) {
-        for (let i = prefix.length; i < v.length; i++) if (!rest(v[i])) return false;
+        for (let i = prefix2.length; i < v.length; i++) if (!rest(v[i])) return false;
         a.allItems = true;
       }
       if (m > a.items) a.items = m;
@@ -6578,16 +6578,16 @@
       return openObject(entries2, keys, extraRequired, pats, extra, guard);
     }
     arrayGroup(node, base, strict) {
-      let prefix = [];
+      let prefix2 = [];
       let rest;
       if (Array.isArray(node.items)) {
-        prefix = node.items;
+        prefix2 = node.items;
         rest = node.additionalItems;
       } else {
-        if (this.draft !== "7" && Array.isArray(node.prefixItems)) prefix = node.prefixItems;
+        if (this.draft !== "7" && Array.isArray(node.prefixItems)) prefix2 = node.prefixItems;
         rest = node.items;
       }
-      const prefixChecks = prefix.map((s) => this.check(s, base));
+      const prefixChecks = prefix2.map((s) => this.check(s, base));
       const restCheck = rest === void 0 || rest === true ? void 0 : this.check(rest, base);
       const minItems = number(node.minItems);
       const maxItems = number(node.maxItems);
@@ -6646,11 +6646,11 @@
         parts.push(annotateObject(props, pats, extra));
       }
       if (node.prefixItems !== void 0 || node.items !== void 0 || node.contains !== void 0) {
-        const prefix = Array.isArray(node.prefixItems) ? node.prefixItems : Array.isArray(node.items) ? node.items : [];
+        const prefix2 = Array.isArray(node.prefixItems) ? node.prefixItems : Array.isArray(node.items) ? node.items : [];
         const rest = Array.isArray(node.items) ? node.additionalItems : node.items;
         parts.push(
           annotateArray(
-            prefix.map((s) => this.check(s, base)),
+            prefix2.map((s) => this.check(s, base)),
             rest === void 0 ? void 0 : this.check(rest, base),
             node.contains === void 0 ? void 0 : this.check(node.contains, base),
             number(node.minContains) ?? 1,
@@ -6985,17 +6985,17 @@
       }
     }
     walkArray(node, b, v, path, out, push) {
-      let prefix = [];
+      let prefix2 = [];
       let rest;
       if (Array.isArray(node.items)) {
-        prefix = node.items;
+        prefix2 = node.items;
         rest = node.additionalItems;
       } else {
-        if (this.c.draft !== "7" && Array.isArray(node.prefixItems)) prefix = node.prefixItems;
+        if (this.c.draft !== "7" && Array.isArray(node.prefixItems)) prefix2 = node.prefixItems;
         rest = node.items;
       }
       for (let i = 0; i < v.length; i++) {
-        const s = i < prefix.length ? prefix[i] : rest;
+        const s = i < prefix2.length ? prefix2[i] : rest;
         if (s !== void 0) this.walk(s, b, v[i], `${path}/${i}`, out);
       }
       if (typeof node.minItems === "number" && v.length < node.minItems) {
@@ -18305,11 +18305,11 @@ ${SUMMARIZATION_PROMPT}${focus}`;
       contained(() => windowed.observer.advance(call, frameContext), report2);
     }
   }
-  function prefixed(op, prefix) {
-    const at = (path) => [...prefix, ...path];
+  function prefixed(op, prefix2) {
+    const at = (path) => [...prefix2, ...path];
     switch (op[0]) {
       case "r":
-        return ["s", prefix, op[1]];
+        return ["s", prefix2, op[1]];
       case "p":
         return ["p", at(op[1]), op[2], op[3], op[4]];
       case "m":
@@ -19398,10 +19398,68 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     }
   };
 
+  // tools/pi-host-proof/runtime/mail-interval.ts
+  function suppliedInterval(value2) {
+    const stamp = "(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2}))";
+    const complete2 = value2.trim().match(new RegExp("^(?:please use |use |from )?" + stamp + "\\s*(?:to|until|[\u2013\u2014])\\s*" + stamp + "[.!]?$", "i"));
+    if (complete2) return intervalCandidate([{ sender: "", sent: "", text: complete2[1] + " to " + complete2[2] }])?.interval ?? null;
+    const sameDay = value2.trim().match(/^(?:use |on )?(\d{4}-\d{2}-\d{2})[, ]+(?:from )?(\d{2}:\d{2})\s*(?:to|until|[–—])\s*(\d{2}:\d{2})\s*(?:(?:GMT|UTC)\s*)?(Z|[+-]\d{2}:\d{2})[.!]?$/i);
+    if (!sameDay) return null;
+    const [, day, from, to, zone] = sameDay;
+    return intervalCandidate([{ sender: "", sent: "", text: day + "T" + from + zone + " to " + day + "T" + to + zone }])?.interval ?? null;
+  }
+  function intervalCandidate(messages) {
+    const stampPattern = /\b\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})(?![\d:])/g;
+    const range = new RegExp("(" + stampPattern.source + ")\\s*(?:to|until|[\u2013\u2014])\\s*(" + stampPattern.source + ")", "gi");
+    const standardize = (value2) => value2.replace(" ", "T").replace(/(T\d{2}:\d{2})(Z|[+-])/, "$1:00$2");
+    for (const message of messages) {
+      const ranges = [...message.text.matchAll(range)];
+      if (/\b(?:cancell?ed|cancellation|withdrawn|no longer|called off|postponed|disregard|superseded|obsolete|tentative|unconfirmed)\b/i.test(message.text)) return null;
+      if (ranges.length > 1 || (message.text.match(stampPattern)?.length ?? 0) > 2) return null;
+      if (ranges.length === 1) {
+        if (/\b(?:changed|rescheduled|moved|original|previous|formerly|instead)\b/i.test(message.text) && !/\b(?:rescheduled (?:for|to)|changed to|moved to|now confirmed for|new (?:time|schedule)(?: is)?)[: ,]*$/i.test(message.text.slice(0, ranges[0].index))) return null;
+        const [start, end] = ranges[0].slice(1).map(standardize);
+        const valid = (stampValue) => {
+          const zone = stampValue.slice(19);
+          if (zone !== "Z" && (zone === "-00:00" || Number(zone.slice(1, 3)) > 14 || Number(zone.slice(1, 3)) === 14 && Number(zone.slice(4)) !== 0)) return false;
+          const day = stampValue.slice(0, 10);
+          const utc = /* @__PURE__ */ new Date(day + "T00:00:00Z");
+          return Number.isFinite(utc.getTime()) && utc.toISOString().slice(0, 10) === day && Number(stampValue.slice(11, 13)) < 24 && Number.isFinite(Date.parse(stampValue));
+        };
+        return valid(start) && valid(end) && Date.parse(end) > Date.parse(start) ? { interval: { start, end }, message, raw: ranges[0][0] } : null;
+      }
+      if (/\b(?:changed|cancelled|canceled|rescheduled|no longer)\b/i.test(message.text) || message.text.match(stampPattern)?.length) {
+        return null;
+      }
+    }
+    return null;
+  }
+
   // tools/pi-host-proof/runtime/request-language.ts
   var quoted = /"(?:\\.|[^"\\])*"|“[^”]*”/g;
+  var mailOrdinal = /^(?:the |option |number |#)?(first|second|third|fourth|fifth|sixth|[1-6])(?: one| thread| message| email)?[.!]?$/i;
   function hideQuotedData(value2) {
     return value2.replace(quoted, "[quoted text]");
+  }
+  function groundedMailTerms(terms, reference, rawQuery) {
+    const tokens = (value2) => {
+      const out = new Set(value2.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+      for (const chunk of value2.toLowerCase().match(/[\p{L}\p{N}]+(?:[()-][\p{L}\p{N}]+)+/gu) ?? []) {
+        const collapsed = chunk.replace(/[^a-z0-9\p{L}\p{N}]+/gu, "");
+        if (collapsed) out.add(collapsed);
+      }
+      return out;
+    };
+    const all = tokens(reference);
+    const unquoted = tokens(hideQuotedData(reference));
+    const hasExplicitOr = typeof rawQuery === "string" && /\sOR\s/.test(rawQuery);
+    const contentTerms = hasExplicitOr ? terms.filter((t) => t !== "or") : terms;
+    return contentTerms.length > 0 && contentTerms.every((term) => {
+      if (all.has(term)) return true;
+      if (!/^[a-z]{3,}$/.test(term)) return false;
+      const suffix2 = /(?:s|x|z|ch|sh)$/.test(term) ? "es" : "s";
+      return unquoted.has(term + suffix2);
+    });
   }
   function userInstruction(value2) {
     return value2.replace(/\n\nSelected (?:meeting note id: [0-9a-f-]{36}\b|calendar event: ")[\s\S]*$/i, "").trim();
@@ -19444,22 +19502,177 @@ ${SUMMARIZATION_PROMPT}${focus}`;
       }
     }
     const tail = hideQuotedData(value2).toLowerCase().replace(/’/g, "'");
-    const revoked = trailingWithdrawal.test(tail) && readAction.test(tail);
+    const tookOver = /\b(?:i'll|i will|let me|i can)\b[^?.!;]{0,48}\b(?:myself|on my own)\b[.!?\s]*$/.test(tail);
+    const revoked = (trailingWithdrawal.test(tail) || tookOver) && readAction.test(tail);
     return { stopped: revoked || stop2 && !otherRequest, withdrawn: withdrawn || revoked, noReads, noWrites };
   }
   var mailReference = /\b(?:e-?mail(?:s|ed)?|inbox|mail|mailbox|threads?|messages?|attachments?|sender|subject line)\b/;
-  var readAction = /\b(?:check(?:ing)?|recheck|read(?:ing)?|reread|open(?:ing)?|reopen|find|locate|pull(?:ing)? up|look (?:at|up|in|through)|lookups?|search(?:ing)?|scan|fetch|review|verify|show|list|see if|summari[sz]e)\b/;
+  var readAction = /\b(?:try|check(?:ing)?|recheck|read(?:ing)?|reread|open(?:ing)?|reopen|find|locate|pull(?:ing)? up|look (?:at|up|in|through)|lookups?|search(?:ing)?|scan|fetch|review|verify|show|list|see if|summari[sz]e)\b/;
   var declineLookup = /\b(?:(?:don't|do not|never|can't|cannot|didn't|shouldn't|mustn't|no need to|stop|avoid|without|quit)\s+(?:you\s+)?(?:go(?:ing)? back|access(?:ing)?|use|using|check(?:ing)?|recheck|read(?:ing)?|search(?:ing)?|look(?:ing)?|open(?:ing)?|reopen(?:ing)?|pull(?:ing)?|fetch(?:ing)?|scan(?:ning)?)|(?:stay|keep) out of|leave (?:my |the )?(?:mail|inbox|email|message) alone|no (?:new |more |further )?(?:access|lookups?|searches|reads?))\b/;
   var aboutAccess = /\b(?:how (?:do|can|would|should) (?:i|we|you)|(?:can|could|would|should|will|may) i|(?:did|have|had|were) you|(?:i|we)(?:'ll| will| can| should| could| might| want to| need to|'m going to| am going to)|(?:teach|tell|show) me how|what happens if|is it possible|without (?:me|my|permission|consent)|(?:have|need|require) (?:access|permission|consent)|able to|capable of)\b/;
   var historyOnly = /\b(?:from memory|(?:already|just) (?:know|knew|read|saw|told|said|showed|found)|(?:you|we) (?:remember|recall)|from (?:our|this|the) (?:conversation|chat)|(?:using|use|based on) only|only (?:use|using))\b/;
+  var withheldAccess = /\b(?:(?:read|open|check|search|fetch|access|scan|look at) (?:nothing|no (?:other|more|further|additional)|none\b)|(?:leave|keep) [^.!?;]{0,50}\b(?:alone|closed|unopened|untouched|private|off limits)|(?:do not|don't|never|without) (?:go (?:in|into)|touch|consult|revisit|retrieve|return to|re-read|reread)|(?:changed my mind|forget it|never ?mind) (?:on|about|regarding))\b/;
+  function declinesMailAccess(value2, followsMail = false) {
+    const words = hideQuotedData(value2).toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ");
+    return words.split(/[.!?;]+|\bbut\b/).some((clause) => (mailReference.test(clause) || followsMail && !notMailRequest(clause)) && (declineLookup.test(clause) || withheldAccess.test(clause)));
+  }
+  var subjectList = /\b(?:subject lines?|subjects|sender names?)\b/;
+  var noContent = /^(?:(?:do not|don't) (?:open|read)|(?:leave|keep)) (?:any |the |my )?(?:messages|emails)(?: closed| unopened)?$/;
+  function metadataRequest(value2) {
+    const words = hideQuotedData(value2).trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ");
+    if (!subjectList.test(words) || historyOnly.test(words) || words.includes("[quoted text]")) return;
+    const clauses = words.split(/[.!?;]+/).map((part) => part.trim()).filter(Boolean);
+    const requests = clauses.filter((part) => !noContent.test(part));
+    if (requests.length !== 1 || requests.length === clauses.length) return;
+    const request2 = requests[0];
+    if (!subjectList.test(request2) || !mailReference.test(request2) || proposalMailAccess(request2) !== "read") return;
+    return request2;
+  }
+  var repeatSearch = /^(?:repeat|rerun|run) (?:that |the |my )?(?:same |previous |last )?(?:mail |email )?(?:search|lookup)(?: again)?(?: now| in (?:my |the )?(?:sent|inbox)(?: instead)?)?$/;
+  var repeatedObject = /\b(?:(?:re)?(?:open|read) (?:it|them)|(?:this|that|the) (?:message|thread|e-?mail)(?: again)?)(?=,|$| (?:again|for me|for the|please)\b)/;
+  var searchWords = new Set("try a an the my our in on by to from for with about of whether they it is are was were does did i have has any check recheck read find locate search look up pull pulling through show list see get open summarize please can could you would mind will just now instead again recent most latest last newest new sent inbox mail mailbox email emailed emails message messages thread threads subject subjects line lines titled exact unread reply how many right what me back that this only".split(" "));
+  var numberWords = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+  function threadReference(value2) {
+    const masked = value2.replace(/"(?:\\.|[^"\\])*"|“[^”]*”/g, (match) => " ".repeat(match.length));
+    const marker = masked.match(/\b(e-?mail|thread|message|conversation)\s+(?:say|says|said|mentions?|tell|include|contain|report|suggest)\b/i);
+    return marker ? value2.slice(0, (marker.index ?? 0) + marker[1].length) : value2;
+  }
+  function mailTopic(value2) {
+    const words = hideQuotedData(value2).trim().replace(/[?.!]+$/, "");
+    const proposed = words.match(/\b(?:time|slot) (?:the|my|our) ([\p{L}\p{N} -]{2,60}) (?:proposed|suggested|offered) (?:in|via) (?:their|an|the) e-?mail\b/iu);
+    if (proposed) return { query: proposed[1] };
+    const about = words.match(/^(?:please )?summari[sz]e (?:my |the )?(?:conversation|thread) with ([\p{L} -]{2,48}) about (?:the |a )?([\p{L}\p{N} -]{2,80})$/iu);
+    if (about) return { sender: about[1], query: about[2] };
+    const named = words.match(/\b(?:in|from) (?:my |the )?(?:(?:latest|recent|newest) )?([\p{L}\p{N} -]{2,56}?) (?:e-?mail|thread)\b/iu);
+    if (named) return { query: named[1] };
+    return null;
+  }
+  function asksForMailDateNote(value2) {
+    const words = hideQuotedData(value2);
+    return /\b(?:write|create|draft|make|prepare) (?:me )?(?:a|an) (?:written )?note\b/i.test(words) && /\b(?:latest|newest|updated) date\b/i.test(words) && /\b(?:thread|e-?mail)\b/i.test(words) && !/\b(?:never|don['’]t|do not|delete|replace|update the)\b/i.test(words);
+  }
+  function asksToCheckProposedTime(value2) {
+    const words = hideQuotedData(value2);
+    return /\b(?:can i make|am i (?:free|available)|does .* conflict|check (?:whether|if|that) i(?:['’]m| am) (?:free|available))\b/i.test(words) && /\b(?:proposed|suggested|offered)\b/i.test(words) && /\b(?:thread|e-?mail)\b/i.test(words);
+  }
+  function asksForEmailEventDraft(value2) {
+    const words = hideQuotedData(value2);
+    return /\b(?:prepare|draft|create|make) (?:me )?(?:a )?(?:calendar draft|calendar event draft|draft event)\b/i.test(words) && /\b(?:thread|e-?mail)\b/i.test(words) && !/\b(?:send|invite|cancel|update|change|delete|move|recurring|repeat|never|don['’]t|do not)\b/i.test(words);
+  }
+  function calendarDraftCondition(value2) {
+    const words = hideQuotedData(value2).toLowerCase().replace(/’/g, "'");
+    const checksFree = /\bcheck (?:if|whether|that) i(?:'m| am) (?:free|available)\b/.test(words);
+    const clauses = words.replace(/\bcheck (?:if|whether|that) i(?:'m| am) (?:free|available)\b/, "check availability");
+    const marker = /\b(?:if|unless|provided(?: that)?|assuming(?: that)?|only (?:when|after)|as long as|on condition that|depending on|subject to)\b/g;
+    const conditions = [...clauses.matchAll(marker)];
+    if (!conditions.length) return checksFree ? "free" : "none";
+    if (conditions.length !== 1) return "unsupported";
+    const condition = conditions[0];
+    if (["unless", "depending on", "subject to", "only after"].includes(condition[0])) return "unsupported";
+    const index = condition.index ?? 0;
+    let predicate = clauses.slice(index + condition[0].length).trim().replace(/[.!?]+$/, "");
+    if (!clauses.slice(0, index).trim().replace(/^only$/, "")) {
+      predicate = predicate.replace(/,\s*(?:please )?(?:use|draft|prepare|create|make|put|add|pencil)\b[\s\S]*$/, "");
+    }
+    if (/^(?:i(?:'m| am) (?:free|available)|(?:the (?:time|slot)|it) (?:is |'s )?(?:open|free|available)|(?:there (?:is|are)|there's) no (?:conflicts?|overlaps?)|(?:it|the time) (?:doesn't|does not) conflict(?: with (?:my calendar|anything))?)$/.test(predicate)) return "free";
+    if (checksFree && /^(?:i am|so)$/.test(predicate)) return "free";
+    return "unsupported";
+  }
+  function explicitMailGoal(value2) {
+    const words = hideQuotedData(value2);
+    if (!/\b(?:thread|e-?mail|message)\b/i.test(words)) return null;
+    if (/\b(?:send|invite|cancel|update|change|delete|move|recurring|repeat|never|don['’]t|do not|not|no draft|no need|without (?:a |an? event )?draft|stop|instead of|refrain)\b/i.test(words)) return null;
+    const draft = asksForEmailEventDraft(value2) || /\bdraft\b/i.test(words) && /\b(?:on|in|to) (?:the |my )?calendar\b/i.test(words);
+    const check2 = asksToCheckProposedTime(value2);
+    if (draft) {
+      const condition = calendarDraftCondition(value2);
+      if (condition === "unsupported") return null;
+      return condition === "free" || check2 ? "draft_if_free_from_mail" : "draft_event_from_mail";
+    }
+    if (check2) return "check_time_from_mail";
+    if (asksForMailDateNote(value2)) return "note_date_from_mail";
+    return null;
+  }
+  function inboxTriageRequest(value2) {
+    const words = hideQuotedData(value2).toLowerCase().replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "").replace(/^(?:(?:please|now|(?:can|could|would|will) you)[, ]+)+/, "");
+    const command = /^triage (?:my |the )?(?:unread )?(?:inbox|e-?mails?|messages|mail)$/;
+    const check2 = /^(?:check|scan|look through) (?:my |the )?(?:unread )?(?:inbox|e-?mails?|messages|mail) for (?:anything|messages|e-?mails) (?:that )?needs? (?:my )?attention$/;
+    const question = /^(?:which|what) (?:of )?(?:my |the )?(?:unread )?(?:messages|e-?mails?|mail)(?: in (?:my |the )?inbox)? (?:actually )?needs? (?:my )?attention$/;
+    if (command.test(words) || check2.test(words) || question.test(words)) {
+      return { mailbox: "inbox", unread: /\bunread\b/.test(words) };
+    }
+  }
+  function mailSourcePhrase(value2) {
+    return value2.split(/\s+and\s+(?:(?:tell|show|give|let) me\b|(?:reply|respond) to (?:it|that|them)\b|summari[sz]e (?:it|that|them)\b)/i)[0];
+  }
+  function mailReadTarget(value2) {
+    const text = value2.toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ").trim();
+    const plain = hideQuotedData(text);
+    const clauses = plain.split(/[.!?;]+(?=\s|$)|,\s*(?:but|instead|then|just)\b|\bbut\b/).map((c) => c.trim()).filter((c) => readAction.test(c) || mailReference.test(c) || repeatSearch.test(c));
+    const correctionLead = /^(?:actually|instead|correction)[, ]+/;
+    const correction = clauses.findLastIndex((c) => correctionLead.test(c) || /\binstead$/.test(c));
+    const clause = clauses[correction >= 0 ? correction : 0] ?? plain;
+    const active = correction >= 0 ? plain.slice(plain.lastIndexOf(clause)) : plain;
+    const ambiguous = clauses.filter((c) => readAction.test(c)).length > 1 && correction !== clauses.length - 1;
+    const from = /\bfrom (?:the )?([^,]+?)(?= (?:about|with|regarding|in (?:my|the)|today|yesterday|instead|again)\b|$)/.exec(clause)?.[1];
+    const sender = from && !/^(?:today|yesterday|my |last |this |the |memory)/.test(from) ? from : void 0;
+    const mailbox = /\binbox\b/.test(active) ? "inbox" : /\b(?:in (?:my |the )?sent|i sent|sent (?:mail|folder))\b/.test(active) ? "sent" : void 0;
+    const repeat = repeatedObject.test(clause) || repeatSearch.test(clause.replace(/^(?:(?:can|could|would|will) you |please )+/, ""));
+    const literals = text.match(quoted) ?? [];
+    const literal = clause.includes("[quoted text]") ? literals[0]?.slice(1, -1) : void 0;
+    const count = /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten) (?=(?:(?:most recent|latest|newest|last|unread) )*(?:e-?mails?|threads?|messages?|subject lines?)\b)/.exec(active)?.[1];
+    const limit = count ? numberWords.indexOf(count) + 1 || Number(count) : void 0;
+    const period = /\byesterday\b/.test(active) ? "yesterday" : /\btoday\b/.test(active) ? "today" : void 0;
+    const topic = mailSourcePhrase(clause.replace(correctionLead, "")).split(/\bin case\b/)[0].replace(/^.*?\b(?:on|in|from) (?:my |the )?(?:last|latest|newest) /, "").replace(/^.*?\b(?:in|from) (?:my |the )(?=[\p{L}\p{N}-]+ [\p{L}\p{N} -]*(?:email|thread|message)\b)/u, "").replace(/^.*?\b(?:find|search|look (?:up|in|through)|check|(?:re)?(?:open|read)|pull(?:ing)? up)\b/, "").replace(/\b(?:since|until|before|after)\b.*$/, "").replace(/\b(?:yesterday|today)(?:'s)?\b/g, "").replace(/\b(?:for )?(?:replies|responses) (?:on|to)\b/, "").replace(/\bwith (?:an? )?attachments?\b/, "");
+    const terms = (topic.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word !== count && !searchWords.has(word));
+    return {
+      clause,
+      mailbox,
+      repeat,
+      literal,
+      terms,
+      period,
+      limit,
+      sender,
+      since: /\bsince\b/.test(active),
+      unread: /\bunread\b/.test(active),
+      attachment: /\bwith (?:an? )?attachments?\b/.test(active),
+      metadata: subjectList.test(active) || /\b(?:how many|count)\b/.test(active),
+      unsupported: ambiguous || literals.length > 1 || /\b(?:spam|trash|junk|archived|year|other account|last week|this week|before|until)\b/.test(active)
+    };
+  }
+  function notMailRequest(value2) {
+    const plain = hideQuotedData(value2);
+    const separate = plain.split(/\b(?:myself|on my own)[.!;]+\s*/i).at(-1) ?? plain;
+    const subjects = domainsOf(separate, []);
+    const page2 = directPageCommand(separate);
+    return !!(page2 && page2 !== "mail") || subjects.size > 0 && !subjects.has("mail") && !mailReference.test(separate.toLowerCase());
+  }
+  function subjectFollowUp(value2) {
+    if (notMailRequest(value2)) return;
+    const request2 = /^(?:please )?(?:list|summari[sz]e|show me) (?:the|these|those|its|their) ([\w -]+)[.!?]?$/.exec(value2.toLowerCase().trim());
+    return request2?.[1].match(/[\p{L}\p{N}]+/gu) ?? void 0;
+  }
+  function lookupFollowUp(value2, pending, subjects) {
+    if (pending === "interval" && suppliedInterval(value2)) return "read";
+    if (pending === "selection" && mailOrdinal.test(value2.trim())) return "read";
+    const access = proposalMailAccess(value2);
+    if (access !== "clarify") return access;
+    const words = hideQuotedData(value2).toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ").trim();
+    if (declineLookup.test(words) || withheldAccess.test(words) || historyOnly.test(words)) return "stop";
+    const terms = subjectFollowUp(words);
+    if (terms && subjects && terms.every((term) => subjects.has(term))) return "read";
+    return "clarify";
+  }
   function proposalMailAccess(value2) {
     const words = hideQuotedData(value2).toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ").trim();
     const { stopped, noReads } = turnRestrictions(value2);
-    if (stopped || noReads) return "stop";
+    if (stopped || noReads || withheldAccess.test(words)) return "stop";
+    if (inboxTriageRequest(value2)) return "read";
     const action = readAction.exec(words);
     if (action && unresolvedCorrection.test(words.slice(action.index + action[0].length))) return "clarify";
     const corrected = words.split(/\b(?:actually|on second thought|i changed my mind)[, ]+(?:yes[, ]+)?(?:please )?(?:do|go ahead|you can)[.!; ]+/).at(-1) ?? words;
-    const clauses = corrected.replace(/\b(?:skip|forget|ignore|dismiss) (?:that|the|this) (?:reminder|proposal|task|draft)\s+(?:and |just )?/g, ".").split(/[.!?;]+|,\s*(?:but|instead|then|actually)\b|\bbut\b/).map((c) => c.trim()).filter(Boolean);
+    const clauses = corrected.replace(/\b(?:skip|forget|ignore|dismiss) (?:that|the|this) (?:reminder|proposal|task|draft)\s+(?:and |just )?/g, ".").split(/[.!?;]+|,\s*(?:but|instead|then|actually|just)\b|\bbut\b/).map((c) => c.trim()).filter(Boolean);
     const permissions = clauses.map((clause) => {
       const lead = clause.split(readAction)[0];
       if (aboutAccess.test(lead) || /\b(?:permission|consent|without (?:me|my)|capable of)\b/.test(clause)) return "none";
@@ -19471,11 +19684,11 @@ ${SUMMARIZATION_PROMPT}${focus}`;
       const explicit = /^(?:(?:actually|just|please|now|also|instead|okay|ok|yes|no|thanks|wait|i meant|you can|do|(?:can|will|would|could) you(?: mind)?|i(?:'d| would) like you to)[, ]+)*/;
       const ask = clause.replace(explicit, "");
       const original = /^(?:re)?(?:open|read) (?:it|that|them)(?: again)?(?: for me)?$/.test(ask);
-      if (original) return "read";
+      if (original || repeatSearch.test(ask)) return "read";
       if (!mailReference.test(ask)) return "none";
-      if (/\b(?:something|some(?:thing|one) else|that thing|some stuff|which one|other one)\b/.test(ask)) return "none";
+      if (/\b(?:something|some(?:thing|one) else|that thing|some stuff|which one|other one)\b/.test(ask.split(/\bin case\b/)[0])) return "none";
       const directed = readAction.exec(ask)?.index === 0;
-      const question = /^(?:who sent|what (?:did|does)|any|(?:did|have|do|has|was|is|wasn't|isn't|are|were) (?:i|we|they|there|any|another|the|my)|(?:new|another|newer|latest)|(?:see|find out) (?:if|whether)|go back through)\b/.test(ask);
+      const question = /^(?:how many|in (?:my |the )?(?:e-?mail|inbox|mail),? what|who sent|what (?:did|does)|any|(?:did|have|do|has|was|is|wasn't|isn't|are|were) (?:i|we|they|there|any|another|the|my)|(?:new|another|newer|latest)|(?:see|find out) (?:if|whether)|go back through)\b/.test(ask);
       if (directed || question) return "read";
       return "none";
     });
@@ -19488,9 +19701,79 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     if ((readAction.test(words) || /\b(?:again|one more|other one|after all|retry|instead|go ahead|try it|do that|same (?:one|thing)|which one|try once more|(?:pull|bring) (?:that|it) (?:back )?up|finish what|(?:double[- ])?check|see if|look into|get the latest|another look|go back|any updates|yes please)\b/.test(words)) && !/\b(?:remind|write|draft|calendar|agenda|notes?|web|online|weather|forget|stop|cancel)\b/.test(words)) return "clarify";
     return "stop";
   }
+  var pageNames = {
+    plan: "plan",
+    calendar: "plan",
+    agenda: "plan",
+    mail: "mail",
+    email: "mail",
+    inbox: "mail",
+    workouts: "workouts",
+    nutrition: "nutrition",
+    notes: "notes",
+    routines: "routines",
+    library: "library",
+    review: "review",
+    sleep: "review",
+    trends: "review",
+    assistant: "assistant",
+    settings: "settings"
+  };
+  var prefix = /* @__PURE__ */ new Set(["hi", "hello", "hey", "please", "help", "with", "this", "quick", "question", "could", "would", "can", "you"]);
+  var suffix = /* @__PURE__ */ new Set(["page", "screen", "thanks", "thank", "you", "please"]);
+  function directPageCommand(value2) {
+    if (value2.match(quoted)) return null;
+    const words = value2.toLowerCase().match(/[a-z]+(?:['’][a-z]+)?|\d+/g) ?? [];
+    const at = words.findIndex((w) => ["open", "go", "take", "show"].includes(w));
+    if (at < 0 || !words.slice(0, at).every((w) => prefix.has(w))) return null;
+    const tail = words.slice(at + 1);
+    if (words[at] === "go") {
+      if (tail.shift() !== "to") return null;
+    }
+    if (words[at] === "take") {
+      if (tail.shift() !== "me" || tail.shift() !== "to") return null;
+    }
+    if (["the", "my"].includes(tail[0] ?? "")) tail.shift();
+    const key = tail.shift();
+    const section2 = key ? pageNames[key] : void 0;
+    if (!section2 || !tail.every((w) => suffix.has(w))) return null;
+    if (words[at] === "show" && !tail.some((w) => w === "page" || w === "screen")) return null;
+    return section2;
+  }
+  var subjectDomains = [
+    ["plan", /\b(?:calendars?|schedul\w*|meet|meets|met|meetings?|events?|agenda|appointments?|invites?|availability)\b/i],
+    ["mail", /\b(?:e-?mails?|e-?mailed|mail|mailbox|inbox|gmail|threads?|attachments?|messages?)\b/i],
+    ["notes", /\bnotes?\b/i],
+    ["nutrition", /\b(?:meals?|food|calories|protein|carbs|macros|nutrients?|ate|eaten)\b/i],
+    ["workouts", /\b(?:workouts?|exercis\w*|training)\b/i],
+    ["review", /\b(?:sleep|slept|hrv|recovery|heart rate)\b/i],
+    ["routines", /\b(?:routines?|habits?|supplements?)\b/i],
+    ["library", /\b(?:podcasts?|episodes?)\b/i],
+    ["tasks", /\b(?:tasks?|to-?dos?|reminders?)\b/i],
+    ["weather", /\b(?:weather|forecast)\b/i]
+  ];
+  var toolDomains = [
+    ["plan", /calendar|day_plan|free_time|_event|booking/],
+    ["mail", /mail|thread|attachment/],
+    ["notes", /note/],
+    ["nutrition", /nutri|meal|food/],
+    ["workouts", /workout/],
+    ["review", /sleep|health/],
+    ["routines", /routine/],
+    ["library", /podcast/],
+    ["tasks", /task/],
+    ["weather", /weather/]
+  ];
+  function domainsOf(value2, toolNames) {
+    const found = /* @__PURE__ */ new Set();
+    for (const [domain, pattern] of subjectDomains) if (pattern.test(value2)) found.add(domain);
+    for (const name of toolNames) for (const [domain, pattern] of toolDomains) if (pattern.test(name)) found.add(domain);
+    return found;
+  }
 
   // tools/pi-host-proof/runtime/policy.ts
   var MAIL_READ_TOOLS = /* @__PURE__ */ new Set(["search_mail", "read_mail_inbox", "read_mail_thread", "read_mail_attachments"]);
+  var mailActions = /* @__PURE__ */ new Set(["prepare_mail_reply", "prepare_mail_triage", "prepare_event_from_email"]);
   var WRITE_DRAFT_TOOLS = /* @__PURE__ */ new Set([
     "create_note",
     "prepare_event",
@@ -19651,20 +19934,112 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   function canonicalToolKey(name, args) {
     return `${name}:${JSON.stringify(canonicalize(args && typeof args === "object" ? args : {}))}`;
   }
+  var generationPolicies = /* @__PURE__ */ new WeakMap();
+  function nativeUserMessage(source, text) {
+    const context = generationPolicies.get(source);
+    const user = { role: "user", text };
+    if (context) generationPolicies.set(user, context);
+    return user;
+  }
+  function mailArguments(args) {
+    const { revision, batchId, batchIndex, ...fields } = args;
+    return fields;
+  }
+  function selectedMailKey(ctx, instruction) {
+    const ordinal = ctx.pendingMailQuestion === "selection" && instruction.match(mailOrdinal)?.[1];
+    if (!ordinal) return;
+    const index = Number(ordinal) - 1;
+    return ctx.previousMailRead?.keys[Number.isNaN(index) ? ["first", "second", "third", "fourth", "fifth", "sixth"].indexOf(ordinal.toLowerCase()) : index];
+  }
+  function matchesMailRead(ctx, instruction, name, args) {
+    const previous = ctx.previousMailRead;
+    const same = (call, update = {}) => !!call && call.name === name && canonicalToolKey(name, { ...call.arguments, ...update }) === canonicalToolKey(name, args);
+    if (args.cursor !== void 0) return same(ctx.nextMailPage);
+    if (ctx.pendingMailQuestion === "selection" && mailOrdinal.test(instruction)) {
+      const key = selectedMailKey(ctx, instruction);
+      return !!key && same(previous, { selectionKey: key });
+    }
+    const interval = ctx.pendingMailQuestion === "interval" && suppliedInterval(instruction);
+    if (interval) {
+      const key = previous?.keys[0];
+      return same(previous, { userInterval: interval, ...key ? { selectionKey: key } : {} });
+    }
+    const inbox = inboxTriageRequest(instruction);
+    if (inbox) return same({ name: "read_mail_inbox", arguments: inbox });
+    const target = mailReadTarget(instruction);
+    if (target.unsupported || target.metadata && name !== "search_mail") return false;
+    if (target.mailbox && args.mailbox !== target.mailbox) return false;
+    if (target.unread && args.unread !== true) return false;
+    if (target.sender && (typeof args.sender !== "string" || args.sender.toLowerCase().trim() !== target.sender)) return false;
+    if (target.attachment && args.hasAttachment !== true) return false;
+    if (target.limit !== void 0 && (target.limit < 1 || target.limit > 25 || args.limit !== target.limit)) return false;
+    if (target.period && args.period !== target.period && !(target.since && target.period === "yesterday" && args.period === "today")) return false;
+    if (args.userInterval !== void 0) return false;
+    if (args.afterRead !== void 0) {
+      const afterRead = explicitMailGoal(instruction);
+      const topic = mailTopic(threadReference(instruction));
+      return !!afterRead && !!topic && !target.repeat && !target.literal && same({ name: "read_mail_thread", arguments: { ...topic, afterRead } });
+    }
+    if (target.repeat && previous) {
+      const { afterRead, userInterval, ...lookup } = previous.arguments;
+      return same({ name: previous.name, arguments: lookup }, {
+        ...target.mailbox ? { mailbox: target.mailbox } : {},
+        ...target.attachment ? { hasAttachment: true } : {},
+        ...target.unread ? { unread: true } : {}
+      });
+    }
+    if (target.repeat) return false;
+    if (args.selectionKey || args.cursor || args.includeRemote || args.includeDrafts || args.download) return false;
+    if (args.mailbox && !target.mailbox && args.mailbox !== "all") return false;
+    if (name === "read_mail_attachments" && !/\battachments?\b/.test(target.clause)) return false;
+    const query = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
+    const sender = typeof args.sender === "string" ? args.sender.trim().toLowerCase() : "";
+    if (target.literal) return query === target.literal && sender === (target.sender ?? "");
+    if (!target.terms.length) return !query && !sender && (name === "read_mail_inbox" || name === "search_mail");
+    const terms = [query, sender].join(" ").match(/[\p{L}\p{N}]+/gu) ?? [];
+    return name !== "read_mail_inbox" && groundedMailTerms(terms, target.clause, query) && target.terms.every((term) => terms.includes(term));
+  }
+  function matchesCardTarget(ctx, instruction, args) {
+    if (args.selectionKeys !== void 0 || args.selectionKey !== void 0) return false;
+    const target = mailSourcePhrase(instruction).split(/\s+(?:and |to )?(?:say|saying|thank|tell|ask|let them know)\b|[,:]\s*["“]/i)[0].replace(/^.*?\b(?:reply to|respond to|forward|archive|unarchive|star|unstar|trash|snooze|unsnooze|mark)\s+/i, "Read ").replace(/\s+(?:as )?(?:read|unread)\b[.!]?$/i, "");
+    const { query, sender, mailbox } = args;
+    return matchesMailRead(ctx, target, "read_mail_thread", {
+      ...typeof query === "string" ? { query } : {},
+      ...typeof sender === "string" ? { sender } : {},
+      ...typeof mailbox === "string" ? { mailbox } : {}
+    });
+  }
   function turnAccess(ctx) {
     const instruction = userInstruction(ctx.latestUserText);
     const { stopped, withdrawn, noReads, noWrites } = turnRestrictions(instruction);
-    const mail = ctx.priorMailProposal ? proposalMailAccess(instruction) : void 0;
-    const permissions = withdrawn || ctx.priorMailProposal ? writePermissions(instruction) : void 0;
+    const subjects = metadataRequest(instruction);
+    const followsMail = ctx.priorMailProposal || ctx.priorMailLookup;
+    const denied = !subjects && declinesMailAccess(instruction, followsMail);
+    const mail = subjects ? "read" : denied ? "stop" : !followsMail ? void 0 : notMailRequest(instruction) ? "stop" : ctx.priorMailProposal ? proposalMailAccess(instruction) : lookupFollowUp(instruction, ctx.pendingMailQuestion, ctx.previousMailRead?.subjects);
+    const permissions = withdrawn || followsMail ? writePermissions(instruction) : void 0;
+    const selectionKey = selectedMailKey(ctx, instruction);
     function prohibits(name, args) {
       if (stopped || mail === "clarify") return true;
+      if (name === "open_page" && args?.section === "mail" && (subjects || mail === "stop")) return true;
+      if (mailActions.has(name)) {
+        if (subjects || denied || noReads) return true;
+        if (followsMail && name === "prepare_event_from_email" && mail !== "read") return true;
+        if (permissions && (args || mail !== "read") && !isWriteToolAllowed(name, permissions, true)) return true;
+        if (followsMail && args && name !== "prepare_event_from_email" && !matchesCardTarget(ctx, instruction, args)) return true;
+      }
+      if (subjects && MAIL_READ_TOOLS.has(name) && name !== "search_mail") return true;
+      if (mail === "read" && MAIL_READ_TOOLS.has(name) && args && !matchesMailRead(ctx, subjects ?? instruction, name, mailArguments(args))) return true;
       if (WRITE_DRAFT_TOOLS.has(name)) {
-        if (noWrites || permissions && !isWriteToolAllowed(name, permissions, true)) return true;
+        if (noWrites || (withdrawn || ctx.priorMailProposal) && permissions && !isWriteToolAllowed(name, permissions, true)) return true;
         return !!(args && ctx.priorMailProposal && ctx.previousWrites?.has(canonicalToolKey(name, args)));
       }
       return noReads || MAIL_READ_TOOLS.has(name) && mail === "stop";
     }
-    return { stopped, mail, prohibits };
+    const mailRefusal = denied && !/[.!?;\n]\s*\S|,|\b(?:and|but|instead|then)\b/i.test(instruction);
+    function allowsMailCard(name) {
+      return !!(followsMail && permissions && (name === "prepare_mail_reply" || name === "prepare_mail_triage") && !prohibits(name) && isWriteToolAllowed(name, permissions, true));
+    }
+    return { stopped, mail, prohibits, mailRefusal, selectionKey, allowsMailCard };
   }
   var defaultBananaPolicyRules = [
     {
@@ -19963,7 +20338,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
           return { role: "assistant", content };
         }
         if (message.role === "user") {
-          return { role: "user", text: textContent(message.content) };
+          return nativeUserMessage(message, textContent(message.content));
         }
         const toolMsg = message;
         const text = textContent(toolMsg.content);

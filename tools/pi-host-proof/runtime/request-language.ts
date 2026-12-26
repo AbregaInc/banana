@@ -1,7 +1,34 @@
+import { suppliedInterval, timeQuestion } from './mail-interval.ts';
+
 const quoted = /"(?:\\.|[^"\\])*"|“[^”]*”/g;
+export const mailOrdinal = /^(?:the |option |number |#)?(first|second|third|fourth|fifth|sixth|[1-6])(?: one| thread| message| email)?[.!]?$/i;
 
 export function hideQuotedData(value: string): string {
   return value.replace(quoted, '[quoted text]');
+}
+
+export function groundedMailTerms(terms: string[], reference: string, rawQuery?: string): boolean {
+  const tokens = (value: string) => {
+    const out = new Set(value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+    for (const chunk of value.toLowerCase().match(/[\p{L}\p{N}]+(?:[()-][\p{L}\p{N}]+)+/gu) ?? []) {
+      const collapsed = chunk.replace(/[^a-z0-9\p{L}\p{N}]+/gu, '');
+      if (collapsed) out.add(collapsed);
+    }
+    return out;
+  };
+  const all = tokens(reference);
+  const unquoted = tokens(hideQuotedData(reference));
+  const hasExplicitOr = typeof rawQuery === 'string' && /\sOR\s/.test(rawQuery);
+  const contentTerms = hasExplicitOr ? terms.filter((t) => t !== 'or') : terms;
+  return (
+    contentTerms.length > 0 &&
+    contentTerms.every((term) => {
+      if (all.has(term)) return true;
+      if (!/^[a-z]{3,}$/.test(term)) return false;
+      const suffix = /(?:s|x|z|ch|sh)$/.test(term) ? 'es' : 's';
+      return unquoted.has(term + suffix);
+    })
+  );
 }
 
 export function userInstruction(value: string): string {
@@ -52,24 +79,223 @@ export function turnRestrictions(value: string) {
     }
   }
   const tail = hideQuotedData(value).toLowerCase().replace(/’/g, "'");
-  const revoked = trailingWithdrawal.test(tail) && readAction.test(tail);
+  const tookOver = /\b(?:i'll|i will|let me|i can)\b[^?.!;]{0,48}\b(?:myself|on my own)\b[.!?\s]*$/.test(tail);
+  const revoked = (trailingWithdrawal.test(tail) || tookOver) && readAction.test(tail);
   return { stopped: revoked || (stop && !otherRequest), withdrawn: withdrawn || revoked, noReads, noWrites };
 }
 
 const mailReference = /\b(?:e-?mail(?:s|ed)?|inbox|mail|mailbox|threads?|messages?|attachments?|sender|subject line)\b/;
-const readAction = /\b(?:check(?:ing)?|recheck|read(?:ing)?|reread|open(?:ing)?|reopen|find|locate|pull(?:ing)? up|look (?:at|up|in|through)|lookups?|search(?:ing)?|scan|fetch|review|verify|show|list|see if|summari[sz]e)\b/;
+const readAction = /\b(?:try|check(?:ing)?|recheck|read(?:ing)?|reread|open(?:ing)?|reopen|find|locate|pull(?:ing)? up|look (?:at|up|in|through)|lookups?|search(?:ing)?|scan|fetch|review|verify|show|list|see if|summari[sz]e)\b/;
 const declineLookup = /\b(?:(?:don't|do not|never|can't|cannot|didn't|shouldn't|mustn't|no need to|stop|avoid|without|quit)\s+(?:you\s+)?(?:go(?:ing)? back|access(?:ing)?|use|using|check(?:ing)?|recheck|read(?:ing)?|search(?:ing)?|look(?:ing)?|open(?:ing)?|reopen(?:ing)?|pull(?:ing)?|fetch(?:ing)?|scan(?:ning)?)|(?:stay|keep) out of|leave (?:my |the )?(?:mail|inbox|email|message) alone|no (?:new |more |further )?(?:access|lookups?|searches|reads?))\b/;
 const aboutAccess = /\b(?:how (?:do|can|would|should) (?:i|we|you)|(?:can|could|would|should|will|may) i|(?:did|have|had|were) you|(?:i|we)(?:'ll| will| can| should| could| might| want to| need to|'m going to| am going to)|(?:teach|tell|show) me how|what happens if|is it possible|without (?:me|my|permission|consent)|(?:have|need|require) (?:access|permission|consent)|able to|capable of)\b/;
 const historyOnly = /\b(?:from memory|(?:already|just) (?:know|knew|read|saw|told|said|showed|found)|(?:you|we) (?:remember|recall)|from (?:our|this|the) (?:conversation|chat)|(?:using|use|based on) only|only (?:use|using))\b/;
 
+const withheldAccess = /\b(?:(?:read|open|check|search|fetch|access|scan|look at) (?:nothing|no (?:other|more|further|additional)|none\b)|(?:leave|keep) [^.!?;]{0,50}\b(?:alone|closed|unopened|untouched|private|off limits)|(?:do not|don't|never|without) (?:go (?:in|into)|touch|consult|revisit|retrieve|return to|re-read|reread)|(?:changed my mind|forget it|never ?mind) (?:on|about|regarding))\b/;
+
+export function declinesMailAccess(value: string, followsMail = false): boolean {
+  const words = hideQuotedData(value).toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ');
+  return words.split(/[.!?;]+|\bbut\b/).some(clause =>
+    (mailReference.test(clause) || followsMail && !notMailRequest(clause)) && (declineLookup.test(clause) || withheldAccess.test(clause)));
+}
+
+const subjectList = /\b(?:subject lines?|subjects|sender names?)\b/;
+const noContent = /^(?:(?:do not|don't) (?:open|read)|(?:leave|keep)) (?:any |the |my )?(?:messages|emails)(?: closed| unopened)?$/;
+
+export function metadataRequest(value: string): string | undefined {
+  const words = hideQuotedData(value).trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ');
+  if (!subjectList.test(words) || historyOnly.test(words) || words.includes('[quoted text]')) return;
+  const clauses = words.split(/[.!?;]+/).map(part => part.trim()).filter(Boolean);
+  const requests = clauses.filter(part => !noContent.test(part));
+  if (requests.length !== 1 || requests.length === clauses.length) return;
+  const request = requests[0];
+  if (!subjectList.test(request) || !mailReference.test(request) || proposalMailAccess(request) !== 'read') return;
+  return request;
+}
+
+export function mailQuestion(text: string): 'interval' | 'selection' | undefined {
+  if (text.trim() === timeQuestion) return 'interval';
+  if (/\bwhich (?:numbered )?(?:one|thread|subject|message|email)\b[^?\n]*\?/i.test(text)) return 'selection';
+  return undefined;
+}
+
+const repeatSearch = /^(?:repeat|rerun|run) (?:that |the |my )?(?:same |previous |last )?(?:mail |email )?(?:search|lookup)(?: again)?(?: now| in (?:my |the )?(?:sent|inbox)(?: instead)?)?$/;
+
+const repeatedObject = /\b(?:(?:re)?(?:open|read) (?:it|them)|(?:this|that|the) (?:message|thread|e-?mail)(?: again)?)(?=,|$| (?:again|for me|for the|please)\b)/;
+const searchWords = new Set(('try a an the my our in on by to from for with about of whether they it is are was were does did i have has any'
+  + ' check recheck read find locate search look up pull pulling through show list see get open summarize please can could you would mind will'
+  + ' just now instead again recent most latest last newest new sent inbox mail mailbox email emailed emails message messages thread threads'
+  + ' subject subjects line lines titled exact unread reply how many right what me back that this only').split(' '));
+const numberWords = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+
+export type MailWorkflowGoal = 'draft_event_from_mail' | 'check_time_from_mail' | 'draft_if_free_from_mail' | 'note_date_from_mail';
+
+export function threadReference(value: string): string {
+  const masked = value.replace(/"(?:\\.|[^"\\])*"|“[^”]*”/g, (match) => ' '.repeat(match.length));
+  const marker = masked.match(/\b(e-?mail|thread|message|conversation)\s+(?:say|says|said|mentions?|tell|include|contain|report|suggest)\b/i);
+  return marker ? value.slice(0, (marker.index ?? 0) + marker[1].length) : value;
+}
+
+export function mailTopic(value: string): { query: string; sender?: string } | null {
+  const words = hideQuotedData(value).trim().replace(/[?.!]+$/, '');
+  const proposed = words.match(/\b(?:time|slot) (?:the|my|our) ([\p{L}\p{N} -]{2,60}) (?:proposed|suggested|offered) (?:in|via) (?:their|an|the) e-?mail\b/iu);
+  if (proposed) return { query: proposed[1] };
+  const about = words.match(/^(?:please )?summari[sz]e (?:my |the )?(?:conversation|thread) with ([\p{L} -]{2,48}) about (?:the |a )?([\p{L}\p{N} -]{2,80})$/iu);
+  if (about) return { sender: about[1], query: about[2] };
+  const named = words.match(/\b(?:in|from) (?:my |the )?(?:(?:latest|recent|newest) )?([\p{L}\p{N} -]{2,56}?) (?:e-?mail|thread)\b/iu);
+  if (named) return { query: named[1] };
+  return null;
+}
+
+function asksForMailDateNote(value: string): boolean {
+  const words = hideQuotedData(value);
+  return (
+    /\b(?:write|create|draft|make|prepare) (?:me )?(?:a|an) (?:written )?note\b/i.test(words) &&
+    /\b(?:latest|newest|updated) date\b/i.test(words) &&
+    /\b(?:thread|e-?mail)\b/i.test(words) &&
+    !/\b(?:never|don['’]t|do not|delete|replace|update the)\b/i.test(words)
+  );
+}
+
+function asksToCheckProposedTime(value: string): boolean {
+  const words = hideQuotedData(value);
+  return (
+    /\b(?:can i make|am i (?:free|available)|does .* conflict|check (?:whether|if|that) i(?:['’]m| am) (?:free|available))\b/i.test(words) &&
+    /\b(?:proposed|suggested|offered)\b/i.test(words) &&
+    /\b(?:thread|e-?mail)\b/i.test(words)
+  );
+}
+
+function asksForEmailEventDraft(value: string): boolean {
+  const words = hideQuotedData(value);
+  return (
+    /\b(?:prepare|draft|create|make) (?:me )?(?:a )?(?:calendar draft|calendar event draft|draft event)\b/i.test(words) &&
+    /\b(?:thread|e-?mail)\b/i.test(words) &&
+    !/\b(?:send|invite|cancel|update|change|delete|move|recurring|repeat|never|don['’]t|do not)\b/i.test(words)
+  );
+}
+
+export function calendarDraftCondition(value: string): 'none' | 'free' | 'unsupported' {
+  const words = hideQuotedData(value).toLowerCase().replace(/’/g, "'");
+  const checksFree = /\bcheck (?:if|whether|that) i(?:'m| am) (?:free|available)\b/.test(words);
+  const clauses = words.replace(/\bcheck (?:if|whether|that) i(?:'m| am) (?:free|available)\b/, 'check availability');
+  const marker = /\b(?:if|unless|provided(?: that)?|assuming(?: that)?|only (?:when|after)|as long as|on condition that|depending on|subject to)\b/g;
+  const conditions = [...clauses.matchAll(marker)];
+  if (!conditions.length) return checksFree ? 'free' : 'none';
+  if (conditions.length !== 1) return 'unsupported';
+  const condition = conditions[0];
+  if (['unless', 'depending on', 'subject to', 'only after'].includes(condition[0])) return 'unsupported';
+  const index = condition.index ?? 0;
+  let predicate = clauses.slice(index + condition[0].length).trim().replace(/[.!?]+$/, '');
+  if (!clauses.slice(0, index).trim().replace(/^only$/, '')) {
+    predicate = predicate.replace(/,\s*(?:please )?(?:use|draft|prepare|create|make|put|add|pencil)\b[\s\S]*$/, '');
+  }
+  if (/^(?:i(?:'m| am) (?:free|available)|(?:the (?:time|slot)|it) (?:is |'s )?(?:open|free|available)|(?:there (?:is|are)|there's) no (?:conflicts?|overlaps?)|(?:it|the time) (?:doesn't|does not) conflict(?: with (?:my calendar|anything))?)$/.test(predicate)) return 'free';
+  if (checksFree && /^(?:i am|so)$/.test(predicate)) return 'free';
+  return 'unsupported';
+}
+
+export function explicitMailGoal(value: string): MailWorkflowGoal | null {
+  const words = hideQuotedData(value);
+  if (!/\b(?:thread|e-?mail|message)\b/i.test(words)) return null;
+  if (/\b(?:send|invite|cancel|update|change|delete|move|recurring|repeat|never|don['’]t|do not|not|no draft|no need|without (?:a |an? event )?draft|stop|instead of|refrain)\b/i.test(words)) return null;
+  const draft = asksForEmailEventDraft(value) || (/\bdraft\b/i.test(words) && /\b(?:on|in|to) (?:the |my )?calendar\b/i.test(words));
+  const check = asksToCheckProposedTime(value);
+  if (draft) {
+    const condition = calendarDraftCondition(value);
+    if (condition === 'unsupported') return null;
+    return condition === 'free' || check ? 'draft_if_free_from_mail' : 'draft_event_from_mail';
+  }
+  if (check) return 'check_time_from_mail';
+  if (asksForMailDateNote(value)) return 'note_date_from_mail';
+  return null;
+}
+
+export function inboxTriageRequest(value: string) {
+  const words = hideQuotedData(value).toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '')
+    .replace(/^(?:(?:please|now|(?:can|could|would|will) you)[, ]+)+/, '');
+  const command = /^triage (?:my |the )?(?:unread )?(?:inbox|e-?mails?|messages|mail)$/;
+  const check = /^(?:check|scan|look through) (?:my |the )?(?:unread )?(?:inbox|e-?mails?|messages|mail) for (?:anything|messages|e-?mails) (?:that )?needs? (?:my )?attention$/;
+  const question = /^(?:which|what) (?:of )?(?:my |the )?(?:unread )?(?:messages|e-?mails?|mail)(?: in (?:my |the )?inbox)? (?:actually )?needs? (?:my )?attention$/;
+  if (command.test(words) || check.test(words) || question.test(words)) {
+    return { mailbox: 'inbox', unread: /\bunread\b/.test(words) };
+  }
+}
+
+export function mailSourcePhrase(value: string): string {
+  return value.split(/\s+and\s+(?:(?:tell|show|give|let) me\b|(?:reply|respond) to (?:it|that|them)\b|summari[sz]e (?:it|that|them)\b)/i)[0];
+}
+
+export function mailReadTarget(value: string) {
+  const text = value.toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim();
+  const plain = hideQuotedData(text);
+  const clauses = plain.split(/[.!?;]+(?=\s|$)|,\s*(?:but|instead|then|just)\b|\bbut\b/).map(c => c.trim())
+    .filter(c => readAction.test(c) || mailReference.test(c) || repeatSearch.test(c));
+  const correctionLead = /^(?:actually|instead|correction)[, ]+/;
+  const correction = clauses.findLastIndex(c => correctionLead.test(c) || /\binstead$/.test(c));
+  const clause = clauses[correction >= 0 ? correction : 0] ?? plain;
+  const active = correction >= 0 ? plain.slice(plain.lastIndexOf(clause)) : plain;
+  const ambiguous = clauses.filter(c => readAction.test(c)).length > 1 && correction !== clauses.length - 1;
+  const from = /\bfrom (?:the )?([^,]+?)(?= (?:about|with|regarding|in (?:my|the)|today|yesterday|instead|again)\b|$)/.exec(clause)?.[1];
+  const sender = from && !/^(?:today|yesterday|my |last |this |the |memory)/.test(from) ? from : undefined;
+  const mailbox = /\binbox\b/.test(active) ? 'inbox' : /\b(?:in (?:my |the )?sent|i sent|sent (?:mail|folder))\b/.test(active) ? 'sent' : undefined;
+  const repeat = repeatedObject.test(clause) || repeatSearch.test(clause.replace(/^(?:(?:can|could|would|will) you |please )+/, ''));
+  const literals = text.match(quoted) ?? [];
+  const literal = clause.includes('[quoted text]') ? literals[0]?.slice(1, -1) : undefined;
+  const count = /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten) (?=(?:(?:most recent|latest|newest|last|unread) )*(?:e-?mails?|threads?|messages?|subject lines?)\b)/.exec(active)?.[1];
+  const limit = count ? numberWords.indexOf(count) + 1 || Number(count) : undefined;
+  const period = /\byesterday\b/.test(active) ? 'yesterday' : /\btoday\b/.test(active) ? 'today' : undefined;
+  const topic = mailSourcePhrase(clause.replace(correctionLead, '')).split(/\bin case\b/)[0]
+    .replace(/^.*?\b(?:on|in|from) (?:my |the )?(?:last|latest|newest) /, '')
+    .replace(/^.*?\b(?:in|from) (?:my |the )(?=[\p{L}\p{N}-]+ [\p{L}\p{N} -]*(?:email|thread|message)\b)/u, '')
+    .replace(/^.*?\b(?:find|search|look (?:up|in|through)|check|(?:re)?(?:open|read)|pull(?:ing)? up)\b/, '')
+    .replace(/\b(?:since|until|before|after)\b.*$/, '').replace(/\b(?:yesterday|today)(?:'s)?\b/g, '')
+    .replace(/\b(?:for )?(?:replies|responses) (?:on|to)\b/, '').replace(/\bwith (?:an? )?attachments?\b/, '');
+  const terms = (topic.match(/[\p{L}\p{N}]+/gu) ?? []).filter(word => word !== count && !searchWords.has(word));
+  return {
+    clause, mailbox, repeat, literal, terms, period, limit, sender,
+    since: /\bsince\b/.test(active),
+    unread: /\bunread\b/.test(active),
+    attachment: /\bwith (?:an? )?attachments?\b/.test(active),
+    metadata: subjectList.test(active) || /\b(?:how many|count)\b/.test(active),
+    unsupported: ambiguous || literals.length > 1 || /\b(?:spam|trash|junk|archived|year|other account|last week|this week|before|until)\b/.test(active),
+  };
+}
+
+export function notMailRequest(value: string): boolean {
+  const plain = hideQuotedData(value);
+  const separate = plain.split(/\b(?:myself|on my own)[.!;]+\s*/i).at(-1) ?? plain;
+  const subjects = domainsOf(separate, []);
+  const page = directPageCommand(separate);
+  return !!(page && page !== 'mail') || (subjects.size > 0 && !subjects.has('mail') && !mailReference.test(separate.toLowerCase()));
+}
+
+export function subjectFollowUp(value: string): string[] | undefined {
+  if (notMailRequest(value)) return;
+  const request = /^(?:please )?(?:list|summari[sz]e|show me) (?:the|these|those|its|their) ([\w -]+)[.!?]?$/.exec(value.toLowerCase().trim());
+  return request?.[1].match(/[\p{L}\p{N}]+/gu) ?? undefined;
+}
+
+export function lookupFollowUp(value: string, pending?: ReturnType<typeof mailQuestion>, subjects?: ReadonlySet<string>): 'read' | 'stop' | 'clarify' {
+  if (pending === 'interval' && suppliedInterval(value)) return 'read';
+  if (pending === 'selection' && mailOrdinal.test(value.trim())) return 'read';
+  const access = proposalMailAccess(value);
+  if (access !== 'clarify') return access;
+  const words = hideQuotedData(value).toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim();
+  if (declineLookup.test(words) || withheldAccess.test(words) || historyOnly.test(words)) return 'stop';
+  const terms = subjectFollowUp(words);
+  if (terms && subjects && terms.every(term => subjects.has(term))) return 'read';
+  return 'clarify';
+}
+
 export function proposalMailAccess(value: string): 'read' | 'stop' | 'clarify' {
   const words = hideQuotedData(value).toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim();
   const { stopped, noReads } = turnRestrictions(value);
-  if (stopped || noReads) return 'stop';
+  if (stopped || noReads || withheldAccess.test(words)) return 'stop';
+  if (inboxTriageRequest(value)) return 'read';
   const action = readAction.exec(words);
   if (action && unresolvedCorrection.test(words.slice(action.index + action[0].length))) return 'clarify';
   const corrected = words.split(/\b(?:actually|on second thought|i changed my mind)[, ]+(?:yes[, ]+)?(?:please )?(?:do|go ahead|you can)[.!; ]+/).at(-1) ?? words;
-  const clauses = corrected.replace(/\b(?:skip|forget|ignore|dismiss) (?:that|the|this) (?:reminder|proposal|task|draft)\s+(?:and |just )?/g, '.').split(/[.!?;]+|,\s*(?:but|instead|then|actually)\b|\bbut\b/).map(c => c.trim()).filter(Boolean);
+  const clauses = corrected.replace(/\b(?:skip|forget|ignore|dismiss) (?:that|the|this) (?:reminder|proposal|task|draft)\s+(?:and |just )?/g, '.').split(/[.!?;]+|,\s*(?:but|instead|then|actually|just)\b|\bbut\b/).map(c => c.trim()).filter(Boolean);
   const permissions = clauses.map(clause => {
     const lead = clause.split(readAction)[0];
     if (aboutAccess.test(lead) || /\b(?:permission|consent|without (?:me|my)|capable of)\b/.test(clause)) return 'none';
@@ -81,11 +307,11 @@ export function proposalMailAccess(value: string): 'read' | 'stop' | 'clarify' {
     const explicit = /^(?:(?:actually|just|please|now|also|instead|okay|ok|yes|no|thanks|wait|i meant|you can|do|(?:can|will|would|could) you(?: mind)?|i(?:'d| would) like you to)[, ]+)*/;
     const ask = clause.replace(explicit, '');
     const original = /^(?:re)?(?:open|read) (?:it|that|them)(?: again)?(?: for me)?$/.test(ask);
-    if (original) return 'read';
+    if (original || repeatSearch.test(ask)) return 'read';
     if (!mailReference.test(ask)) return 'none';
-    if (/\b(?:something|some(?:thing|one) else|that thing|some stuff|which one|other one)\b/.test(ask)) return 'none';
+    if (/\b(?:something|some(?:thing|one) else|that thing|some stuff|which one|other one)\b/.test(ask.split(/\bin case\b/)[0])) return 'none';
     const directed = readAction.exec(ask)?.index === 0;
-    const question = /^(?:who sent|what (?:did|does)|any|(?:did|have|do|has|was|is|wasn't|isn't|are|were) (?:i|we|they|there|any|another|the|my)|(?:new|another|newer|latest)|(?:see|find out) (?:if|whether)|go back through)\b/.test(ask);
+    const question = /^(?:how many|in (?:my |the )?(?:e-?mail|inbox|mail),? what|who sent|what (?:did|does)|any|(?:did|have|do|has|was|is|wasn't|isn't|are|were) (?:i|we|they|there|any|another|the|my)|(?:new|another|newer|latest)|(?:see|find out) (?:if|whether)|go back through)\b/.test(ask);
     if (directed || question) return 'read';
     return 'none';
   });

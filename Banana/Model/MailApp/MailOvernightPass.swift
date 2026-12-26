@@ -41,6 +41,7 @@ struct MailOvernightPass {
         var totalNeedsOwner = 0
         var errors: [String] = []
         var memoryDeferred = false
+        var interrupted = false
         accountLoop: for account in accounts {
             let cursors = defaults.dictionary(forKey: key) as? [String: Data] ?? [:]
             var scan = MailOvernightScan.resume(cursors[account], night: night)
@@ -68,7 +69,8 @@ struct MailOvernightPass {
             do {
                 page = try await source.overnightCandidates(since: night.start.addingTimeInterval(-86400), limit: 12, accounts: [account], before: scan.before)
             } catch is CancellationError {
-                return nil
+                interrupted = true
+                break accountLoop
             } catch {
                 let reason = Self.failureName(error)
                 log("\(account): couldn’t list mail · \(reason)")
@@ -76,7 +78,10 @@ struct MailOvernightPass {
                 continue
             }
             for conversation in page.conversations {
-                guard enabled() else { return nil }
+                guard enabled() else {
+                    interrupted = true
+                    break accountLoop
+                }
                 if isEditing(conversation.id) { continue }
                 guard let latest = conversation.messages.last, !scan.processed.contains(latest.id),
                       let identity = source.accounts.first(where: { $0.id == account && $0.state == .connected })?.identities.first(where: \.isDefault) else { continue }
@@ -102,7 +107,8 @@ struct MailOvernightPass {
                     scan.completed(latest.id)
                     persist()
                 } catch is CancellationError {
-                    return nil
+                    interrupted = true
+                    break accountLoop
                 } catch {
                     if error is MailModelResourceFailure {
                         report("memoryDeferred")
@@ -125,6 +131,7 @@ struct MailOvernightPass {
                 persist()
             }
         }
+        if interrupted && totalDrafted + totalNotNeeded + totalSkipped + totalNeedsOwner == 0 && errors.isEmpty { return nil }
         let saved = defaults.dictionary(forKey: key) as? [String: Data] ?? [:]
         let unresolved = accounts.reduce(0) { count, account in
             count + (MailOvernightScan.resume(saved[account], night: night).failedMessages?.count ?? 0)

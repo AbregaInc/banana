@@ -2,15 +2,23 @@ import { relativeDay, requestClock } from './clock-context.ts';
 import { priorProposalContext, turnAccess, writePermissions } from './policy.ts';
 import { compactPriorToolResults } from './context-archive.ts';
 import { availabilityCommand, availabilityPeriod, explicitTimedEvent, nutritionCommand, requestsUnsupportedAction } from './command-contracts.ts';
-import { currentInterval, intervalCandidate, suppliedInterval } from './mail-interval.ts';
+import { currentInterval, intervalCandidate, suppliedInterval, timeQuestion } from './mail-interval.ts';
 import {
+  type MailWorkflowGoal,
+  calendarDraftCondition,
+  explicitMailGoal,
+  inboxTriageRequest,
+  mailTopic,
+  threadReference,
   asksAboutPastMeetings,
   asksForMailAnalysis,
   asksToFindMail,
+  mailOrdinal,
   correctCountingTypos,
   directConversationCommand,
   directPageCommand,
   explicitOneOffCalendarDraft,
+  groundedMailTerms,
   hideQuotedData,
   meetingHistoryQuery,
   namedCalendarLookup,
@@ -136,7 +144,6 @@ function setPendingSecondaryReads(userText: string, ops: string[]): void {
   lastSecondaryTarget = { userText: key, ops: trimmed };
 }
 
-type MailWorkflowGoal = 'draft_event_from_mail' | 'check_time_from_mail' | 'draft_if_free_from_mail' | 'note_date_from_mail';
 
 const sections = ['plan', 'mail', 'workouts', 'nutrition', 'notes', 'routines', 'library', 'review', 'assistant', 'settings'];
 const mailWorkflows = ['draft_event_from_mail', 'check_time_from_mail', 'draft_if_free_from_mail', 'note_date_from_mail'];
@@ -720,36 +727,6 @@ function asksForInboxTriage(value: string): boolean {
   );
 }
 
-function threadReference(value: string): string {
-  const masked = value.replace(/"(?:\\.|[^"\\])*"|“[^”]*”/g, (match) => ' '.repeat(match.length));
-  const marker = masked.match(/\b(e-?mail|thread|message|conversation)\s+(?:say|says|said|mentions?|tell|include|contain|report|suggest)\b/i);
-  return marker ? value.slice(0, (marker.index ?? 0) + marker[1].length) : value;
-}
-
-function groundedMailTerms(terms: string[], reference: string, rawQuery?: string): boolean {
-  const tokens = (value: string) => {
-    const out = new Set(value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
-    for (const chunk of value.toLowerCase().match(/[\p{L}\p{N}]+(?:[()-][\p{L}\p{N}]+)+/gu) ?? []) {
-      const collapsed = chunk.replace(/[^a-z0-9\p{L}\p{N}]+/gu, '');
-      if (collapsed) out.add(collapsed);
-    }
-    return out;
-  };
-  const all = tokens(reference);
-  const unquoted = tokens(hideQuotedData(reference));
-  const hasExplicitOr = typeof rawQuery === 'string' && /\sOR\s/.test(rawQuery);
-  const contentTerms = hasExplicitOr ? terms.filter((t) => t !== 'or') : terms;
-  return (
-    contentTerms.length > 0 &&
-    contentTerms.every((term) => {
-      if (all.has(term)) return true;
-      if (!/^[a-z]{3,}$/.test(term)) return false;
-      const suffix = /(?:s|x|z|ch|sh)$/.test(term) ? 'es' : 's';
-      return unquoted.has(term + suffix);
-    })
-  );
-}
-
 function pruneGroundedDisjunction(rawQuery: string, reference: string): string | null {
   const trimmed = rawQuery.trim();
   if (!trimmed) return null;
@@ -869,17 +846,6 @@ function validatedThreadTopic(fields: Record<string, any> | null | undefined, re
   return sender && reference.toLowerCase().includes(sender.toLowerCase()) ? { query, sender } : { query };
 }
 
-function mailTopic(value: string): { query: string; sender?: string } | null {
-  const words = hideQuotedData(value).trim().replace(/[?.!]+$/, '');
-  const proposed = words.match(/\b(?:time|slot) (?:the|my|our) ([\p{L}\p{N} -]{2,60}) (?:proposed|suggested|offered) (?:in|via) (?:their|an|the) e-?mail\b/iu);
-  if (proposed) return { query: proposed[1] };
-  const about = words.match(/^(?:please )?summari[sz]e (?:my |the )?(?:conversation|thread) with ([\p{L} -]{2,48}) about (?:the |a )?([\p{L}\p{N} -]{2,80})$/iu);
-  if (about) return { sender: about[1], query: about[2] };
-  const named = words.match(/\b(?:in|from) (?:my |the )?(?:(?:latest|recent|newest) )?([\p{L}\p{N} -]{2,56}?) (?:e-?mail|thread)\b/iu);
-  if (named) return { query: named[1] };
-  return null;
-}
-
 function asksForThreadEvidence(value: string): boolean {
   const words = hideQuotedData(value);
   return (
@@ -889,71 +855,7 @@ function asksForThreadEvidence(value: string): boolean {
   );
 }
 
-function asksForMailDateNote(value: string): boolean {
-  const words = hideQuotedData(value);
-  return (
-    /\b(?:write|create|draft|make|prepare) (?:me )?(?:a|an) (?:written )?note\b/i.test(words) &&
-    /\b(?:latest|newest|updated) date\b/i.test(words) &&
-    /\b(?:thread|e-?mail)\b/i.test(words) &&
-    !/\b(?:never|don['’]t|do not|delete|replace|update the)\b/i.test(words)
-  );
-}
-
-function asksToCheckProposedTime(value: string): boolean {
-  const words = hideQuotedData(value);
-  return (
-    /\b(?:can i make|am i (?:free|available)|does .* conflict|check (?:whether|if|that) i(?:['’]m| am) (?:free|available))\b/i.test(words) &&
-    /\b(?:proposed|suggested|offered)\b/i.test(words) &&
-    /\b(?:thread|e-?mail)\b/i.test(words)
-  );
-}
-
-function asksForEmailEventDraft(value: string): boolean {
-  const words = hideQuotedData(value);
-  return (
-    /\b(?:prepare|draft|create|make) (?:me )?(?:a )?(?:calendar draft|calendar event draft|draft event)\b/i.test(words) &&
-    /\b(?:thread|e-?mail)\b/i.test(words) &&
-    !/\b(?:send|invite|cancel|update|change|delete|move|recurring|repeat|never|don['’]t|do not)\b/i.test(words)
-  );
-}
-
-function calendarDraftCondition(value: string): 'none' | 'free' | 'unsupported' {
-  const words = hideQuotedData(value).toLowerCase().replace(/’/g, "'");
-  const checksFree = /\bcheck (?:if|whether|that) i(?:'m| am) (?:free|available)\b/.test(words);
-  const clauses = words.replace(/\bcheck (?:if|whether|that) i(?:'m| am) (?:free|available)\b/, 'check availability');
-  const marker = /\b(?:if|unless|provided(?: that)?|assuming(?: that)?|only (?:when|after)|as long as|on condition that|depending on|subject to)\b/g;
-  const conditions = [...clauses.matchAll(marker)];
-  if (!conditions.length) return checksFree ? 'free' : 'none';
-  if (conditions.length !== 1) return 'unsupported';
-  const condition = conditions[0];
-  if (['unless', 'depending on', 'subject to', 'only after'].includes(condition[0])) return 'unsupported';
-  const index = condition.index ?? 0;
-  let predicate = clauses.slice(index + condition[0].length).trim().replace(/[.!?]+$/, '');
-  if (!clauses.slice(0, index).trim().replace(/^only$/, '')) {
-    predicate = predicate.replace(/,\s*(?:please )?(?:use|draft|prepare|create|make|put|add|pencil)\b[\s\S]*$/, '');
-  }
-  if (/^(?:i(?:'m| am) (?:free|available)|(?:the (?:time|slot)|it) (?:is |'s )?(?:open|free|available)|(?:there (?:is|are)|there's) no (?:conflicts?|overlaps?)|(?:it|the time) (?:doesn't|does not) conflict(?: with (?:my calendar|anything))?)$/.test(predicate)) return 'free';
-  if (checksFree && /^(?:i am|so)$/.test(predicate)) return 'free';
-  return 'unsupported';
-}
-
 const conditionLimit = 'I can check whether you’re free before opening a Calendar draft. I couldn’t verify the condition you specified.';
-
-function explicitMailGoal(value: string): MailWorkflowGoal | null {
-  const words = hideQuotedData(value);
-  if (!/\b(?:thread|e-?mail|message)\b/i.test(words)) return null;
-  if (/\b(?:send|invite|cancel|update|change|delete|move|recurring|repeat|never|don['’]t|do not|not|no draft|no need|without (?:a |an? event )?draft|stop|instead of|refrain)\b/i.test(words)) return null;
-  const draft = asksForEmailEventDraft(value) || (/\bdraft\b/i.test(words) && /\b(?:on|in|to) (?:the |my )?calendar\b/i.test(words));
-  const check = asksToCheckProposedTime(value);
-  if (draft) {
-    const condition = calendarDraftCondition(value);
-    if (condition === 'unsupported') return null;
-    return condition === 'free' || check ? 'draft_if_free_from_mail' : 'draft_event_from_mail';
-  }
-  if (check) return 'check_time_from_mail';
-  if (asksForMailDateNote(value)) return 'note_date_from_mail';
-  return null;
-}
 
 function readCallFor(
   messages: NativeMessage[],
@@ -987,7 +889,6 @@ const subjectQuestions: Record<string, string> = {
   read_mail_attachments: 'Which email thread or attachment filename should I read?',
 };
 
-const timeQuestion = 'What start and end time should I use? Include the date and UTC offset, for example 2026-12-01 09:00 to 10:00 UTC-05:00.';
 const changedThread = 'The thread changed while we were choosing a time. Please check the latest email before using it.';
 
 function manualTimeReply(request: NativeModelRequest): NativeModelResult | null {
@@ -1100,7 +1001,7 @@ function threadChoice(request: NativeModelRequest): NativeModelResult | null {
   if (mailEv && Array.isArray(mailEv.threads) && mailEv.threads.length > 0) return null;
   const targetTool = attEv ? 'read_mail_attachments' : 'read_mail_thread';
   if (!request.tools.some((t) => t.name === targetTool)) return null;
-  const ordinal = answer.match(/^(?:the |option |number |#)?(first|second|third|fourth|fifth|sixth|[1-6])(?: one| thread| message| email)?[.!]?$/i);
+  const ordinal = answer.match(mailOrdinal);
   let index: number;
   if (ordinal) {
     index = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'].indexOf(ordinal[1].toLowerCase());
@@ -2227,6 +2128,7 @@ export async function routeGeneration(
     ...priorProposalContext(request.messages),
   });
   if (scope.stopped) return text('I’ll stop here.');
+  if (scope.mailRefusal) return text('I can’t read mail without your permission. I’ll leave it closed.');
   if (scope.mail === 'clarify') return text('What should I check, and where?');
   request = { ...request, tools: request.tools.filter(tool => !scope.prohibits(tool.name)) };
   request = { ...request, messages: currentSubjectMessages(request.messages) };
@@ -2503,7 +2405,7 @@ export async function routeGeneration(
     ) &&
     request.tools.some((tool) => tool.name === 'read_mail_inbox')
   ) {
-    return call('read_mail_inbox', { unread: /\bunread\b/i.test(hideQuotedData(latest)) }, 'mail-inbox-' + Date.now() + '-' + (++navigationSequence));
+    return call('read_mail_inbox', inboxTriageRequest(latest) ?? { unread: /\bunread\b/i.test(hideQuotedData(latest)) }, 'mail-inbox-' + Date.now() + '-' + (++navigationSequence));
   }
   const explicitEvent = explicitTimedEvent(latest);
   if (explicitEvent && request.tools.some((tool) => tool.name === 'prepare_event')) {
@@ -2578,8 +2480,10 @@ export async function routeGeneration(
     return text(conditionLimit);
   }
   const explicitMailWorkflow = Boolean(canReadMail && (afterRead || asksForThreadEvidence(latest)));
-  const baseOperations = (hasMailSource(request) ? operations : operationsWithoutEmailEvidence).filter(
-    (op) => !newDomainOps.has(op) || presentTools.has(op),
+  const hasMailAccess = hasMailSource(request);
+  const baseOperations = operations.filter(op =>
+    (hasMailAccess || operationsWithoutEmailEvidence.includes(op) || (scope.allowsMailCard(op) && presentTools.has(op)))
+      && (!newDomainOps.has(op) || presentTools.has(op)),
   );
   const availableOperations = baseOperations.length === operations.length ? operations : baseOperations;
   const chosen = explicitMailWorkflow

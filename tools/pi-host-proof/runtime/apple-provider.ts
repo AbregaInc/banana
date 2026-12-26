@@ -10,6 +10,7 @@ import type {
   ToolCall,
   TranscriptContext,
 } from '@earendil-works/pi-ai';
+import { nativeUserMessage } from './policy.ts';
 import { createProvider } from '@earendil-works/pi-ai/models';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 import { getCurrentSystemPrompt, getCurrentTools, type TranscriptMessages } from '@earendil-works/pi-ai/utils/transcript';
@@ -121,7 +122,7 @@ export function nativeRequest(
           return { role: 'assistant', content: content as NativeMessage extends { role: 'assistant'; content: infer C } ? C : never };
         }
         if (message.role === 'user') {
-          return { role: 'user', text: textContent(message.content as string | ReadonlyArray<RequestPart>) };
+          return nativeUserMessage(message, textContent(message.content as string | ReadonlyArray<RequestPart>));
         }
         const toolMsg = message as unknown as { toolCallId: string; toolName: string; content: string | ReadonlyArray<RequestPart>; isError?: boolean };
         const text = textContent(toolMsg.content);
