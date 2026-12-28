@@ -478,6 +478,7 @@ final class SmartScheduleStore: ObservableObject {
     private static let cloudWakePlanKey = "smartWakePlan.v1"
     private static let settingsUpdatedAtKey = "smartScheduleSettingsUpdatedAt.v1"
     private var applyingRemoteSettings = false
+    private var answeringBeforeSignIn = false
     private var settingsUpdatedAt = Date.distantPast
     private var cloudObserver: NSObjectProtocol?
     private var remoteWakePlan: WakePlan?
@@ -1630,10 +1631,17 @@ final class SmartScheduleStore: ObservableObject {
         if let data = try? JSONEncoder().encode(settings) {
             defaults.set(data, forKey: key)
         }
-        guard !applyingRemoteSettings else { return }
+        guard !applyingRemoteSettings, !answeringBeforeSignIn else { return }
         settingsUpdatedAt = Date()
         defaults.set(settingsUpdatedAt, forKey: Self.settingsUpdatedAtKey)
         publishSettings()
+    }
+
+    func answerWake(minutes: Int, signedIn: Bool) {
+        guard settings.defaultWakeMinutes != minutes else { return }
+        answeringBeforeSignIn = !SettingsAdoption.dates(answerSignedIn: signedIn, over: settingsUpdatedAt)
+        defer { answeringBeforeSignIn = false }
+        settings.defaultWakeMinutes = minutes
     }
 
     private func observeCloudSchedule() {
@@ -1644,9 +1652,8 @@ final class SmartScheduleStore: ObservableObject {
             guard let self else { return }
             self.cloud.synchronize()
             self.applyCloudSchedule()
-            if DeviceRole.current.isHub, self.cloud.data(forKey: Self.cloudSettingsKey) == nil {
-                self.settingsUpdatedAt = Date()
-                self.defaults.set(self.settingsUpdatedAt, forKey: Self.settingsUpdatedAtKey)
+            if DeviceRole.current.isHub, self.settingsUpdatedAt != .distantPast,
+               self.cloud.data(forKey: Self.cloudSettingsKey) == nil {
                 self.publishSettings()
             }
         }
@@ -1766,7 +1773,7 @@ final class SmartScheduleStore: ObservableObject {
     }
 
     private func adopt(_ snapshot: CloudSettingsSnapshot, source: String) {
-        let isNewer = SyncStamp.isLater(snapshot.updatedAt, than: settingsUpdatedAt)
+        let isNewer = SettingsAdoption.takes(snapshot.updatedAt, over: settingsUpdatedAt, fromAccount: source == "space")
         let addsWriteBackIdentity = SyncStamp.ms(snapshot.updatedAt) == SyncStamp.ms(settingsUpdatedAt)
             && remoteWriteBackExcludedCalendars == nil
             && snapshot.writeBackExcludedCalendars != nil

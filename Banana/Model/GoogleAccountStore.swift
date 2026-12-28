@@ -14,6 +14,25 @@ struct GoogleAccountCredential: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+enum LinkedGoogleAccounts {
+    static func credentials(from account: BananaService.Account?, calendarThroughService: Bool) -> [GoogleAccountCredential] {
+        guard let account, calendarThroughService else { return [] }
+        return account.google.compactMap { link in
+            let scopes = link.permissionScopes?["calendar"] ?? []
+            let readable = link.capabilities.map { $0.calendarRead && $0.calendarList } ?? false
+            let lapsed = link.access == false && Set(GoogleScopes.Permission.calendar.scopes).isSubset(of: Set(scopes))
+            guard readable || lapsed else { return nil }
+            return GoogleAccountCredential(email: link.email, refreshToken: "", grantedScopes: scopes, cloudOnly: true)
+        }
+    }
+
+    static func joined(held: [GoogleAccountCredential], linked: [GoogleAccountCredential]) -> [GoogleAccountCredential] {
+        let ids = Set(held.map(\.id))
+        return (held + linked.filter { !ids.contains($0.id) })
+            .sorted { $0.email.localizedCaseInsensitiveCompare($1.email) == .orderedAscending }
+    }
+}
+
 enum GoogleAccountStore {
     private static let service = AppVariant.current.googleKeychainService
     private static let account = "credentials"

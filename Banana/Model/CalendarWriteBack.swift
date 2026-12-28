@@ -38,6 +38,8 @@ final class CalendarWriteBack: ObservableObject {
     @Published private(set) var lastSyncDate: Date?
 
     @Published private(set) var heldRemovalCount = 0
+    @Published private(set) var removingCount = 0
+    @Published private(set) var rebuilding = false
     @Published private(set) var adoption: AdoptionState = .notStarted
 
     private var approveHeldRemovalsOnNextPass = false
@@ -94,16 +96,6 @@ final class CalendarWriteBack: ObservableObject {
         case running(done: Int, total: Int)
         case finished(LegacyAdoptionReport)
         case skipped
-
-        var statusPhase: WriteBackStatus.AdoptionPhase {
-            switch self {
-            case .notStarted: return .notStarted
-            case .awaitingConfirmation: return .awaitingConfirmation
-            case .running: return .running
-            case .finished: return .finished
-            case .skipped: return .skipped
-            }
-        }
     }
 
     private struct CalendarIdentity: Codable, Hashable {
@@ -184,6 +176,16 @@ final class CalendarWriteBack: ObservableObject {
                 WritableCalendar(id: "studio", title: "Planning and operations", sourceTitle: "noor@studio.example"),
                 WritableCalendar(id: "research", title: "Planning and operations", sourceTitle: "noor@research.example"),
                 WritableCalendar(id: "regional", title: "Planning and operations for regional projects", sourceTitle: "noor@studio.example")
+            ]
+            return
+        }
+        #endif
+        #if DEBUG
+        if BusyCopyNotice.sample != nil {
+            calendarAuthorized = true
+            writableCalendars = [
+                WritableCalendar(id: "main", title: "Noor Haddad", sourceTitle: "noor@plan.example"),
+                WritableCalendar(id: "family", title: "Family", sourceTitle: "noor@plan.example", isOwner: false)
             ]
             return
         }
@@ -312,7 +314,7 @@ final class CalendarWriteBack: ObservableObject {
         }
         goLive = true
         enabled = true
-        SmartScheduleStore.shared.settings.writeBackEnabled = true
+        SmartScheduleStore.shared.settings.startCopyingBusyTime()
         SmartScheduleStore.shared.settings.writeBackCalendarID = liveCalendarID.flatMap(Self.syncableCalendarID)
         return true
     }
@@ -323,12 +325,16 @@ final class CalendarWriteBack: ObservableObject {
             lastError = "Busy blocks can’t be rebuilt until older blocks have been taken over (or skipped) — nothing would write them back."
             return 0
         }
-        guard !passInFlight else {
-            lastError = "Busy blocks are being updated — try again in a moment."
-            return 0
+        guard !rebuilding else { return 0 }
+        rebuilding = true
+        defer { rebuilding = false }
+        while passInFlight {
+            guard !Task.isCancelled else { return 0 }
+            try? await Task.sleep(for: .milliseconds(250))
         }
         passInFlight = true
         defer { passInFlight = false }
+        lastError = nil
         let removed = await removeEveryOwnedBlock(reason: "rebuild")
         ledger = ledger.filter { !GoogleCalendarIDs.isCalendarInfoID($0.value.calendarID) }
         removalGate = BlockRemovalGate()
@@ -467,7 +473,8 @@ final class CalendarWriteBack: ObservableObject {
                     infoID: $0.id,
                     titles: [$0.title],
                     accountEmail: $0.sourceTitle,
-                    isOwner: $0.isOwner
+                    isOwner: $0.isOwner,
+                    isPrimary: isPrimary($0.id)
                 )
             }
             : candidates
@@ -476,7 +483,8 @@ final class CalendarWriteBack: ObservableObject {
             isLoading: isLoading,
             excludedIDs: excludedIDs,
             excludedIdentities: migratedExclusionIdentities,
-            includedShared: includedShared
+            includedShared: includedShared,
+            everyOwnCalendar: everyOwnCalendarStartsOn
         )
     }
 
@@ -516,7 +524,7 @@ final class CalendarWriteBack: ObservableObject {
         goLive = true
         enabled = true
         lastError = nil
-        SmartScheduleStore.shared.settings.writeBackEnabled = true
+        SmartScheduleStore.shared.settings.startCopyingBusyTime()
         SmartScheduleStore.shared.settings.writeBackCalendarID = liveCalendarID.flatMap(Self.syncableCalendarID)
         return true
     }
@@ -533,7 +541,7 @@ final class CalendarWriteBack: ObservableObject {
         goLive = true
         enabled = true
         lastError = nil
-        SmartScheduleStore.shared.settings.writeBackEnabled = true
+        SmartScheduleStore.shared.settings.startCopyingBusyTime()
         SmartScheduleStore.shared.settings.writeBackCalendarID = destination.id
     }
 
@@ -735,7 +743,7 @@ final class CalendarWriteBack: ObservableObject {
                     lastSelfCommit = Date()
                 } catch {
                     allGone = false
-                    lastError = "Couldn’t remove a busy block from a Google calendar: \(error.localizedDescription)"
+                    lastError = BusyCopyProblem.message("Couldn’t remove a busy block from a Google calendar", error) ?? lastError
                 }
             }
             if allGone { ledger[key] = nil }
@@ -877,7 +885,7 @@ final class CalendarWriteBack: ObservableObject {
                 do {
                     try await google.deleteBusyBlock(calendarID: raw, eventID: extra.eventID, expectedETag: extra.etag)
                 } catch {
-                    lastError = "Couldn’t remove a duplicate busy block: \(error.localizedDescription)"
+                    lastError = BusyCopyProblem.message("Couldn’t remove a duplicate busy block", error) ?? lastError
                 }
             }
             for match in plan.matches {
@@ -890,6 +898,9 @@ final class CalendarWriteBack: ObservableObject {
                                                       writtenETag: match.etag)
             }
             for write in plan.writes {
+                let verdict = self.verdict(for: calendarID, started: now)
+                if verdict == .startAgain { passRequestedWhileBusy = true }
+                guard verdict == .go else { break }
                 let (index, versionWritten): (Int, String?) = switch write {
                 case .update(let index, _, let etag): (index, etag)
                 case .create(let index): (index, nil)
@@ -925,7 +936,7 @@ final class CalendarWriteBack: ObservableObject {
                     if let status = GoogleCalendarService.refusalStatus(error), BusyCopyRefusals.isRefusal(status: status) {
                         refusals.refuse(refusalKey, fingerprint: fingerprint, etag: versionWritten, now: now)
                     }
-                    lastError = "Couldn’t write a busy block to a Google calendar: \(error.localizedDescription)"
+                    lastError = BusyCopyProblem.message("Couldn’t write a busy block to a Google calendar", error) ?? lastError
                 }
             }
 
@@ -941,8 +952,13 @@ final class CalendarWriteBack: ObservableObject {
             Log.writeBack.notice("[writeback] left \(heldTravel, privacy: .public) travel block(s) as written: same inputs, recently updated or moved under five minutes")
         }
         let healthy = sourcesHealthy && everyOwnedReadSucceeded
-        var confirmed = removalGate.review(unwanted: Set(unwanted.keys), sourcesHealthy: healthy,
-                                           now: Date())
+        let reviewed = removalGate.review(unwanted: Set(unwanted.keys), sourcesHealthy: healthy,
+                                          now: Date())
+        let split = ChosenRemovals.split(reviewed, calendarOf: { unwanted[$0]?.calendarID }, chosen: Set(destinations),
+                                         choiceIsKnown: goLive && SmartScheduleStore.shared.syncSettingsUpdatedAt != nil)
+        let leaving = unwanted.values.filter { !destinations.contains($0.calendarID) }.count
+        if removingCount != leaving { removingCount = leaving }
+        var confirmed = split.unexpected
         if !healthy {
             Log.writeBack.notice("[writeback] a calendar source is unreadable — creating/updating only, removing nothing this pass")
         }
@@ -955,12 +971,21 @@ final class CalendarWriteBack: ObservableObject {
         } else if !confirmed.isEmpty {
             heldRemovalCount = 0
             approveHeldRemovalsOnNextPass = false
+        } else if heldRemovalCount != 0, healthy {
+            heldRemovalCount = 0
         }
+        confirmed.formUnion(split.asked)
 
         var removedIDs: [String] = []
         for key in confirmed.sorted() {
             guard let target = unwanted[key],
                   let raw = GoogleCalendarIDs.rawCalendarID(from: target.calendarID) else { continue }
+            let verdict = self.verdict(for: target.calendarID, started: now)
+            if verdict == .startAgain {
+                passRequestedWhileBusy = true
+                break
+            }
+            if split.asked.contains(key), verdict == .go { continue }
             memory.disturbed(target.calendarID)
             var allGone = true
             for block in target.blocks {
@@ -969,7 +994,7 @@ final class CalendarWriteBack: ObservableObject {
                     lastSelfCommit = Date()
                 } catch {
                     allGone = false
-                    lastError = "Couldn’t remove a busy block from a Google calendar: \(error.localizedDescription)"
+                    lastError = BusyCopyProblem.message("Couldn’t remove a busy block from a Google calendar", error) ?? lastError
                 }
             }
             if allGone {
@@ -978,6 +1003,8 @@ final class CalendarWriteBack: ObservableObject {
             }
         }
         removalGate.forget(confirmed)
+        let stillLeaving = max(0, leaving - split.asked.count)
+        if removingCount != stillLeaving { removingCount = stillLeaving }
         if !unwanted.isEmpty || !removedIDs.isEmpty {
             Log.writeBack.notice("[writeback] unwanted \(unwanted.count, privacy: .public), removed \(removedIDs.count, privacy: .public), awaiting confirmation \(self.removalGate.pendingSince.count, privacy: .public)")
             if !removedIDs.isEmpty {
@@ -986,6 +1013,15 @@ final class CalendarWriteBack: ObservableObject {
         }
         saveLedger()
         return writtenCount
+    }
+
+    private func verdict(for calendarID: String, started: Date) -> BusyCopyPass.Verdict {
+        let settings = SmartScheduleStore.shared.settings
+        return BusyCopyPass.verdict(
+            calendarID: calendarID,
+            chosen: targetCalendarIDs(excluding: settings.writeBackExcludedCalendarIDs,
+                                      includingShared: settings.writeBackSharedCalendarIDs),
+            enabled: enabled, started: started, now: Date())
     }
 
     private func ours(_ owned: [String: [GoogleCalendarService.OwnedBlock]],
@@ -1209,7 +1245,12 @@ final class CalendarWriteBack: ObservableObject {
         }
         return WriteBackDestinations.destinations(
             candidates, excludedIDs: excludedCalendarIDs,
-            excludedIdentities: migratedExclusionIdentities, includedShared: includedShared)
+            excludedIdentities: migratedExclusionIdentities, includedShared: includedShared,
+            everyOwnCalendar: everyOwnCalendarStartsOn)
+    }
+
+    var everyOwnCalendarStartsOn: Bool {
+        SmartScheduleStore.shared.settings.everyOwnCalendarStartsOn(alreadyCopying: enabled)
     }
 
     private var migratedExclusionIdentities: Set<WriteBackDestinations.Identity> {

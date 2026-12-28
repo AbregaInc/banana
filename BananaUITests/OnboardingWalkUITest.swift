@@ -91,6 +91,7 @@ final class OnboardingWalkUITest: XCTestCase {
         assertFullSize(go, "Continue")
 
         go.tap()
+        answerTheQuestions(app, email: true)
         XCTAssertTrue(text(containing: "What makes you busy?", in: app).waitForExistence(timeout: 6), "the calendars page did not come")
         let familyBusy = app.switches["onboarding.busy.Family"]
         XCTAssertTrue(familyBusy.waitForExistence(timeout: 6))
@@ -158,6 +159,7 @@ final class OnboardingWalkUITest: XCTestCase {
         let go = app.buttons["onboarding.continue"]
         XCTAssertTrue(go.waitForExistence(timeout: 25), "the calendar page did not come")
         go.tap()
+        answerTheQuestions(app, email: false)
         XCTAssertTrue(text(containing: "What makes you busy?", in: app).waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["onboarding.calendar.problem"].exists, "not being offered Email was shown as a problem")
         app.buttons["onboarding.continue"].tap()
@@ -180,6 +182,41 @@ final class OnboardingWalkUITest: XCTestCase {
         XCTAssertFalse(app.switches["onboarding.email"].exists, "Stable mentions Email")
         XCTAssertFalse(text(containing: "mail", in: app).exists, "Stable mentions Email")
         keep(app, "stable-connect")
+    }
+
+    func test7SomeoneWithAnAccountSkipsTheQuestions() {
+        walk = "returning"
+        let app = XCUIApplication()
+        app.launchArguments = ["--disable-icloud", "--no-space-sync", "-onboardingCompleted", "NO", "-onboardingStep", "welcome",
+                               "--onboarding-sample", "--onboarding-start-disconnected", "--onboarding-returning"]
+        app.withoutSpaceSync()
+        app.launch()
+        let go = app.buttons["onboarding.continue"]
+        XCTAssertTrue(go.waitForExistence(timeout: 25), "no welcome")
+        go.tap()
+        let google = app.buttons["google.continue"]
+        XCTAssertTrue(google.waitForExistence(timeout: 6), "signing in is not the page after the welcome")
+        keep(app, "sign-in")
+        google.tap()
+        XCTAssertTrue(app.buttons["plan.calendar.connect"].waitForExistence(timeout: 15)
+                      || app.otherElements["plan"].waitForExistence(timeout: 1), "the plan did not open after signing in")
+        XCTAssertFalse(text(containing: "What should Banana look after?", in: app).exists, "someone with an account was asked again")
+        keep(app, "plan")
+    }
+
+    private func answerTheQuestions(_ app: XCUIApplication, email: Bool) {
+        let go = app.buttons["onboarding.continue"]
+        XCTAssertTrue(text(containing: "What should Banana look after?", in: app).waitForExistence(timeout: 6), "the modules page did not come")
+        let row = app.descendants(matching: .any)["onboarding.email"].firstMatch
+        XCTAssertEqual(row.exists, email, "Email is listed exactly when the account has it")
+        if email { XCTAssertEqual(row.value as? String, "Always on") }
+        pause(0.6)
+        keep(app, "modules")
+        go.tap()
+        XCTAssertTrue(text(containing: "When do you wake up?", in: app).waitForExistence(timeout: 6), "the wake question did not come")
+        go.tap()
+        XCTAssertTrue(text(containing: "When do you wind down?", in: app).waitForExistence(timeout: 6), "the wind-down question did not come")
+        go.tap()
     }
 
     private func say(_ text: String) {
@@ -298,6 +335,31 @@ final class OnboardingWalkUITest: XCTestCase {
         XCTAssertLessThanOrEqual(go.frame.width, 561, "the page isn't kept to a column")
 
         go.tap()
+        let google = app.buttons["google.continue"]
+        XCTAssertTrue(google.waitForExistence(timeout: 6), "the calendar step did not come")
+        XCTAssertTrue(text(containing: "Bring in your calendars", in: app).exists)
+        XCTAssertFalse(app.switches["onboarding.email"].exists, "Mail has its own switch again")
+        pause(0.6)
+        keep(app, "calendar-step")
+        assertFullSize(google, "Continue with Google")
+        assertFullSize(app.buttons["onboarding.notNow"], "Not now")
+        assertFullSize(app.buttons["Back"], "Back")
+
+        app.buttons["Back"].tap()
+        XCTAssertTrue(text(containing: "A little lighter", in: app).waitForExistence(timeout: 4), "Back did not return to the welcome")
+        go.tap()
+        XCTAssertTrue(google.waitForExistence(timeout: 6))
+
+        if ProcessInfo.processInfo.environment["ONBOARDING_GOOGLE"] == "1" {
+            google.tap()
+            pause(1)
+            keep(app, "a-second-after-continue-with-google")
+            openAndCancelGoogle(app, at: "first-run")
+            keep(app, "after-closing-googles-page")
+            XCTAssertFalse(app.staticTexts["onboarding.calendar.problem"].exists, "closing the page was reported as a problem")
+        }
+
+        app.buttons["onboarding.notNow"].tap()
         XCTAssertTrue(text(containing: "What should Banana look after?", in: app).waitForExistence(timeout: 6), "the modules page did not come")
         XCTAssertTrue(text(containing: "Plan your day", in: app).exists, "the plan isn't listed")
         let modules = ["workouts", "food", "notes", "podcasts"].map { app.buttons["onboarding.module.\($0)"] }
@@ -308,7 +370,7 @@ final class OnboardingWalkUITest: XCTestCase {
             XCTAssertFalse(row.label.contains("Beta"))
             XCTAssertFalse(row.label.contains("Coming soon"))
         }
-        XCTAssertFalse(app.buttons["onboarding.module.email"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["onboarding.email"].exists, "a build without Email offers it")
         modules[1].tap()
         XCTAssertTrue(modules[1].isSelected, "Food didn't tick")
         modules[1].tap()
@@ -342,31 +404,6 @@ final class OnboardingWalkUITest: XCTestCase {
         keep(app, "wind-down-question")
 
         go.tap()
-        let google = app.buttons["google.continue"]
-        XCTAssertTrue(google.waitForExistence(timeout: 6), "the calendar step did not come")
-        XCTAssertTrue(text(containing: "Bring in your calendar and email", in: app).exists)
-        XCTAssertFalse(app.switches["onboarding.email"].exists, "Mail has its own switch again")
-        pause(0.6)
-        keep(app, "calendar-step")
-        assertFullSize(google, "Continue with Google")
-        assertFullSize(app.buttons["onboarding.notNow"], "Not now")
-        assertFullSize(app.buttons["Back"], "Back")
-
-        app.buttons["Back"].tap()
-        XCTAssertTrue(text(containing: "When do you wind down?", in: app).waitForExistence(timeout: 4), "Back did not return to the question")
-        go.tap()
-        XCTAssertTrue(google.waitForExistence(timeout: 6))
-
-        if ProcessInfo.processInfo.environment["ONBOARDING_GOOGLE"] == "1" {
-            google.tap()
-            pause(1)
-            keep(app, "a-second-after-continue-with-google")
-            openAndCancelGoogle(app, at: "first-run")
-            keep(app, "after-closing-googles-page")
-            XCTAssertFalse(app.staticTexts["onboarding.calendar.problem"].exists, "closing the page was reported as a problem")
-        }
-
-        app.buttons["onboarding.notNow"].tap()
         XCTAssertTrue(app.buttons["plan.calendar.connect"].waitForExistence(timeout: 10), "the plan did not open")
         pause(1)
         keep(app, "first-sight-of-the-app")
@@ -517,23 +554,6 @@ final class OnboardingWalkUITest: XCTestCase {
         keep(app, "welcome")
         go.tap()
 
-        let modules = app.buttons["onboarding.module.everything"]
-        if modules.waitForExistence(timeout: 3) {
-            pause(0.5)
-            keep(app, "modules")
-            go.tap()
-        }
-
-        let skip = app.buttons["onboarding.skip"]
-        XCTAssertTrue(text(containing: "When do you wake up?", in: app).waitForExistence(timeout: 6))
-        pause(0.5)
-        keep(app, "wake")
-        skip.tap()
-        XCTAssertTrue(text(containing: "When do you wind down?", in: app).waitForExistence(timeout: 6))
-        pause(0.5)
-        keep(app, "wind-down")
-        skip.tap()
-
         let google = app.buttons["google.continue"]
         XCTAssertTrue(google.waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["onboarding.connect.calendarAndEmail"].exists)
@@ -542,6 +562,7 @@ final class OnboardingWalkUITest: XCTestCase {
         pause(0.5)
         keep(app, "connect-google")
         google.tap()
+        answerTheQuestions(app, email: true)
 
         XCTAssertTrue(app.switches["onboarding.busy.Work"].waitForExistence(timeout: 8))
         pause(0.5)
@@ -576,6 +597,7 @@ final class OnboardingWalkUITest: XCTestCase {
         XCTAssertTrue(google.waitForExistence(timeout: 25))
         XCTAssertTrue(app.buttons["onboarding.notNow"].exists)
         google.tap()
+        answerTheQuestions(app, email: true)
 
         XCTAssertTrue(app.switches["onboarding.busy.Work"].waitForExistence(timeout: 8))
         app.buttons["onboarding.continue"].tap()

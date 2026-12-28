@@ -103,6 +103,12 @@ struct CloudOperationHolds: Equatable {
     }
 }
 
+enum BusyCopyProblem {
+    static func message(_ action: String, _ error: Error) -> String? {
+        error is CloudOperationHeld ? nil : "\(action): \(error.localizedDescription)"
+    }
+}
+
 enum CalendarWriteOutcome {
     static func result(of error: Error, goneMeansDone: Bool = false) -> PendingChangeResult {
         if let held = error as? CloudOperationHeld {

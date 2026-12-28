@@ -83,6 +83,15 @@ final class RedundantDefaultsTests: XCTestCase {
                                                     candidate("wake", untouched: false, order: 2)]).isEmpty)
     }
 
+    func testACueAnsweredBeforeSignInYieldsToTheAccountsOwn() {
+        let account = candidate("wake", untouched: true, order: 1)
+        var answered = candidate("wake", untouched: false)
+        XCTAssertEqual(RedundantDefaults.ids(among: [account, answered]), [account.id], "an edit made after signing in still wins over a default")
+        answered.answeredSignedOut = true
+        XCTAssertEqual(RedundantDefaults.ids(among: [account, answered]), [answered.id])
+        XCTAssertTrue(RedundantDefaults.ids(among: [answered]).isEmpty, "a new person keeps the answer")
+    }
+
     func testUnsyncedCopiesSettleOnOneByIdentifier() {
         let a = candidate("wake", untouched: true), b = candidate("wake", untouched: true)
         let kept = [a, b].min { $0.id.uuidString < $1.id.uuidString }!

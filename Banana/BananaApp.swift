@@ -77,7 +77,7 @@ struct BananaApp: App {
         }
         #endif
         #if DEBUG && os(macOS)
-        if MailKeyDriver.requested { MainActor.assumeIsolated { MailKeyDriver.prepareProcess() } }
+        if MailKeyDriver.requested || ProcessInfo.processInfo.arguments.contains("--snapshot-quietly") { MainActor.assumeIsolated { MailKeyDriver.prepareProcess() } }
         #endif
         #if os(iOS)
         #if BANANA_FEATURE_VOICE
@@ -524,10 +524,16 @@ struct BananaApp: App {
             )
             window.title = "Banana"
             window.contentView = hosting
-            window.center()
-            window.makeKeyAndOrderFront(nil)
-            window.orderFrontRegardless()
-            NSApp.activate()
+            if arguments.contains("--snapshot-quietly") {
+                window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+                window.alphaValue = 0
+                window.orderBack(nil)
+            } else {
+                window.center()
+                window.makeKeyAndOrderFront(nil)
+                window.orderFrontRegardless()
+                NSApp.activate()
+            }
             window.layoutIfNeeded()
             hosting.layoutSubtreeIfNeeded()
             window.displayIfNeeded()

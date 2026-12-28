@@ -257,6 +257,10 @@ actor SpaceSync {
 
     var isSeeded: Bool { computeIsSeeded() }
 
+    var holdsRecordsFromAnotherDevice: Bool {
+        read { try $0.hasRecord(notWrittenBy: config.device) } ?? false
+    }
+
     func status() -> Status {
         let counts = read { tx in (try tx.pendingCount(), try tx.refusedCount(), try tx.wantedCount()) } ?? (0, 0, 0)
         return Status(cursor: cursor, epoch: epoch, pendingRecords: counts.0, seeded: seeded, waitingToSeed: wantSeed,

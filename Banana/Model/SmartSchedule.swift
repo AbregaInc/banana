@@ -53,6 +53,7 @@ struct SmartScheduleSettings: Codable, Equatable {
     }
     var reserveTaskTime = true
     var writeBackEnabled: Bool?
+    var writeBackMainCalendarsOnly = false
     var writeBackCalendarID: String?
     var weekStartWeekday = 2
     var showArchivedNotes = false
@@ -133,6 +134,15 @@ struct SmartScheduleSettings: Codable, Equatable {
 }
 
 extension SmartScheduleSettings {
+    mutating func startCopyingBusyTime() {
+        if writeBackEnabled == nil { writeBackMainCalendarsOnly = true }
+        writeBackEnabled = true
+    }
+
+    func everyOwnCalendarStartsOn(alreadyCopying: Bool) -> Bool {
+        !writeBackMainCalendarsOnly && (writeBackEnabled != nil || alreadyCopying)
+    }
+
     init(from decoder: Decoder) throws {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -153,6 +163,7 @@ extension SmartScheduleSettings {
         writeBackExcludedCalendarIDs = try c.decodeIfPresent(Set<String>.self, forKey: .writeBackExcludedCalendarIDs) ?? writeBackExcludedCalendarIDs
         reserveTaskTime = try c.decodeIfPresent(Bool.self, forKey: .reserveTaskTime) ?? reserveTaskTime
         writeBackEnabled = try c.decodeIfPresent(Bool.self, forKey: .writeBackEnabled)
+        writeBackMainCalendarsOnly = try c.decodeIfPresent(Bool.self, forKey: .writeBackMainCalendarsOnly) ?? writeBackMainCalendarsOnly
         writeBackCalendarID = try c.decodeIfPresent(String.self, forKey: .writeBackCalendarID)
         writeBackSharedCalendarIDs = try c.decodeIfPresent(Set<String>.self, forKey: .writeBackSharedCalendarIDs) ?? writeBackSharedCalendarIDs
         allDayHiddenCalendarIDs = try c.decodeIfPresent(Set<String>.self, forKey: .allDayHiddenCalendarIDs) ?? allDayHiddenCalendarIDs

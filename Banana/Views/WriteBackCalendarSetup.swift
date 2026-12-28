@@ -48,14 +48,14 @@ struct WriteBackCalendarPicker: View {
                 ForEach(Self.accounts(of: owned), id: \.self) { account in
                     group(account.isEmpty ? "Your calendars" : account) {
                         ForEach(owned.filter { $0.sourceTitle == account }) { calendar in
-                            row(calendar, name: ownedLabels[calendar.id] ?? calendar.title, isOn: ownedBinding(for: calendar.id))
+                            row(calendar, name: ownedLabels[calendar.id] ?? calendar.title, isOn: binding(for: calendar))
                         }
                     }
                 }
                 if !shared.isEmpty {
                     group("Shared with you") {
                         ForEach(shared) { calendar in
-                            row(calendar, name: sharedLabels[calendar.id] ?? calendar.title, isOn: sharedBinding(for: calendar.id), shared: true)
+                            row(calendar, name: sharedLabels[calendar.id] ?? calendar.title, isOn: binding(for: calendar), shared: true)
                         }
                     }
                     Text("A busy block on a shared calendar notifies everyone it\u{2019}s shared with.")
@@ -113,34 +113,50 @@ struct WriteBackCalendarPicker: View {
         .accessibilityLabel(Text(verbatim: shared ? "\(name), Shared" : "\(name), \(calendar.sourceTitle)"))
     }
 
-    private func ownedBinding(for id: String) -> Binding<Bool> {
-        Binding(
-            get: { !smart.settings.writeBackExcludedCalendarIDs.contains(id) },
+    private func binding(for calendar: CalendarWriteBack.WritableCalendar) -> Binding<Bool> {
+        let id = calendar.id
+        return Binding(
+            get: { readiness.selectedDestinationIDs.contains(id) },
             set: { include in
+                var settings = smart.settings
                 if include {
-                    smart.settings.writeBackExcludedCalendarIDs.remove(id)
+                    settings.writeBackSharedCalendarIDs.insert(id)
+                    settings.writeBackExcludedCalendarIDs.remove(id)
                 } else {
-                    smart.settings.writeBackExcludedCalendarIDs.insert(id)
+                    settings.writeBackSharedCalendarIDs.remove(id)
+                    if calendar.isOwner { settings.writeBackExcludedCalendarIDs.insert(id) }
                 }
+                smart.settings = settings
             }
         )
     }
+}
 
-    private func sharedBinding(for id: String) -> Binding<Bool> {
-        Binding(
-            get: {
-                smart.settings.writeBackSharedCalendarIDs.contains(id)
-                    && !smart.settings.writeBackExcludedCalendarIDs.contains(id)
-            },
-            set: { include in
-                if include {
-                    smart.settings.writeBackSharedCalendarIDs.insert(id)
-                    smart.settings.writeBackExcludedCalendarIDs.remove(id)
+struct BusyCopyNoticeRow: View {
+    let notice: BusyCopyNotice
+    let perform: (BusyCopyNotice.Action) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(alignment: notice.action == nil ? .center : .firstTextBaseline, spacing: DS.Space.s) {
+                if notice.action == nil {
+                    ProgressView().controlSize(.small)
                 } else {
-                    smart.settings.writeBackSharedCalendarIDs.remove(id)
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(DS.Palette.warning)
+                        .accessibilityHidden(true)
                 }
+                Text(notice.text)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-        )
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("busyBlocks.notice")
+            if let action = notice.action, let title = notice.actionTitle {
+                Button(title) { perform(action) }
+                    .buttonStyle(.secondary)
+                    .accessibilityIdentifier("busyBlocks.noticeAction")
+            }
+        }
     }
 }
 
