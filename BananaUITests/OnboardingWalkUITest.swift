@@ -528,7 +528,8 @@ final class OnboardingWalkUITest: XCTestCase {
 
         for name in ["mail", "body", "notes", "library"] {
             let button = app.buttons["shell.page.\(name)"]
-            if !(button.exists && button.isHittable) { app.buttons["shell.switcher"].firstMatch.tap(); pause(0.5) }
+            let switcher = app.buttons["shell.switcher"].firstMatch
+            if !(button.exists && button.isHittable), switcher.exists { switcher.tap(); pause(0.5) }
             guard button.exists, button.isHittable else { continue }
             button.tap()
             pause(2)
