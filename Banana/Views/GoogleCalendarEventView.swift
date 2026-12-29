@@ -13,13 +13,52 @@ struct CalendarEventSheetView: View {
     let sheet: CalendarEventSheet
     var onComplete: (() -> Void)? = nil
     var close: (() -> Void)? = nil
+    var editsInPlace = false
 
     var body: some View {
         #if os(iOS)
-        EventDetailView(meeting: sheet.googleMeeting, onChange: onComplete, close: close)
+        EventDetailView(meeting: sheet.googleMeeting, onChange: onComplete, close: close, editsInPlace: editsInPlace)
         #else
         GoogleCalendarEventView(meeting: sheet.googleMeeting, onComplete: onComplete)
         #endif
+    }
+}
+
+private struct EventEditOverlap: View, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.start == rhs.start && lhs.end == rhs.end && lhs.sourceID == rhs.sourceID && lhs.meetingID == rhs.meetingID
+    }
+
+    let start: Date
+    let end: Date
+    let sourceID: String
+    let meetingID: String?
+    @ObservedObject private var store = OccurrenceStore.shared
+    @ObservedObject private var removals = ToastCenter.shared
+
+    private var overlaps: Bool {
+        guard start < end else { return false }
+        let originals = Set([sourceID, meetingID].compactMap { $0 })
+        let key = GoogleCalendarIDs.rawEventRoute(from: sourceID).map {
+            GoogleBusyBlocks.sourceKey(calendarID: $0.calendarID, eventID: $0.eventID)
+        }
+        let candidates = store.planningWindow(from: start, to: end)
+        let visible = PendingRemovals.visible(candidates, id: { $0.meeting?.eventID }, start: \.start,
+                                              hiding: removals.hiddenIDs)
+        return visible.contains { item in
+            EventTimeEditor.overlaps(start: start, end: end, busy: item.planBusyInterval,
+                eventID: item.meeting?.eventID, copies: item.meeting?.copySources ?? [],
+                editing: originals, sourceKey: key)
+        }
+    }
+
+    var body: some View {
+        if overlaps {
+            Label("Overlaps another busy item in Plan", systemImage: "exclamationmark.triangle")
+                .font(.subheadline.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("eventEditor.overlap")
+        }
     }
 }
 
@@ -27,10 +66,25 @@ struct GoogleCalendarEventView: View {
     let meeting: MeetingInfo
     var onComplete: (() -> Void)? = nil
     var preloaded: GoogleCalendarEvent? = nil
+    var preloadedCalendars: [CalendarSourceInfo]? = nil
+    var editingInsideDetails: Binding<Bool>? = nil
+
+    @Environment(\.planEditPreview) private var preview
+    @State private var editorID = UUID()
+    @State private var sheetHeight: CGFloat = 0
+    @State private var titleVisible = true
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var smart: SmartScheduleStore
     @StateObject private var google = GoogleCalendarService.shared
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSize
+    #endif
+    @State private var expanded = false
+    @State private var startVisible = true
+    @State private var endVisible = true
+    @FocusState private var editingTitle: Bool
     @State private var source: GoogleCalendarEvent?
     @State private var shown: GoogleCalendarEvent?
     @State private var savingElsewhere = false
@@ -100,14 +154,44 @@ struct GoogleCalendarEventView: View {
     private var canEdit: Bool { source?.canEdit == true }
 
     private var canSave: Bool {
-        guard let source, source.canEditPersonal else { return false }
-        guard source.canEdit else { return true }
-        return calendarChoices.contains(where: { $0.id == destinationCalendarInfoID })
-            && !cleanTitle.isEmpty
-            && normalizedEnd > normalizedStart
+        guard let source else { return false }
+        return EventTimeEditor.canSave(editable: source.canEdit, personalChanges: source.canEditPersonal,
+            calendarAvailable: calendarAvailable, title: title, start: normalizedStart, end: normalizedEnd)
+    }
+
+    private var calendarAvailable: Bool {
+        calendarChoices.contains { $0.id == destinationCalendarInfoID }
+    }
+
+    private var compact: Bool {
+        #if os(iOS)
+        if verticalSize == .compact { return false }
+        #endif
+        return EventTimeEditor.compact(
+            editable: loading || canEdit,
+            calendarAvailable: loading || calendarAvailable,
+            allDay: loading ? meeting.isAllDay : isAllDay,
+            recurring: source?.isRecurring ?? meeting.isRecurring,
+            guests: (source?.otherGuestCount ?? meeting.attendees.count) + addedGuests.count,
+            needsRoom: typeSize >= .xxLarge,
+            expanded: expanded
+        )
+    }
+
+    private var proposedSlot: CalendarEditSlot? {
+        guard preview != nil, !loading, canEdit, !isAllDay, let id = meeting.eventID,
+              normalizedStart < normalizedEnd else { return nil }
+        return CalendarEditSlot(eventID: id, start: normalizedStart, end: normalizedEnd,
+                                coverHeight: editingInsideDetails != nil && compact ? sheetHeight : 0)
+    }
+
+    private var slotSubtitle: String {
+        guard source != nil, !loading, !isAllDay, !startVisible || !endVisible else { return "" }
+        return EventTimeEditor.title(start: normalizedStart, end: normalizedEnd)
     }
 
     private var calendarChoices: [CalendarSourceInfo] {
+        if let preloadedCalendars { return preloadedCalendars }
         let writable = smart.writableEventCalendars
         if writable.isEmpty, preloaded != nil, let source {
             return [CalendarSourceInfo(id: source.calendarInfoID, title: source.calendarTitle,
@@ -152,7 +236,8 @@ struct GoogleCalendarEventView: View {
                     }
                 }
             }
-            .navigationTitle("Edit event")
+            .navigationTitle(titleVisible || cleanTitle.isEmpty ? "Edit event" : cleanTitle)
+            .navigationSubtitle(slotSubtitle)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -167,12 +252,29 @@ struct GoogleCalendarEventView: View {
             }
         }
         #if os(macOS)
-        .frame(width: 620, height: 720)
+        .frame(width: compact ? 480 : 620, height: compact ? 352 : 720)
         #else
-        .presentationDetents([.large])
+        .presentationDetents(compact ? [.medium, .large] : [.large], selection: Binding(
+            get: { compact ? .medium : .large },
+            set: { if $0 == .large && compact { expanded = true } }
+        ))
+        .presentationDragIndicator(compact ? .visible : .automatic)
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            (geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom).rounded()
+        } action: { height in
+            if editingInsideDetails != nil { sheetHeight = height }
+        }
+        .onChange(of: editingTitle) { _, editing in
+            if editing { expanded = true }
+        }
         #endif
         .task(id: meeting.eventID) { await load() }
-        .unsavedDraftGuard(hasUnsavedChanges: hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) { dismiss() }
+        .onChange(of: proposedSlot, initial: true) { _, slot in preview?.show(slot, from: editorID) }
+        .onDisappear { preview?.show(nil, from: editorID) }
+        .onChange(of: compact) { _, quick in
+            if !quick, !loading, source != nil { expanded = true }
+        }
+        .unsavedDraftGuard(hasUnsavedChanges: hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) { returnToDetails() }
         .confirmationDialog(
             questionTitle,
             isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
@@ -237,49 +339,29 @@ struct GoogleCalendarEventView: View {
                     Text("It shows as Free, so it blocks nothing \u{2014} Calendly can book you that day. Blocking marks you Busy on your copy only: here, in Calendly, and on your other calendars.")
                 }
             }
-            Section("Event") {
+            Section {
                 HStack {
                     TextField("Event title", text: $title, prompt: Text("What’s happening?"))
                         .labelsHidden()
+                        .focused($editingTitle)
+                        .accessibilityLabel("Event title")
+                        .accessibilityIdentifier("eventEditor.title")
+                        .onScrollVisibilityChange { titleVisible = $0 }
                         .disabled(!canEdit)
                     if savingElsewhere {
                         EventSyncBadge(state: .syncing)
                     }
                 }
-                if let source, source.access == .personalOnly {
-                    #if os(macOS) && BANANA_UNRELEASED
-                    if let organizer = source.attendees.first(where: \.isOrganizer) {
-                        LabeledContent("Organiser") {
-                            EntityNameButton(reference: .guest(email: organizer.email, name: organizer.displayName, organizer: true, response: organizer.responseStatus)) {
-                                Text(organizer.displayName ?? organizer.email)
-                            }
-                        }
-                    } else { LabeledContent("Organiser", value: organizerName ?? "Someone else") }
-                    #else
-                    LabeledContent("Organiser", value: organizerName ?? "Someone else")
-                    #endif
-                }
-                if let source, source.canEdit {
-                    Picker("Calendar", selection: $destinationCalendarInfoID) {
-                        ForEach(calendarChoices) { calendar in
-                            Text(destinationLabel(calendar)).tag(calendar.id)
-                        }
-                    }
-                } else if let source {
-                    LabeledContent("Calendar") {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(calendarTint(smart.shownColor(source.calendarInfoID, google: source.calendarColorHex)))
-                                .frame(width: 10, height: 10)
-                            Text(readOnlyDestinationLabel(source))
-                        }
-                    }
-                }
+                if !compact { eventCalendar }
+            } header: {
+                if !compact { Text("Event") }
             }
 
-            Section("When") {
-                Toggle("All-day", isOn: $isAllDay)
-                    .disabled(!canEdit)
+            Section {
+                if !compact {
+                    Toggle("All-day", isOn: $isAllDay)
+                        .disabled(!canEdit)
+                }
                 if isAllDay {
                     DatePicker("Starts", selection: $start, displayedComponents: .date)
                         .disabled(!canEdit)
@@ -288,125 +370,222 @@ struct GoogleCalendarEventView: View {
                 } else {
                     MomentField("Starts", selection: $start)
                         .disabled(!canEdit)
+                        .accessibilityIdentifier("eventEditor.starts")
+                        .onScrollVisibilityChange { startVisible = $0 }
                     MomentField("Ends", selection: $displayedEnd)
                         .disabled(!canEdit)
+                        .accessibilityIdentifier("eventEditor.ends")
+                        .onScrollVisibilityChange { endVisible = $0 }
                 }
                 if normalizedEnd <= normalizedStart {
                     Text("The event must end after it starts.")
                         .font(.footnote)
                         .foregroundStyle(DS.Palette.danger)
+                } else if !isAllDay, let source, canEdit {
+                    if let zone = source.timeZoneID.flatMap(TimeZone.init(identifier:)),
+                       let sourceTime = AvailabilityTimeText.sourceTime(start: normalizedStart, end: normalizedEnd, in: zone) {
+                        LabeledContent("Event time zone", value: sourceTime)
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("eventEditor.sourceZone")
+                    }
+                    EventEditOverlap(start: normalizedStart, end: normalizedEnd,
+                                     sourceID: source.id, meetingID: meeting.eventID).equatable()
                 }
-            }
-
-            Section {
-                if canEdit {
-                    RepeatPicker(recurrence: $recurrence, start: start, isAllDay: isAllDay, identifier: "eventEditor")
-                } else {
-                    LabeledContent("Repeat", value: Self.repeatWord(EventRepeat.preset(of: recurrence)))
+                if compact {
+                    Button { expanded = true } label: {
+                        HStack {
+                            Text("More options")
+                            Spacer()
+                            Image(systemName: "chevron.down").accessibilityHidden(true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityHint("Show calendar, all-day, repeat, guests, alerts and other details")
+                    .accessibilityIdentifier("eventEditor.more")
                 }
             } header: {
-                Text("Repeat")
-            } footer: {
-                if canEdit, source?.isRecurring == true {
-                    Text("A change to Repeat applies to every event in the series.")
-                }
+                if !compact { Text("When") }
             }
-
-            Section("Where") {
-                EventLocationField(location: $location, structuredLocation: $structuredLocation)
-                    .disabled(!canEdit)
-                if let joinURL = meeting.joinURL {
-                    Link(destination: joinURL) {
-                        Label(
-                            meeting.platform.map { "Join \($0.label)" } ?? "Join meeting",
-                            systemImage: "video.fill"
-                        )
-                    }
-                }
-            }
-
-            GettingThereView(meeting: meeting, style: .form)
-
-            Section {
-                EventSchedulingPicker(title: "Show as", selection: $availability, choices: [.busy, .free]) {
-                    Text($0.title)
-                }
-                .accessibilityIdentifier("eventEditor.availability")
-                EventAlertPickers(first: $firstAlert, second: $secondAlert, identifier: "eventEditor", mode: .edit)
-            } header: {
-                Text("Scheduling")
-            } footer: {
-                if source?.canEditPersonal == true {
-                    Text("Changes apply on Save. Defaults for new events stay the same.")
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("eventEditor.alertScope")
-                }
-            }
-            .disabled(source?.canEditPersonal != true)
-
-            Section("Notes") {
-                NotesField(title: "Notes", text: $notes, hasSectionTitle: true)
-                    .disabled(!canEdit)
-            }
-
-            if let source, canEdit || !source.attendees.isEmpty {
-                guestsSection(source)
-            }
-
-            if source?.access == .readOnly {
-                Section {
-                    Label(
-                        "This event can’t be changed from here: its calendar is read-only for you, or Google manages it.",
-                        systemImage: "lock"
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                }
-            }
-
-            if let link = source?.htmlLink {
-                Section {
-                    Link(destination: link) {
-                        Label("Open in Google Calendar", systemImage: "arrow.up.forward.app")
-                    }
-                }
-            }
-
-            if canEdit {
-                Section {
-                    Button("Delete event", role: .destructive) { requestDelete() }
-                }
-            }
-
-            if let source, source.isAllDay {
-                Section {
-                    Button {
-                        AllDayHiding.hide(meeting)
-                        onComplete?()
-                        dismiss()
-                    } label: {
-                        Label("Hide in Banana", systemImage: "eye.slash")
-                    }
-                    .accessibilityIdentifier("event.hideAllDay")
-                } footer: {
-                    Text(source.access == .readOnly
-                         ? "Birthdays come from Google Contacts, and Google doesn\u{2019}t let apps delete them. Hiding keeps this one off Banana every year; Settings \u{203A} All-day events lists what\u{2019}s hidden."
-                         : "Keeps it off Banana every year without changing Google. Settings \u{203A} All-day events lists what\u{2019}s hidden.")
-                }
-            }
+            if !compact { eventOptions }
         }
         .editingFormStyle()
         .onChange(of: start) { oldStart, newStart in
             guard !isAllDay else { return }
-            displayedEnd = newStart.addingTimeInterval(
-                max(15 * 60, displayedEnd.timeIntervalSince(oldStart))
-            )
+            displayedEnd = newStart.addingTimeInterval(max(15 * 60, displayedEnd.timeIntervalSince(oldStart)))
         }
         .onChange(of: isAllDay) {
             if isAllDay {
                 displayedEnd = start
             } else if displayedEnd <= start {
                 displayedEnd = start.addingTimeInterval(3_600)
+            }
+        }
+    }
+
+    @ViewBuilder private var eventCalendar: some View {
+        if let source, source.access == .personalOnly {
+            #if os(macOS) && BANANA_UNRELEASED
+            if let organizer = source.attendees.first(where: \.isOrganizer) {
+                LabeledContent("Organiser") {
+                    EntityNameButton(reference: .guest(email: organizer.email, name: organizer.displayName, organizer: true, response: organizer.responseStatus)) {
+                        Text(organizer.displayName ?? organizer.email)
+                    }
+                }
+            } else { LabeledContent("Organiser", value: organizerName ?? "Someone else") }
+            #else
+            LabeledContent("Organiser", value: organizerName ?? "Someone else")
+            #endif
+        }
+        if let source, source.canEdit {
+            #if os(iOS)
+            NavigationLink {
+                CalendarDestinationPicker(calendars: calendarChoices, selection: Binding(
+                    get: { destinationCalendarInfoID },
+                    set: { if let id = $0 { destinationCalendarInfoID = id } }
+                ))
+            } label: {
+                LabeledContent("Calendar") {
+                    if let current = calendarChoices.first(where: { $0.id == destinationCalendarInfoID }) {
+                        VStack(alignment: .trailing, spacing: DS.Space.hair) {
+                            Text(current.title).foregroundStyle(.primary)
+                            if !current.sourceTitle.isEmpty && current.sourceTitle != current.title {
+                                Text(current.sourceTitle).font(.caption)
+                            }
+                        }
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Unavailable")
+                    }
+                }
+            }
+            .disabled(calendarChoices.isEmpty)
+            .accessibilityIdentifier("eventEditor.calendar")
+            #else
+            Picker("Calendar", selection: $destinationCalendarInfoID) {
+                if !calendarAvailable { Text("Unavailable").tag(destinationCalendarInfoID) }
+                ForEach(calendarChoices) { calendar in
+                    Text(destinationLabel(calendar)).tag(calendar.id)
+                }
+            }
+            .accessibilityIdentifier("eventEditor.calendar")
+            #endif
+            if !calendarAvailable {
+                Label(calendarChoices.isEmpty ? "No writable calendar is available." : "Choose an available calendar to save.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(DS.Palette.danger)
+                    .accessibilityIdentifier("eventEditor.unavailable")
+            }
+        } else if let source {
+            LabeledContent("Calendar") {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(calendarTint(smart.shownColor(source.calendarInfoID, google: source.calendarColorHex)))
+                        .frame(width: 10, height: 10)
+                    Text(readOnlyDestinationLabel(source))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var eventOptions: some View {
+        Section {
+            if canEdit {
+                RepeatPicker(recurrence: $recurrence, start: start, isAllDay: isAllDay, identifier: "eventEditor")
+            } else {
+                LabeledContent("Repeat", value: Self.repeatWord(EventRepeat.preset(of: recurrence)))
+            }
+        } header: {
+            Text("Repeat")
+        } footer: {
+            if canEdit, source?.isRecurring == true {
+                Text("A change to Repeat applies to every event in the series.")
+            }
+        }
+
+        Section("Where") {
+            EventLocationField(location: $location, structuredLocation: $structuredLocation)
+                .disabled(!canEdit)
+            if let joinURL = meeting.joinURL {
+                Link(destination: joinURL) {
+                    Label(
+                        meeting.platform.map { "Join \($0.label)" } ?? "Join meeting",
+                        systemImage: "video.fill"
+                    )
+                }
+            }
+        }
+
+        GettingThereView(meeting: meeting, style: .form)
+
+        Section {
+            EventSchedulingPicker(title: "Show as", selection: $availability, choices: [.busy, .free]) {
+                Text($0.title)
+            }
+            .accessibilityIdentifier("eventEditor.availability")
+            EventAlertPickers(first: $firstAlert, second: $secondAlert, identifier: "eventEditor", mode: .edit)
+        } header: {
+            Text("Scheduling")
+        } footer: {
+            if source?.canEditPersonal == true {
+                Text("Changes apply on Save. Defaults for new events stay the same.")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("eventEditor.alertScope")
+            }
+        }
+        .disabled(source?.canEditPersonal != true)
+
+        Section("Notes") {
+            NotesField(title: "Notes", text: $notes, hasSectionTitle: true)
+                .disabled(!canEdit)
+        }
+
+        if let source, canEdit || !source.attendees.isEmpty {
+            guestsSection(source)
+        }
+
+        if source?.access == .readOnly {
+            Section {
+                Label(
+                    "This event can’t be changed from here: its calendar is read-only for you, or Google manages it.",
+                    systemImage: "lock"
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+        }
+
+        if let link = source?.htmlLink {
+            Section {
+                Link(destination: link) {
+                    Label("Open in Google Calendar", systemImage: "arrow.up.forward.app")
+                }
+            }
+        }
+
+        if canEdit {
+            Section {
+                Button("Delete event", role: .destructive) { requestDelete() }
+            }
+        }
+
+        if let source, source.isAllDay {
+            Section {
+                Button {
+                    AllDayHiding.hide(meeting)
+                    onComplete?()
+                    dismiss()
+                } label: {
+                    Label("Hide in Banana", systemImage: "eye.slash")
+                }
+                .accessibilityIdentifier("event.hideAllDay")
+            } footer: {
+                Text(source.access == .readOnly
+                     ? "Birthdays come from Google Contacts, and Google doesn\u{2019}t let apps delete them. Hiding keeps this one off Banana every year; Settings \u{203A} All-day events lists what\u{2019}s hidden."
+                     : "Keeps it off Banana every year without changing Google. Settings \u{203A} All-day events lists what\u{2019}s hidden.")
             }
         }
     }
@@ -623,7 +802,7 @@ struct GoogleCalendarEventView: View {
             asked = source.isRecurring ? .thisOrAll : .none
         }
         guard repeatChanged || fieldsChanged || !guestChange.isEmpty else {
-            dismiss()
+            returnToDetails()
             return
         }
         if asked == .none {
@@ -636,7 +815,7 @@ struct GoogleCalendarEventView: View {
     private func save(scope: GoogleCalendarEventScope) {
         let asked = question
         question = nil
-        guard let source, var edited else { return }
+        guard canSave, let source, var edited else { return }
         var change = GoogleRecurrenceChange.unchanged
         var message = "Saved \u{201C}\(edited.title)\u{201D}"
         if asked == .endSeries {
@@ -675,11 +854,16 @@ struct GoogleCalendarEventView: View {
         dismiss()
     }
 
+    private func returnToDetails() {
+        if let editingInsideDetails { editingInsideDetails.wrappedValue = false }
+        else { dismiss() }
+    }
+
     private func requestCancel() {
         if hasUnsavedChanges {
             confirmingDiscard = true
         } else {
-            dismiss()
+            returnToDetails()
         }
     }
 

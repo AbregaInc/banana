@@ -1,9 +1,24 @@
 import SwiftUI
 
+extension Occurrence {
+    func calendarStatus(conflict: Bool = false) -> CalendarEventStatus {
+        CalendarEventStatus(completed: completed, skipped: skipped, task: behavior == .task, conflict: conflict,
+                            needsReply: meeting?.myResponse == .needsAction, tentative: meeting?.myResponse == .tentative,
+                            free: behavior != .allDay && showsAsFree)
+    }
+}
+
 enum EventStateStyle {
-    static func fillOpacity(_ occurrence: Occurrence) -> Double {
+    static func emphasis(_ occurrence: Occurrence, now: Date, conflict: Bool, saving: Bool) -> CalendarEmphasis {
+        let status = occurrence.calendarStatus(conflict: conflict)
+        return CalendarEmphasis.resolve(now: now, start: occurrence.start, end: occurrence.resolvedEnd,
+            settled: status.settled, needsReply: status.needsReply,
+            unsettled: saving || occurrence.syncState != nil || occurrence.pendingWriteID != nil, conflict: conflict)
+    }
+
+    static func fillOpacity(_ occurrence: Occurrence, emphasis: CalendarEmphasis = .usual) -> Double {
+        if emphasis == .quieter { return DS.Event.quietFill }
         if occurrence.showsAsFree { return DS.Event.quietFill }
-        if occurrence.meeting?.myResponse == .needsAction { return DS.Event.quietFill }
         return DS.Event.fill
     }
 

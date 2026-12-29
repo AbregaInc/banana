@@ -44,9 +44,18 @@ final class MailComposerModel: ObservableObject {
     @Published private(set) var isReady = false
     @Published private(set) var failed = false
 
-    @Published var to: [MailPerson] = []
-    @Published var cc: [MailPerson] = []
-    @Published var bcc: [MailPerson] = []
+    @Published var to: [MailPerson] = [] {
+        didSet { toIsFamiliar = to.allSatisfy { $0.isKnown && !$0.fromTheirMail } }
+    }
+    private var toIsFamiliar = true
+    @Published var cc: [MailPerson] = [] {
+        didSet { ccIsFamiliar = cc.allSatisfy { $0.isKnown && !$0.fromTheirMail } }
+    }
+    private var ccIsFamiliar = true
+    @Published var bcc: [MailPerson] = [] {
+        didSet { bccIsFamiliar = bcc.allSatisfy { $0.isKnown && !$0.fromTheirMail } }
+    }
+    private var bccIsFamiliar = true
     @Published var toText = "" { didSet { typedChanged(.to, from: oldValue) } }
     @Published var ccText = "" { didSet { typedChanged(.cc, from: oldValue) } }
     @Published var bccText = "" { didSet { typedChanged(.bcc, from: oldValue) } }
@@ -58,6 +67,7 @@ final class MailComposerModel: ObservableObject {
     @Published var schedule: Date?
     @Published var timePicker: MailTimePickerModel?
     @Published var isChoosingFrom = false
+    @Published var isChoosingFiles = false
     @Published var subject = "" { didSet { edited() } }
     var rich = AttributedString() {
         didSet {
@@ -75,8 +85,48 @@ final class MailComposerModel: ObservableObject {
     var allowsScheduling: Bool { source.supportsScheduledSend }
     private let preferredAccount: String?
     var isForeign: Bool { draft?.format == .foreign }
-    var isEditingDisabled: Bool { isForeign || failed || isDiscarding || discardRefused }
+    var isEditingDisabled: Bool { isClosed || isForeign || failed || isDiscarding || discardRefused }
     var needsDiscardConfirmation: Bool { failed && hasContent }
+
+    struct AttachmentQuestion: Equatable {
+        let draft: AssistantDraftContext
+        let body: AttributedString
+        let signature: MailDraftPart?
+        let schedule: Date?
+        let archive: Bool
+
+        var action: String {
+            if schedule != nil { return "Schedule without attachment" }
+            return archive ? "Send and archive without attachment" : "Send without attachment"
+        }
+    }
+
+    @Published var attachmentQuestion: AttachmentQuestion?
+
+    func attachmentCheck(archive: Bool) -> AttachmentQuestion? {
+        guard !isForeign, files.isEmpty, Self.mentionsAttachment(body) || (replyStyle == nil && Self.mentionsAttachment(subject)) else { return nil }
+        return AttachmentQuestion(draft: assistantDraftContext, body: rich, signature: signature, schedule: schedule, archive: archive)
+    }
+
+    static func mentionsAttachment(_ words: String) -> Bool {
+        let cues = ["attached", "attaching", "see attachment", "see the attachment", "see attachments",
+                    "find the attachment", "attachment included", "here is the attachment"]
+        let exceptions = ["no", "not", "nothing", "without", "never", "isn t", "wasn t", "haven t",
+                          "is attached below", "you attached", "you ve attached", "they attached", "previously attached"]
+        guard words.localizedCaseInsensitiveContains("attach") else { return false }
+        for line in words.split(whereSeparator: \.isNewline) {
+            guard line.first(where: { !$0.isWhitespace }) != ">" else { continue }
+            for clause in line.lowercased().split(whereSeparator: { ".!?;".contains($0) }) {
+                let tokens = clause.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                let normalized = " " + tokens.joined(separator: " ") + " "
+                if cues.contains(where: { normalized.contains(" \($0) ") }),
+                   !exceptions.contains(where: { normalized.contains(" \($0) ") }) { return true }
+            }
+        }
+        return false
+    }
+
+    @Published var confirmingDiscard = false
     @Published private(set) var syncState: MailDraft.SyncState?
     private var lastSave: Date?
     var syncStatusTitle: String? {
@@ -98,7 +148,8 @@ final class MailComposerModel: ObservableObject {
     @Published var isResolving = false
     @Published private(set) var replyStyle: MailReplyStyle?
     @Published private(set) var replyAllIsReply = false
-    private var switching: Task<Void, Never>?
+    @Published private var switching: Task<Void, Never>?
+    var isSwitchingReply: Bool { switching != nil }
     @Published private(set) var assistantUndo: MailAssistantUndo?
     private(set) var voiceDraftTracking: MailVoiceDraftTracking?
     private var richNotificationPending = false
@@ -108,10 +159,12 @@ final class MailComposerModel: ObservableObject {
     }
     let files: MailComposerFiles
     let format = MailComposerFormat()
+    @Published var editingLink = false
     let chords = MailComposerChords()
     @Published private(set) var quote: MailDraftPart?
     @Published private(set) var suggestions: [MailPerson] = []
     @Published var highlighted = 0
+    private(set) var navigatingSuggestions = false
     @Published private(set) var focusRequest: FocusRequest?
     @Published private(set) var caretToEnd = 0
 
@@ -128,9 +181,16 @@ final class MailComposerModel: ObservableObject {
     }
     private(set) var awaitingFocus: Bool
     var hasFocus = false
-    private var buffer = ""
+    @Published private var buffer = ""
     private(set) var problemField: Field = .to
-    var identityChange: Task<Void, Never>?
+    @Published var identityChange: Task<Void, Never>?
+    var isChangingIdentity: Bool { identityChange != nil }
+    enum IdentityNotice: String, Sendable {
+        case sender = "Couldn’t switch sender."
+        case signature = "Couldn’t add signature."
+    }
+
+    @Published var identityNotice: IdentityNotice?
 
     let source: MailSource
     private let timers: MailTimers
@@ -148,6 +208,7 @@ final class MailComposerModel: ObservableObject {
     @Published private(set) var isDiscarding = false
     @Published private(set) var discardRefused = false
     private var ownsUnsubmittedDraft = false
+    private var originalForwardFiles = Set<String>()
     var canDiscard: Bool {
         !isClosed && !isDiscarding && !isResolving && (isReady || failed) && !discardRefused && !isForeign
     }
@@ -225,7 +286,10 @@ final class MailComposerModel: ObservableObject {
             }
         }
         identities = source.accounts.flatMap(\.identities)
-        files.draftID = { [weak self] in self?.draftID }
+        files.draftID = { [weak self] in
+            guard let self, !self.isClosed, !self.isEditingDisabled else { return nil }
+            return self.draftID
+        }
         files.editToken = { [weak self] in self?.draft?.editToken }
         files.whenReady = { [weak self] in await self?.waitForDraft() }
         files.changed = { [weak self] in self?.edited() }
@@ -233,8 +297,10 @@ final class MailComposerModel: ObservableObject {
     }
 
     private var initialField: Field {
-        if case .new = start { return .to }
-        return .body
+        switch start {
+        case .new, .forward: return .to
+        default: return .body
+        }
     }
 
     func load(recipient: MailPerson? = nil) {
@@ -248,15 +314,26 @@ final class MailComposerModel: ObservableObject {
                 self.failed = true
                 return
             }
-            let typedWhileLoading = !self.rich.characters.isEmpty
-            self.adopt(fetched.draft, fresh: fetched.fresh, inferredAnchor: fetched.anchor)
-            await self.makeEditable()
-            if let pendingRecipient {
-                self.initialRecipient = nil
-                self.accept(pendingRecipient, into: .to)
-                self.askForFocus(.subject)
+            let earlyBody = self.rich
+            let earlySubject = self.subject
+            let earlyRecipients = MailRecipientField.all.flatMap { field in
+                self.people(in: field).map { (field, $0) }
             }
-            if typedWhileLoading { self.edited() }
+            self.adopt(fetched.draft, fresh: fetched.fresh, inferredAnchor: fetched.anchor)
+            if self.isForeign {
+                await self.makeEditable()
+                if !self.isForeign, !earlyBody.characters.isEmpty { self.rich.append(earlyBody) }
+            }
+            if !self.isForeign {
+                if !earlySubject.isEmpty { self.subject = earlySubject }
+                self.restoreRecipients(earlyRecipients)
+                if let pendingRecipient {
+                    self.initialRecipient = nil
+                    self.add(pendingRecipient, to: .to)
+                    if self.toText.isEmpty, self.lastField == nil { self.askForFocus(.subject) }
+                }
+                if !earlyBody.characters.isEmpty { self.edited() }
+            }
             await self.refreshReplyChoices()
             if self.isClosed { _ = self.finishClosing() }
         }
@@ -315,6 +392,12 @@ final class MailComposerModel: ObservableObject {
     private func adopt(_ draft: MailDraft, fresh: Bool, inferredAnchor: MailMessageID? = nil) {
         isSettingText = true
         defer { isSettingText = false }
+        if isChangingIdentity {
+            identityChange?.cancel()
+            identityChange = nil
+        }
+        if identityNotice != nil { identityNotice = nil }
+        if editingLink { editingLink = false }
         self.draft = draft
         openedVersion = UUID()
         overnightUndo = nil
@@ -351,6 +434,7 @@ final class MailComposerModel: ObservableObject {
         rich = adoptedBody + typed
         if lastField == .body, !rich.characters.isEmpty { caretToEnd += 1 }
         files.adopt(draft.attachments)
+        originalForwardFiles = fresh && draft.isForward ? Set(draft.attachments.map(\.id)) : []
         quote = draft.quote
         originalRecipients = fresh ? .init(to: draft.to, cc: draft.cc) : nil
         baseline = fresh ? Baseline(to: draft.to.map(Self.key), cc: draft.cc.map(Self.key),
@@ -372,16 +456,27 @@ final class MailComposerModel: ObservableObject {
 
     var typedAhead: String { buffer }
 
+    func writingSummary(focused: Field?) -> MailRecipientSummary? {
+        guard (focused ?? lastField) == .body, !awaitingFocus || focusRequest?.field == .body,
+              host == nil || replyStyle == .forward, !isChangingIdentity, !isSwitchingReply,
+              identityNotice == nil, toIsFamiliar, ccIsFamiliar, bccIsFamiliar else { return nil }
+        return recipientSummary(focused: focused)
+    }
+
     func askForFocus(_ field: Field? = nil) {
+        let target = field ?? lastField ?? initialField
+        if let recipient = MailRecipientField.all.first(where: { $0.field == target }), !shows(recipient) {
+            revealed.insert(recipient)
+        }
         awaitingFocus = true
         focusTokens += 1
-        focusRequest = FocusRequest(field: field ?? lastField ?? initialField, token: focusTokens)
+        focusRequest = FocusRequest(field: target, token: focusTokens)
         cancelCaretWait?()
         cancelCaretWait = timers.schedule(Self.caretWithin) { [weak self] in
             guard let self, self.awaitingFocus else { return }
             self.cancelCaretWait = nil
             self.awaitingFocus = false
-            self.buffer = ""
+            if !self.buffer.isEmpty { self.buffer = "" }
         }
     }
 
@@ -462,21 +557,19 @@ final class MailComposerModel: ObservableObject {
         if let field {
             commitTyped(field, clearSuggestions: next != nil)
         }
-        if next != nil && !suggestions.isEmpty {
-            suggestions = []
-        }
+        if next != nil, field != nil { clearSuggestions() }
     }
 
     func accept(_ person: MailPerson, into field: MailRecipientField? = nil) {
         let field = field ?? suggestionField
         add(person, to: field)
         setText("", of: field)
-        suggestions = []
-        highlighted = 0
+        clearSuggestions()
     }
 
     func moveHighlight(by step: Int) {
         guard !suggestions.isEmpty else { return }
+        navigatingSuggestions = true
         highlighted = min(max(highlighted + step, 0), suggestions.count - 1)
     }
 
@@ -503,6 +596,11 @@ final class MailComposerModel: ObservableObject {
 
     func edit(_ person: MailPerson) {
         guard let field = self.field(of: person) else { return }
+        commitTyped(field)
+        guard text(of: field).isEmpty else {
+            reveal(field)
+            return
+        }
         editedPeople[Self.key(person)] = person
         remove(person)
         setText(person.address, of: field)
@@ -526,9 +624,11 @@ final class MailComposerModel: ObservableObject {
         askForFocus(field.field)
     }
 
-    func revealCopies() {
-        revealed.insert(.bcc)
-        reveal(.cc)
+    func revealCopies(summarized: Bool = false) {
+        let missing = hiddenCopies(summarized: summarized)
+        guard let first = missing.first else { return }
+        revealed.formUnion(missing)
+        askForFocus(first.field)
     }
 
     struct AssistantDraftContext: Equatable {
@@ -704,6 +804,16 @@ final class MailComposerModel: ObservableObject {
         edited()
     }
 
+    private func restoreRecipients(_ people: [(MailRecipientField, MailPerson)]) {
+        for (field, person) in people {
+            if let existing = self.field(of: person) {
+                if existing != field, existing != .bcc { move(person, to: field) }
+            } else {
+                add(person, to: field)
+            }
+        }
+    }
+
     private func typedChanged(_ field: MailRecipientField, from old: String) {
         guard !isSettingText else { return }
         let now = text(of: field)
@@ -714,13 +824,36 @@ final class MailComposerModel: ObservableObject {
         refreshSuggestions(for: field)
     }
 
-    private func refreshSuggestions(for field: MailRecipientField) {
+    func clearSuggestions() {
         suggesting?.cancel()
-        let typed = text(of: field).trimmingCharacters(in: .whitespaces)
-        guard !typed.isEmpty else {
-            if !suggestions.isEmpty, suggestionField == field { suggestions = [] }
-            return
+        suggesting = nil
+        navigatingSuggestions = false
+        if !suggestions.isEmpty { suggestions = [] }
+        if highlighted != 0 { highlighted = 0 }
+    }
+
+    func consumeEscape() -> Bool {
+        if editingLink {
+            editingLink = false
+            askForFocus(.body)
+        } else if timePicker != nil {
+            timePicker = nil
+            askForFocus(.body)
+        } else if isChoosingFrom {
+            isChoosingFrom = false
+        } else if !suggestions.isEmpty {
+            clearSuggestions()
+        } else {
+            if !buffer.isEmpty { buffer = "" }
+            return false
         }
+        return true
+    }
+
+    private func refreshSuggestions(for field: MailRecipientField) {
+        clearSuggestions()
+        let typed = text(of: field).trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty else { return }
         let source = self.source
         suggesting = Task { @MainActor [weak self] in
             let found = await source.people(matching: typed, limit: Self.suggestionLimit)
@@ -729,6 +862,7 @@ final class MailComposerModel: ObservableObject {
             let taken = Set((self.to + self.cc + self.bcc).map { $0.address.lowercased() })
             let next = found.filter { !taken.contains($0.address.lowercased()) }
             if self.suggestionField != field { self.suggestionField = field }
+            self.navigatingSuggestions = false
             if self.suggestions != next { self.suggestions = next }
             if self.highlighted != 0 { self.highlighted = 0 }
         }
@@ -750,23 +884,48 @@ final class MailComposerModel: ObservableObject {
 
     var canSendAndDone: Bool { host != nil }
 
-    var hasNothingToSay: Bool {
-        MailReplyAudience.isAnswer(replyStyle) && MailPlainText.isBlank(body) && files.isEmpty
+    var canAttemptSend: Bool {
+        isReady && !isClosed && !isDiscarding && !discardRefused && !isResolving && files.pending.isEmpty
+            && !isChangingIdentity && !isSwitchingReply && buffer.isEmpty && timePicker == nil && !editingLink && !isChoosingFiles
     }
 
-    func sendProblem() -> SendProblem? {
-        problemField = .to
+    var isSendButtonEnabled: Bool {
+        guard canAttemptSend, !hasNothingToSay else { return false }
+        return MailRecipientField.all.contains { !people(in: $0).isEmpty || !MailPlainText.isBlank(text(of: $0)) }
+    }
+
+    var requiresExplicitClose: Bool {
+        if isResolving || isDiscarding || isChoosingFiles || !files.pending.isEmpty || isChangingIdentity
+            || !buffer.isEmpty || editingLink || timePicker != nil { return true }
+        if !isReady { return hasContent }
+        return !isEditingDisabled && MailRecipientField.all.contains { !text(of: $0).isEmpty }
+    }
+
+    var hasNothingToSay: Bool {
+        guard !isForeign, replyStyle != .forward, files.isEmpty else { return false }
+        if replyStyle == nil && !MailPlainText.isBlank(subject) { return false }
+        return MailRichText.hasNoWords(rich)
+    }
+
+    func unfinishedAddress() -> String? {
         for field in MailRecipientField.all {
             commitTyped(field)
             let typed = text(of: field).trimmingCharacters(in: .whitespaces)
             if !typed.isEmpty {
                 problemField = field.field
                 revealed.insert(field)
-                return .notAnAddress(typed)
+                return typed
             }
         }
+        return nil
+    }
+
+    func sendProblem() -> SendProblem? {
+        problemField = .to
+        if let typed = unfinishedAddress() { return .notAnAddress(typed) }
         if to.isEmpty && cc.isEmpty && bcc.isEmpty {
-            return MailPlainText.isBlank(body) ? .nothing : .nobody
+            let unchanged = subject == baseline.subject || MailPlainText.isBlank(subject)
+            return MailPlainText.isBlank(body) && files.isEmpty && unchanged ? .nothing : .nobody
         }
         if hasNothingToSay {
             problemField = .body
@@ -819,7 +978,7 @@ final class MailComposerModel: ObservableObject {
         draft.to = resolved.to
         draft.cc = resolved.cc
         draft.bcc = resolved.bcc
-        if let from { draft.from = from }
+        if let from, !isChangingIdentity { draft.from = from }
         draft.signature = signature
         draft.schedule = schedule.map { MailSchedule(at: $0, onThisDevice: true, isLate: false) }
         draft.subject = subject
@@ -831,7 +990,7 @@ final class MailComposerModel: ObservableObject {
     }
 
     private func save() {
-        guard !isDiscarding, !discardRefused, isReady, !isForeign, hasContent || draft?.syncState != nil,
+        guard !isDiscarding, !discardRefused, !isChangingIdentity, isReady, !isForeign, hasContent || draft?.syncState != nil,
               lastSave == nil || syncState != .gmail, let current = currentDraft() else { return }
         syncState = nil
         lastSave = current.editedAt
@@ -856,7 +1015,7 @@ final class MailComposerModel: ObservableObject {
             voiceDraftTracking = nil
         }
         guard latest.editToken != draft?.editToken, lastSave != nil, syncState == .gmail,
-              !isDiscarding, !discardRefused, !isResolving,
+              !isDiscarding, !discardRefused, !isResolving, !isChangingIdentity, !isSwitchingReply, !editingLink,
               MailRecipientField.all.allSatisfy({ text(of: $0).isEmpty }), buffer.isEmpty, files.pending.isEmpty else { return }
         isSettingText = true
         rich = AttributedString()
@@ -877,6 +1036,7 @@ final class MailComposerModel: ObservableObject {
     }
 
     func handOver() -> MailDraft? {
+        guard canAttemptSend else { return nil }
         stop()
         commitAllTyped()
         return currentDraft()
@@ -894,6 +1054,7 @@ final class MailComposerModel: ObservableObject {
         cancelSave?()
         cancelSave = nil
         switching?.cancel()
+        switching = nil
         isDiscarding = true
         let unsaved = hasContent && !isForeign ? currentDraft() : nil
         return MailDraftDiscard(viewed: viewed, unsaved: unsaved)
@@ -912,7 +1073,12 @@ final class MailComposerModel: ObservableObject {
         cancelCaretWait?()
         cancelCaretWait = nil
         suggesting?.cancel()
-        identityChange?.cancel()
+        switching?.cancel()
+        if isChangingIdentity {
+            identityChange?.cancel()
+            from = draft?.from
+            identityChange = nil
+        }
         buffer = ""
         awaitingFocus = false
     }
@@ -946,10 +1112,25 @@ final class MailComposerModel: ObservableObject {
     }
 
     func switchReply(to style: MailReplyStyle) {
-        guard let host, let current = replyStyle, current != style, isReady, !isEditingDisabled else { return }
+        guard let host, let current = replyStyle, current != style, isReady, !isEditingDisabled,
+              !isChangingIdentity, !isResolving, !isClosed else { return }
         switching?.cancel()
+        if current == .forward || style == .forward {
+            guard files.pending.isEmpty else {
+                switching = nil
+                files.say(MailAttachmentText.attaching.text)
+                return
+            }
+            guard !files.items.contains(where: { !originalForwardFiles.contains($0.id) }) else {
+                switching = nil
+                files.say("Remove added attachments before switching between Reply and Forward.")
+                return
+            }
+        }
+        let attachments = files.items
         switching = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { if !Task.isCancelled { self.switching = nil } }
             let originalDraft = self.draftID
             guard let conversation = await self.source.conversation(host),
                   let original = self.original(in: conversation), !Task.isCancelled, !self.isClosed,
@@ -985,6 +1166,10 @@ final class MailComposerModel: ObservableObject {
                 self.originalRecipients = recipients
                 self.baseline = Baseline(to: recipients.to.map(Self.key), cc: recipients.cc.map(Self.key), bcc: [], subject: self.subject)
             } else {
+                guard self.files.pending.isEmpty, self.files.items == attachments else {
+                    self.files.say("Couldn’t switch. Your draft was kept.")
+                    return
+                }
                 guard let old = self.viewedDraft else { return }
                 let context = self.assistantDraftContext
                 guard let fresh = await self.source.freshDraft(kind) else {
@@ -993,28 +1178,39 @@ final class MailComposerModel: ObservableObject {
                 }
                 guard !Task.isCancelled, !self.isClosed, !self.isEditingDisabled, !self.isResolving,
                       self.draftID == old.id, self.assistantDraftContext == context,
+                      fresh.account == old.account, fresh.conversation == host,
                       self.files.pending.isEmpty, self.files.items == old.attachments else {
                     self.source.discard(MailDraftDiscard(viewed: fresh, onlyIfUnsubmitted: true))
+                    if !Task.isCancelled, !self.isClosed { self.files.say("Couldn’t switch. Your draft was kept.") }
                     return
                 }
                 if self.ownsUnsubmittedDraft && !self.files.isChanged {
                     self.source.discard(MailDraftDiscard(viewed: old, onlyIfUnsubmitted: true))
                 }
+                let sender = self.from
+                let signature = self.signature
+                let schedule = self.schedule
+                let standardSubject = MailReplyRules.subject(for: previousKind, original: conversation.subject)
+                let customSubject = self.subject == standardSubject ? nil : self.subject
                 self.adopt(fresh, fresh: true)
-            }
-            for (field, person) in byHand {
-                if let generated = self.field(of: person) {
-                    if generated != field { self.move(person, to: field) }
-                } else {
-                    self.add(person, to: field)
+                if let sender, sender == fresh.from || self.identities.contains(sender) {
+                    self.from = sender
+                    self.signature = signature
+                    self.draft?.from = sender
+                    self.draft?.signature = signature
                 }
+                if let customSubject { self.subject = customSubject }
+                self.schedule = schedule
             }
+            self.restoreRecipients(byHand)
             self.replyStyle = style
             switch style {
             case .reply: self.title = "Reply"
             case .replyAll: self.title = "Reply to all"
             case .forward: self.title = "Forward"
             }
+            if style == .forward, self.to.isEmpty { self.askForFocus(.to) }
+            else if current == .forward, self.lastField == .subject { self.askForFocus(.body) }
             self.edited()
         }
     }
@@ -1027,9 +1223,11 @@ final class MailComposerModel: ObservableObject {
 }
 
 extension MailPerson {
-    var chipLabel: String {
-        isKnown ? (name ?? address) : address
+    var chipLines: MailAddressLines {
+        MailAddressLines(name: isKnown ? name : nil, address: address)
     }
+
+    var chipLabel: String { chipLines.primary }
 }
 
 extension MailDraftPart {

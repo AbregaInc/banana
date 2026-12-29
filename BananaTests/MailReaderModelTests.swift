@@ -37,6 +37,80 @@ import Combine
         XCTAssertEqual(text.runs.compactMap { $0.link.flatMap(MailAttributedText.mailbox(for:)) }, ["Noor+Work@plan.example"])
     }
 
+    func testResizeKeepsTheMessageAtTheSameReadingFractionAndTheHeaderAtZero() {
+        let first = MailMessageID(account: id.account, message: "first")
+        let middle = MailMessageID(account: id.account, message: "middle")
+        let frames = [first: CGRect(x: 0, y: 100, width: 320, height: 200),
+                      middle: CGRect(x: 0, y: 300, width: 320, height: 900)]
+        func mark(_ y: CGFloat) -> MailReadingPlace {
+            MailReadingPlace(offset: y, viewport: 300, frames: frames)
+        }
+        XCTAssertNil(mark(0).message)
+        XCTAssertEqual(mark(84).offset, 84)
+        XCTAssertNil(mark(84).message)
+        XCTAssertEqual(mark(100).message, first)
+        XCTAssertEqual(mark(300).message, middle)
+        XCTAssertEqual(mark(450).progress, 0.25)
+        XCTAssertEqual(mark(600).progress, 0.5)
+        XCTAssertEqual(mark(1050).progress, 1)
+        XCTAssertNil(mark(1200).message)
+    }
+
+    func testLongThreadsKeepUnreadActiveAndUnsettledMessagesVisibleAndFindOlderText() async throws {
+        let source = Source()
+        let reader = MailReaderModel(id: id, source: source)
+        var thread = conversation(body: .text)
+        let base = thread.messages[0]
+        thread.messages = (0..<12).map { index in
+            let key = MailMessageID(account: id.account, message: "item-\(index)")
+            return MailMessage(id: key, from: base.from, to: [], cc: [], bcc: [], replyTo: [], deliveredTo: nil,
+                               listName: nil, date: base.date.addingTimeInterval(Double(-index * 60)),
+                               isUnread: index == 1, isMine: false, firstLine: "Update", body: .text,
+                               attachments: [], delivery: nil, draft: nil)
+        }
+        thread.messages[2].delivery = .failed(.other)
+        thread.messages[3].delivery = .sending
+        thread.messages[4].delivery = .waitingForNetwork
+        thread.messages[8].isSenderUnverified = true
+        let target = thread.messages[5].id
+        let hit = thread.messages[6].id
+        source.values[hit] = .text(MailPlainText.text("Take the last ferry back"), quoteStartsAt: nil, notices: [])
+        let quoted = thread.messages[7].id
+        source.values[quoted] = .text(MailText(blocks: [
+            MailTextBlock(kind: .paragraph, runs: [.init(text: "Approved")]),
+            MailTextBlock(kind: .quote(depth: 1), runs: [.init(text: "Earlier itinerary")])
+        ]), quoteStartsAt: 1, notices: [])
+        source.onChange?(thread)
+        await reader.waitForBodies()
+        XCTAssertTrue(reader.isLongThread)
+        let matches = await reader.find("LAST ferry")
+        XCTAssertEqual(matches.ids, [hit])
+        XCTAssertTrue(matches.quotes.isEmpty)
+        let quotedMatches = await reader.find("itinerary")
+        XCTAssertEqual(quotedMatches.ids, [quoted])
+        XCTAssertEqual(quotedMatches.quotes, [quoted])
+        XCTAssertTrue(matches.incomplete)
+        XCTAssertEqual(matches.status(at: 0), "1 matching message · Downloaded text only")
+        let multiple = MailReaderModel.Matches(ids: [hit, quoted])
+        XCTAssertEqual(multiple.status(at: 1), "2 of 2 matching messages")
+        XCTAssertEqual(MailReaderModel.Matches().status(at: 0), "No matches")
+        for index in 0...6 {
+            XCTAssertFalse(reader.canFold(reader.messages[index], replyingTo: target, match: hit))
+        }
+        XCTAssertFalse(reader.canFold(reader.messages[8], replyingTo: nil, match: nil))
+        XCTAssertTrue(reader.canFold(reader.messages[5], replyingTo: nil, match: nil))
+        reader.setExpanded(true, for: target)
+        thread.messages[1].isUnread = false
+        source.onChange?(thread)
+        XCTAssertTrue(reader.expanded.contains(target))
+        XCTAssertFalse(reader.canFold(reader.messages[1], replyingTo: nil, match: nil))
+        thread.messages = Array(thread.messages.suffix(4))
+        source.onChange?(thread)
+        XCTAssertFalse(reader.isLongThread)
+        XCTAssertFalse(reader.expanded.contains(target))
+        XCTAssertTrue(reader.messages.allSatisfy { !reader.canFold($0, replyingTo: nil, match: nil) })
+    }
+
     func testEachMessageTogglesBetweenItsOriginalAndSimplifiedLayoutInPlace() async {
         let designed = MailMessageID(account: id.account, message: "designed")
         let html = MailMessageID(account: id.account, message: "html")

@@ -54,6 +54,58 @@ import CoreText
             }
         }
         environment.redactionReasons = []
+        var overlap = CalendarEventPaint(title: "Design review", start: Date(timeIntervalSince1970: 0),
+            startText: "10 AM", timeRange: "10 AM–12:45 PM", icon: "calendar")
+        overlap.conflict = true
+        for desktop in [false, true] {
+            for rtl in [false, true] {
+                environment.layoutDirection = rtl ? .rightToLeft : .leftToRight
+                for width in [CGFloat(35), 72, 240] {
+                    let request = CalendarNativeEventAdapter.request(paint: overlap, size: CGSize(width: width, height: 58),
+                        paintHeight: 58, desktop: desktop, showsIcon: true, environment: environment)
+                    check(request.icon == nil && request.subtitleIcon != nil, "One conflict mark should sit beside the time")
+                    let expected = width == 35 ? "" : width == 72 ? overlap.startText : overlap.timeRange
+                    check(request.subtitle?.value.string == expected, "Only a complete clock should appear next to a conflict")
+                    check(request.title.value.string == overlap.title, "A conflict must retain the title")
+                }
+            }
+        }
+        environment.layoutDirection = .leftToRight
+
+
+        var trip = overlap
+        trip.returnCaption = "10:25 AM"
+        for desktop in [false, true] {
+            for width: CGFloat in [35, 180] {
+                let request = CalendarNativeEventAdapter.request(paint: trip, size: CGSize(width: width, height: 58),
+                    paintHeight: 58, desktop: desktop, showsIcon: true, environment: environment)
+                check(request.subtitleIcon != nil, "An arrival keeps its home symbol at either width")
+                check(request.subtitle?.value.string == (width == 35 ? "" : trip.returnCaption),
+                      "A narrow home arrival must never turn into a departure, an event start or a partial clock")
+                check(request.icon != nil, "A return time must not erase a conflict")
+            }
+        }
+
+        var large = environment
+        large.dynamicTypeSize = .accessibility5
+        var tight = CalendarEventPaint(title: "Review", start: Date(timeIntervalSince1970: 0),
+            startText: "9:00 AM", timeRange: "9:00–9:30 AM", icon: "calendar")
+        let edge = CalendarNativeEventAdapter.request(paint: tight, size: CGSize(width: 320, height: 40),
+            paintHeight: 40, desktop: false, showsIcon: true, environment: large)
+        check(edge.verticalInset == 0 && edge.rowSpacing == 0, "Two large lines at 40 points must get the full height")
+        check(edge.title.maximumLines == 1 && edge.subtitle?.value.string == tight.timeRange, "A large clock lost a line")
+        let inlineHome = "Home by 10:25 AM"
+        tight.inlineArrival = inlineHome
+        tight.timeRange = ""
+        for width: CGFloat in [58, 320] {
+            let compact = CalendarNativeEventAdapter.request(paint: tight, size: CGSize(width: width, height: 36),
+                paintHeight: 36, desktop: false, showsIcon: false, environment: large)
+            check(compact.subtitle == nil, "The compact clock must not clip a second line")
+            check(compact.title.value.string.contains(tight.title), "A travel clock replaced the event")
+            check(compact.title.value.string.contains(inlineHome) == (width == 320),
+                  "The complete arrival belongs inline only where it fits")
+        }
+
         var moment = CalendarEventPaint(title: "Wind down", start: Date(timeIntervalSince1970: 0),
             startText: "9:00 PM", timeRange: "9:00 PM", icon: "moon.fill")
         moment.isMoment = true

@@ -77,6 +77,44 @@ enum EventDeleteConfirmation: Equatable, Sendable {
     }
 }
 
+enum EventTimeEditor {
+    static func canSave(editable: Bool, personalChanges: Bool, calendarAvailable: Bool,
+                        title: String, start: Date, end: Date) -> Bool {
+        guard personalChanges else { return false }
+        if !editable { return true }
+        return calendarAvailable && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && start < end
+    }
+
+    static func compact(editable: Bool, calendarAvailable: Bool, allDay: Bool, recurring: Bool,
+                        guests: Int, needsRoom: Bool, expanded: Bool) -> Bool {
+        editable && calendarAvailable && !allDay && !recurring && guests == 0 && !needsRoom && !expanded
+    }
+
+    static func title(start: Date, end: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        guard start < end else { return "" }
+        let pattern = Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, calendar: calendar,
+                                       timeZone: calendar.timeZone).month(.abbreviated).day()
+        let first = start.formatted(pattern)
+        if calendar.isDate(start, inSameDayAs: end) {
+            let hours = AvailabilityTimeText.period(start: start, end: end, allDay: false, calendar: calendar, locale: locale)
+            return "\(first) · \(hours)"
+        }
+        let zoned = AvailabilityTimeText.needsZonePerSlot([DateInterval(start: start, end: end)], in: calendar.timeZone)
+        func clock(_ date: Date) -> String {
+            AvailabilityTimeText.period(start: date, end: nil, allDay: false, includeZone: zoned, calendar: calendar, locale: locale)
+        }
+        return "\(first) \(clock(start)) – \(end.formatted(pattern)) \(clock(end))"
+    }
+
+    static func overlaps(start: Date, end: Date, busy: DateInterval?, eventID: String?, copies: [String],
+                         editing: Set<String>, sourceKey: String?) -> Bool {
+        guard start < end, let busy, busy.duration > 0, busy.start < end, start < busy.end else { return false }
+        if let eventID, editing.contains(eventID) { return false }
+        if let sourceKey, copies == [sourceKey] { return false }
+        return true
+    }
+}
+
 struct EventEditDraftSnapshot: Equatable {
     var title: String
     var start: Date

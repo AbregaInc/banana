@@ -14,6 +14,7 @@ final class CalendarMovePressRecognizer: UILongPressGestureRecognizer {
 struct CalendarViewportItem {
     let id: String
     let frame: CGRect
+    var focusID: String? = nil
     var zIndex: Int = 0
     var retainsActiveGesture = false
     var allowsHitTesting = true
@@ -24,7 +25,7 @@ struct CalendarViewportItem {
 
     func namespaced(_ day: String) -> Self {
         let prefix = day + "|"
-        return Self(id: prefix + id, frame: frame, zIndex: zIndex,
+        return Self(id: prefix + id, frame: frame, focusID: focusID, zIndex: zIndex,
                     retainsActiveGesture: retainsActiveGesture, allowsHitTesting: allowsHitTesting,
                     move: move.map {
                         CalendarViewportMove(id: prefix + $0.id, columnWidth: $0.columnWidth,
@@ -39,7 +40,7 @@ struct CalendarViewportItem {
         guard !clippedFrame.isNull, !clippedFrame.isEmpty else { return nil }
         let clip = CalendarViewportClip(sourceSize: frame.size, visibleSize: clippedFrame.size,
             offset: CGSize(width: frame.minX - clippedFrame.minX, height: frame.minY - clippedFrame.minY))
-        return Self(id: id, frame: clippedFrame, zIndex: zIndex,
+        return Self(id: id, frame: clippedFrame, focusID: focusID, zIndex: zIndex,
                     retainsActiveGesture: retainsActiveGesture, allowsHitTesting: allowsHitTesting,
                     move: move, meeting: meeting.map { make in {
                         var value = make()
@@ -423,6 +424,10 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
         isPrefetchingEnabled = Self.prefetchesCells
         selfSizingInvalidation = .disabled
         accessibilityIdentifier = "calendar.nativeDay.viewport"
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAccessibleFocus(_:)),
+                                               name: UIAccessibility.elementFocusedNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)),
+                                               name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -598,6 +603,97 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
     var openingRulerOffset: CGFloat?
     var onRulerRepositioned: ((CGFloat) -> Void)?
 
+    private var footerHeight: CGFloat = 0
+    private var editCover: CGFloat = 0
+    private var currentRequest: CalendarTitleFrame?
+    private var focusedTitle: CalendarTitleFrame?
+    private var lastViewport: CGSize = .zero
+
+    func configureViewport(footer: CGFloat, title: CalendarTitleFrame?, editCover: CGFloat = 0) {
+        guard footer != footerHeight || title != currentRequest || self.editCover != editCover else { return }
+        footerHeight = footer
+        self.editCover = editCover
+        if currentRequest != title {
+            if title?.request != currentRequest?.request || focusedTitle?.request == currentRequest?.request {
+                focusedTitle = title
+                lastViewport = .zero
+            }
+            currentRequest = title
+        }
+        setNeedsLayout()
+    }
+
+    func stopFollowingTitle() {
+        focusedTitle = nil
+        openingRulerOffset = nil
+    }
+
+    @objc private func keyboardFrameChanged(_ note: Notification) {
+        if window != nil { setNeedsLayout() }
+    }
+
+    @objc private func handleAccessibleFocus(_ note: Notification) {
+        guard window != nil else { return }
+        var candidate = note.userInfo?[UIAccessibility.focusedElementUserInfoKey]
+        for _ in 0..<12 {
+            if let view = candidate as? UIView {
+                followCell(containing: view)
+                return
+            }
+            guard let element = candidate as? UIAccessibilityElement else { return }
+            candidate = element.accessibilityContainer
+        }
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        if let view = context.nextFocusedView { followCell(containing: view) }
+    }
+
+    private func followCell(containing view: UIView) {
+        guard view.isDescendant(of: self) else { return }
+        var ancestor: UIView? = view
+        while let node = ancestor, node !== self {
+            if let cell = node as? CalendarFixedFrameCell, let path = indexPath(for: cell),
+               items.indices.contains(path.item), items[path.item].focusID != nil {
+                let frame = items[path.item].frame
+                focusedTitle = CalendarTitleFrame(request: UUID(), top: frame.minY, height: frame.height)
+                lastViewport = .zero
+                setNeedsLayout()
+                return
+            }
+            ancestor = node.superview
+        }
+    }
+
+    private func measureBottomControls() {
+        guard let window, !bounds.isEmpty, !isDragging, !isDecelerating else { return }
+        let keyboard = window.keyboardLayoutGuide.layoutFrame
+        let covered = keyboard.height > window.safeAreaInsets.bottom + 1
+        let extra = CalendarTitleFrame.bottomInset(viewBottom: convert(bounds, to: window).maxY,
+            safeBottom: window.safeAreaLayoutGuide.layoutFrame.maxY, keyboardTop: covered ? keyboard.minY : nil,
+            footer: footerHeight, automatic: adjustedContentInset.bottom - contentInset.bottom,
+            sheetTop: editCover > 0 ? max(0, window.bounds.maxY - editCover) : nil)
+        if abs(contentInset.bottom - extra) >= 0.5 {
+            contentInset.bottom = extra
+            verticalScrollIndicatorInsets.bottom = extra
+        }
+    }
+
+    private func revealFocusedTitle() {
+        guard let focusedTitle, !isTracking, !isDragging, !isDecelerating, window != nil,
+              calendarViewportHeight > 0, contentSize.height > 0 else { return }
+        let viewport = CGSize(width: bounds.width, height: calendarViewportHeight)
+        guard lastViewport != viewport else { return }
+        lastViewport = viewport
+        openingRulerOffset = nil
+        let target = focusedTitle.reveal(from: contentOffset.y, viewport: viewport.height, content: contentSize.height)
+        if abs(contentOffset.y - target) >= 0.5 {
+            contentOffset.y = target
+            onRulerRepositioned?(target)
+        }
+    }
+
     private func preserveRulerWhenResized() {
         guard let window, !bounds.isEmpty else { rulerPosition = nil; return }
         if isTracking || isDragging { openingRulerOffset = nil }
@@ -651,7 +747,9 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
             self.prepareOpeningPosition = nil
             prepareOpeningPosition(self)
         }
+        measureBottomControls()
         preserveRulerWhenResized()
+        revealFocusedTitle()
         #if DEBUG
         if window != nil { RenderStats.noteGridFrame(convert(bounds, to: nil), offset: contentOffset.y) }
         #endif

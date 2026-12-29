@@ -16,8 +16,8 @@ Do not regenerate the reference from a changed candidate after a pixel failure.
 Compile/run on macOS without opening a window:
 
 ```sh
-swiftc -O -parse-as-library -target "$(uname -m)-apple-macos13.0" \
-  Shared/BananaDesign.swift Banana/Views/FreeIndicator.swift \
+swiftc -O -parse-as-library -target "$(uname -m)-apple-macos15.0" \
+  Shared/BananaDesign.swift Banana/Model/CalendarNowLine.swift Banana/Views/FreeIndicator.swift \
   Banana/Views/CalendarEventDecorations.swift Banana/Views/CalendarEventArtwork.swift \
   tools/calendar-artwork-tests/LegacyArtwork.swift tools/calendar-artwork-tests/main.swift \
   -o /tmp/calendar-artwork-tests
@@ -38,7 +38,7 @@ diagnostics: fixed order and offscreen execution do not establish a speedup.
 
 Compile the cache test with the same shared sources and frozen reference, replacing
 `main.swift` with `raster.swift`, adding `Banana/Views/CalendarArtworkRaster.swift`,
-and targeting macOS 14. Run the resulting executable with a fresh output directory.
+and targeting macOS 15. Run the resulting executable with a fresh output directory.
 The cache now also references the custom candidate backend: include
 `CalendarNativeText.swift`, `CalendarNativeEventRaster.swift` and
 `CalendarNativeEventAdapter.swift` from `Banana/Views` when compiling cache or

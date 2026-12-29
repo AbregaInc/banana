@@ -5,6 +5,7 @@ enum MailComposerChord: Hashable, Sendable {
     case send, sendAndDone
     case format(MailFormatting.Trait)
     case paragraph(MailParagraphKind)
+    case listMove(MailFormatting.ListMove)
     case pastePlain
     case attach
     case sendLater
@@ -17,6 +18,8 @@ enum MailComposerChord: Hashable, Sendable {
         if isReturn { return shift ? .sendAndDone : .send }
         let key = Self.key(of: characters)
         if !shift {
+            if key == "[" { return .listMove(.outdent) }
+            if key == "]" { return .listMove(.indent) }
             return MailFormatting.Trait.allCases.first { String($0.chordKey) == key }.map { .format($0) }
         }
         switch key {
@@ -47,10 +50,11 @@ enum MailComposerChord: Hashable, Sendable {
 
 @MainActor
 final class MailComposerChords {
-    private var handlers: [MailComposerChord: (owner: UUID, run: () -> Void)] = [:]
+    private var handlers: [MailComposerChord: (owner: UUID, enabled: () -> Bool, run: () -> Void)] = [:]
 
-    func register(_ chord: MailComposerChord, owner: UUID, _ run: @escaping () -> Void) {
-        handlers[chord] = (owner, run)
+    func register(_ chord: MailComposerChord, owner: UUID, enabled: @escaping () -> Bool = { true },
+                  _ run: @escaping () -> Void) {
+        handlers[chord] = (owner, enabled, run)
     }
 
     func unregister(owner: UUID) {
@@ -59,7 +63,7 @@ final class MailComposerChords {
 
     @discardableResult
     func perform(_ chord: MailComposerChord) -> Bool {
-        guard let handler = handlers[chord] else { return false }
+        guard let handler = handlers[chord], handler.enabled() else { return false }
         handler.run()
         return true
     }

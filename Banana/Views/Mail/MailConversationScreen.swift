@@ -135,9 +135,13 @@ struct MailConversationContent: View {
     var titleMenu = false
     var isShown = true
     @State private var position: ScrollPosition
-    @State private var pullStart: CGFloat?
-    @State private var movedWhileAnswering = false
-    @State private var focusedMessageIndex = 0
+    @ObservedObject private var navigation: MailNavigation
+    @State private var finding = false
+    @State private var match: MailMessageID?
+    @State private var matchedQuote = false
+    @State private var beforeFind: MailReadingPlace?
+    @State private var focusBeforeFind: MailMessageID?
+    @State private var movedToReply: MailMessageID?
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -148,7 +152,12 @@ struct MailConversationContent: View {
         self.inlineComposer = inlineComposer
         self.titleMenu = titleMenu
         self.isShown = isShown
-        _position = State(initialValue: ScrollPosition(y: reader.scrollOffset))
+        _navigation = ObservedObject(wrappedValue: session.navigation)
+        if let place = reader.resumeAfterResize, let message = place.message {
+            _position = State(initialValue: ScrollPosition(id: message, anchor: UnitPoint(x: 0.5, y: place.progress)))
+        } else {
+            _position = State(initialValue: ScrollPosition(idType: MailMessageID.self, y: reader.scrollOffset))
+        }
     }
 
     @ScaledMetric(relativeTo: .title3) private var titleRoom: CGFloat = 160
@@ -161,6 +170,19 @@ struct MailConversationContent: View {
     }
 
     @ViewBuilder private var titleActions: some View {
+        if reader.isLongThread && !finding && isShown {
+            Button {
+                beforeFind = reader.place
+                focusBeforeFind = reader.focusedMessage
+                finding = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .mailSymbolTarget()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Find in conversation")
+            .accessibilityIdentifier("mail.thread.find")
+        }
         if case .oneClick(let url) = reader.conversation?.unsubscribe, let host = url.host {
             MailUnsubscribeButton(source: session.source, conversation: reader.id, url: url, host: host)
                 .id(url)
@@ -168,8 +190,7 @@ struct MailConversationContent: View {
             Link(destination: url) {
                 Label("Unsubscribe…", systemImage: "envelope.badge.minus")
                     .labelStyle(.iconOnly)
-                    .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
-                    .contentShape(Rectangle())
+                    .mailSymbolTarget()
             }
             .accessibilityIdentifier("mail.unsubscribe")
         }
@@ -180,6 +201,7 @@ struct MailConversationContent: View {
     }
 
     var body: some View {
+        let threadID = reader.id
         ScrollViewReader { proxy in
             ScrollView {
                 if reader.isWaitingForContent {
@@ -207,7 +229,7 @@ struct MailConversationContent: View {
                         }
                         if let invite = reader.conversation?.invite,
                            invite.method == .request || invite.method == .counter || (invite.method == .reply && invite.proposedStart != nil) {
-                            MailInviteCard(account: reader.id.account, invite: invite,
+                            MailInviteCard(conversation: reader.id, sample: session.isSample, invite: invite,
                                            me: Set((reader.conversation?.messages ?? []).flatMap { $0.to + $0.cc }
                                                .filter(\.isMe).map(\.address)),
                                            calendar: session.isSample ? .sample : .live)
@@ -228,25 +250,20 @@ struct MailConversationContent: View {
                         .id(Self.replySlot)
                         LazyVStack(alignment: .leading, spacing: DS.Space.m) {
                             ForEach(reader.messages) { message in
-                                VStack(alignment: .leading, spacing: DS.Space.m) {
-                                    if message.id != reader.messages.first?.id { MailDivider(axis: .horizontal) }
-                                    MailMessageCard(message: message, text: reader.displayedBody(message.id), styled: reader.styled[message.id],
-                                                    timeNotes: reader.timeNotes[message.id] ?? [:], opener: reader.opener,
-                                                    layout: reader.bodyLayout(message.id),
-                                                    toggleLayout: { reader.toggleBodyLayout(message.id) },
-                                                    load: { reader.fetchBody(message.id) },
-                                                    reply: { session.reply($0, to: message.id, in: reader.id) },
-                                                    carriesSenderActions: message.id == reader.senderActionsMessageID)
-                                }
-                                .onChange(of: isShown, initial: true) { _, visible in
-                                    if visible { reader.revealBody(message.id) }
-                                }
-                                .id(message.id)
+                                messageRow(message)
+                                    .id(message.id)
+                                    .onGeometryChange(for: CGRect.self) { geometry in
+                                        geometry.frame(in: .named(threadID))
+                                    } action: { frame in
+                                        if isShown { reader.measure(frame, message: message.id) }
+                                    }
                             }
                         }
+                        .scrollTargetLayout()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(DS.Space.l)
+                    .coordinateSpace(name: reader.id)
                 } else if reader.remoteLoadState == .failed {
                     VStack(spacing: DS.Space.s) {
                         Text("Couldn’t load this conversation.")
@@ -264,36 +281,51 @@ struct MailConversationContent: View {
                 }
             }
             .scrollPosition($position)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if finding, isShown {
+                    MailFindInThread(reader: reader) { id, quoted in
+                        matchedQuote = quoted
+                        match = id
+                        if let id, let index = reader.messages.firstIndex(where: { $0.id == id }) {
+                            stepMessage(to: index, proxy: proxy, expand: false)
+                        }
+                    } close: {
+                        finding = false
+                        match = nil
+                        reader.focusedMessage = focusBeforeFind
+                        if let beforeFind { restore(beforeFind) }
+                        beforeFind = nil
+                        focusBeforeFind = nil
+                    }
+                }
+            }
             .onScrollGeometryChange(for: CGFloat.self) {
                 max(0, $0.contentOffset.y + $0.contentInsets.top).rounded()
             } action: { _, offset in
-                reader.scrollOffset = offset
+                if isShown { reader.scrollOffset = offset }
             }
             .onScrollGeometryChange(for: CGFloat.self) {
                 ($0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom).rounded()
-            } action: { _, _ in
+            } action: { _, height in
+                if isShown { reader.visibleHeight = height }
                 showAnswered(proxy)
             }
-            .onAppear { DispatchQueue.main.async { showAnswered(proxy) } }
+            .onAppear {
+                if isShown { reader.resumeAfterResize = nil }
+                DispatchQueue.main.async { showAnswered(proxy) }
+            }
+            .onChange(of: navigation.composer?.answers) { _, _ in showAnswered(proxy) }
             .background {
                 if let composer = session.navigation.composer {
                     MailConversationAnswerObserver(composer: composer, navigation: session.navigation,
                                                    readerID: reader.id) { showAnswered(proxy) }
                 }
             }
-            .onScrollPhaseChange { _, phase, context in
-                if phase == .interacting, answering { movedWhileAnswering = true }
-                #if os(iOS)
-                pullStart = phase == .interacting ? context.geometry.contentOffset.y : nil
-                #endif
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting, answering { reader.movedWhileAnswering = true }
             }
             #if os(iOS)
-            .scrollDismissesKeyboard(bottomBarShell ? .interactively : .automatic)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
-                guard bottomBarShell, let start = pullStart, start - y > 24 else { return }
-                pullStart = nil
-                session.dock(.threadDraggedDown)
-            }
+            .scrollDismissesKeyboard(navigation.dock?.isFolded == false ? .never : (bottomBarShell ? .interactively : .automatic))
             #endif
             .shellBottomBarClearance()
             .overlay(alignment: .bottomTrailing) {
@@ -308,10 +340,61 @@ struct MailConversationContent: View {
             }
             .onDisappear { MailThreadStepsState.shared.clear(reader.id) }
         }
-        .onChange(of: reader.id) { _, _ in focusedMessageIndex = 0 }
+        .onChange(of: reader.id) { _, _ in
+            finding = false
+            match = nil
+            beforeFind = nil
+            focusBeforeFind = nil
+            movedToReply = nil
+        }
         .environmentObject(htmlSlots)
         .modifier(MailAttachmentPreviewHost(opener: reader.opener))
         .modifier(ProvidesMailReport(reader: reader, source: session.source, active: isShown))
+    }
+
+    private var replyingTo: MailMessageID? {
+        guard let composer = session.navigation.composer, composer.answers == reader.id else { return nil }
+        return composer.replyToMessage
+    }
+
+    private func messageRow(_ message: MailMessageDisplay) -> some View {
+        let foldable = reader.canFold(message, replyingTo: replyingTo, match: match)
+        let collapsed = foldable && !reader.expanded.contains(message.id)
+        return VStack(alignment: .leading, spacing: DS.Space.s) {
+            if message.id != reader.messages.first?.id { MailDivider(axis: .horizontal) }
+            if collapsed {
+                MailFoldedMessage(message: message) {
+                    reader.setExpanded(true, for: message.id)
+                    reader.focusedMessage = message.id
+                }
+            } else {
+                MailMessageCard(message: message, text: reader.displayedBody(message.id), styled: reader.styled[message.id],
+                                timeNotes: reader.timeNotes[message.id] ?? [:], opener: reader.opener,
+                                layout: reader.bodyLayout(message.id),
+                                toggleLayout: { reader.toggleBodyLayout(message.id) },
+                                load: { reader.fetchBody(message.id) },
+                                reply: { style in
+                                    if reader.returnAfterReply == nil { reader.returnAfterReply = reader.place }
+                                    if reader.isLongThread { reader.setExpanded(true, for: message.id) }
+                                    session.reply(style, to: message.id, in: reader.id)
+                                },
+                                carriesSenderActions: message.id == reader.senderActionsMessageID,
+                                revealsQuote: matchedQuote && message.id == match)
+                if foldable {
+                    Button { reader.setExpanded(false, for: message.id) } label: {
+                        Label("Collapse message", systemImage: "chevron.up")
+                            .font(.footnote)
+                            .frame(minHeight: DS.Mail.controlTarget)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("mail.message.collapse." + message.id.message)
+                }
+            }
+        }
+        .onChange(of: isShown && !collapsed, initial: true) { _, visible in
+            if visible { reader.revealBody(message.id) }
+        }
     }
 
     private var answering: Bool {
@@ -320,27 +403,225 @@ struct MailConversationContent: View {
         return composer.answers == reader.id
     }
 
+    private func restore(_ place: MailReadingPlace) {
+        if let message = place.message, reader.messages.contains(where: { $0.id == message }) {
+            position.scrollTo(id: message, anchor: UnitPoint(x: 0.5, y: place.progress))
+        } else {
+            position.scrollTo(y: place.offset)
+        }
+    }
+
     private func showAnswered(_ proxy: ScrollViewProxy) {
+        guard isShown, !finding else { return }
         guard answering else {
-            movedWhileAnswering = false
+            reader.movedWhileAnswering = false
+            movedToReply = nil
+            if let place = reader.returnAfterReply, session.navigation.composer?.answers != reader.id {
+                reader.returnAfterReply = nil
+                restore(place)
+            }
             return
         }
-        guard !movedWhileAnswering, let newest = reader.messages.first?.id else { return }
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
+        guard !reader.movedWhileAnswering, let target = replyingTo ?? reader.messages.first?.id else { return }
+        movedToReply = target
+        reader.revealBody(target)
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { proxy.scrollTo(target, anchor: .top) }
     }
 
     private var steps: MailThreadSteps.Position? {
-        MailThreadSteps.position(focused: focusedMessageIndex, messages: reader.messages.count)
+        let current = movedToReply ?? reader.focusedMessage
+        let index = current.flatMap { id in reader.messages.firstIndex { $0.id == id } } ?? 0
+        return MailThreadSteps.position(focused: index, messages: reader.messages.count)
     }
 
-    private func stepMessage(to index: Int, proxy: ScrollViewProxy) {
+    private func stepMessage(to index: Int, proxy: ScrollViewProxy, expand: Bool = true) {
         guard reader.messages.indices.contains(index) else { return }
-        focusedMessageIndex = index
+        if answering { reader.movedWhileAnswering = true }
         let target = reader.messages[index].id
+        movedToReply = nil
+        reader.focusedMessage = target
+        if expand, reader.isLongThread { reader.setExpanded(true, for: target) }
         reader.revealBody(target)
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
             proxy.scrollTo(target, anchor: .top)
         }
+    }
+}
+
+private struct MailMessageSender: View {
+    let message: MailMessageDisplay
+
+    var body: some View {
+        HStack(spacing: DS.Space.xs) {
+            Text(message.sender)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if message.isSenderUnverified {
+                Text("Unverified")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DS.Palette.warning)
+                    .padding(.horizontal, DS.Space.s)
+                    .padding(.vertical, DS.Space.hair)
+                    .background(DS.Palette.warning.opacity(DS.Tint.soft), in: Capsule())
+                    .accessibilityIdentifier("mail.sender.unverified." + message.id.message)
+            }
+        }
+    }
+}
+
+private struct MailMessageDate: View {
+    let text: String
+    let spoken: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption).foregroundStyle(DS.Palette.quietText).monospacedDigit()
+            .accessibilityLabel(spoken)
+    }
+}
+
+private struct MailFoldedMessage: View {
+    let message: MailMessageDisplay
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: "chevron.forward")
+                    .font(.caption.weight(.medium)).foregroundStyle(.secondary).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                            MailMessageSender(message: message)
+                            Spacer(minLength: 0)
+                            metadata
+                        }
+                        VStack(alignment: .leading, spacing: DS.Space.hair) {
+                            MailMessageSender(message: message)
+                            metadata
+                        }
+                    }
+                    if !message.firstLine.isEmpty {
+                        Text(message.firstLine).lineLimit(1).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Expand message")
+        .accessibilityIdentifier("mail.message.expand." + message.id.message)
+    }
+
+    private var metadata: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+            if !message.files.isEmpty {
+                Label("\(message.files.count)", systemImage: "paperclip")
+                    .labelStyle(.titleAndIcon)
+                    .fixedSize()
+                    .accessibilityLabel(message.files.count == 1 ? "1 attachment" : "\(message.files.count) attachments")
+            }
+            MailMessageDate(text: message.shortDate, spoken: message.date)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption)
+    }
+}
+
+private struct MailFindInThread: View {
+    @ObservedObject var reader: MailReaderModel
+    let show: (MailMessageID?, Bool) -> Void
+    let close: () -> Void
+    @State private var query = ""
+    @State private var result = MailReaderModel.Matches()
+    @State private var searched: Search?
+    @State private var index = 0
+    @Environment(\.dynamicTypeSize) private var textSize
+    @FocusState private var focused: Bool
+
+    private struct Search: Equatable {
+        let query: String
+        let revision: Int
+    }
+
+    var body: some View {
+        let key = Search(query: query.trimmingCharacters(in: .whitespacesAndNewlines), revision: reader.findRevision)
+        let searching = searched != key
+        let canStep = !searching && result.ids.count > 1
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            HStack(spacing: DS.Space.xs) {
+                TextField("Find in conversation", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focused)
+                    .onSubmit { if !searching { step(1) } }
+                    .accessibilityLabel("Find in conversation")
+                    .accessibilityIdentifier("mail.thread.query")
+                if canStep && !textSize.isAccessibilitySize { arrows }
+                control("Close find", "xmark", action: close)
+                    .accessibilityIdentifier("mail.thread.closeFind")
+            }
+            if !key.query.isEmpty {
+                HStack(spacing: DS.Space.xs) {
+                    Text(searching ? "Searching…" : result.status(at: index))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("mail.thread.matches")
+                    if canStep && textSize.isAccessibilitySize {
+                        Spacer(minLength: 0)
+                        arrows
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, DS.Space.m)
+        .padding(.bottom, DS.Space.xs)
+        .background(.bar)
+        .onAppear { focused = true }
+        .onKeyPress(.escape) { close(); return .handled }
+        .task(id: key) {
+            let matches = await reader.find(key.query)
+            guard !Task.isCancelled else { return }
+            let previous = searched?.query == key.query && result.ids.indices.contains(index) ? result.ids[index] : nil
+            let previousQuote = previous.map { result.quotes.contains($0) }
+            searched = key
+            result = matches
+            index = previous.flatMap { matches.ids.firstIndex(of: $0) } ?? 0
+            if let previous, matches.ids.indices.contains(index), matches.ids[index] == previous,
+               previousQuote == matches.quotes.contains(previous) { return }
+            present()
+        }
+    }
+
+    @ViewBuilder private var arrows: some View {
+        control("Previous matching message", "chevron.up") { step(-1) }
+            .accessibilityIdentifier("mail.thread.previousMatch")
+        control("Next matching message", "chevron.down") { step(1) }
+            .accessibilityIdentifier("mail.thread.nextMatch")
+    }
+
+    private func step(_ delta: Int) {
+        let count = result.ids.count
+        guard count > 0 else { return }
+        index = (index + count + delta) % count
+        present()
+    }
+
+    private func present() {
+        guard result.ids.indices.contains(index) else { show(nil, false); return }
+        let id = result.ids[index]
+        show(id, result.quotes.contains(id))
+    }
+
+    private func control(_ label: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .mailSymbolTarget()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
 
@@ -358,6 +639,7 @@ private struct MailConversationAnswerObserver: View {
     var body: some View {
         Color.clear
             .onChange(of: answering) { _, _ in onChange() }
+            .onChange(of: composer.replyToMessage) { _, _ in onChange() }
     }
 }
 
@@ -714,6 +996,7 @@ struct MailMessageCard: View {
     var load: () -> Void = {}
     var reply: ((MailReplyStyle) -> Void)? = nil
     var carriesSenderActions = false
+    var revealsQuote = false
     @Environment(\.mailSession) private var session
 
     private var canReply: Bool {
@@ -761,24 +1044,6 @@ struct MailMessageCard: View {
             content.modifier(MailReaderAddressActions())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var senderLabel: some View {
-        HStack(spacing: DS.Space.xs) {
-            Text(message.sender)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            if message.isSenderUnverified {
-                Text("Unverified")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DS.Palette.warning)
-                    .padding(.horizontal, DS.Space.s)
-                    .padding(.vertical, DS.Space.hair)
-                    .background(DS.Palette.warning.opacity(DS.Tint.soft), in: Capsule())
-                    .accessibilityIdentifier("mail.sender.unverified." + message.id.message)
-            }
-        }
     }
 
     private var header: some View {
@@ -842,19 +1107,17 @@ struct MailMessageCard: View {
     }
 
     private func dateLabel(_ text: String) -> some View {
-        Text(text)
-            .font(.caption).foregroundStyle(DS.Palette.quietText).monospacedDigit()
+        MailMessageDate(text: text, spoken: message.date)
             .lineLimit(1)
             .fixedSize()
             .textSelection(.enabled)
-            .accessibilityLabel(message.date)
             .accessibilityIdentifier("mail.message.date." + message.id.message)
     }
 
     @ViewBuilder private var senderControl: some View {
         #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
         EntityNameButton(reference: senderReference, email: composeContact, showDetails: { session?.askForDetails(toggles: false) }) {
-            senderLabel
+            MailMessageSender(message: message)
         }
         .accessibilityIdentifier("mail.sender." + message.id.message)
         .contextMenu {
@@ -870,7 +1133,7 @@ struct MailMessageCard: View {
                 Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
             }
         } label: {
-            senderLabel
+            MailMessageSender(message: message)
                 .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight, alignment: .leading)
                 .contentShape(Rectangle())
         } primaryAction: {
@@ -955,7 +1218,8 @@ struct MailMessageCard: View {
     private func composeContact(_ address: String) {
         guard let session, MailAddressRules.isValid(address) else { return }
         guard session.allowsComposing else { session.explainComposingUnavailable(); return }
-        session.closeComposer()
+        session.requestCloseComposer()
+        guard session.composer == nil else { return }
         session.begin(.new, from: message.id.account,
                       recipient: MailPerson(name: nil, address: address, isMe: false, isKnown: false, fromTheirMail: false))
     }
@@ -975,11 +1239,11 @@ struct MailMessageCard: View {
         case .text(let content, let quoteStart, _)?:
             if layout == .original, let session {
                 MailOriginalBody(id: message.id, source: session.source) {
-                    MailTextView(text: content, styled: styled, foldFrom: quoteStart, timeNotes: timeNotes)
+                    MailTextView(text: content, styled: styled, foldFrom: revealsQuote ? nil : quoteStart, timeNotes: timeNotes)
                         .environment(\.mailPictureContext, pictureContext)
                 }
             } else {
-                MailTextView(text: content, styled: styled, foldFrom: quoteStart,
+                MailTextView(text: content, styled: styled, foldFrom: revealsQuote ? nil : quoteStart,
                              foldEntireTail: MailOutgoingDraft.draftID(message.id) != nil, timeNotes: timeNotes)
                     .environment(\.mailPictureContext, pictureContext)
             }

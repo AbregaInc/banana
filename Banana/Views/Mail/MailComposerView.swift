@@ -23,21 +23,16 @@ private struct MailComposerViewBody: View {
 
     @FocusState private var focused: MailComposerModel.Field?
     @FocusState private var instructing: Bool
-    @State private var footerHasRoom = false
-    @State private var linking = false
-    @State private var confirmingDiscard = false
 
     private var actions: MailComposerActions {
-        MailComposerActions(session: session, model: model, assistant: assistant,
-                            focused: $focused, linking: $linking, confirmingDiscard: $confirmingDiscard)
+        MailComposerActions(session: session, model: model, assistant: assistant, focused: $focused)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             MailComposerFields(session: session, model: model, assistant: assistant,
-                               focused: $focused, linking: $linking,
-                               sheetTitle: frame == .sheet ? model.title : nil,
-                               toolsBelow: !footerHasRoom || pinnedFooter)
+                               focused: $focused,
+                               toolsBelow: pinnedFooter ? model.timePicker != nil : assistant.asking)
             MailDivider(axis: .horizontal)
             if model.allowsScheduling { MailSendLaterPanel(model: model) }
             if assistant.asking {
@@ -48,21 +43,16 @@ private struct MailComposerViewBody: View {
                 MailComposerFooter(
                     session: session,
                     model: model,
-                    showsTools: footerHasRoom,
                     onAsk: MailDraftAssistant.isAvailable ? {
                         assistant.beginAsking()
                         instructing = true
                     } : nil
                 )
             }
-            #if os(macOS)
-            MailKeyHints()
-            #endif
         }
         .disabled(model.isResolving)
         .mailComposerAssistant(session: session, model: model, assistant: assistant)
         .padding(DS.Space.m)
-        .onGeometryChange(for: Bool.self) { $0.size.width >= MailComposerTools.footerRoom } action: { footerHasRoom = $0 }
         .modifier(MailComposerChrome(frame: frame))
         .background { MailLeaveComposerButton(action: { actions.escape() }) }
         .onChange(of: assistant.asking) { _, isAsking in
@@ -122,14 +112,15 @@ struct MailComposerDiscardConfirmation: ViewModifier {
 }
 
 struct MailDraftSaveStatus: View {
-    let title: String?
+    let title: String
+    var lines: Int?
 
     var body: some View {
-        Text(title ?? " ")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .accessibilityHidden(title == nil)
+        Text(title)
+            .font(DS.Mail.composerFieldFont)
+            .foregroundStyle(DS.Palette.quietText)
+            .lineLimit(lines)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -163,7 +154,7 @@ struct MailSampleChip: View {
 
     var body: some View {
         Label {
-            Text(text).font(.caption).foregroundStyle(.secondary)
+            Text(text).font(.caption).foregroundStyle(DS.Mail.composerDetail)
         } icon: {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.caption)
@@ -178,14 +169,26 @@ struct MailSampleChip: View {
 struct MailSubjectRow: View {
     @ObservedObject var model: MailComposerModel
     var focused: FocusState<MailComposerModel.Field?>.Binding
+    var writing = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
-            MailRowLabel(text: "Subject")
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: DS.Mail.composerColumnGap))
+        layout {
+            if !writing || model.subject.isEmpty {
+                MailRowLabel(text: "Subject")
+                    .accessibilityHidden(true)
+            }
             TextField("", text: $model.subject)
+                .writingDirection(strategy: .contentBased)
+                .multilineTextAlignment(strategy: .writingDirectionBased)
+                .font(MailRichText.editorFont)
                 .textFieldStyle(.plain)
                 .focused(focused, equals: .subject)
                 .onSubmit { focused.wrappedValue = .body }
+                .frame(minHeight: DS.Mail.controlTarget)
                 .accessibilityLabel("Subject")
                 .accessibilityIdentifier(MailID.composerSubject)
         }
@@ -200,21 +203,18 @@ struct MailQuotedBlock: View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             Button { isOpen.toggle() } label: {
                 HStack(spacing: DS.Space.s) {
-                    Text("\u{2022}\u{2022}\u{2022}")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, DS.Space.s)
-                        .background(Color.primary.opacity(DS.Tint.soft), in: Capsule())
-                    Text(part.attribution)
-                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    Text(part.attribution.isEmpty ? "Quoted text" : part.attribution)
+                        .font(DS.Mail.composerFieldFont).foregroundStyle(DS.Palette.quietText).lineLimit(2)
                     Spacer(minLength: 0)
                     Image(systemName: isOpen ? "chevron.up" : "chevron.down")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(DS.Palette.quietText)
                 }
+                .frame(minHeight: DS.Mail.controlTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isOpen ? "Hide quoted text" : "Show quoted text")
+            .accessibilityValue(Text(part.attribution))
             .accessibilityIdentifier(MailID.composerQuote)
             if isOpen, let text = part.text {
                 MailTextView(text: MailText(blocks: Array(text.blocks.dropFirst())))
@@ -223,75 +223,94 @@ struct MailQuotedBlock: View {
     }
 }
 
-#if os(macOS)
-struct MailArchiveOnSendToggle: View {
-    @ObservedObject var navigation: MailNavigation
-
-    private var isOn: Binding<Bool> {
-        Binding(
-            get: { navigation.archiveOnSend },
-            set: { navigation.setArchiveOnSend($0) }
-        )
-    }
-
-    var body: some View {
-        Toggle("Archive", isOn: isOn)
-            .toggleStyle(.checkbox)
-            .accessibilityIdentifier(MailID.archiveOnSend)
-            .help("Archive the conversation when sending")
-    }
-}
-#endif
-
 struct MailComposerFooter: View {
+    private static let footerSpace = "mailComposerFooter"
+    @Environment(\.mailComposerBox) private var box
     let session: MailSession
     @ObservedObject var model: MailComposerModel
-    let showsTools: Bool
     var onAsk: (() -> Void)? = nil
 
     var body: some View {
-        HStack(spacing: DS.Space.s) {
-            Button { session.discardComposer() } label: {
-                Image(systemName: "trash")
-                    .frame(width: DS.Row.minHeight, height: DS.Mail.header)
-                    .contentShape(Rectangle())
+        let spacing = box == nil ? DS.Space.xs : 0
+        MailComposerFooterLayout(assistant: onAsk != nil, toolSpacing: spacing) {
+            HStack(spacing: spacing) {
+                discard
+                writingTools
+                #if os(macOS)
+                MailKeyHints(session: session, model: model, navigation: session.navigation)
+                #endif
             }
-            .buttonStyle(.borderless)
-            .composerShortcut(",", [.command, .shift])
-            .accessibilityLabel("Discard draft")
-            .accessibilityIdentifier(MailID.discard)
-            .disabled(!model.canDiscard)
-            .help("Discard draft (\u{21E7}\u{2318},)")
-            if showsTools { MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isEditingDisabled).disabled(model.isEditingDisabled) }
+            MailSendSplitButton(session: session, model: model)
+        }
+        .coordinateSpace(name: Self.footerSpace)
+        .environment(\.layoutDirection, DS.Mail.composerControlDirection)
+        .foregroundStyle(DS.Palette.quietText)
+    }
+
+    private var discard: some View {
+        Button { session.discardComposer() } label: {
+            MailComposerGlyph(artwork: .symbol("trash")).mailSymbolTarget()
+        }
+        .buttonStyle(.plain)
+        .composerShortcut(",", [.command, .shift])
+        .accessibilityLabel("Discard draft")
+        .accessibilityIdentifier(MailID.discard)
+        .disabled(!model.canDiscard)
+        .help("Discard draft (⇧⌘,)")
+    }
+
+    private var writingTools: some View {
+        HStack(spacing: 0) {
+            MailComposerTools(model: model)
             if let onAsk {
                 Button(action: onAsk) {
-                    BananaAIIcon(placement: .bottomLeading)
-                        .frame(width: DS.Row.minHeight, height: DS.Mail.header)
-                        .contentShape(Rectangle())
+                    GeometryReader { proxy in
+                        let x = proxy.size.width / 2
+                        let bounds = proxy.bounds(of: .named(Self.footerSpace))
+                        MailComposerGlyph(artwork: .banana(.bottomEdge(controlX: x, contentBounds: bounds, in: DS.Mail.composerControlDirection)))
+                            .position(x: x, y: proxy.size.height / 2)
+                    }
+                    .mailSymbolTarget()
                 }
-                .buttonStyle(.borderless)
-                .disabled(model.isEditingDisabled)
+                .buttonStyle(.plain)
+                .help("Write with Banana")
                 .accessibilityLabel("Write with Banana")
                 .accessibilityIdentifier(MailID.composerAssistant)
             }
-            Spacer(minLength: DS.Space.s)
-            #if os(iOS)
-            MailSendSplitButton(session: session, model: model)
-            #else
-            if model.canSendAndDone, model.schedule == nil {
-                MailArchiveOnSendToggle(navigation: session.navigation)
-            }
-            if model.allowsScheduling { MailSendLaterButton(model: model) }
-            sendButton.buttonStyle(.borderedProminent)
-            #endif
+        }
+        .disabled(model.isEditingDisabled)
+    }
+}
+
+private struct MailComposerFooterLayout: Layout {
+    let assistant: Bool
+    let toolSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        frames(width: proposal.width, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = frames(width: bounds.width, subviews: subviews)
+        for (control, frame) in zip(subviews, [layout.tools, layout.send]) {
+            control.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
         }
     }
 
-    private var sendButton: some View {
-        Button(model.schedule == nil ? "Send" : MailScheduleCopy.schedule) { session.sendComposer() }
-            .composerShortcut(.return, .command)
-            .disabled(!model.isReady)
-            .accessibilityIdentifier(MailID.send)
+    private func frames(width: CGFloat?, subviews: Subviews) -> MailComposerFooterFrames {
+        #if os(iOS)
+        let minimumSend = subviews[1].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
+        let proposal = MailComposerFooterFrames.sendProposal(
+            width: width, gap: DS.Space.xs, target: DS.Mail.controlTarget,
+            toolSpacing: toolSpacing, assistant: assistant, compactSend: minimumSend)
+        #else
+        let proposal = width
+        #endif
+        let send = subviews[1].sizeThatFits(ProposedViewSize(width: proposal, height: nil))
+        return MailComposerFooterFrames(width: width, gap: DS.Space.xs, send: send) { available in
+            subviews[0].sizeThatFits(ProposedViewSize(width: available, height: nil))
+        }
     }
 }
 
@@ -307,10 +326,47 @@ extension View {
 
 #if os(macOS)
 private struct MailKeyHints: View {
+    let session: MailSession
+    @ObservedObject var model: MailComposerModel
+    @ObservedObject var navigation: MailNavigation
+    @State private var visible = false
+
     var body: some View {
-        Text("\u{2318}Return Send  \u{00B7}  \u{21E7}\u{2318}Return Send and Archive  \u{00B7}  \u{21E7}\u{2318}L Send later  \u{00B7}  \u{21E7}\u{2318}C Cc  \u{21E7}\u{2318}B Bcc  \u{00B7}  Esc Keep draft")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        Button { visible.toggle() } label: {
+            MailComposerGlyph(artwork: .symbol("keyboard"))
+                .mailSymbolTarget()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Keyboard shortcuts")
+        .accessibilityIdentifier(MailID.composerShortcuts)
+        .help("Keyboard shortcuts")
+        .popover(isPresented: $visible) {
+            let action = session.sendPresentation(model)
+            Grid(alignment: .leading, horizontalSpacing: DS.Space.xl, verticalSpacing: DS.Space.s) {
+                hint(action.actionTitle, "⌘Return")
+                if action.offersArchive && !navigation.archiveOnSend {
+                    hint("Send and archive", "⇧⌘Return")
+                }
+                if model.allowsScheduling { hint(MailScheduleCopy.sendLater, "⇧⌘L") }
+                hint("Attach files", "⇧⌘A")
+                hint("Cc", "⇧⌘C")
+                hint("Bcc", "⇧⌘B")
+                hint("Insert or edit link", "⌘K")
+                hint("Paste as plain text", "⇧⌘V")
+                hint("Increase list indent", "⌘]")
+                hint("Decrease list indent", "⌘[")
+                hint("Keep draft", "Esc")
+            }
+            .padding(DS.Space.l)
+        }
+    }
+
+    private func hint(_ action: String, _ keys: String) -> some View {
+        GridRow {
+            Text(action)
+            Text(keys).foregroundStyle(DS.Palette.quietText).gridColumnAlignment(.trailing)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 #endif
@@ -319,45 +375,55 @@ struct MailFlowFills: LayoutValueKey {
     static let defaultValue = false
 }
 
-struct MailFlowStaysOnLine: LayoutValueKey {
-    static let defaultValue = false
-}
-
 struct MailFlowLayout: Layout {
     var spacing: CGFloat
+    var rowSpacing: CGFloat? = nil
+    var trailingMinimum: CGFloat = 0
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(width: proposal.width ?? .infinity, subviews: subviews).size
+    func makeCache(subviews: Subviews) -> [CGSize] {
+        subviews.map { $0.sizeThatFits(.unspecified) }
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let arranged = arrange(width: bounds.width, subviews: subviews)
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
+        var width = proposal.width ?? .infinity
+        if width == 0, subviews.last?[MailFlowFills.self] == true {
+            width = MailRecipientRowFrames.readableWidth(chips: cache.dropLast(), typing: trailingMinimum, gap: spacing)
+        }
+        return arrange(width: width, subviews: subviews, sizes: cache).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {
+        let arranged = arrange(width: bounds.width, subviews: subviews, sizes: cache)
         for (subview, frame) in zip(subviews, arranged.frames) {
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                           proposal: ProposedViewSize(frame.size))
         }
     }
 
-    private func arrange(width: CGFloat, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+    private func arrange(width: CGFloat, subviews: Subviews, sizes: [CGSize]) -> (size: CGSize, frames: [CGRect]) {
         var frames: [CGRect] = []
         var x: CGFloat = 0
         var y: CGFloat = 0
         var lineHeight: CGFloat = 0
         var widest: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            var fitted = min(size.width, width)
-            if x > 0, x + fitted > width, subview[MailFlowStaysOnLine.self] {
-                fitted = max(0, width - x)
-            } else if x > 0, x + fitted > width {
+        let typing = sizes.last.map { $0.width <= trailingMinimum ? trailingMinimum : 0 } ?? 0
+        let chipLimit = MailRecipientRowFrames.lastChipLimit(width: width, typing: typing, gap: spacing)
+        let hasEntry = subviews.last?[MailFlowFills.self] == true
+        for (index, subview) in subviews.enumerated() {
+            let size = sizes[index]
+            let limit = sizes.count - index == 2 ? chipLimit : width
+            var fitted = min(size.width, limit)
+            if x > 0, x + fitted > limit {
                 x = 0
-                y += lineHeight + spacing
+                y += lineHeight + (rowSpacing ?? spacing)
                 lineHeight = 0
             }
             if subview[MailFlowFills.self], width.isFinite { fitted = max(fitted, width - x) }
-            frames.append(CGRect(x: x, y: y, width: fitted, height: size.height))
+            let wraps = hasEntry && index < sizes.count - 1 && fitted < size.width
+            let height = wraps ? subview.sizeThatFits(ProposedViewSize(width: fitted, height: nil)).height : size.height
+            frames.append(CGRect(x: x, y: y, width: fitted, height: height))
             x += fitted + spacing
-            lineHeight = max(lineHeight, size.height)
+            lineHeight = max(lineHeight, height)
             widest = max(widest, x - spacing)
         }
         return (CGSize(width: widest, height: y + lineHeight), frames)

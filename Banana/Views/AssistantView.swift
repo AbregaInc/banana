@@ -1288,7 +1288,7 @@ private struct SpokenAssistantInput: View {
     @ViewBuilder private var macDictationControls: some View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: DS.Space.s) {
-            if case .awaitingInsertion = dictation.phase, !text.isEmpty {
+            if !text.isEmpty {
                 Text(text).lineLimit(2).truncationMode(.head).privacySensitive()
             }
             VoiceControls(voice: dictation, start: startMacDictation, appendToDraft: true)

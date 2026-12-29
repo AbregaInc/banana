@@ -1,6 +1,26 @@
 #if !BANANA_PUBLIC
 import Foundation
 
+struct MailList {
+    static let maxDepth = 3
+    static let indent = "  "
+
+    static func prefix(_ depth: Int) -> String {
+        String(repeating: indent, count: min(max(0, depth), maxDepth))
+    }
+
+    private var counters: [Int] = []
+
+    mutating func marker(ordered: Bool, depth: Int, number: Int? = nil, bullet: String = "- ") -> String {
+        let level = min(max(0, depth), Self.maxDepth)
+        if counters.count > level + 1 { counters.removeLast(counters.count - level - 1) }
+        while level >= counters.count { counters.append(0) }
+        let index = counters[level]
+        counters[level] = ordered ? (number ?? (index < Int.max ? index + 1 : index)) : 0
+        return Self.prefix(level) + (ordered ? "\(counters[level]). " : bullet)
+    }
+}
+
 enum MailBodyHTML {
 
     static let bananaSignature: MailDraftPart = {
@@ -55,7 +75,7 @@ enum MailBodyHTML {
         var out = ""
         var lines: [String] = []
         var blanks = 0
-        var list: Bool?
+        var lists: [(depth: Int, ordered: Bool)] = []
         var quoteDepth = 0
         var quoteLines: [String] = []
 
@@ -69,9 +89,10 @@ enum MailBodyHTML {
             out += "<p>" + quoteLines.joined(separator: "<br>") + "</p>"
             quoteLines = []
         }
-        func closeList() {
-            if let ordered = list { out += ordered ? "</ol>" : "</ul>" }
-            list = nil
+        func closeList(to depth: Int = 0) {
+            while let last = lists.last, last.depth >= depth {
+                out += lists.removeLast().ordered ? "</li></ol>" : "</li></ul>"
+            }
         }
         func closeQuote() {
             flushQuote()
@@ -98,17 +119,24 @@ enum MailBodyHTML {
                     while quoteDepth > depth { out += "</blockquote>"; quoteDepth -= 1 }
                 }
                 if empty { flushQuote() } else { quoteLines.append(inline(block.runs)) }
-            case .item(let ordered, _, _):
+            case .item(let ordered, let requested, _):
+                guard !empty else { continue }
                 if quoteDepth > 0 { closeQuote() }
                 flushParagraph()
-                if list != ordered {
-                    closeList()
+                let depth = min(max(0, requested), MailList.maxDepth)
+                closeList(to: depth + 1)
+                if let last = lists.last, last.depth == depth, last.ordered != ordered { closeList(to: depth) }
+                if lists.last?.depth != depth {
                     if blanks > 1 { out += String(repeating: "<p><br></p>", count: blanks - 1) }
                     blanks = 0
-                    out += ordered ? "<ol>" : "<ul>"
-                    list = ordered
+                    let extra = depth - ((lists.last?.depth ?? -1) + 1)
+                    let margin = extra > 0 ? " style=\"margin-inline-start:\(2 * extra)em\"" : ""
+                    out += ordered ? "<ol\(margin)>" : "<ul\(margin)>"
+                    lists.append((depth, ordered))
+                } else {
+                    out += "</li>"
                 }
-                if !empty { out += "<li>" + inline(block.runs) + "</li>" }
+                out += "<li>" + inline(block.runs)
             case .paragraph, .heading, .preformatted, .rule, .fineprint, .picture, .table:
                 if quoteDepth > 0 { closeQuote() }
                 closeList()
@@ -173,21 +201,14 @@ enum MailBodyHTML {
         let blocks = trimmed(text.blocks)
         guard !blocks.isEmpty else { return "" }
         var lines: [String] = []
-        var number = 0
-        var inOrdered = false
+        var list = MailList()
         for block in blocks {
-            if case .item(let ordered, _, _) = block.kind {
-                if ordered {
-                    number = inOrdered ? number + 1 : 1
-                    inOrdered = true
-                    lines.append("\(number). " + plainInline(block.runs))
-                } else {
-                    inOrdered = false
-                    lines.append("- " + plainInline(block.runs))
-                }
+            if case .item(let ordered, let depth, _) = block.kind {
+                guard !isEmpty(block) else { continue }
+                lines.append(list.marker(ordered: ordered, depth: depth) + plainInline(block.runs))
                 continue
             }
-            inOrdered = false
+            list = MailList()
             switch block.kind {
             case .quote(let depth):
                 let marks = String(repeating: ">", count: min(max(depth, 1), maxQuoteDepth))

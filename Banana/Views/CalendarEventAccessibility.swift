@@ -4,6 +4,8 @@ struct CalendarEventAccessibility: ViewModifier {
     let occurrence: Occurrence
     let timeRange: String
     let activate: () -> Void
+    var conflict = false
+    var selected = false
 
     static let enabled: Bool = {
         #if DEBUG
@@ -13,23 +15,14 @@ struct CalendarEventAccessibility: ViewModifier {
         #endif
     }()
 
-    private var state: String {
-        var parts: [String] = []
-        if occurrence.completed { parts.append("Completed") }
-        else if occurrence.behavior == .task { parts.append("Incomplete") }
-        if occurrence.skipped { parts.append("Skipped") }
-        if occurrence.isOverdueReminder { parts.append("Overdue") }
-        if occurrence.showsAsFree { parts.append("Free") }
-        switch occurrence.meeting?.myResponse {
-        case .tentative?: parts.append("Tentative")
-        case .needsAction?: parts.append("Reply needed")
-        default: break
-        }
+    static func state(of occurrence: Occurrence, conflict: Bool = false) -> String {
+        var parts = occurrence.calendarStatus(conflict: conflict).descriptions(overdue: occurrence.isOverdueReminder)
         if occurrence.meeting?.othersAllDeclined == true { parts.append("Everyone else declined") }
         switch occurrence.syncState {
         case .syncing?: parts.append("Saving")
-        case .failed?: parts.append("Save failed, retry available")
-        case nil: break
+        case .failed?: parts.append(occurrence.pendingWriteID == nil ? "Save failed" : "Save failed, retry available")
+        case nil:
+            if occurrence.pendingWriteID != nil { parts.append("Awaiting calendar refresh") }
         }
         return parts.joined(separator: ", ")
     }
@@ -39,9 +32,15 @@ struct CalendarEventAccessibility: ViewModifier {
             content
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(occurrence.title), \(timeRange)")
-                .accessibilityValue(state)
+                .accessibilityValue(Self.state(of: occurrence, conflict: conflict))
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { activate() }
+                .accessibilityActions {
+                    if occurrence.behavior == .task, occurrence.reminderID != nil {
+                        Button(occurrence.completed ? "Mark not done" : "Mark done") { TaskTick.toggle(occurrence) }
+                    }
+                }
                 .accessibilityIdentifier("mac.week.occurrence.\(occurrence.id)")
         } else {
             content

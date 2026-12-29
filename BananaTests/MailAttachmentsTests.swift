@@ -198,6 +198,28 @@ final class MailAttachmentsTests: XCTestCase {
         }
     }
 
+    func testTheAttachmentSummaryOnlyAddsTotalsOrAnOverLimitWarning() async {
+        let h = Harness()
+        let composer = await h.compose()
+        let files = composer.files
+        var document = MailDraftAttachment(id: "doc", name: "Notes.pdf", bytes: 28_000_000,
+                                           file: nil, isExecutable: false)
+        files.adopt([document])
+        XCTAssertEqual(files.summary, MailAttachmentText.overTheLimit(bytes: document.bytes))
+        document.bytes = 3_000
+        files.adopt([document])
+        XCTAssertNil(files.summary)
+        XCTAssertEqual(files.shown.first?.sizeText, MailAttachmentSize.text(document.bytes))
+        var image = MailDraftAttachment(id: "img", name: "Map.jpg", bytes: 4_000, file: nil, isExecutable: false)
+        files.adopt([document, image])
+        XCTAssertEqual(files.summary, MailAttachmentText.summary(count: 2, bytes: 7_000))
+        image.contentID = "in-body"
+        files.adopt([document, image])
+        XCTAssertEqual(files.summary, MailAttachmentText.summary(count: 1, bytes: 7_000))
+        files.adopt([image])
+        XCTAssertNil(files.summary)
+    }
+
     func testAFileAddedIsAChipWithItsNameAndSizeAndIsKeptInTheSourcesOwnFolder() async throws {
         let h = Harness()
         let composer = await h.compose()
@@ -212,6 +234,7 @@ final class MailAttachmentsTests: XCTestCase {
         let shown = try XCTUnwrap(composer.files.shown.first)
         XCTAssertEqual(shown.symbol, "doc.text")
         XCTAssertEqual(shown.sizeText, MailAttachmentSize.text(3_000))
+        XCTAssertNil(composer.files.summary)
         XCTAssertNil(composer.files.notice)
 
         let kept = try XCTUnwrap(composer.files.items[0].file)
@@ -224,6 +247,72 @@ final class MailAttachmentsTests: XCTestCase {
         let draft = try XCTUnwrap(h.source.drafts[composer.draftID!])
         XCTAssertEqual(draft.attachments.map(\.name), ["agenda.txt"], "the source has it")
         XCTAssertEqual(draft.encodedBytes, MailAttachmentSize.encoded(3_000))
+    }
+
+    func testSelectionThroughCopyBlocksSendAndPutAwayUntilAnAttachmentOnlyReplyIsReady() async throws {
+        let h = Harness()
+        let composer = await h.compose(.reply(id("q3")))
+        let file = try file("agenda.pdf")
+        let chip = composer.files.beginImport(named: "Document")
+        XCTAssertFalse(composer.canAttemptSend)
+        XCTAssertTrue(composer.requiresExplicitClose)
+        h.session.sendComposer()
+        XCTAssertTrue(h.session.composer === composer)
+        XCTAssertEqual(h.toasts.last, MailAttachmentText.attaching)
+        h.session.dock(.dragEnded(translation: 300))
+        XCTAssertTrue(h.session.composer === composer)
+        composer.files.finishImport(chip, url: file)
+        XCTAssertEqual(composer.files.pending.map(\.name), ["agenda.pdf"])
+        XCTAssertTrue(h.session.perform(.sendAndDone))
+        XCTAssertTrue(h.session.composer === composer)
+        XCTAssertNil(composer.handOver())
+        await composer.files.settle()
+        XCTAssertTrue(composer.canAttemptSend)
+        XCTAssertFalse(composer.requiresExplicitClose)
+        XCTAssertNil(composer.sendProblem())
+        XCTAssertTrue(h.session.composer === composer, "Waiting must not schedule a send")
+        XCTAssertEqual(composer.currentDraft()?.attachments.map(\.name), ["agenda.pdf"])
+        h.session.sendComposer(thenDone: false)
+        XCTAssertNil(h.session.composer)
+    }
+
+    func testFailureBeforeOrDuringCopySurvivesSuccessfulSiblingsAndASeparateRetryClearsIt() async throws {
+        let h = Harness()
+        let composer = await h.compose()
+        let files = composer.files
+        let first = files.beginImport(named: "one.pdf")
+        let second = files.beginImport(named: "two.pdf")
+        files.finishImport(first, url: nil)
+        XCTAssertFalse(composer.canAttemptSend)
+        files.finishImport(second, url: try file("two.pdf"))
+        await files.settle()
+        XCTAssertEqual(files.notice, MailAttachmentText.couldNotAttach("one.pdf"))
+        XCTAssertTrue(files.pending.isEmpty)
+        XCTAssertEqual(files.items.map(\.name), ["two.pdf"])
+        let valid = try file("four.pdf")
+        files.add([valid.deletingLastPathComponent().appending(path: "three.pdf"), valid])
+        await files.settle()
+        XCTAssertEqual(files.notice, MailAttachmentText.couldNotAttach("three.pdf"))
+        XCTAssertEqual(files.items.map(\.name), ["two.pdf", "four.pdf"])
+        files.add([try file("three.pdf")])
+        await files.settle()
+        XCTAssertNil(files.notice)
+        XCTAssertTrue(composer.canAttemptSend)
+    }
+
+    func testAnUndoCannotAddFilesBackToADraftThatHasAlreadyBeenPutAway() async throws {
+        let h = Harness()
+        let composer = await h.compose(.reply(id("q3")))
+        composer.body = "Keep this"
+        composer.files.add([try file("one.pdf")])
+        await composer.files.settle()
+        h.session.removeAttachment(try XCTUnwrap(composer.files.items.first).id, from: composer)
+        let undo = try XCTUnwrap(h.toastUndo)
+        h.session.closeComposer()
+        undo()
+        await composer.files.settle()
+        XCTAssertTrue(composer.files.items.isEmpty)
+        XCTAssertTrue(composer.files.pending.isEmpty)
     }
 
     func testSeveralFilesAreAddedInTheOrderTheyCame() async throws {
@@ -330,6 +419,49 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertEqual(replyAll.files.items, [])
     }
 
+    func testChangingReplyAudienceKeepsFilesAndForwardCannotSilentlyDropOne() async throws {
+        let h = Harness()
+        let editor = await h.compose(.reply(id("q3")))
+        let original = editor.draftID
+        editor.files.add([try file("agenda.pdf")])
+        editor.switchReply(to: .forward)
+        await editor.files.settle()
+        await editor.waitForSwitch()
+        XCTAssertEqual(editor.replyStyle, .reply)
+        editor.switchReply(to: .replyAll)
+        await editor.waitForSwitch()
+        XCTAssertEqual(editor.replyStyle, .replyAll)
+        let attachment = try XCTUnwrap(editor.files.items.first)
+        editor.switchReply(to: .forward)
+        await editor.waitForSwitch()
+        XCTAssertEqual(editor.draftID, original)
+        XCTAssertEqual(editor.replyStyle, .replyAll)
+        XCTAssertEqual(editor.files.items, [attachment])
+        XCTAssertNotNil(editor.files.notice)
+        h.session.removeAttachment(attachment.id, from: editor)
+        editor.switchReply(to: .forward)
+        await editor.waitForSwitch()
+        XCTAssertEqual(editor.replyStyle, .forward)
+        XCTAssertNotEqual(editor.draftID, original)
+    }
+
+    func testStartingAnImportWhileForwardIsOpeningKeepsTheReplyAndTheImport() async throws {
+        let h = Harness()
+        let editor = await h.compose(.reply(id("q3")))
+        let original = editor.draftID
+        editor.body = "Keep this"
+        editor.switchReply(to: .forward)
+        let pending = editor.files.beginImport(named: "agenda.pdf")
+        await editor.waitForSwitch()
+        XCTAssertEqual(editor.draftID, original)
+        XCTAssertEqual(editor.replyStyle, .reply)
+        XCTAssertEqual(editor.body, "Keep this")
+        XCTAssertEqual(editor.files.pending.count, 1)
+        editor.files.finishImport(pending, url: try file("agenda.pdf"))
+        await editor.files.settle()
+        XCTAssertEqual(editor.files.items.map(\.name), ["agenda.pdf"])
+    }
+
     func testAForwardOfAMessageWithNoFilesCarriesNone() async {
         let h = Harness()
         let composer = await h.compose(.forward(id("receipt")))
@@ -364,8 +496,27 @@ final class MailAttachmentsTests: XCTestCase {
         composer.files.add([try file("only.pdf")])
         await composer.files.settle()
         XCTAssertTrue(composer.hasContent)
+        XCTAssertEqual(composer.sendProblem(), .nobody)
         guard case .kept(let draft) = composer.close() else { return XCTFail("kept") }
         XCTAssertEqual(h.source.drafts[draft]?.attachments.map(\.name), ["only.pdf"])
+    }
+
+    func testUndoKeepsAForwardedFileWithoutALocalDownload() async throws {
+        let h = Harness()
+        let editor = await h.compose(.forward(id("attachments-many")))
+        let draft = try XCTUnwrap(editor.draftID)
+        var originals = editor.files.items
+        let index = try XCTUnwrap(originals.indices.dropFirst().first)
+        originals[index].file = nil
+        editor.files.adopt(originals)
+        h.session.removeAttachment(originals[index].id, from: editor)
+        let undo = try XCTUnwrap(h.toastUndo)
+        XCTAssertEqual(editor.files.items.count, originals.count - 1)
+        undo()
+        editor.flush()
+        XCTAssertEqual(editor.files.items, originals)
+        XCTAssertEqual(h.source.drafts[draft]?.attachments, originals)
+        XCTAssertTrue(editor.files.pending.isEmpty)
     }
 
     func testTakingAFileOffShowsAtOnceAndUndoPutsItBackWhereItWasAsItWas() async throws {
@@ -381,7 +532,9 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertEqual(h.source.drafts[composer.draftID!]?.attachments.map(\.name), ["a.txt", "c.txt"])
 
         h.toastUndo?()
-        for _ in 0..<50 where composer.files.items.count < 3 { await Task.yield() }
+        XCTAssertFalse(composer.canAttemptSend)
+        await composer.files.settle()
+        XCTAssertTrue(composer.canAttemptSend)
         XCTAssertEqual(composer.files.items.map(\.name), ["a.txt", "b.txt", "c.txt"], "back where it was")
         XCTAssertEqual(composer.files.items[1].bytes, 200)
         XCTAssertEqual(composer.files.items[1].id, middle.id, "the same one")
@@ -395,7 +548,7 @@ final class MailAttachmentsTests: XCTestCase {
         h.session.removeAttachment(zip.id, from: composer)
         XCTAssertFalse(composer.files.isOver)
         h.toastUndo?()
-        for _ in 0..<50 where composer.files.items.count < 3 { await Task.yield() }
+        await composer.files.settle()
         XCTAssertEqual(composer.files.items.last?.bytes, 48_000_000)
         XCTAssertTrue(composer.files.isOver, "it is as it was, over what Gmail takes")
     }
@@ -431,12 +584,10 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: lent.path))
     }
 
-    func testTheFormatObjectRefusesALinkUnlessWordsAreSelectedInTheBody() {
+    func testLinkShortcutAcceptsTheBodyCaretAndLeavesOtherFieldsAlone() {
         let format = MailComposerFormat()
         XCTAssertFalse(format.requestLink())
         format.bodyFocused = true
-        XCTAssertFalse(format.requestLink(), "nothing selected: the key is the command menu's")
-        format.hasSelection = true
         XCTAssertTrue(format.requestLink())
         XCTAssertEqual(format.linkRequest, 1)
         format.bodyFocused = false

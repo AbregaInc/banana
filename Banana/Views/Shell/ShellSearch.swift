@@ -420,9 +420,14 @@ final class ShellSearch: ObservableObject {
     }
 
     private func searchMail(again words: String) {
+        guard let session = MailApplication.shared.session else { return }
+        session.search(editedMailScope(session.scope, words: words), emailOnly: false)
+    }
+
+    func editedMailScope(_ scope: MailScope, words: String) -> MailScope {
         let expression = LiveFilterParser.parse(words, scope: "mail").searchExpression
         mailSentences = [expression: words]
-        MailApplication.shared.session?.search(MailScope(place: .search(expression)), emailOnly: false)
+        return scope.editingSearch(expression)
     }
     #endif
 
@@ -697,6 +702,19 @@ final class ShellSearch: ObservableObject {
         }
     }
 
+    #if !BANANA_PUBLIC
+    func showMail(filter: MailFilter? = nil) {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        clear()
+        Self.show(.mail)
+        MailApplication.shared.start()
+        let expression = LiveFilterParser.parse(words, scope: "mail").searchExpression
+        mailSentences = [expression: words]
+        let scope = MailScope(place: .search(expression), filters: filter.map { [$0] } ?? [])
+        MailApplication.shared.session?.search(scope, emailOnly: ShellMailOpener.searchesEmailOnly)
+    }
+    #endif
+
     func showAll(_ group: ShellSearchGroups<ShellSearchHit>.Group) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         switch group {
@@ -708,13 +726,10 @@ final class ShellSearch: ObservableObject {
         case .plan:
             calendarSearchRequest = CalendarSearchRequest(query: words)
         case .mail:
-            clear()
             #if !BANANA_PUBLIC
-            Self.show(.mail)
-            MailApplication.shared.start()
-            let expression = LiveFilterParser.parse(words, scope: "mail").searchExpression
-            mailSentences = [expression: words]
-            MailApplication.shared.session?.search(MailScope(place: .search(expression)), emailOnly: ShellMailOpener.searchesEmailOnly)
+            showMail()
+            #else
+            clear()
             #endif
         case .notes:
             clear()
@@ -930,6 +945,14 @@ struct ShellSearchResults: View {
         }
         ForEach(groups.ordered(from: section, including: offered), id: \.self) { group in
             Section {
+                #if !BANANA_PUBLIC
+                if group == .mail && search.focused {
+                    MailSearchFilters(editing: true) { filter in
+                        search.showMail(filter: filter)
+                    }
+                    .listRowSeparator(.hidden)
+                }
+                #endif
                 ForEach(groups.items(group)) { hit in
                     let selected = search.selection.selectedID == hit.id
                     Button { search.open(hit) } label: { row(hit, group: group, selected: selected) }

@@ -106,6 +106,21 @@ final class MailComposerRichUITest: XCTestCase {
         XCTAssertEqual(text, "the report")
         selectAll()
         XCTAssertTrue(button(MailID.formatLink).isSelected, "the words are a link now")
+        link.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let savedLink = field.value as? String
+        XCTAssertTrue(savedLink?.contains("example.com") == true)
+        field.typeText("bad link\n")
+        XCTAssertTrue(field.exists)
+        let cancel = button(MailID.formatLinkField + ".cancel")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        selectAll()
+        XCTAssertTrue(link.isSelected, "invalid input cannot unlink the selection")
+        link.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, savedLink)
+        cancel.tap()
     }
 
     func testThePasteOfAPageKeepsItsBoldAndDropsItsColoursAndSizes() throws {

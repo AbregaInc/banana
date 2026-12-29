@@ -34,9 +34,29 @@ final class VoiceUITests: XCTestCase {
         let app = launch()
         let input = app.descendants(matching: .any)["assistant.input"].firstMatch
         input.typeText("Please")
+        let mic = app.buttons["voice.dictate"].firstMatch
+        let dismiss = app.buttons["voice.dismiss"].firstMatch
+        XCTAssertTrue(mic.waitForExistence(timeout: 5))
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
+        let startFrame = mic.frame
+        let dismissFrame = dismiss.frame
+        XCTAssertFalse(startFrame.intersects(dismissFrame))
+        XCTAssertGreaterThanOrEqual(startFrame.height, 44)
+        XCTAssertGreaterThanOrEqual(dismissFrame.width, 44)
         capture(app, "Keyboard")
         tap("voice.dictate", in: app)
         XCTAssertTrue(app.staticTexts["voice.listening"].waitForExistence(timeout: 5))
+        let finish = app.buttons["voice.finish"].firstMatch.frame
+        let cancel = app.buttons["voice.cancel"].firstMatch.frame
+        XCTAssertGreaterThanOrEqual(finish.width, 44)
+        XCTAssertGreaterThanOrEqual(cancel.height, 44)
+        XCTAssertFalse(finish.intersects(cancel))
+        XCTAssertEqual(dismissFrame.midX, cancel.midX, accuracy: 2)
+        if startFrame.midX > dismissFrame.midX {
+            XCTAssertEqual(startFrame.maxX, finish.maxX, accuracy: 2)
+        } else {
+            XCTAssertEqual(startFrame.minX, finish.minX, accuracy: 2)
+        }
         capture(app, "Recording")
         tap("voice.cancel", in: app)
         XCTAssertEqual(input.value as? String, "Please")
@@ -52,6 +72,7 @@ final class VoiceUITests: XCTestCase {
         let app = launch("missing")
         tap("voice.dictate", in: app)
         XCTAssertTrue(app.buttons["voice.download"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["voice.download"].label.contains("Download and dictate"))
         XCTAssertFalse(app.staticTexts["voice.listening"].exists)
         capture(app, "Model offer")
         tap("voice.cancel", in: app)

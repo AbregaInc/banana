@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Measure the shipping MailRowDisplay formatter, including preparation after eviction."""
-import argparse, hashlib, json, platform, subprocess
+import argparse, hashlib, json, platform, subprocess, sys
 from pathlib import Path
 root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / 'tools'))
+from mail_presentation import presentation_sources
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--out', type=Path, required=True)
 p.add_argument('--checks-only', action='store_true', help='Run output/lifecycle checks without collecting timings')
@@ -15,14 +17,7 @@ a.out.mkdir(parents=True, exist_ok=False)
 if not a.checks_only and subprocess.run(['pgrep', '-x', 'xcodebuild'], capture_output=True).returncode == 0:
     (a.out / 'report.json').write_text(json.dumps({'status': 'unmeasured', 'reason': 'Xcode is active'}))
     raise SystemExit(2)
-paths = [root / 'Banana/Model/Mail/MailContract.swift',
-         root / 'Banana/Model/MailUI/Pure/MailRowDisplay.swift',
-         root / 'Banana/Model/MailUI/Pure/MailScheduleCopy.swift']
-toast = root / 'Banana/Model/MailUI/Pure/MailToastText.swift'
-s = toast.read_text()
-start = s.index('    static func cleanSubject(')
-end = s.index('\n    /// How many characters', start)
-(a.out / 'MailToastExtract.swift').write_text(s[:s.index('enum MailToastText')] + 'enum MailToastText {\n' + s[start:end] + '\n}\n')
+paths = presentation_sources(root)
 for path in paths:
     (a.out / path.name).write_bytes(path.read_bytes())
 (a.out / 'main.swift').write_bytes((Path(__file__).parent / 'main.swift').read_bytes())
@@ -59,8 +54,8 @@ if a.format_style or a.formatter_pool:
     if a.formatter_pool:
         main.write_text(main.read_text() + '\n' + (Path(__file__).parent / 'pool-checks.swift').read_text())
 manifest = {'sources': {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
-                        for path in paths + [toast]}, 'platform': platform.platform(), 'checksOnly': a.checks_only, 'experiment': 'formatter-pool' if a.formatter_pool else ('format-style' if a.format_style else 'shipping')}
-cmd = ['swiftc', '-O'] + [str(a.out / path.name) for path in paths] + [str(a.out / 'MailToastExtract.swift'), str(a.out / 'main.swift')] + extra_sources + ['-o', str(a.out / 'probe')]
+                        for path in paths}, 'platform': platform.platform(), 'checksOnly': a.checks_only, 'experiment': 'formatter-pool' if a.formatter_pool else ('format-style' if a.format_style else 'shipping')}
+cmd = ['swiftc', '-O'] + [str(a.out / path.name) for path in paths] + [str(a.out / 'main.swift')] + extra_sources + ['-o', str(a.out / 'probe')]
 with (a.out / 'build.log').open('w') as f:
     r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
 manifest.update(command=cmd, buildExit=r.returncode)

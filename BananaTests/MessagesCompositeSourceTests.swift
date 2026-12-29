@@ -72,7 +72,7 @@ private final class MockWhatsAppFeed: MessagesChatFeed {
 
     func searchChats(query: String, limit: Int) async -> [MessagesChatSummary] {
         searchCalls.append((query, limit))
-        return searchResults
+        return Array(searchResults.prefix(limit))
     }
 }
 
@@ -90,10 +90,10 @@ final class MessagesCompositeSourceTests: XCTestCase {
         return (defaults, suiteName)
     }
 
-    private func chat(_ number: Int, draft: Bool = false) -> MessagesChatSummary {
+    private func chat(_ number: Int, draft: Bool = false, unread: Bool = true) -> MessagesChatSummary {
         MessagesChatSummary(jid: "\(number)@g.us", title: "Notes", preview: "Review",
                             lastDate: MailFixtureConversations.now.addingTimeInterval(-Double(number)),
-                            isUnread: true, isArchived: false, isGroup: true, isDraft: draft)
+                            isUnread: unread, isArchived: false, isGroup: true, isDraft: draft)
     }
 
     func testRefreshNowReachesTheEmailSource() async {
@@ -186,6 +186,71 @@ final class MessagesCompositeSourceTests: XCTestCase {
         let scoped = source.observeList(MailScope(place: .search(mailOnly.searchExpression)), limit: 10) { filtered = $0 }
         defer { scoped.cancel() }
         XCTAssertTrue(try XCTUnwrap(filtered).rows.isEmpty)
+    }
+
+    func testUnreadChatSearchKeepsTheNextPageAvailableWhenEveryFirstPageHitIsRead() async throws {
+        let controller = MessagesInboxController(defaults: nil)
+        controller.accountScope = .whatsApp
+        let feed = MockWhatsAppFeed()
+        let size = MailTuning.listStep
+        feed.searchResults = (0...size).map { chat($0, unread: false) } + [chat(size + 1)]
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed)
+        let scope = MailScope(place: .search("Notes"), filters: [.unread])
+        XCTAssertEqual(source.cachedFirstPage(scope)?.chatSearch, .checking)
+        let loaded = expectation(description: "First page contains only read chats")
+        var page: MailListSnapshot?
+        let first = source.observeList(scope, limit: size) { snapshot in
+            page = snapshot
+            if snapshot.chatSearch == .more { loaded.fulfill() }
+        }
+        XCTAssertEqual(try XCTUnwrap(page).chatSearch, .checking)
+        XCTAssertTrue(try XCTUnwrap(page).total.isAtLeast)
+        await fulfillment(of: [loaded], timeout: 2)
+        XCTAssertTrue(try XCTUnwrap(page).rows.isEmpty)
+        XCTAssertTrue(try XCTUnwrap(page).hasMore)
+        first.cancel()
+        let matched = expectation(description: "First unread match is on the next page")
+        let next = source.observeList(scope, limit: size * 2) { snapshot in
+            page = snapshot
+            if snapshot.chatSearch == nil, !snapshot.rows.isEmpty { matched.fulfill() }
+        }
+        defer { next.cancel() }
+        await fulfillment(of: [matched], timeout: 2)
+        XCTAssertEqual(try XCTUnwrap(page).rows.map(\.id.thread), [chat(size + 1).jid])
+        XCTAssertEqual(page?.total, MailCount(value: 1, isAtLeast: false))
+        XCTAssertEqual(page?.hasMore, false)
+        XCTAssertEqual(feed.searchCalls.map { $0.1 }, [size + 1, size * 2 + 1])
+    }
+
+    func testSearchFiltersRespectTheSourceChoiceAndLocalAndFetchedUnreadState() async throws {
+        let controller = MessagesInboxController(defaults: nil)
+        let feed = MockWhatsAppFeed(chats: [chat(1), chat(2)])
+        try await feed.setRead(true, chatJID: chat(1).jid)
+        feed.searchResults = [chat(3)]
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed)
+        let search = MailScope(place: .search("Notes"))
+        for filter: MailFilter in [.files, .invites, .starred, .important, .noReply] {
+            var page: MailListSnapshot?
+            let scope = MailListModel.scope(toggling: filter, in: search)
+            let token = source.observeList(scope, limit: 50) { page = $0 }
+            await Task.yield()
+            XCTAssertFalse(try XCTUnwrap(page).rows.contains { $0.id.isWhatsApp })
+            XCTAssertTrue(feed.searchCalls.isEmpty)
+            token.cancel()
+        }
+        let unread = MailListModel.scope(toggling: .unread, in: search)
+        var hits: [MailRow] = []
+        let token = source.observeList(unread, limit: 50) { hits = $0.rows.filter { $0.id.isWhatsApp } }
+        defer { token.cancel() }
+        for _ in 0..<100 where hits.count != 2 { await Task.yield() }
+        XCTAssertEqual(Set(hits.map(\.id.thread)), [chat(2).jid, chat(3).jid])
+        XCTAssertTrue(hits.allSatisfy(\.isUnread))
+        XCTAssertEqual(controller.accountScope, .all)
+        controller.accountScope = .email
+        XCTAssertTrue(hits.isEmpty)
+        controller.accountScope = .whatsApp
+        XCTAssertEqual(hits.first?.id.thread, chat(2).jid)
+        XCTAssertTrue(hits.allSatisfy(\.isUnread))
     }
 
     func testLocalMailSearchIgnoresInboxSelectionAndNeverQueriesChats() async throws {

@@ -65,7 +65,7 @@ struct GoogleCalendarEvent: Identifiable, Codable, Equatable, Sendable {
 
 #if DEBUG
 extension GoogleCalendarEvent {
-    static func preview(invitation: Bool, withGuests: Bool = false) -> GoogleCalendarEvent {
+    static func preview(invitation: Bool, withGuests: Bool = false, recurring: Bool = true) -> GoogleCalendarEvent {
         let calendar = Calendar.current
         let start = calendar.nextDate(after: Date(), matching: DateComponents(hour: 9, minute: 30, weekday: 2),
                                       matchingPolicy: .nextTime) ?? Date()
@@ -84,12 +84,12 @@ extension GoogleCalendarEvent {
             calendarInfoID: GoogleCalendarIDs.calendarInfoID("preview@example.com"),
             calendarTitle: "Work", calendarColorHex: "#1A73E8",
             access: invitation ? .personalOnly : .full, organizerIsSelf: !invitation, etag: nil,
-            isRecurring: true, htmlLink: nil, attendees: invitation ? [organizer, me] : (withGuests ? mine : []),
+            isRecurring: recurring, htmlLink: nil, attendees: invitation ? [organizer, me] : (withGuests ? mine : []),
             timeZoneID: TimeZone.current.identifier, originalReminders: .calendarDefault,
             title: invitation ? "Design review" : "Team standup", start: start,
             end: start.addingTimeInterval(30 * 60), isAllDay: false, location: "", notes: "",
             availability: .busy, reminders: .calendarDefault,
-            recurrenceRules: ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR"])
+            recurrenceRules: recurring ? ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR"] : [])
     }
 }
 #endif
@@ -713,8 +713,42 @@ final class GoogleCalendarService: ObservableObject {
                                  confirmedEventIDs: confirmedEventIDs, readSequence: sequence)
     }
 
+    func availabilityCalendars(for account: String) async -> [GoogleCalendar] {
+        let address = account.lowercased()
+        guard !address.isEmpty, NetworkMonitor.shared.isOnline else { return [] }
+        await restoreIfNeeded()
+        guard !Task.isCancelled, let credential = accounts.first(where: { $0.id == address }) else { return [] }
+        await ensureCloudCalendarAccess(for: [address])
+        let context = FeatureAccessStore.shared.calendarReadContext
+        guard !Task.isCancelled, accounts.contains(credential), !accountsToSignInAgain.contains(address),
+              let list = try? await calendars(for: credential, explicitCoverage: true),
+              !Task.isCancelled, NetworkMonitor.shared.isOnline, accounts.contains(credential),
+              !accountsToSignInAgain.contains(address), context == FeatureAccessStore.shared.calendarReadContext else { return [] }
+        return list.sorted(by: GoogleCalendar.displayOrder)
+    }
+
+    func busyTimes(in range: DateInterval, account: String, calendars ids: Set<String>,
+                   omitting eventID: String? = nil) async -> [DateInterval]? {
+        guard !ids.isEmpty, range.duration > 0, NetworkMonitor.shared.isOnline else { return nil }
+        let settings = SmartScheduleStore.shared.settings
+        let fetch = await composerWindowFetch(from: range.start, to: range.end, excluding: settings.excludedCalendarIDs,
+                                               allDay: settings.allDayChoice, account: account.lowercased(),
+                                               only: ids, omitting: eventID)
+        let current = SmartScheduleStore.shared.settings
+        guard !Task.isCancelled, NetworkMonitor.shared.isOnline, fetch.isComplete,
+              current.excludedCalendarIDs == settings.excludedCalendarIDs,
+              current.allDayChoice == settings.allDayChoice,
+              current.calendarBlockingOverrides == settings.calendarBlockingOverrides,
+              fetch.covered == Set(ids.map(GoogleCalendarIDs.calendarInfoID)) else { return nil }
+        return fetch.window.busyIntervals.compactMap { block in
+            guard block.start < block.end else { return nil }
+            return DateInterval(start: block.start, end: block.end)
+        }
+    }
+
     private func composerWindowFetch(from start: Date, to end: Date, excluding excludedIDs: Set<String>,
-                                     allDay: AllDayEvents.Choice?, account: String) async -> GoogleWindowFetch {
+                                     allDay: AllDayEvents.Choice?, account: String, only ids: Set<String>? = nil,
+                                     omitting eventID: String? = nil) async -> GoogleWindowFetch {
         let incomplete = GoogleWindowFetch(window: .empty, isComplete: false, problems: ["Incomplete account calendar coverage"], covered: [])
         guard restorationFinished, !account.isEmpty,
               let credential = accounts.first(where: { $0.id == account }),
@@ -730,8 +764,14 @@ final class GoogleCalendarService: ObservableObject {
                 authorization = .direct(try await accessToken(for: credential))
             }
             let listed = try await calendars(for: credential, explicitCoverage: true)
-            let included = listed.filter { !$0.isDeleted && !$0.isHidden && $0.accountEmail.lowercased() == account &&
-                !excludedIDs.contains(Self.calendarInfoID($0.id)) }
+            let included = listed.filter {
+                $0.isVisible(for: account, excluding: excludedIDs) && (ids?.contains($0.id) ?? true)
+            }
+            if let ids {
+                let overrides = SmartScheduleStore.shared.settings.calendarBlockingOverrides
+                guard Set(included.map(\.id)) == ids,
+                      included.allSatisfy({ $0.blocksTime(overrides: overrides) }) else { return incomplete }
+            }
             let eventReaderRoles: Set<String> = ["owner", "writer", "reader"]
             guard !included.isEmpty, included.allSatisfy({ eventReaderRoles.contains($0.accessRole ?? "") }),
                   Set(included.map(\.id)).count == included.count,
@@ -746,7 +786,11 @@ final class GoogleCalendarService: ObservableObject {
                             ($0.id?.isEmpty == false && GoogleCalendarDates.range(of: $0) != nil) }) else {
                             throw GoogleCalendarError.malformedResponse
                         }
-                        return events.map { GoogleFetchedEvent(calendarID: id, event: $0) }
+                        return events.compactMap { event in
+                            if let eventID, let raw = event.id,
+                               GoogleCalendarIDs.eventInfoID(calendarID: id, eventID: raw) == eventID { return nil }
+                            return GoogleFetchedEvent(calendarID: id, event: event)
+                        }
                     }
                 }
                 var result: [GoogleFetchedEvent] = []
@@ -2471,13 +2515,7 @@ final class GoogleCalendarService: ObservableObject {
                 PlaybackDiagnostics.shared.log("calendars", "owner role but not this account's own (no primary flag, data owner absent or someone else): \(PlaybackDiagnostics.personal(unowned.joined(separator: ", ")))")
             }
         }
-        calendars = merged.sorted {
-            if $0.accountEmail != $1.accountEmail {
-                return $0.accountEmail.localizedCaseInsensitiveCompare($1.accountEmail) == .orderedAscending
-            }
-            if $0.isPrimary != $1.isPrimary { return $0.isPrimary }
-            return $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle) == .orderedAscending
-        }
+        calendars = merged.sorted(by: GoogleCalendar.displayOrder)
         if !failures.isEmpty, merged.isEmpty {
             lastError = failures.joined(separator: "; ")
         }

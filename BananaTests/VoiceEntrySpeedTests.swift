@@ -128,9 +128,11 @@ final class VoiceEntrySpeedTests: XCTestCase {
         let now = ContinuousClock.now
         func allowed(_ active: Bool = true, authorized: Bool = true, lowPower: Bool = false,
                      thermal: ProcessInfo.ThermalState = .nominal, memory: Double? = 2048,
-                     pressure: ContinuousClock.Instant? = nil) -> Bool {
+                     pressure: ContinuousClock.Instant? = nil, attempt: ContinuousClock.Instant? = nil,
+                     busy: Bool = false) -> Bool {
             DictationResidency.canPrewarm(active: active, authorized: authorized, lowPower: lowPower,
-                                         thermal: thermal, availableMB: memory, lastPressure: pressure, now: now)
+                                         thermal: thermal, availableMB: memory, lastPressure: pressure,
+                                         lastAttempt: attempt, busy: busy, now: now)
         }
         XCTAssertTrue(allowed())
         XCTAssertFalse(allowed(false))
@@ -141,6 +143,10 @@ final class VoiceEntrySpeedTests: XCTestCase {
         XCTAssertFalse(allowed(memory: 512))
         XCTAssertFalse(allowed(memory: 2047))
         XCTAssertTrue(allowed(memory: 2048))
+        XCTAssertFalse(allowed(busy: true))
+        XCTAssertFalse(allowed(attempt: now))
+        XCTAssertFalse(allowed(attempt: now.advanced(by: .seconds(-59))))
+        XCTAssertTrue(allowed(attempt: now.advanced(by: .seconds(-60))))
         XCTAssertFalse(allowed(pressure: now))
         XCTAssertTrue(allowed(pressure: now.advanced(by: .seconds(-600))))
     }
@@ -166,6 +172,34 @@ final class VoiceEntrySpeedTests: XCTestCase {
         XCTAssertNotEqual(first, DictationResidency.specialization(revision: "two", variant: "q8", system: "system"))
         XCTAssertNotEqual(first, DictationResidency.specialization(revision: "one", variant: "fp16", system: "system"))
         XCTAssertNotEqual(first, DictationResidency.specialization(revision: "one", variant: "q8", system: "update"))
+    }
+
+    func testForegroundOptimizationSkipsMissingCurrentAndUnverifiedModelsAndPrimesFirstUse() async throws {
+        let probe = EngineProbe()
+        let model = DictationModel(engine: probe.engine(), prepareCompanions: { _ in XCTFail() }, unloadCompanions: {})
+        try await model.prepareUpgradeIfNeeded(expected: nil, completed: nil) { XCTFail(); return true }
+        try await model.prepareUpgradeIfNeeded(expected: "current", completed: "current") { XCTFail(); return true }
+        try await model.prepareUpgradeIfNeeded(expected: "current", completed: nil) { false }
+        XCTAssertEqual(probe.loads, 0)
+        try await model.prepareUpgradeIfNeeded(expected: "current", completed: "earlier") { true }
+        XCTAssertEqual(probe.loads, 1)
+        XCTAssertEqual(probe.calls.map(\.silent), [true])
+        let first = try await model.transcribeDetailed(Self.speech)
+        XCTAssertEqual(first.stages.loadMs, 0)
+        XCTAssertEqual(probe.loads, 1)
+        XCTAssertEqual(probe.calls.map(\.silent), [true, false])
+    }
+
+    func testManualOptimizationSharesTheRecognizerWithFirstUseWithoutPreparingCompanions() async throws {
+        let probe = EngineProbe()
+        let model = DictationModel(engine: probe.engine(), prepareCompanions: { _ in XCTFail() }, unloadCompanions: {})
+        async let request: Void = model.prepareInstalledRecognizer()
+        async let idle: Void = model.prewarmIfInstalled { true }
+        _ = try await (request, idle)
+        let first = try await model.transcribeDetailed(Self.speech)
+        XCTAssertEqual(first.stages.loadMs, 0)
+        XCTAssertEqual(probe.loads, 1)
+        XCTAssertEqual(probe.calls.map(\.silent), [true, false])
     }
 
     func testPrewarmIsLocalOnlyAndSharedWithDemand() async throws {
@@ -279,6 +313,48 @@ final class VoiceEntrySpeedTests: XCTestCase {
         try await model.prepare(hints: ["Noor Haddad"])
         XCTAssertEqual(probe.loads, 1)
         XCTAssertEqual(companions.loads, 1)
+    }
+
+    @MainActor
+    func testStopDuringWarmUpDeliversTheOpeningAndClosingSamplesOnce() async throws {
+        let log = EventLog()
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let opening = [Float](repeating: 0.25, count: 4_096)
+        let closing = [Float](repeating: -0.25, count: 4_096)
+        let engine = DictationEngine {
+            DictationRecognizer { samples, skipSilent in
+                if !skipSilent {
+                    await MainActor.run { log.events.append("warming") }
+                    for await _ in release.stream { break }
+                } else {
+                    XCTAssertEqual(samples, opening + closing)
+                    await MainActor.run { log.events.append("decoded") }
+                }
+                return DictationRecognition(text: skipSilent ? "First and last" : "", tokenTimings: nil, cappedWindows: 0)
+            }
+        }
+        let model = DictationModel(engine: engine, prepareCompanions: { _ in }, unloadCompanions: {})
+        let preparation = Task { try await model.prepare() }
+        try await waitUntil { log.events == ["warming"] }
+        let decoder = DictationDecoder(
+            final: { samples, _ in
+                await MainActor.run { log.events.append("stopped") }
+                return try await model.transcribeDetailed(samples)
+            },
+            partial: { _, _ in XCTFail(); return "" }
+        )
+        let live = LiveDictation(hints: [], decoder: decoder) { _ in XCTFail() }
+        let result = Task { try await live.finalText(samples: opening + closing, chunkedRemaining: nil, stoppedAt: .now) }
+        try await waitUntil { log.events.contains("stopped") }
+        XCTAssertEqual(log.events, ["warming", "stopped"])
+        release.continuation.finish()
+        try await preparation.value
+        let decoded = try await result.value
+        XCTAssertEqual(decoded?.text, "First and last")
+        XCTAssertEqual(log.events, ["warming", "stopped", "decoded"])
+        let loads = await model.loadCount
+        XCTAssertEqual(loads, 1)
     }
 
     @MainActor
@@ -430,9 +506,11 @@ final class VoiceEntrySpeedTests: XCTestCase {
     }
 
     @MainActor
-    func testMicrophoneIsRequestedWhileTheModelDownloadsAndListeningStartsOnceReady() async throws {
+    func testFirstUseCapturesAfterVerificationWhileTheRecognizerIsStillWarming() async throws {
         let log = EventLog()
         var finishDownload: CheckedContinuation<Void, Never>?
+        var finishWarmUp: CheckedContinuation<Void, Never>?
+        var finishSpeaking: CheckedContinuation<Void, Never>?
         let session = VoiceSession()
         session.environment = VoiceEnvironment(
             status: { log.events.append("status"); return .missing(1_000) },
@@ -442,10 +520,18 @@ final class VoiceEntrySpeedTests: XCTestCase {
                 report(1_000)
                 log.events.append("download.end")
             },
-            prepare: { hints in log.events.append("prepare \(hints.contains("Noor Haddad"))") },
+            prepare: { hints in
+                log.events.append("prepare \(hints.contains("Noor Haddad"))")
+                await withCheckedContinuation { finishWarmUp = $0 }
+                log.events.append("prepared")
+            },
             requestPermission: { log.events.append("permission"); return true },
             canRecord: { true },
-            record: { _ in log.events.append("record"); return "Hello Noor" }
+            record: { _ in
+                log.events.append("record")
+                await withCheckedContinuation { finishSpeaking = $0 }
+                return "Hello Noor"
+            }
         )
         var delivered: [String] = []
         session.start(hints: ["Noor Haddad"]) { text in
@@ -458,6 +544,13 @@ final class VoiceEntrySpeedTests: XCTestCase {
         XCTAssertFalse(log.events.contains("download.end"))
         XCTAssertFalse(log.events.contains("record"))
         finishDownload?.resume()
+        try await waitUntil { finishSpeaking != nil && finishWarmUp != nil }
+        XCTAssertEqual(session.phase, .listening(0))
+        XCTAssertFalse(log.events.contains("prepared"))
+        XCTAssertTrue(delivered.isEmpty)
+        finishWarmUp?.resume()
+        try await waitUntil { log.events.contains("prepared") }
+        finishSpeaking?.resume()
         try await waitUntil { session.phase == .idle && !delivered.isEmpty }
         XCTAssertEqual(delivered, ["Hello Noor"])
         let order = log.events
@@ -467,7 +560,47 @@ final class VoiceEntrySpeedTests: XCTestCase {
         let recorded = try XCTUnwrap(order.firstIndex(of: "record"))
         XCTAssertLessThan(firstPermission, downloadEnd)
         XCTAssertLessThan(downloadEnd, prepared)
-        XCTAssertLessThan(prepared, recorded)
+        XCTAssertLessThan(downloadEnd, recorded)
+        XCTAssertLessThan(recorded, try XCTUnwrap(order.firstIndex(of: "prepared")))
+        XCTAssertEqual(order.filter { $0 == "permission" }.count, 1)
+    }
+
+    @MainActor
+    func testCancellingDuringFirstWarmUpNeverInsertsOrReopensTheMicrophone() async throws {
+        var finishWarmUp: CheckedContinuation<Void, Never>?
+        var finishSpeaking: CheckedContinuation<Void, Never>?
+        var recordings = 0
+        var delivered = 0
+        var ended = false
+        let session = VoiceSession()
+        session.environment = VoiceEnvironment(
+            status: { .missing(10) },
+            install: { report in report(10) },
+            prepare: { _ in
+                await withCheckedContinuation { finishWarmUp = $0 }
+                ended = true
+            },
+            requestPermission: { true },
+            canRecord: { true },
+            record: { _ in
+                recordings += 1
+                await withCheckedContinuation { finishSpeaking = $0 }
+                return "Keep this out"
+            }
+        )
+        session.start { _ in delivered += 1; return nil }
+        try await waitUntil { session.phase == .offer(10) }
+        session.install(bytes: 10)
+        try await waitUntil { finishWarmUp != nil && finishSpeaking != nil }
+        XCTAssertEqual(session.phase, .listening(0))
+        session.cancel()
+        XCTAssertEqual(session.phase, .idle)
+        finishSpeaking?.resume()
+        finishWarmUp?.resume()
+        try await waitUntil { ended }
+        XCTAssertEqual(session.phase, .idle)
+        XCTAssertEqual(recordings, 1)
+        XCTAssertEqual(delivered, 0)
     }
 
     @MainActor
@@ -559,6 +692,71 @@ final class VoiceEntrySpeedTests: XCTestCase {
     }
 
     @MainActor
+    func testOptimizingAnExistingDownloadDoesNotTouchTheMicrophoneOrFetchAnything() async throws {
+        var finish: CheckedContinuation<Void, Never>?
+        let session = VoiceSession()
+        var ready = true
+        var attempts = 0
+        session.environment = VoiceEnvironment(
+            status: { ready ? .ready : .missing(10) },
+            install: { _ in XCTFail() },
+            prepare: { _ in XCTFail() },
+            requestPermission: { XCTFail(); return false },
+            canRecord: { XCTFail(); return false },
+            record: { _ in XCTFail(); return "" },
+            optimize: {
+                attempts += 1
+                await withCheckedContinuation { finish = $0 }
+            }
+        )
+        session.optimizeInstalledModel()
+        try await waitUntil { finish != nil }
+        XCTAssertEqual(session.phase, .optimizing)
+        finish?.resume()
+        try await waitUntil { session.phase == .installed }
+        session.cancel()
+        ready = false
+        session.optimizeInstalledModel()
+        try await waitUntil { session.phase == .failed("Download dictation first.") }
+        XCTAssertEqual(attempts, 1)
+        session.cancel()
+    }
+
+    @MainActor
+    func testSettingsRetryOptimizesVerifiedFilesAfterAnInterruptedDownloadSetup() async throws {
+        let session = VoiceSession()
+        var verified = false
+        var downloads = 0
+        var optimizations = 0
+        session.environment = VoiceEnvironment(
+            status: { verified ? .ready : .missing(100) },
+            install: { report in
+                downloads += 1
+                verified = true
+                report(100)
+            },
+            prepare: { _ in throw CancellationError() },
+            requestPermission: { XCTFail(); return false },
+            canRecord: { XCTFail(); return false },
+            record: { _ in XCTFail(); return "" },
+            optimize: {
+                optimizations += 1
+                if optimizations == 1 { throw CancellationError() }
+            }
+        )
+        let interrupted = VoiceSession.Phase.failed("Dictation setup was interrupted. Try again.")
+        session.install(bytes: 100)
+        try await waitUntil { session.phase == interrupted }
+        session.install(bytes: 100)
+        try await waitUntil { session.phase == interrupted }
+        session.optimizeInstalledModel()
+        try await waitUntil { session.phase == .installed }
+        XCTAssertEqual(downloads, 1)
+        XCTAssertEqual(optimizations, 2)
+        session.cancel()
+    }
+
+    @MainActor
     func testDownloadFromSettingsPreparesWithoutAskingForTheMicrophone() async throws {
         let log = EventLog()
         let session = VoiceSession()
@@ -597,15 +795,21 @@ final class VoiceEntrySpeedTests: XCTestCase {
     @MainActor
     func testTappingTheMicLoadsTheInstalledModelWhileRecording() async throws {
         let log = EventLog()
+        var warmUp: CheckedContinuation<Void, Never>?
+        var speaking: CheckedContinuation<Void, Never>?
         let session = VoiceSession()
         session.environment = VoiceEnvironment(
             status: { .ready },
             install: { _ in XCTFail("no download") },
-            prepare: { _ in log.events.append("prepare") },
+            prepare: { _ in
+                await withCheckedContinuation { warmUp = $0 }
+                log.events.append("prepared")
+            },
             requestPermission: { log.events.append("permission"); return true },
             canRecord: { true },
             record: { _ in
                 log.events.append("record")
+                await withCheckedContinuation { speaking = $0 }
                 return "Fine"
             }
         )
@@ -614,9 +818,19 @@ final class VoiceEntrySpeedTests: XCTestCase {
             delivered.append(text)
             return nil
         }
-        try await waitUntil { delivered == ["Fine"] && log.events.contains("prepare") }
-        XCTAssertTrue(log.events.contains("permission"))
-        XCTAssertTrue(log.events.contains("record"))
+        try await waitUntil { warmUp != nil && speaking != nil }
+        XCTAssertEqual(log.events, ["permission", "record"])
+        XCTAssertEqual(session.phase, .listening(0))
+        session.finish()
+        session.finish()
+        XCTAssertEqual(session.phase, .stopping)
+        XCTAssertTrue(delivered.isEmpty)
+        warmUp?.resume()
+        try await waitUntil { log.events.contains("prepared") }
+        speaking?.resume()
+        try await waitUntil { session.phase == .idle }
+        XCTAssertEqual(delivered, ["Fine"])
+        XCTAssertEqual(log.events, ["permission", "record", "prepared"])
     }
 
     @MainActor

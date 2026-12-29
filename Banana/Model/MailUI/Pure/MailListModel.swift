@@ -78,6 +78,26 @@ struct MailListShown {
     var paging: MailPaging.Status = .hidden
     var windowBefore: MailOrderKey? = nil
     var viewKey: String? = nil
+    var chatSearch: MailChatSearch? = nil
+
+    var searchUnavailable: Bool { remote == .failed || remote == .offline }
+
+    var searchCount: MailCount? {
+        guard hasDelivered else { return nil }
+        let value = max(rows.count, total.value)
+        let providerHasMore: Bool
+        if case .done(_, more: true)? = remote { providerHasMore = true } else { providerHasMore = false }
+        let partial = total.isAtLeast || hasMore || providerHasMore || searchUnavailable || remote == .pending || chatSearch != nil
+        guard value > 0 || !partial else { return nil }
+        return MailCount(value: value, isAtLeast: partial)
+    }
+
+    var searchCountLabel: String? {
+        guard let count = searchCount else { return nil }
+        let number = MailToastText.number(count.value)
+        let noun = count.value == 1 ? "result" : "results"
+        return (count.isAtLeast ? "At least " : "") + "\(number) \(noun)"
+    }
 }
 
 @MainActor
@@ -162,6 +182,7 @@ enum MailListInput {
     case chipUsed
     case restore(MailUndoEntry, through: UInt64)
     case retryPaging
+    case searchMoreChats
 
     fileprivate var isThePersons: Bool {
         switch self {
@@ -254,7 +275,7 @@ final class MailListModel {
         return isSelected(row)
     }
 
-    func isDimmed(_ id: MailConversationID) -> Bool { kept[id] == .dimmed }
+    func isDimmed(_ id: MailConversationID) -> Bool { kept[id]?.isDimmed == true }
 
     var keptIDs: Set<MailConversationID> { Set(kept.keys) }
 
@@ -295,6 +316,7 @@ final class MailListModel {
         var remote: MailRemoteSearch?
         var coverage: MailCoverage?
         var delivered = false
+        var chatSearch: MailChatSearch?
     }
     private var meta = Meta()
     private var hasHadAReading = false
@@ -306,6 +328,11 @@ final class MailListModel {
         case checking
         case leaving
         case dimmed
+        case readingSearchMatch
+        case readSearchMatch
+
+        var isDimmed: Bool { self == .dimmed || self == .readSearchMatch }
+        var holdsSearchMatch: Bool { self == .readingSearchMatch || self == .readSearchMatch }
     }
 
     private var kept: [MailConversationID: KeptState] = [:]
@@ -408,7 +435,7 @@ final class MailListModel {
         case .readDelayElapsed(let id): readDelayElapsed(id, &fx)
         case .keptRead(let id):
             if let index = indexOf(id), rows[index].isUnread {
-                applyToRows(.read(true), ids: [id], disposing: false)
+                markReadInPlace(id)
             }
         case .reading(let id):
             if cursorID == id || open?.id == id { beingRead = id }
@@ -442,6 +469,12 @@ final class MailListModel {
         case .chipUsed: chipUsed(&fx)
         case .restore(let entry, let through): restore(entry, through: through, &fx)
         case .retryPaging: retryPaging(&fx)
+        case .searchMoreChats:
+            if scope.isSearching, meta.chatSearch == .more, !requestInFlight, limit < cap {
+                meta.chatSearch = .checking
+                dirty = true
+                grow(to: min(cap, limit + MailTuning.listStep), &fx)
+            }
         }
 
         ensureACursor()
@@ -538,7 +571,8 @@ final class MailListModel {
     private func updateMeta(_ snapshot: MailListSnapshot) {
         let new = Meta(total: snapshot.total, hasMore: snapshot.hasMore,
                        stillLoading: snapshot.stillLoading, isRebuilding: snapshot.isRebuilding,
-                       remote: snapshot.remote, coverage: snapshot.coverage, delivered: true)
+                       remote: snapshot.remote, coverage: snapshot.coverage, delivered: true,
+                       chatSearch: snapshot.chatSearch)
         if new != meta {
             meta = new
             dirty = true
@@ -585,9 +619,9 @@ final class MailListModel {
             for (id, state) in Array(kept) {
                 if indexInReading[id] != nil {
                     kept[id] = nil
-                    if state == .dimmed { dirty = true }
-                } else if state != .dimmed {
-                    kept[id] = .dimmed
+                    if state.isDimmed { dirty = true }
+                } else if !state.isDimmed {
+                    kept[id] = state.holdsSearchMatch ? .readSearchMatch : .dimmed
                     dirty = true
                 }
             }
@@ -800,7 +834,7 @@ final class MailListModel {
               !snapshot.rows.contains(where: { $0.id == id })
         else { return }
         rows[index].isUnread = false
-        kept[id] = .dimmed
+        kept[id] = holdsOpenedSearchMatches ? .readSearchMatch : .dimmed
         dirty = true
     }
 
@@ -1007,6 +1041,23 @@ final class MailListModel {
         openConversation(nil, composer: start, &fx)
     }
 
+    func transferReader(_ id: MailConversationID, toPane: Bool) -> Bool {
+        guard !id.isWhatsApp, cursorConversation == id, selection.isEmpty,
+              let index = indexOf(id), !openIsExternal else { return false }
+        if toPane {
+            guard open?.id == id else { return false }
+            open = nil
+            openSubject = nil
+        } else {
+            guard open == nil else { return false }
+            open = MailOpenConversation(id: id, facts: .fresh)
+            openSubject = rows[index].subject
+        }
+        chooseCursorRow()
+        commit()
+        return true
+    }
+
     private func closeConversation(_ fx: inout [MailListEffect]) {
         guard open != nil else { return }
         open = nil
@@ -1045,6 +1096,17 @@ final class MailListModel {
         }
     }
 
+    private var holdsOpenedSearchMatches: Bool {
+        guard case .search(let expression) = scope.place else { return false }
+        return scope.filters.contains(.unread) ||
+            LiveFilter.fromSearchExpression(expression, scope: "mail")?.terms.contains { $0.field == "unread" && $0.value == "true" } == true
+    }
+
+    private func markReadInPlace(_ id: MailConversationID) {
+        applyToRows(.read(true), ids: [id], disposing: false)
+        if holdsOpenedSearchMatches { kept[id] = .readingSearchMatch }
+    }
+
     private func readDelayElapsed(_ id: MailConversationID, _ fx: inout [MailListEffect]) {
         guard let open, open.id == id, let index = indexOf(id), rows[index].isUnread else { return }
         let change = MailChange.read(true)
@@ -1052,7 +1114,7 @@ final class MailListModel {
         if open.facts.hasUnseen, let seen = open.facts.newestSeen {
             target = .message(seen)
         } else {
-            applyToRows(change, ids: [id], disposing: false)
+            markReadInPlace(id)
         }
         let token = nextToken
         nextToken += 1
@@ -1065,7 +1127,7 @@ final class MailListModel {
         let returning = visited
         visited = true
         direction = .older
-        dropKeptRows()
+        dropKeptRows(preservingSearch: true)
         if let pending { merge(pending, structure: true, top: viewportIsAtTop) }
         if returning {
             if let viewport {
@@ -1127,12 +1189,15 @@ final class MailListModel {
         fx.append(.checkNow)
     }
 
-    private func dropKeptRows() {
+    private func dropKeptRows(preservingSearch: Bool = false) {
         guard !kept.isEmpty else { return }
         endRun()
         let before = rows.count
-        rows.removeAll { kept[$0.id] != nil }
-        kept = [:]
+        rows.removeAll { row in
+            guard let state = kept[row.id] else { return false }
+            return !preservingSearch || !state.holdsSearchMatch
+        }
+        kept = preservingSearch ? kept.filter { $0.value.holdsSearchMatch } : [:]
         if rows.count != before {
             dirty = true
             rowsLeft()
@@ -1655,9 +1720,7 @@ final class MailListModel {
         case .none:
             break
         case .grow(let next):
-            limit = next
-            requestInFlight = true
-            fx.append(.growTo(limit: limit))
+            grow(to: next, &fx)
         case .slideOlder(let keep):
             guard keep > 0, keep < rows.count else { return }
             windowTrail.append(windowBefore)
@@ -1665,6 +1728,9 @@ final class MailListModel {
         case .slideNewer:
             moveWindow(to: windowTrail.popLast() ?? nil, &fx)
         case .askEdge:
+            if meta.chatSearch != nil {
+                guard case .done(_, more: true)? = meta.remote else { return }
+            }
             edge = .asked
             askedEdge = true
             fx.append(.askGmail)
@@ -1729,10 +1795,15 @@ final class MailListModel {
         return true
     }
 
-    private func retryPaging(_ fx: inout [MailListEffect]) {
-        guard edge == .failed || meta.remote == .failed || meta.remote == .offline else { return }
+    private func grow(to next: Int, _ fx: inout [MailListEffect]) {
+        limit = next
         requestInFlight = true
         fx.append(.growTo(limit: limit))
+    }
+
+    private func retryPaging(_ fx: inout [MailListEffect]) {
+        guard edge == .failed || meta.remote == .failed || meta.remote == .offline else { return }
+        grow(to: limit, &fx)
         if case .search = scope.place {} else {
             edge = .asked
             fx.append(.askGmail)
@@ -1752,11 +1823,12 @@ final class MailListModel {
         publishedViewKey = currentViewKey
         generation += 1
         list.shown = MailListShown(
-            rows: rows, dimmed: Set(kept.filter { $0.value == .dimmed }.map(\.key)), arrivals: arrivals,
+            rows: rows, dimmed: Set(kept.filter { $0.value.isDimmed }.map(\.key)), arrivals: arrivals,
             total: meta.total, hasMore: meta.hasMore, stillLoading: meta.stillLoading,
             isRebuilding: meta.isRebuilding, remote: meta.remote, coverage: meta.coverage,
             hasDelivered: meta.delivered, generation: generation, paging: paging,
-            windowBefore: shownWindow, viewKey: currentViewKey)
+            windowBefore: shownWindow, viewKey: currentViewKey,
+            chatSearch: meta.chatSearch == .more && limit >= cap ? .limited : meta.chatSearch)
     }
 }
 

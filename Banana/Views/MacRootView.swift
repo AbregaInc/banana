@@ -183,19 +183,35 @@ struct MacRootView: View {
     }
 
     @AppStorage(ShellRailVisibility.key) private var railPreference: Bool?
+    @State private var panelFit = PlanPanelLayout.inline
+    @State private var peekingRail = false
 
-    private var railShown: Bool {
+    private var tucked: Bool { nav.showsDetails && panelFit == .tucked && wantsRail }
+    private var detailsInSheet: Bool { nav.showsDetails && panelFit == .sheet }
+    private var railShown: Bool { wantsRail && !tucked }
+
+    private var planRailPeek: PlanRailPeek? {
+        guard tucked else { return nil }
+        return PlanRailPeek(presented: $peekingRail) {
+            AnyView(ShellSidebar(pages: railPages, current: railCurrent, open: openRailPage,
+                                 dismiss: { peekingRail = false }, allowsPlanPin: true))
+        }
+    }
+
+    private var wantsRail: Bool {
         ShellRailVisibility.macShown(preference: railPreference, pages: railPages,
                                      hasCalendars: !ShellCalendarScope.shared.accounts.isEmpty)
     }
 
     private func setRailShown(_ shown: Bool) {
-        if shown != railShown { railPreference = shown }
+        if tucked {
+            if shown { peekingRail = true }
+        } else if shown != railShown { railPreference = shown }
     }
 
     private var railVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(get: { railShown ? .all : .detailOnly },
-                set: { setRailShown($0 != .detailOnly) })
+                set: { if !tucked { setRailShown($0 != .detailOnly) } })
     }
 
     @ViewBuilder private var rightPanel: some View {
@@ -231,7 +247,7 @@ struct MacRootView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(width: 350)
+            .frame(width: ShellLayout.macDetailsColumn)
             .background(.background)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("shell.details.panel")
@@ -249,7 +265,7 @@ struct MacRootView: View {
             ShellSidebar(pages: railPages, current: railCurrent, open: openRailPage,
                          bodyPages: BodyPage.choices(wide: false, with: modules.effectiveChoice),
                          bodyCurrent: railCurrent == .body ? nav.bodyPage : nil,
-                         openBody: nav.openBody)
+                         openBody: nav.openBody, allowsPlanPin: true)
                 .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("app.sidebar")
@@ -315,6 +331,8 @@ struct MacRootView: View {
                     #endif
                     .environment(\.wideShell, true)
                     .environment(\.showsWorkspaceChat, nav.showsAssistant)
+                    .environment(\.planPanelOccupied, nav.workspacePanel != nil)
+                    .environment(\.inspectedPlanID, nav.showsDetails ? nav.inspectedMeeting?.id : nil)
                     .overlay(alignment: .top) { ShellWideResults(section: nav.section, railShown: railShown) }
                     .onReceive(NotificationCenter.default.publisher(for: .shellOpenAssistant)) { _ in
                         nav.setPanel(.chat)
@@ -362,8 +380,9 @@ struct MacRootView: View {
                         }
                     }
                     #endif
-                    rightPanel
-                        .transition(.move(edge: .trailing))
+                    if !detailsInSheet {
+                        rightPanel.transition(.move(edge: .trailing))
+                    }
                 }
                 .animation(.snappy(duration: 0.2), value: nav.workspacePanel)
 
@@ -383,6 +402,19 @@ struct MacRootView: View {
             #if BANANA_MODULE_PODCASTS
             .sheet(isPresented: $nav.showFullPlayer) { NowPlayingView() }
             #endif
+        }
+        .environment(\.planRailPeek, planRailPeek)
+        .sheet(isPresented: Binding(get: { detailsInSheet }, set: { visible in
+            if !visible && detailsInSheet { nav.closeDetails() }
+        })) {
+            if nav.showsDetails {
+                HStack(spacing: 0) { rightPanel }
+                    .frame(minHeight: 430, idealHeight: 590, maxHeight: 760)
+            }
+        }
+        .modifier(PlanPanelSizer(railShown: wantsRail, inspector: ShellLayout.macDetailsColumn + 1, layout: $panelFit))
+        .onChange(of: tucked) { _, hidden in
+            if !hidden { peekingRail = false }
         }
         #if BANANA_AI
         .onChange(of: chrome.showAdd) { _, requested in

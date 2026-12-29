@@ -34,6 +34,20 @@ final class ShellChrome: ObservableObject {
     @Published private(set) var mailBoxOpen = false
 
     @Published private(set) var mailChatOpen = false
+    @Published private(set) var tuckedSearchOwner: UUID?
+    var allowsSearchTuck = false {
+        didSet { if !allowsSearchTuck { revealMailSearch() } }
+    }
+
+    func setSearchTucked(_ tucked: Bool, owner: UUID) {
+        guard tucked ? allowsSearchTuck : tuckedSearchOwner == owner else { return }
+        let next = tucked ? owner : nil
+        if next != tuckedSearchOwner { tuckedSearchOwner = next }
+    }
+
+    func revealMailSearch() {
+        if tuckedSearchOwner != nil { tuckedSearchOwner = nil }
+    }
 
     func setMailChat(open: Bool) {
         if mailChatOpen != open { mailChatOpen = open }
@@ -210,6 +224,8 @@ struct ShellBottomBar: View {
         #else
         let loaded = false
         #endif
+        let allowsTuck = section == .mail && mode == .idle && !composing && !loaded
+            && !chrome.keyboardUp && !chrome.switcherOpen && !chrome.mailChatOpen
         let placement = ShellPlayerPlacement.of(loaded: loaded,
                                                 expanded: chrome.playerExpanded,
                                                 fieldInUse: mode != .idle || composing)
@@ -234,7 +250,8 @@ struct ShellBottomBar: View {
                     if switcherShown {
                         switcherButton(waiting: waiting, selected: remaining.contains { $0 == ShellPage.showing(section) })
                     }
-                    ShellFieldRow(section: section, search: ShellSearch.shared, showsChip: placement == .chip)
+                    ShellFieldRow(section: section, search: ShellSearch.shared, showsChip: placement == .chip,
+                                  tucked: allowsTuck && chrome.tuckedSearchOwner != nil)
                     if switcherShown && !shownShortcuts.isEmpty && !(chrome.switcherOpen && UIDevice.current.userInterfaceIdiom == .pad) {
                         shortcutBar(shownShortcuts)
                     }
@@ -261,6 +278,10 @@ struct ShellBottomBar: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chrome.setBarHeight($0) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shell.bar")
+        .onChange(of: allowsTuck, initial: true) { _, allowed in
+            chrome.allowsSearchTuck = allowed
+        }
+        .onDisappear { chrome.allowsSearchTuck = false }
     }
 
     private func shortcutBar(_ shortcuts: [ShellPage]) -> some View {
@@ -329,7 +350,9 @@ private struct ShellFieldRow: View {
     let section: AppSection
     @ObservedObject var search: ShellSearch
     let showsChip: Bool
+    let tucked: Bool
     @Environment(\.verticalBarShell) private var verticalBar
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         #if BANANA_UNRELEASED
@@ -342,7 +365,7 @@ private struct ShellFieldRow: View {
                         if let reader {
                             replyField(reader)
                         } else {
-                            ShellField(search: search, showsChip: showsChip)
+                            mailSearch
                         }
                     }
                 }
@@ -356,6 +379,31 @@ private struct ShellFieldRow: View {
     }
 
     #if BANANA_UNRELEASED
+    private var mailSearch: some View {
+        ShellField(search: search, showsChip: showsChip)
+            .opacity(tucked ? 0 : 1)
+            .allowsHitTesting(!tucked)
+            .accessibilityHidden(tucked)
+            .overlay(alignment: .trailing) {
+                if tucked {
+                    Button {
+                        ShellChrome.shared.revealMailSearch()
+                        search.focusRequests.send(true)
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.title3.weight(.medium))
+                            .frame(width: ShellMetrics.control, height: ShellMetrics.control)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Search")
+                    .accessibilityIdentifier("mail.search.compact")
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: tucked)
+    }
+
     @ViewBuilder private func replyField(_ session: MailSession) -> some View {
         HStack(spacing: 0) {
             Button { session.reply(.replyAll) } label: {
@@ -444,13 +492,6 @@ private struct ShellMailComposer: View {
         }
         .onChange(of: folded, initial: true) { _, folded in chrome.setMailComposer(composing: true, boxOpen: !folded) }
         .onDisappear { chrome.setMailComposer(composing: false, boxOpen: false) }
-        .onChange(of: chrome.keyboardUp) { wasUp, isUp in
-            guard wasUp, !isUp else { return }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(350))
-                if !chrome.keyboardUp, !model.awaitingFocus, !model.hasFocus, !model.format.isPresentingSheet { session.dock(.keyboardHidden) }
-            }
-        }
     }
 }
 

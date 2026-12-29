@@ -2,7 +2,8 @@ import XCTest
 
 final class MailComposerBoxUITest: MailUITestCase {
 
-    private func launchShell(booking: Bool? = nil, largeText: Bool = false, providerDraftCopy: Bool = false) {
+    private func launchShell(booking: Bool? = nil, largeText: Bool = false, providerDraftCopy: Bool = false,
+                             accessibilityText: Bool = false) {
         if isPad { MailTurn.ask(landscape: false) }
         app = XCUIApplication()
         app.launchArguments += ["--ui-preview", "--ui-audit", "--disable-icloud", "--dummy-health",
@@ -14,6 +15,9 @@ final class MailComposerBoxUITest: MailUITestCase {
             if booking { app.launchArguments += ["--booking-linked"] }
         }
         if largeText { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
+        if accessibilityText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        }
         app.withoutSpaceSync()
         app.launch()
         if isPad { XCTAssertTrue(MailTurn.settle(app, landscape: false), "the iPad must be upright") }
@@ -110,6 +114,29 @@ final class MailComposerBoxUITest: MailUITestCase {
         snap("draft-only-in-composer")
     }
 
+    private func chooseLink() {
+        let link = element(MailID.insertSchedulingLink)
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+    }
+
+    func testOfferTimesDoesNotRequireBookingOrChangeAReplyOnCancel() {
+        launchShell(booking: false)
+        _ = openReply()
+        type("Keep this draft")
+        element(MailID.composerSchedulingLink).tap()
+        let offer = element(MailID.offerTimes)
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        offer.tap()
+        XCTAssertTrue(app.navigationBars["Offer times"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["Booking"].exists)
+        element("mail.times.cancel").tap()
+        let body = element(MailID.composerBody)
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        XCTAssertEqual(body.value as? String, "Keep this draft")
+        XCTAssertTrue(element(MailID.send).isHittable)
+    }
+
     func testSchedulingLinkInsertsWhileTypingAndSurvivesClosingTheDraft() {
         launchShell(booking: true)
         let handle = openReply()
@@ -117,6 +144,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         let insert = element(MailID.composerSchedulingLink)
         XCTAssertTrue(insert.isHittable, "Scheduling is reachable with the keyboard open")
         insert.tap()
+        chooseLink()
         let body = element(MailID.composerBody)
         XCTAssertTrue(waitUntil(timeout: 5) { (body.value as? String)?.contains("https://book.bananatheapp.com/noor") == true })
         XCTAssertTrue(element(MailID.send).isHittable, "Inserting a link keeps Send reachable")
@@ -151,6 +179,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         let insert = element(MailID.composerSchedulingLink)
         XCTAssertTrue(insert.isHittable)
         insert.tap()
+        chooseLink()
         XCTAssertTrue(waitUntil(timeout: 5) { (body.value as? String)?.contains("https://book.bananatheapp.com/noor") == true })
         snap("scheduling-link-new-message")
     }
@@ -168,6 +197,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(window.contains(send.frame))
         XCTAssertFalse(insert.frame.intersects(send.frame))
         insert.tap()
+        chooseLink()
         XCTAssertTrue(waitUntil(timeout: 5) { (self.element(MailID.composerBody).value as? String)?.contains("https://book.bananatheapp.com/noor") == true })
         snap("scheduling-large-text")
     }
@@ -177,6 +207,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         _ = openReply()
         type("Keep this draft")
         element(MailID.composerSchedulingLink).tap()
+        chooseLink()
         XCTAssertTrue(app.navigationBars["Booking"].waitForExistence(timeout: 5))
         element("sheet.close").tap()
         let body = element(MailID.composerBody)
@@ -214,9 +245,14 @@ final class MailComposerBoxUITest: MailUITestCase {
         } else { element(MailID.compose).tap() }
         let to = app.textFields[MailID.composerTo].firstMatch
         XCTAssertTrue(to.waitForExistence(timeout: 5))
+        let send = element(MailID.send)
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertFalse(send.isEnabled)
         to.tap(); to.typeText("sam@lee.example,")
         XCTAssertTrue(element(MailID.chip("sam@lee.example")).waitForExistence(timeout: 3))
+        XCTAssertTrue(waitUntil(timeout: 3) { send.isEnabled })
         let subject = app.textFields[MailID.composerSubject].firstMatch
+        XCTAssertGreaterThanOrEqual(subject.frame.height, 44)
         subject.tap()
         _ = waitUntil(timeout: 2) { (subject.value(forKey: "hasKeyboardFocus") as? Bool) == true }
         if (subject.value(forKey: "hasKeyboardFocus") as? Bool) != true { subject.tap() }
@@ -250,6 +286,13 @@ final class MailComposerBoxUITest: MailUITestCase {
         let style = element(MailID.composerReplyStyle)
         XCTAssertTrue(style.waitForExistence(timeout: 5))
         XCTAssertEqual(style.label, "Reply all", "Reply all is the default")
+        let recipients = element(MailID.composerRecipients)
+        XCTAssertTrue(recipients.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(style.frame.height, 44)
+        XCTAssertLessThanOrEqual(style.frame.height, top.frame.height + 1)
+        XCTAssertGreaterThanOrEqual(recipients.frame.height, 44)
+        XCTAssertFalse(style.frame.intersects(recipients.frame))
+        XCTAssertFalse(top.frame.intersects(style.frame))
         XCTAssertFalse(element(MailID.composerSubject).exists, "a reply has no Subject row")
         XCTAssertFalse(element(MailID.composerCc).exists, "only To until Cc is asked for")
         XCTAssertTrue(element(MailID.composerExpand).exists, "\u{2924} at the box's top right")
@@ -294,23 +337,64 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { handle.frame.minY < docked - 120 }, "dragging the handle up opens it too")
     }
 
-    func testPullingTheThreadDownFoldsTheBoxAndATapResumes() {
-        launchShell()
-        _ = openReply()
+    func testReadingInBothDirectionsKeepsWritingUntilTheHandleIsPulled() {
+        checkFoldedReply(largeText: false)
+    }
+
+    func testLargerTextKeepsDraftAndSendOptionsSeparateWhenFolded() {
+        checkFoldedReply(largeText: true)
+    }
+
+    private func checkFoldedReply(largeText: Bool) {
+        launchShell(largeText: largeText)
+        let handle = openReply()
         type("Thanks \u{2014} I'll look at it tonight.")
-        XCTAssertTrue(answered.waitForExistence(timeout: 5))
-        let start = answered.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)))
+        assertAnsweredReads(above: handle, "before scrolling")
+        let window = app.windows.firstMatch
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let x = answered.frame.midX - window.frame.minX
+        let top = min(answered.frame.midY, handle.frame.minY - 76) - window.frame.minY
+        let bottom = min(top + 140, handle.frame.minY - window.frame.minY - 12)
+        XCTAssertGreaterThan(bottom - top, 40)
+        let upper = origin.withOffset(CGVector(dx: x, dy: top))
+        let lower = origin.withOffset(CGVector(dx: x, dy: bottom))
         let folded = element(MailID.composerFolded)
+        let editor = element(MailID.composerBody)
+        for (start, end) in [(upper, lower), (lower, upper), (upper, lower)] {
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+            settleKeyboard()
+            XCTAssertFalse(folded.exists)
+            XCTAssertTrue(handle.isHittable)
+            XCTAssertTrue(element(MailID.send).isHittable)
+            XCTAssertEqual(editor.value(forKey: "hasKeyboardFocus") as? Bool, true)
+            XCTAssertTrue((editor.value as? String)?.contains("I'll look at it tonight") == true)
+        }
+        snap(largeText ? "reading-while-writing-large-text" : "reading-while-writing")
+        let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 100)))
         XCTAssertTrue(folded.waitForExistence(timeout: 5), "the box folded into the field\n\(app.debugDescription)")
         XCTAssertTrue(folded.label.contains("I'll look at it tonight"), "the field shows the draft: \(folded.label)")
         XCTAssertTrue(app.buttons["shell.switcher"].firstMatch.isHittable, "the switcher is back")
-        XCTAssertTrue(element(MailID.composerFoldedSend).exists, "Send is in the field")
+        let send = element(MailID.composerFoldedSend)
+        let options = element(MailID.composerFoldedSend + ".options")
+        XCTAssertTrue(send.exists, "Send is in the field")
+        XCTAssertTrue(["Send", "Send and archive"].contains(send.label))
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        XCTAssertEqual(options.value as? String, send.label)
+        for control in [folded, send, options] {
+            XCTAssertTrue(control.isHittable)
+            XCTAssertGreaterThanOrEqual(min(control.frame.height, control.frame.width), 43.5)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(control.frame))
+        }
+        XCTAssertFalse(folded.frame.intersects(send.frame))
+        XCTAssertFalse(send.frame.intersects(options.frame))
         XCTAssertFalse(element(MailID.archiveOnSend).exists, "the folded pill omits the Archive toggle")
-        snap("folded")
+        snap(largeText ? "folded-large-text" : "folded")
         folded.tap()
         XCTAssertTrue(element(MailID.composerBody).waitForExistence(timeout: 5), "a tap resumes")
         XCTAssertTrue(waitGone(folded, timeout: 5))
+        settleKeyboard()
+        XCTAssertTrue((editor.value as? String)?.contains("I'll look at it tonight") == true)
     }
 
     func testCcBringsCcAndBccAndSendSends() {
@@ -341,6 +425,118 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(waitGone(element(MailID.composerBody), timeout: 5))
     }
 
+    func testSwitchingToForwardAcceptsAnAddressWithoutTappingTo() {
+        launchShell()
+        _ = openReply()
+        let style = element(MailID.composerReplyStyle)
+        XCTAssertTrue(style.waitForExistence(timeout: 5))
+        style.tap()
+        let forward = replyStyleChoice("Forward")
+        XCTAssertTrue(forward.waitForExistence(timeout: 5))
+        forward.tap()
+        let to = app.textFields[MailID.composerTo].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 5) { style.label == "Forward" && to.isHittable })
+        to.typeText("sam@lee.example,")
+        XCTAssertTrue(element(MailID.chip("sam@lee.example")).waitForExistence(timeout: 5))
+    }
+
+    func testSwitchingToOneRecipientKeepsTheAddressCompactAndEditable() {
+        launchShell()
+        _ = openReply()
+        let style = element(MailID.composerReplyStyle)
+        XCTAssertTrue(style.waitForExistence(timeout: 5))
+        style.tap()
+        let reply = replyStyleChoice("Reply")
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        reply.tap()
+        let summary = element(MailID.composerRecipients)
+        XCTAssertTrue(waitUntil(timeout: 5) { style.label == "Reply" && summary.isHittable })
+        let audience = summary.value as? String
+        XCTAssertTrue(audience?.hasPrefix("To ") == true)
+        XCTAssertFalse(audience?.contains(",") == true)
+        let copies = element(MailID.composerReveal("Cc"))
+        XCTAssertTrue(copies.isHittable)
+        XCTAssertFalse(copies.frame.intersects(summary.frame))
+        summary.tap()
+        let to = app.textFields[MailID.composerTo].firstMatch
+        XCTAssertTrue(to.waitForExistence(timeout: 5))
+        type("See you then.")
+        XCTAssertTrue(waitUntil(timeout: 5) { summary.isHittable && summary.value as? String == audience })
+        XCTAssertFalse(to.exists)
+        snap("docked-single-recipient")
+    }
+
+    func testCopyRecipientsLeaveRoomForTheReplyAndCanBeEditedAgain() {
+        launchShell()
+        _ = openReply()
+        let recipients = element(MailID.composerRecipients)
+        XCTAssertTrue(recipients.waitForExistence(timeout: 5))
+        let copies = element(MailID.composerReveal("Cc"))
+        XCTAssertEqual(copies.label, "Add Cc and Bcc")
+        copies.tap()
+        let cc = app.textFields[MailID.composerCc].firstMatch
+        XCTAssertTrue(cc.waitForExistence(timeout: 5))
+        cc.typeText("one@plan.example,two@plan.example,three@plan.example,")
+        let body = element(MailID.composerBody)
+        type("I can join.")
+        XCTAssertTrue(waitUntil(timeout: 5) { (recipients.value as? String)?.contains("Cc 3") == true })
+        XCTAssertFalse(copies.exists)
+        XCTAssertFalse(cc.exists)
+        let send = element(MailID.send)
+        let attach = element(MailID.attach)
+        XCTAssertTrue(send.isHittable)
+        XCTAssertTrue(attach.isHittable)
+        XCTAssertGreaterThanOrEqual(attach.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(attach.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(body.frame.height, 60)
+        XCTAssertLessThanOrEqual(body.frame.maxY, send.frame.minY)
+        XCTAssertLessThan(abs(send.frame.midY - attach.frame.midY), 2)
+        XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        snap("docked-copy-summary")
+        recipients.tap()
+        XCTAssertTrue(cc.waitForExistence(timeout: 5))
+        for address in ["one@plan.example", "two@plan.example", "three@plan.example"] {
+            XCTAssertTrue(element(MailID.chip(address)).exists)
+        }
+        XCTAssertTrue(element(MailID.composerBcc).exists)
+        XCTAssertTrue(send.isHittable)
+        type(" See you then.")
+        XCTAssertTrue(waitUntil(timeout: 5) { (recipients.value as? String)?.contains("Cc 3") == true })
+        XCTAssertEqual(body.value as? String, "I can join. See you then.")
+        snap("docked-copy-return")
+    }
+
+    func testSignatureCanBeCheckedAndRemovedBeforeExpanding() {
+        launchShell()
+        _ = openReply()
+        type("Keep these words")
+        let menu = element(MailID.composerSignatureMenu)
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        XCTAssertTrue(menu.isHittable)
+        let expand = element(MailID.composerExpand)
+        XCTAssertFalse(menu.frame.intersects(expand.frame))
+        XCTAssertFalse(menu.frame.intersects(element(MailID.composerHandle).frame))
+        menu.tap()
+        let remove = element(MailID.composerSignatureRemove)
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        let restore = element(MailID.composerSignaturePutBack)
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        XCTAssertEqual(restore.label, "Add signature")
+        XCTAssertFalse(menu.exists)
+        expand.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { expand.label == "Make smaller" && abs(restore.frame.midY - expand.frame.midY) < 1 })
+        XCTAssertEqual(restore.label, "Add signature")
+        XCTAssertFalse(restore.frame.intersects(expand.frame))
+        XCTAssertFalse(element(MailID.composerSignature).exists)
+        restore.tap()
+        XCTAssertTrue(element(MailID.composerSignature).waitForExistence(timeout: 5))
+        expand.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        XCTAssertEqual(element(MailID.composerBody).value as? String, "Keep these words")
+        snap("docked-signature-restored")
+    }
+
     func testTheSendChevronOpensSendLater() {
         launchShell()
         _ = openReply()
@@ -365,7 +561,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(element(MailID.draftMarker).waitForExistence(timeout: 5), "the draft is kept and marked in the conversation")
     }
 
-    private func chooseDockedFrom(_ address: String) {
+    private func chooseFrom(_ address: String) {
         let from = element(MailID.composerFrom)
         XCTAssertTrue(from.waitForExistence(timeout: 5))
         from.tap()
@@ -374,7 +570,7 @@ final class MailComposerBoxUITest: MailUITestCase {
             identified.tap()
         } else {
             let item = app.buttons[address].firstMatch
-            XCTAssertTrue(item.waitForExistence(timeout: 5), "\(address) in docked From menu\n\(app.debugDescription)")
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "\(address) in From menu\n\(app.debugDescription)")
             item.tap()
         }
     }
@@ -393,6 +589,12 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(from.waitForExistence(timeout: 5), "From shows in docked header\n\(app.debugDescription)")
         XCTAssertEqual(from.label, "From noor@plan.example")
         XCTAssertTrue(from.isHittable)
+        let signatureMenu = element(MailID.composerSignatureMenu)
+        XCTAssertTrue(signatureMenu.waitForExistence(timeout: 5))
+        for control in [from, signatureMenu, expand] {
+            XCTAssertEqual(control.frame.midY, handle.frame.midY, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44)
+        }
         XCTAssertFalse(from.frame.intersects(handle.frame), "docked From must not overlap drag handle")
         XCTAssertFalse(from.frame.intersects(expand.frame), "docked From must not overlap expand button")
         XCTAssertFalse(handle.frame.intersects(expand.frame), "drag handle must not overlap expand button")
@@ -408,20 +610,22 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertFalse(app.buttons["noor@work.example"].exists, "reply style menu must not contain From items")
         replyAllItem.tap()
 
-        chooseDockedFrom("hello@plan.example")
+        chooseFrom("hello@plan.example")
         XCTAssertTrue(waitUntil(timeout: 5) { self.element(MailID.composerFrom).label == "From hello@plan.example" })
         snap("docked-from-switched")
 
         expand.tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { self.element(MailID.composerFrom).frame.minY > self.element(MailID.composerHandle).frame.maxY })
-        XCTAssertEqual(element(MailID.composerFrom).label, "From hello@plan.example")
         XCTAssertTrue(proseExists(containing: "I read this address every morning.", timeout: 5))
-        snap("full-from-row")
+        XCTAssertTrue(waitUntil(timeout: 5) { abs(from.frame.midY - handle.frame.midY) < 1 })
+        XCTAssertEqual(from.label, "From hello@plan.example")
+        XCTAssertLessThanOrEqual(from.frame.maxY, replyStyle.frame.minY)
+        XCTAssertFalse(from.frame.intersects(handle.frame))
+        XCTAssertFalse(from.frame.intersects(expand.frame))
+        XCTAssertEqual(signatureMenu.frame.midY, handle.frame.midY, accuracy: 1)
+        XCTAssertFalse(signatureMenu.frame.intersects(expand.frame))
+        snap("full-from-header")
 
-        element(MailID.composerFrom).tap()
-        let primaryChoice = element(MailID.composerFromChoice("noor@plan.example"))
-        XCTAssertTrue(primaryChoice.waitForExistence(timeout: 5))
-        primaryChoice.tap()
+        chooseFrom("noor@plan.example")
         XCTAssertTrue(waitUntil(timeout: 5) { self.element(MailID.composerFrom).label == "From noor@plan.example" })
         XCTAssertTrue(proseExists(containing: "Abrega Inc. \u{00B7} plan.example", timeout: 5))
 
@@ -454,7 +658,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertFalse(from.frame.intersects(expand.frame))
         snap("new-message-docked-from")
 
-        chooseDockedFrom("hello@plan.example")
+        chooseFrom("hello@plan.example")
         XCTAssertTrue(waitUntil(timeout: 5) { self.element(MailID.composerFrom).label == "From hello@plan.example" })
         expand.tap()
         XCTAssertTrue(proseExists(containing: "I read this address every morning.", timeout: 5))
@@ -464,16 +668,43 @@ final class MailComposerBoxUITest: MailUITestCase {
         launchShell(largeText: true)
         let handle = openReply()
         let from = element(MailID.composerFrom)
+        let signature = element(MailID.composerSignatureMenu)
         let expand = element(MailID.composerExpand)
         XCTAssertTrue(from.waitForExistence(timeout: 5))
+        XCTAssertTrue(signature.waitForExistence(timeout: 5))
         let window = app.windows.firstMatch.frame
         XCTAssertTrue(window.contains(from.frame))
         XCTAssertTrue(window.contains(handle.frame))
+        XCTAssertTrue(window.contains(signature.frame))
         XCTAssertTrue(window.contains(expand.frame))
         XCTAssertFalse(from.frame.intersects(handle.frame))
         XCTAssertFalse(from.frame.intersects(expand.frame))
         XCTAssertFalse(handle.frame.intersects(expand.frame))
+        XCTAssertFalse(signature.frame.intersects(from.frame))
+        XCTAssertFalse(signature.frame.intersects(handle.frame))
+        XCTAssertFalse(signature.frame.intersects(expand.frame))
+        for target in [from, handle, signature, expand] {
+            XCTAssertGreaterThanOrEqual(target.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(target.frame.height, 44)
+        }
+        XCTAssertLessThanOrEqual(from.frame.maxY, element(MailID.composerReplyStyle).frame.minY)
         snap("docked-from-large-text")
+    }
+
+    func testAccessibleSenderOpensAboveRecipientsWithoutRepeatingCurrentAddress() {
+        launchShell(accessibilityText: true)
+        let handle = openReply()
+        let from = element(MailID.composerFrom)
+        XCTAssertTrue(from.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(from.frame.minY, handle.frame.maxY)
+        XCTAssertLessThanOrEqual(from.frame.maxY, element(MailID.composerReplyStyle).frame.minY)
+        from.tap()
+        let alternate = element(MailID.composerFromChoice("hello@plan.example"))
+        XCTAssertTrue(alternate.waitForExistence(timeout: 5))
+        XCTAssertFalse(element(MailID.composerFromChoice("noor@plan.example")).exists)
+        XCTAssertTrue(from.isSelected)
+        alternate.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { from.label == "From hello@plan.example" })
     }
 
     func testNewMessageFromListCanDiscardFromFooterAndMoreMenu() {
@@ -560,7 +791,15 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(insert.isHittable)
         XCTAssertTrue(options.isHittable)
         let window = app.windows.firstMatch.frame
-        let controls = [discard, insert, send, options]
+        var controls = [discard, insert, send, options]
+        let assistant = element(MailID.composerAssistant)
+        if assistant.exists {
+            XCTAssertEqual(assistant.label, "Write with Banana")
+            XCTAssertTrue(assistant.isHittable)
+            XCTAssertGreaterThanOrEqual(assistant.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(assistant.frame.height, 44)
+            controls.append(assistant)
+        }
         for control in controls {
             XCTAssertTrue(window.contains(control.frame), "control \(control.identifier) \(control.frame) must stay inside \(window)")
         }

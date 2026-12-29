@@ -5,6 +5,7 @@ struct EventDetailView: View {
     let meeting: MeetingInfo
     var onChange: (() -> Void)? = nil
     var close: (() -> Void)? = nil
+    var editsInPlace = false
     private var usesWorkspaceLayout: Bool { close != nil }
     @ScaledMetric(relativeTo: .subheadline) private var inspectorIconWidth: CGFloat = 18
 
@@ -20,6 +21,7 @@ struct EventDetailView: View {
     private var loadState: DetailsLoadState { loader.loadState }
     private var notesText: AttributedString? { loader.notesText }
     @State private var editing = false
+    @Environment(\.planEditorPresented) private var planEditorPresented
     #if BANANA_AI
     @State private var asking = false
     #endif
@@ -45,7 +47,9 @@ struct EventDetailView: View {
 
     var body: some View {
         Group {
-            if usesWorkspaceLayout {
+            if editing && editsInPlace {
+                GoogleCalendarEventView(meeting: meeting, onComplete: onChange, editingInsideDetails: $editing)
+            } else if usesWorkspaceLayout {
                 VStack(spacing: 0) {
                     panelBar
                     Divider()
@@ -92,7 +96,12 @@ struct EventDetailView: View {
             AssistantView(showsDoneButton: true, initialNoteID: note.id, initialNoteTitle: note.displayHeader)
         }
         #endif
-        .sheet(isPresented: $editing) {
+        .onChange(of: editing) { _, active in planEditorPresented?.wrappedValue = active }
+        .onDisappear { if editing { planEditorPresented?.wrappedValue = false } }
+        .sheet(isPresented: Binding(
+            get: { editing && !editsInPlace },
+            set: { if !editsInPlace { editing = $0 } }
+        )) {
             GoogleCalendarEventView(meeting: meeting) {
                 onChange?()
                 finish()

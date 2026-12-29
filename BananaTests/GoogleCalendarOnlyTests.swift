@@ -316,6 +316,29 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertFalse(primary.blocksTime(overrides: [primary.id: false]))
     }
 
+    func testAvailabilityLimitsTheAccountBeforeCombiningSharedCalendarEntries() {
+        let viewer = "noor@plan.example"
+        let second = "noor.work@plan.example"
+        func source(_ id: String, account: String, primary: Bool = false, hidden: Bool = false,
+                    deleted: Bool = false) -> GoogleCalendar {
+            GoogleCalendar(accountEmail: account, id: id, summary: id, summaryOverride: nil,
+                           backgroundColor: nil, accessRole: "reader", primary: primary, hidden: hidden,
+                           deleted: deleted, dataOwner: second)
+        }
+        let shared = source("shared", account: viewer)
+        let main = source("work", account: viewer.uppercased(), primary: true)
+        let list = [source("shared", account: second), shared, main, shared,
+                    source("hidden", account: viewer, hidden: true), source("deleted", account: viewer, deleted: true),
+                    source("personal", account: viewer), source("other", account: second)]
+        let excluded = Set([GoogleCalendarIDs.calendarInfoID("personal")])
+        let allowed = GoogleCalendar.availabilitySources(in: list, account: viewer, excluding: excluded,
+                                                        overrides: ["shared": true, "hidden": true, "deleted": true, "personal": true])
+        XCTAssertEqual(allowed.sorted(by: GoogleCalendar.displayOrder), [main, shared])
+        XCTAssertEqual(GoogleCalendar.availabilitySources(in: list, account: viewer, excluding: [], overrides: [:]), [main])
+        XCTAssertTrue(GoogleCalendar.availabilitySources(in: list, account: viewer, excluding: [], overrides: ["work": false]).isEmpty)
+        XCTAssertTrue(GoogleCalendar.availabilitySources(in: list, account: "", excluding: [], overrides: ["work": true]).isEmpty)
+    }
+
     func testOneEntryPerCalendarKeepsTheOwningAccountsEntry() throws {
         func entry(_ account: String, _ json: String) throws -> GoogleCalendar {
             var calendar = try JSONDecoder().decode(GoogleCalendar.self, from: Data(json.utf8))

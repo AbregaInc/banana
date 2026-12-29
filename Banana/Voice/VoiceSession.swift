@@ -8,12 +8,17 @@ import AppKit
 #endif
 
 struct VoiceEnvironment {
+    static let interruptedSetup = "Dictation setup was interrupted. Try again."
+
     var status: @MainActor () async throws -> DictationModel.Status
     var install: @MainActor (_ report: @escaping @Sendable (Int64) -> Void) async throws -> Void
     var prepare: @MainActor (_ hints: [String]) async throws -> Void
     var requestPermission: @MainActor () async -> Bool
     var canRecord: @MainActor () -> Bool
     var record: (@MainActor (_ hints: [String]) async throws -> String)?
+    var optimize: @MainActor () async throws -> Void = {
+        try await DictationModel.shared.prepareInstalledRecognizer()
+    }
     var makeSpeaker: @MainActor () -> any VoiceSpeechPlayer = {
         let speaker = StreamingSpeaker()
         speaker.onFirstSpeech = { elapsed in
@@ -32,10 +37,11 @@ struct VoiceEnvironment {
         },
         requestPermission: { await AVAudioApplication.requestRecordPermission() },
         canRecord: {
+            guard AVAudioApplication.shared.recordPermission == .granted else { return false }
             #if os(iOS)
-            UIApplication.shared.applicationState == .active
+            return UIApplication.shared.applicationState == .active
             #else
-            true
+            return true
             #endif
         },
         record: nil
@@ -382,12 +388,31 @@ final class VoiceSession: ObservableObject {
                 self.phase = .offer(bytes)
                 return
             }
+            try Task.checkCancellation()
             if needsModel {
                 let prepare = self.environment.prepare
                 Task(priority: .userInitiated) { try? await prepare(effectiveHints) }
             }
             try await self.listen(hints: effectiveHints, delivery: deliverStream)
         }
+    }
+
+    func optimizeInstalledModel() {
+        run { [self] in
+            guard case .ready = try await environment.status() else {
+                throw PinnedModelFailure("Download dictation first.")
+            }
+            try await optimizeVerifiedModel()
+        }
+    }
+
+    private func optimizeVerifiedModel() async throws {
+        try Task.checkCancellation()
+        guard !Self.inUse else { throw VoiceFailure.busy }
+        phase = .optimizing
+        try await prepareInstallation(since: .now, prepare: environment.optimize)
+        try Task.checkCancellation()
+        phase = .installed
     }
 
     func install(bytes: Int64) {
@@ -398,9 +423,15 @@ final class VoiceSession: ObservableObject {
         installGeneration &+= 1
         let generation = installGeneration
         run { [self] in
+            if resume == nil, case .ready = try await environment.status() {
+                try await optimizeVerifiedModel()
+                return
+            }
+            try Task.checkCancellation()
             self.phase = .downloading(0, bytes)
             let permission = resume.map { _ in Task { await environment.requestPermission() } }
-            try await PerformanceTelemetry.shared.measure(.dictationSetup, source: .inApp) {
+            let setupStarted = ContinuousClock.now
+            do {
                 try await PerformanceTelemetry.shared.measure(.dictationInstall, source: .inApp) {
                     try await environment.install { [weak self] progress in
                         let clamped = min(progress, bytes)
@@ -412,29 +443,44 @@ final class VoiceSession: ObservableObject {
                     }
                 }
                 try Task.checkCancellation()
-                self.phase = .optimizing
-                do {
-                    try await environment.prepare(hints)
-                } catch is CancellationError where !Task.isCancelled {
-                    throw PinnedModelFailure("Dictation setup was interrupted. Try again.")
-                }
-                try Task.checkCancellation()
+            } catch {
+                let cancelled = Task.isCancelled || error is CancellationError
+                PerformanceTelemetry.shared.timed(.dictationSetup, since: setupStarted,
+                                                  outcome: cancelled ? "cancelled" : "failure", source: .inApp)
+                throw error
             }
-            guard let resume, let permission else {
-                self.phase = .installed
+            self.phase = .optimizing
+            async let prepared: Void = self.prepareInstallation(since: setupStarted) {
+                try await environment.prepare(hints)
+            }
+            let allowed = await permission?.value
+            try Task.checkCancellation()
+            if let resume, allowed == true, environment.canRecord() {
+                try await self.listen(hints: hints, delivery: resume, firstTurnAuthorized: true)
                 return
             }
-            let allowed = await permission.value
+            try await prepared
             try Task.checkCancellation()
-            guard allowed else {
+            if allowed == false {
                 DictationTiming(source: .inApp).recording("denied")
                 throw VoiceFailure.permission
             }
-            guard environment.canRecord() else {
-                self.phase = .installed
-                return
-            }
-            try await self.listen(hints: hints, delivery: resume)
+            self.phase = .installed
+        }
+    }
+
+    private func prepareInstallation(since start: ContinuousClock.Instant, prepare: @MainActor () async throws -> Void) async throws {
+        var outcome = "failure"
+        defer {
+            PerformanceTelemetry.shared.timed(.dictationSetup, since: start,
+                                              outcome: Task.isCancelled ? "cancelled" : outcome, source: .inApp)
+        }
+        do {
+            try Task.checkCancellation()
+            try await prepare()
+            outcome = "success"
+        } catch is CancellationError where !Task.isCancelled {
+            throw PinnedModelFailure(VoiceEnvironment.interruptedSetup)
         }
     }
 
@@ -531,17 +577,19 @@ final class VoiceSession: ObservableObject {
         }
     }
 
-    private func listen(hints: [String], delivery: StreamDelivery) async throws {
+    private func listen(hints: [String], delivery: StreamDelivery, firstTurnAuthorized: Bool = false) async throws {
         try Task.checkCancellation()
         guard Self.owner === self || !Self.inUse else { throw VoiceFailure.busy }
         Self.owner = self
         defer { if !Task.isCancelled { release() } }
+        var authorized = firstTurnAuthorized
         repeat {
             finishRequested = false
             insertionAttempt = nil
             partialTranscript = ""
             phase = .preparing
-            let text = try await record(hints: hints)
+            let text = try await record(hints: hints, authorized: authorized)
+            authorized = false
             try Task.checkCancellation()
             partialTranscript = ""
             guard !text.isEmpty else { throw VoiceFailure.empty }
@@ -653,7 +701,7 @@ final class VoiceSession: ObservableObject {
     }
     #endif
 
-    private func record(hints: [String]) async throws -> String {
+    private func record(hints: [String], authorized: Bool) async throws -> String {
         #if DEBUG
         let queued = nextQueuedTestAudioData()
         let singleAudio = ProcessInfo.processInfo.environment["BANANA_TEST_AUDIO"].flatMap { Data(base64Encoded: $0) }
@@ -674,7 +722,8 @@ final class VoiceSession: ObservableObject {
         #endif
         let timing = DictationTiming(source: .inApp)
         defer { timing.finish() }
-        guard await environment.requestPermission() else {
+        let permitted = authorized ? true : await environment.requestPermission()
+        guard permitted else {
             timing.recording("denied")
             throw VoiceFailure.permission
         }

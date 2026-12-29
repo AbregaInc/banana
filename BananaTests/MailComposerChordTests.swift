@@ -47,6 +47,17 @@ final class MailComposerChordTests: XCTestCase {
         XCTAssertEqual(resolve("b", shift: true), .recipient(.bcc))
     }
 
+    func testIndentShortcutsAreOnlyHandledWhenAvailable() {
+        XCTAssertEqual(resolve("["), .listMove(.outdent))
+        XCTAssertEqual(resolve("]"), .listMove(.indent))
+        XCTAssertNil(resolve("]", shift: true))
+        let chords = MailComposerChords()
+        var ran = false
+        chords.register(.listMove(.indent), owner: UUID(), enabled: { false }) { ran = true }
+        XCTAssertFalse(chords.perform(.listMove(.indent)))
+        XCTAssertFalse(ran)
+    }
+
     func testTheKeyIsReadWhateverShiftMadeOfIt() {
         XCTAssertEqual(resolve("&", shift: true), .paragraph(.number))
         XCTAssertEqual(resolve("*", shift: true), .paragraph(.bullet))

@@ -1,8 +1,73 @@
 import Combine
 import SwiftUI
 
+@MainActor @Observable
+final class PlanEditPreview {
+    private var owner: UUID?
+    private(set) var slot: CalendarEditSlot?
+    private(set) var focus: CalendarGridFocus?
+
+    func show(_ next: CalendarEditSlot?, from editor: UUID) {
+        guard next != nil || owner == editor else { return }
+        owner = next == nil ? nil : editor
+        if next?.start != slot?.start || next?.eventID != slot?.eventID {
+            focus = next.map { CalendarGridFocus(time: $0.start, itemID: $0.eventID) }
+        }
+        slot = next
+    }
+}
+
+struct PlanRailPeek {
+    let presented: Binding<Bool>
+    let sidebar: @MainActor () -> AnyView
+}
+
 extension EnvironmentValues {
+    @Entry var planRailPeek: PlanRailPeek?
+    @Entry var planPanelOccupied = false
+    @Entry var inspectedPlanID: String?
+    @Entry var planEditPreview: PlanEditPreview?
+    @Entry var planEditorPresented: Binding<Bool>?
     @Entry var showsWorkspaceChat = false
+}
+
+struct PlanGutterWidth: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+struct PlanPanelSizer: ViewModifier {
+    let railShown: Bool
+    let inspector: Double
+    @Binding var layout: PlanPanelLayout
+    @AppStorage(PlanPanelLayout.pinKey) private var pinned = false
+    @AppStorage("planMode") private var mode: PlanMode = .day
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+    @State private var gutter: CGFloat = 0
+    @State private var editing = false
+    @State private var editPreview = PlanEditPreview()
+    #if os(macOS)
+    @AppStorage("macWeekSpan") private var span: MacWeekSpan = .sevenDays
+    private var weekDays: Int { span.rawValue }
+    #else
+    private var weekDays: Int { 7 }
+    #endif
+
+    func body(content: Content) -> some View {
+        let fit = PlanPanelLayout.choose(
+            width: Double(width), days: mode == .day ? 1 : weekDays,
+            rail: railShown ? Double(ShellSidebar.width) : 0, inspector: inspector,
+            gutter: Double(gutter), pinned: pinned, accessibilityText: typeSize.isAccessibilitySize)
+        content
+            .environment(\.planEditorPresented, $editing)
+            .environment(\.planEditPreview, editPreview)
+            .onPreferenceChange(PlanGutterWidth.self) { gutter = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onChange(of: editing || width <= 0 ? nil : fit, initial: true) { _, next in
+                if let next, next != layout { layout = next }
+            }
+    }
 }
 
 struct ShellBadgeMark: View {
@@ -44,6 +109,8 @@ struct ShellSidebar: View {
     var bodyPages: [BodyPage] = []
     var bodyCurrent: BodyPage? = nil
     var openBody: (BodyPage) -> Void = { _ in }
+    var allowsPlanPin = false
+    @AppStorage(PlanPanelLayout.pinKey) private var pinned = false
     @ObservedObject private var badges = ActionBadges.shared
     @SceneStorage("shell.sidebar.planExpanded") private var planExpanded = true
     private let scope = ShellCalendarScope.shared
@@ -66,7 +133,25 @@ struct ShellSidebar: View {
         ScrollView {
             VStack(spacing: 2) {
                 ForEach(pages) { page in
-                    pageButton(page)
+                    if allowsPlanPin && current == .plan && page == .plan {
+                        HStack(spacing: 0) {
+                            pageButton(page)
+                            Button { pinned.toggle() } label: {
+                                Image(systemName: pinned ? "pin.fill" : "pin")
+                                    .font(.subheadline)
+                                    .foregroundStyle(pinned ? Color.primary : Color.secondary)
+                                    .frame(width: Self.rowHeight, height: Self.rowHeight)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(pinned ? "Unpin sidebar" : "Pin sidebar")
+                            .accessibilityHint("Keep the sidebar visible when opening event details")
+                            .accessibilityIdentifier("plan.sidebar.pin")
+                            .help(pinned ? "Unpin sidebar" : "Keep sidebar open with event details")
+                        }
+                    } else {
+                        pageButton(page)
+                    }
                 }
                 contextRows
             }
@@ -388,6 +473,7 @@ struct MessagesSourceMenu: View {
 #endif
 
 struct ShellRailToggle: View {
+    @Environment(\.planRailPeek) private var peek
     #if os(macOS)
     @Binding var shown: Bool
     #else
@@ -395,14 +481,24 @@ struct ShellRailToggle: View {
     #endif
 
     var body: some View {
-        Button { withAnimation(.snappy) { shown.toggle() } } label: {
+        let visible = shown && peek == nil
+        Button {
+            if let peek { peek.presented.wrappedValue.toggle() }
+            else { withAnimation(.snappy) { shown.toggle() } }
+        } label: {
             Image(systemName: "sidebar.leading")
         }
         #if os(iOS)
         .keyboardShortcut("s", modifiers: [.control, .command])
         #endif
-        .help(shown ? "Hide Sidebar" : "Show Sidebar")
-        .accessibilityLabel(shown ? "Hide sidebar" : "Show sidebar")
+        .popover(isPresented: peek?.presented ?? .constant(false)) {
+            if let peek {
+                peek.sidebar()
+                    .frame(width: ShellSidebar.width, height: 500)
+            }
+        }
+        .help(visible ? "Hide Sidebar" : "Show Sidebar")
+        .accessibilityLabel(visible ? "Hide sidebar" : "Show sidebar")
         .accessibilityIdentifier("shell.railToggle")
     }
 }

@@ -554,11 +554,7 @@ final class MailFixtureSource: MailSource {
             } || (!words.isEmpty && Self.filesMatch(stored.fileText, words: words)))
         default: inPlace = false
         }
-        guard inPlace else { return false }
-        if scope.filters.contains(.unread), !row.isUnread { return false }
-        if scope.filters.contains(.starred), !row.isStarred { return false }
-        if scope.filters.contains(.important), !row.isImportant { return false }
-        return true
+        return inPlace && scope.acceptsRowFlags(row)
     }
 
     private func members(of scope: MailScope) -> [MailRow] {

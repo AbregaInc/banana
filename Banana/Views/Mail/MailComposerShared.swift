@@ -1,5 +1,26 @@
 #if !BANANA_PUBLIC
 import SwiftUI
+import UniformTypeIdentifiers
+
+struct MailComposerTokenBackground: View {
+    var recipient = false
+    var outlined = false
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: recipient ? DS.Radius.chip : DS.Radius.control, style: .continuous)
+        shape.fill(Color.primary.opacity(recipient && contrast != .increased ? DS.Tint.wash : DS.Tint.subtle))
+            .overlay {
+                if outlined {
+                    shape.strokeBorder(DS.Palette.quietText.opacity(contrast == .increased ? 1 : DS.Tint.strong))
+                }
+            }
+            .padding(.vertical, recipient ? DS.Mail.recipientInset : DS.Mail.tokenInset)
+            .padding(.trailing, recipient ? DS.Mail.recipientRemoveInset : 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
 
 @MainActor
 struct MailComposerActions {
@@ -7,30 +28,18 @@ struct MailComposerActions {
     let model: MailComposerModel
     let assistant: MailComposerAssistantCoordinator
     let focused: FocusState<MailComposerModel.Field?>.Binding
-    let linking: Binding<Bool>
-    let confirmingDiscard: Binding<Bool>
 
     func escape() {
         if assistant.asking {
             assistant.closeAsking()
             focused.wrappedValue = .body
-        } else if linking.wrappedValue {
-            linking.wrappedValue = false
-            focused.wrappedValue = .body
-        } else if model.timePicker != nil {
-            model.toggleTimePicker()
-            focused.wrappedValue = .body
-        } else {
+        } else if !model.consumeEscape() {
             requestClose()
         }
     }
 
     func requestClose() {
-        if model.needsDiscardConfirmation {
-            confirmingDiscard.wrappedValue = true
-        } else {
-            session.closeComposer()
-        }
+        if session.composer === model { session.requestCloseComposer() }
     }
 }
 
@@ -50,12 +59,16 @@ private struct MailComposerLifecycle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .mailAttachmentIntake(model.files)
+            .fileImporter(isPresented: $model.isChoosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                guard actions.session.composer === model, !model.isEditingDisabled else { return }
+                if case .success(let urls) = result { model.files.add(urls) }
+            }
             .onKeyPress(.escape) {
                 actions.escape()
                 return .handled
             }
             .onChange(of: model.focusRequest, initial: true) { _, request in
-                if let request { actions.focused.wrappedValue = request.field }
+                if let request, !model.editingLink, model.timePicker == nil { actions.focused.wrappedValue = request.field }
             }
             .task(id: model.focusRequest) { await chaseCaret() }
             .onChange(of: actions.focused.wrappedValue) { previous, field in
@@ -69,15 +82,25 @@ private struct MailComposerLifecycle: ViewModifier {
                     instructing.wrappedValue = false
                 }
             }
-            .modifier(MailComposerDiscardConfirmation(isPresented: actions.confirmingDiscard) {
-                actions.session.closeComposer()
+            .alert("Missing attachment?", isPresented: Binding(
+                get: { model.attachmentQuestion != nil },
+                set: { if !$0 { model.attachmentQuestion = nil } }
+            ), presenting: model.attachmentQuestion) { question in
+                Button("Attach file…") {
+                    if actions.session.composer === model && !model.isEditingDisabled { model.isChoosingFiles = true }
+                }
+                Button(question.action) { actions.session.confirmSendWithoutAttachment(question, in: model) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .modifier(MailComposerDiscardConfirmation(isPresented: $model.confirmingDiscard) {
+                if actions.session.composer === model, model.needsDiscardConfirmation { actions.session.closeComposer() }
             })
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MailID.composer)
     }
 
     private func chaseCaret() async {
-        guard let request = model.focusRequest else { return }
+        guard let request = model.focusRequest, !model.editingLink, model.timePicker == nil else { return }
         await MailCaretChase.run(
             isWanted: { !Task.isCancelled && model.isAsking(for: request) },
             isThere: { actions.focused.wrappedValue == request.field },
@@ -92,38 +115,92 @@ extension View {
     }
 }
 
+struct MailIdentityWarning: View {
+    let notice: MailComposerModel.IdentityNotice
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(DS.Palette.warning)
+                .accessibilityHidden(true)
+            Text(notice.rawValue)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(DS.Mail.composerFieldFont)
+        .padding(.bottom, DS.Space.xs)
+        .accessibilityElement(children: .combine)
+        .onAppear { AccessibilityNotification.Announcement(notice.rawValue).post() }
+    }
+}
+
+struct MailComposerHeaderLabel<Content: View>: View {
+    var disclosure = true
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        HStack(spacing: DS.Space.hair) {
+            content()
+            if disclosure {
+                Image(systemName: "chevron.down")
+                    .fontWeight(.semibold)
+                    .imageScale(.small)
+            }
+        }
+        .font(DS.Mail.composerFieldFont)
+        .foregroundStyle(DS.Palette.quietText)
+    }
+}
+
 struct MailComposerFields: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     @ObservedObject var assistant: MailComposerAssistantCoordinator
     let focused: FocusState<MailComposerModel.Field?>.Binding
-    @Binding var linking: Bool
-    var sheetTitle: String? = nil
-    var compactRecipients = false
-    var showsSubject = true
     var toolsBelow = false
-    var showsSignatureAndQuote = true
+    @Environment(\.mailComposerBox) private var box
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var showsSubject: Bool { box == nil || model.host == nil || model.replyStyle == .forward }
+    private var showsSaveStatus: Bool { box == nil || typeSize.isAccessibilitySize }
 
     var body: some View {
         if session.isSample {
             MailSampleChip(text: "Sample \u{2014} nothing is really sent")
                 .accessibilityIdentifier(MailID.composerSampleNote)
         }
-        if let sheetTitle { Text(sheetTitle).font(.headline) }
         if model.isForeign, !model.isResolving, let url = model.gmailDraftsURL {
             Link("Continue in Gmail", destination: url)
         }
         if model.failed { MailComposerLoadFailureBanner(retry: { model.retryLoad() }) }
-        if !session.isSample { MailDraftSaveStatus(title: model.syncStatusTitle) }
-        MailRecipientsView(model: model, focused: focused, compact: compactRecipients).disabled(model.isEditingDisabled)
-        if showsSubject {
-            MailSubjectRow(model: model, focused: focused).disabled(model.isEditingDisabled)
+        if showsSaveStatus, !session.isSample, let title = model.syncStatusTitle {
+            MailDraftSaveStatus(title: title)
         }
-        MailDivider(axis: .horizontal)
+        if box != nil, model.identityNotice == .signature {
+            MailIdentityWarning(notice: .signature)
+        }
+        let writing = showsSubject ? model.writingSummary(focused: focused.wrappedValue) : nil
+        VStack(alignment: .leading, spacing: DS.Mail.composerFieldSpacing(typeSize)) {
+            MailRecipientsView(model: model, focused: focused, compact: box != nil, writing: writing)
+            if showsSubject {
+                MailSubjectRow(model: model, focused: focused, writing: writing != nil)
+                    .id(MailComposerModel.Field.subject)
+            }
+            MailDivider(axis: .horizontal)
+        }
+        .disabled(model.isEditingDisabled)
         MailComposerBodyArea(session: session, model: model, focused: focused,
-                             linking: $linking, toolsBelow: toolsBelow).disabled(model.isEditingDisabled)
-        if showsSignatureAndQuote {
+                             linking: $model.editingLink, toolsBelow: toolsBelow).disabled(model.isEditingDisabled)
+        if box == nil {
+            if model.identityNotice == .signature {
+                MailIdentityWarning(notice: .signature)
+            }
             MailSignatureBlock(model: model).disabled(model.isEditingDisabled)
+        } else if box == .full, let part = model.signature, !model.isChangingIdentity {
+            MailSignaturePreview(part: part)
+                .accessibilityIdentifier(MailID.composerSignature)
+        }
+        if box != .docked {
             if let quote = model.quote { MailQuotedBlock(part: quote) }
         }
         MailComposerAIOutcomeSection(session: session, model: model, assistant: assistant)

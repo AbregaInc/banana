@@ -100,7 +100,9 @@ enum ShellLayout: Equatable, Sendable {
 
     static let railColumn: Double = 206
     static let macRailColumn: Double = 202
-
+    static let macDetailsColumn: Double = 350
+    static let inspectorColumn: Double = 340
+    static let inspectorBounds = 320.0...420.0
 }
 
 enum WorkspacePanel: Equatable {
@@ -141,6 +143,38 @@ struct PlanAttentionRoutineHandoff<Item> {
         let item = pending
         pending = nil
         return item
+    }
+}
+
+struct PlanDayAgenda: Equatable, Sendable {
+    var requested = false
+    var hasRoom = false
+
+    var visible: Bool { requested && hasRoom }
+
+    static func fits(width: Double, day: Bool, occupied: Bool, accessibilityText: Bool) -> Bool {
+        day && !occupied && !accessibilityText && width >= 800
+    }
+}
+
+enum PlanPanelLayout: Equatable, Sendable {
+    static let pinKey = "planSidebarPinned"
+
+    case inline
+    case tucked
+    case sheet
+
+    static func choose(width: Double, days: Int, rail: Double, inspector: Double, gutter: Double,
+                       pinned: Bool, accessibilityText: Bool) -> Self {
+        guard !accessibilityText else { return .sheet }
+        let count = min(7, max(1, days))
+        let minimum = max(425, Double(count) * PlanPaging.minimumDayWidth)
+        let readable = count == 1 ? minimum : max(minimum, Double(count) * 144 + gutter)
+        let beside = width - inspector
+        guard beside >= minimum else { return .sheet }
+        if rail == 0 || beside - rail >= readable { return .inline }
+        if pinned || count == 1 { return .sheet }
+        return .tucked
     }
 }
 
@@ -589,6 +623,29 @@ enum PlanPaging {
 
     static func shell(bottomBar: Bool, wide: Bool) -> Shell {
         wide ? .wide : bottomBar ? .bottomBar : .classic
+    }
+
+    static let minimumDayWidth: Double = 100
+
+    static func visibleDays(in width: Double, dayMode: Bool) -> Int {
+        dayMode ? 1 : width >= 7 * minimumDayWidth ? 7 : width >= 520 ? 5 : 3
+    }
+
+    static func visibleStart(first: Int?, selected: Int, days: Int, revealingSelection: Bool) -> Int {
+        let count = min(7, max(1, days))
+        let selection = min(6, max(0, selected))
+        let start = min(7 - count, max(0, first ?? selection))
+        guard revealingSelection else { return start }
+        if selection < start { return selection }
+        if selection >= start + count { return selection - count + 1 }
+        return start
+    }
+
+    static func dates(week: Date, first: Int, days: Int, calendar: Calendar = .current,
+                      locale: Locale = .current) -> String {
+        let offset = visibleStart(first: first, selected: first, days: days, revealingSelection: false)
+        let start = calendar.date(byAdding: .day, value: offset, to: week) ?? week
+        return dates(start: start, days: days, calendar: calendar, locale: locale)
     }
 
     static func drawsDateLine(_ shell: Shell) -> Bool {

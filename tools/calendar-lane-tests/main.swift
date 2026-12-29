@@ -108,6 +108,55 @@ func mobileItems(_ intervals: [Interval]) -> [CalendarLanePlan.MobileItem] {
     }
 }
 
+for step in 0...2048 {
+    let width = CGFloat(step) / 4
+    let desktop = CalendarLanePlan.desktopCapacity(width: width)
+    let mobile = CalendarLanePlan.visibleMobileLanes(width: width)
+    for (count, inset, minimum) in [(desktop, CalendarLanePlan.desktopInset, CGFloat(58)),
+                                    (mobile, CalendarLanePlan.mobileInset, CGFloat(48))] {
+        var previous: CGFloat?
+        for lane in 0..<count {
+            let frame = CalendarLanePlan.horizontalSpan(width: width, inset: inset, lane: lane, lanes: count, span: 1)
+            check(frame.lowerBound >= 0 && frame.upperBound <= width, "a visible lane fits its column")
+            if count > 1 {
+                check(frame.upperBound - frame.lowerBound >= minimum - 0.0001, "an added lane must be readable")
+            }
+            if let previous { check(abs(frame.lowerBound - previous - 2) < 0.0001, "adjacent lanes keep their gap") }
+            previous = frame.upperBound
+        }
+        let full = CalendarLanePlan.horizontalSpan(width: width, inset: inset, lane: 0, lanes: count, span: count)
+        check(abs(full.upperBound - full.lowerBound - max(0, width - 2 * inset)) < 0.0001, "a full span uses only the available space")
+    }
+}
+for width in [CGFloat.infinity, -.infinity, .nan] {
+    check(CalendarLanePlan.desktopCapacity(width: width) == 1 && CalendarLanePlan.visibleMobileLanes(width: width) == 1,
+          "unknown viewport width keeps one fallback lane")
+}
+
+
+
+for width in [CGFloat(64), 80, 100, 125, 126, 144, 185, 186, 220, 880] {
+    let capacity = CalendarLanePlan.desktopCapacity(width: width)
+    let expected = width >= 186 ? 3 : width >= 126 ? 2 : 1
+    check(capacity == expected, "each extra lane gets at least 58 points after insets")
+    if CalendarLanePlan.hasRoomForBadge(width: width, badge: 38) {
+        check((width - 38 - 8 - 2 * CGFloat(capacity - 1)) / CGFloat(capacity) >= 58,
+              "a nearby overflow button cannot cover the event title")
+    }
+    let entries = (0..<12).map { interval("busy-\($0)", 60, 900) } + [interval("next", 900, 960)]
+    let inputs = mobileItems(entries)
+    let original = CalendarLanePlan.slots(inputs, capacity: capacity)
+    for index in inputs.indices {
+        let focused = CalendarLanePlan.revealing(index, in: inputs, slots: original, capacity: capacity)
+        check(focused[index] != nil, "an inspected event remains visible in a compressed day")
+        check(focused.compactMap { $0 }.count == capacity + 1, "all other entries remain in overflow")
+        check(focused.last == original.last, "a meeting at the exact end stays in its own slot")
+        if original[index] != nil { check(focused == original, "visible events never swap lanes") }
+    }
+    check(CalendarLanePlan.revealing(nil, in: inputs, slots: original, capacity: capacity) == original,
+          "dismissing inspection restores the original lanes")
+}
+
 let tomorrow = Date(timeIntervalSince1970: 86400)
 let twoDays = (0..<200).map { i -> Interval in
     let start = Double(i / 100 * 86400 + i % 100 * 600)

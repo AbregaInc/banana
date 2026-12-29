@@ -3,6 +3,10 @@ import SwiftUI
 struct CalendarSettingsName: View {
     let name: String
 
+    static func groupedLabels(for calendars: [GoogleCalendar]) -> [String: String] {
+        TaskCalendarChoice.groupedLabels(calendars.map { ($0.id, $0.displayTitle, $0.accountEmail) }) { $0 }
+    }
+
     var body: some View {
         let parts = name.split(separator: "\n", maxSplits: 1)
         VStack(alignment: .leading, spacing: DS.Space.hair) {
@@ -37,7 +41,7 @@ struct IndividualCalendarsView: View {
         Form {
             let available = calendars
             let byAccount = Dictionary(grouping: available, by: \.accountEmail)
-            let labels = TaskCalendarChoice.groupedLabels(available.map { ($0.id, $0.displayTitle, $0.accountEmail) }) { $0 }
+            let labels = CalendarSettingsName.groupedLabels(for: available)
             Section {
                 let picker = Picker("Calendar control", selection: $control) {
                     ForEach(Control.allCases, id: \.self) { Text($0.rawValue).tag($0) }

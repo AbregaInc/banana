@@ -26,12 +26,13 @@ final class MailReplyReadinessTests: XCTestCase {
         XCTAssertTrue(composer.hasNothingToSay)
     }
 
-    func testAForwardOrANewEmailWithNoWordsOfItsOwnCanStillBeSent() async {
+    func testAForwardAndASubjectOnlyNewEmailCanStillBeSent() async {
         let h = MailWriteHarness()
         let forward = await h.reply(to: "q3") { .forward($0) }
         XCTAssertFalse(forward.hasNothingToSay, "a forward carries the forwarded email")
         let fresh = MailWriteHarness()
         let new = await fresh.newMessage()
+        new.subject = "Thank you"
         XCTAssertFalse(new.hasNothingToSay, "a new email may be all subject")
     }
 
