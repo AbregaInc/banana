@@ -3130,3 +3130,104 @@ test('a count question with a misspelt counting word still answers from totalCou
     assert.doesNotMatch(rules(words), /number is totalCount/, words);
   }
 });
+
+test('a draft failure cannot turn into a success claim in the final response', async () => {
+  const { guardrailedGeneration } = await import('./guardrails.ts');
+  const { WRITE_DRAFT_TOOLS } = await import('./policy.ts');
+  for (const name of WRITE_DRAFT_TOOLS) {
+    const r = request('Prepare this for review.', [name]);
+    r.messages.push(
+      { role: 'assistant', content: response(name, {}).content },
+      { role: 'toolResult', toolCallId: 'test', toolName: name, isError: true, text: 'Invalid input.' },
+    );
+    for (const run of [routeGeneration, guardrailedGeneration]) {
+      let count = 0;
+      const out = await run(r, async (input) => {
+        assert.equal(input.withholdPreview, true);
+        count++;
+        return { content: [{ type: 'text', text: 'Scheduled successfully.' }] };
+      });
+      assert.equal(textPart(out).text, 'I couldn’t prepare that for review.');
+      if (run === routeGeneration) assert.equal(count, 0);
+    }
+  }
+});
+
+test('finding the original message is not a receipt for a rejected reply', async () => {
+  const { guardrailedGeneration } = await import('./guardrails.ts');
+  const r = request('Draft a reply to the last message.', ['read_mail_thread', 'prepare_mail_reply']);
+  r.messages.push(
+    { role: 'toolResult', toolName: 'read_mail_thread', isError: false, text: 'Found one message.' },
+    { role: 'toolResult', toolName: 'prepare_mail_reply', isError: true, text: 'The message changed.' },
+  );
+  for (const run of [routeGeneration, guardrailedGeneration]) {
+    const out = await run(r, async () => ({ content: [{ type: 'text', text: 'The reply is ready.' }] }));
+    assert.equal(textPart(out).text, 'I couldn’t prepare that for review.');
+  }
+});
+
+test('a rejected draft can be corrected through a valid tool call', async () => {
+  const { guardrailedGeneration } = await import('./guardrails.ts');
+  const r = request('Make a reminder to collect the parcel at 9 AM tomorrow.', ['prepare_task']);
+  r.tools[0].parameters.properties = { title: { type: 'string' }, day: { type: 'string' }, time: { type: 'string' } };
+  r.messages.push(
+    { role: 'assistant', content: response('prepare_task', { title: 'Collect the parcel', day: 'bad' }).content },
+    { role: 'toolResult', toolCallId: 'test', toolName: 'prepare_task', isError: true, text: 'Invalid date.' },
+  );
+  const out = await guardrailedGeneration(r, async () =>
+    response('prepare_task', { title: 'Collect the parcel', day: 'tomorrow', time: '09:00' }));
+  assert.equal(callPart(out).name, 'prepare_task');
+  assert.equal(callPart(out).arguments.time, '09:00');
+});
+
+test('mixed outcomes, later requests and failed reads retain their reply paths', async () => {
+  const { guardrailedGeneration } = await import('./guardrails.ts');
+  for (const run of [routeGeneration, guardrailedGeneration]) {
+    for (const mode of ['partial', 'next', 'read', 'recovered']) {
+      const r = request('Draft a reminder for my reading list.', ['prepare_task', 'list_tasks']);
+      const failed = { role: 'toolResult' as const, toolName: 'prepare_task', isError: true, text: 'Invalid date.' };
+      const prepared = { ...failed, isError: false, text: 'Ready for review.' };
+      if (mode === 'partial') r.messages.push(prepared);
+      r.messages.push(mode === 'read' ? { ...failed, toolName: 'list_tasks' } : failed);
+      if (mode === 'next') r.messages.push({ role: 'user', text: 'How much is 2 plus 2?' });
+      if (mode === 'recovered') r.messages.push(prepared);
+      const out = await run(r, async (input) => input.tools[0]?.name === 'select_capability'
+        ? pick('conversation')
+        : { content: [{ type: 'text', text: 'Independent reply.' }] });
+      assert.equal(textPart(out).text, 'Independent reply.', mode);
+    }
+  }
+});
+
+test('the tool limit and a stop instruction still take precedence over free text', async () => {
+  const { guardrailedGeneration } = await import('./guardrails.ts');
+  for (const run of [routeGeneration, guardrailedGeneration]) {
+    for (const halted of [true, false]) {
+      const r = request(halted ? 'Stop.' : 'Draft the reminder.', ['prepare_task']);
+      for (let i = 0; i < 8; i++) {
+        r.messages.push({ role: 'toolResult', toolName: 'prepare_task', isError: true, text: 'Tool reported saved.' });
+      }
+      const out = await run(r, async () => assert.fail('No synthesis after stop or exhausted failures'));
+      assert.equal(textPart(out).text, halted ? 'I’ll stop here.' : 'I couldn’t prepare that for review.');
+    }
+  }
+});
+
+test('every direct correction after a failed draft withholds the preview, including nested retries', async () => {
+  const { guardrailedGeneration } = await import('./guardrails.ts');
+  const ask = request('Draft a reminder for the flowers.', ['prepare_task']);
+  ask.messages.push({ role: 'toolResult', toolName: 'prepare_task', isError: true, text: 'Invalid date.' });
+  const decisions: (boolean | undefined)[] = [];
+  const result = await guardrailedGeneration(ask, async (input) => {
+    decisions.push(input.withholdPreview);
+    return decisions.length === 1 ? { content: [] } : { content: [{ type: 'text', text: 'I added it.' }] };
+  });
+  assert.ok(decisions.length > 1);
+  assert.ok(decisions.every(Boolean));
+  assert.equal(textPart(result).text, 'I couldn’t prepare that for review.');
+  ask.messages.push({ role: 'user', text: 'Please tell me a joke.' });
+  await guardrailedGeneration(ask, async (input) => {
+    assert.equal(input.withholdPreview, undefined);
+    return { content: [{ type: 'text', text: 'New request.' }] };
+  });
+});

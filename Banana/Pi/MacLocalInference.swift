@@ -973,8 +973,10 @@ final class MacLocalInference: ObservableObject {
             var requestBytes: Int
             var ttftMs: Int?
             if shouldStream, let onTextDelta {
+                let preview = LocalInferenceTransport.permitsLivePreview(input)
                 let streamed = try await sendStreamingCompletion(
-                    payload: primaryPayload, config: config, child: child, started: started, onTextDelta: onTextDelta)
+                    payload: primaryPayload, config: config, child: child, started: started,
+                    onTextDelta: { text in if preview { onTextDelta(text) } })
                 json = streamed.json
                 requestBytes = streamed.requestBytes
                 ttftMs = streamed.ttftMs

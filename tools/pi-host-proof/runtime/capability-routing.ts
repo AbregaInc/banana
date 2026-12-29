@@ -1,5 +1,5 @@
 import { relativeDay, requestClock } from './clock-context.ts';
-import { priorProposalContext, turnAccess, writePermissions } from './policy.ts';
+import { draftFailureReply, failedDraftOnly, priorProposalContext, turnAccess, writePermissions } from './policy.ts';
 import { compactPriorToolResults } from './context-archive.ts';
 import { availabilityCommand, availabilityPeriod, directAgendaCommand, explicitTimedEvent, nutritionCommand, requestsUnsupportedAction } from './command-contracts.ts';
 import { loggedMealLookup, needsMealScope, nutrientMetrics, permitsFoodRead } from './nutrition-presentation.ts';
@@ -2132,6 +2132,7 @@ export async function routeGeneration(
   if (scope.stopped) return text('I’ll stop here.');
   if (scope.mailRefusal) return text('I can’t read mail without your permission. I’ll leave it closed.');
   if (scope.mail === 'clarify') return text('What should I check, and where?');
+  if (failedDraftOnly(request.messages)) return text(draftFailureReply);
   const visibleChart = chartContext(request);
   request = { ...request, tools: request.tools.filter(tool => !scope.prohibits(tool.name)
     && (tool.name !== 'filter_nutrition' || visibleChart.active)

@@ -17,6 +17,22 @@ final class LocalInferenceTransportTests: XCTestCase {
         XCTAssertThrowsError(try LocalInferenceTransport.pairedPayload(#"{"messages":[]}"#, recipient: "fixture-peer"))
     }
 
+    func testSuppressedPreviewsRemainLocalWhileTheStreamStillRuns() throws {
+        var request = input()
+        XCTAssertTrue(LocalInferenceTransport.permitsLivePreview(request))
+        request["withholdPreview"] = true
+        request["pairedRecipient"] = "fixture-peer"
+        let raw = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+        let encoded = try LocalInferenceTransport.pairedPayload(raw, recipient: "fixture-peer")
+        let received = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [String: Any])
+        XCTAssertFalse(LocalInferenceTransport.permitsLivePreview(received))
+        let sent = try LocalInferenceTransport.payload(received, serverModel: "mlx/test", maxTokens: 8192, backend: .mlxServe, stream: true)
+        XCTAssertEqual(sent["stream"] as? Bool, true)
+        XCTAssertNil(sent["withholdPreview"])
+        request["withholdPreview"] = false
+        XCTAssertTrue(LocalInferenceTransport.permitsLivePreview(request))
+    }
+
     func testPreservesReasoningToolsAndFailedResults() throws {
         let request = input([
             ["role": "assistant", "content": [["type": "thinking", "thinking": "Context"], ["type": "text", "text": "Looking"],
