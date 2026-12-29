@@ -53,13 +53,26 @@ final class SharedReadTests: XCTestCase {
     func testACallerArrivingDuringAReadWaitsForItAndSkipsWhenItLeftThingsFresh() async {
         let shared = SharedRead()
         let source = Source()
+        let reading = expectation(description: "the first read is under way")
+        let arrived = expectation(description: "the second caller arrived")
+        var finishRead: CheckedContinuation<Void, Never>?
         let first = Task { @MainActor in
+            await shared.run(after: {}, if: { !source.fresh }) {
+                await withCheckedContinuation { finishRead = $0; reading.fulfill() }
+                await source.read()
+            }
+        }
+        await fulfillment(of: [reading], timeout: 10)
+        XCTAssertTrue(shared.isReading)
+        let second = Task { @MainActor in
+            arrived.fulfill()
             await shared.run(after: {}, if: { !source.fresh }) { await source.read() }
         }
-        await Task.yield()
-        XCTAssertTrue(shared.isReading)
-        await shared.run(after: {}, if: { !source.fresh }) { await source.read() }
+        await fulfillment(of: [arrived], timeout: 10)
+        XCTAssertEqual(source.reads, 0)
+        finishRead?.resume()
         await first.value
+        await second.value
         XCTAssertEqual(source.reads, 1)
     }
 
