@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.1.0 (265)</title>
-      <description>Save Home and Work in Travel and choose where directions usually start.</description>
+      <title>Banana Beta 1.1.0 (266)</title>
+      <description>Sign in first on a new device and your settings, email and calendars come with you.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-265/Banana.dmg" length="423104958" type="application/octet-stream" sparkle:version="265" sparkle:shortVersionString="1.1.0" sparkle:edSignature="A8cGitG914qhxd7N+FAuYkK4efY9vo/2eTeiRcgmZ1Ly3JXNgY41eWU4t/WW7vZGSo7EkfECLPU4H0kqEACzDQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-266/Banana.dmg" length="423123022" type="application/octet-stream" sparkle:version="266" sparkle:shortVersionString="1.1.0" sparkle:edSignature="mkg3wC4B0h9RPhv2t6CC38WQDgJaVISZ0tPiVDiphUFgiN2pMj//6qLx1tIi+yD1ItFHlqjQFg0VhbDOh97SDw==" />
     </item>
   </channel>
 </rss>
