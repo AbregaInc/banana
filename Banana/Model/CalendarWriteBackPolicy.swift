@@ -141,6 +141,15 @@ struct BlockRemovalGate: Codable, Equatable {
     }
 }
 
+enum ChosenRemovals {
+    static func split(_ keys: Set<String>, calendarOf: (String) -> String?, chosen: Set<String>,
+                      choiceIsKnown: Bool) -> (asked: Set<String>, unexpected: Set<String>) {
+        guard choiceIsKnown else { return ([], keys) }
+        let asked = keys.filter { key in calendarOf(key).map { !chosen.contains($0) } ?? false }
+        return (asked, keys.subtracting(asked))
+    }
+}
+
 enum MassRemovalGuard {
     static let minimumCount = 20
     static let maximumShare = 1.0 / 3.0
@@ -156,6 +165,9 @@ enum WriteBackDestinations {
         let titles: [String]
         let accountEmail: String
         let isOwner: Bool
+        var isPrimary = false
+
+        func startsOn(everyOwnCalendar: Bool) -> Bool { isOwner && (isPrimary || everyOwnCalendar) }
     }
 
     struct Identity: Hashable, Sendable {
@@ -191,12 +203,11 @@ enum WriteBackDestinations {
 
     static func destinations(_ calendars: [Calendar], excludedIDs: Set<String>,
                              excludedIdentities: Set<Identity>,
-                             includedShared: Set<String>) -> [String] {
+                             includedShared: Set<String>, everyOwnCalendar: Bool = true) -> [String] {
         let excluded = excluded(calendars, ids: excludedIDs, identities: excludedIdentities)
         return calendars.filter { calendar in
-            calendar.isOwner
-                ? !excluded.contains(calendar.infoID)
-                : includedShared.contains(calendar.infoID) && !excluded.contains(calendar.infoID)
+            !excluded.contains(calendar.infoID)
+                && (calendar.startsOn(everyOwnCalendar: everyOwnCalendar) || includedShared.contains(calendar.infoID))
         }
         .map(\.infoID)
         .sorted()
@@ -208,6 +219,17 @@ enum WriteBackItemID {
         guard let reminderID, let external = reminderExternalID, !external.isEmpty,
               id.hasPrefix("task:\(reminderID)") else { return id }
         return "task:\(external)" + id.dropFirst("task:\(reminderID)".count)
+    }
+}
+
+enum BusyCopyPass {
+    static let longest: TimeInterval = 10 * 60
+
+    enum Verdict: Equatable { case go, skipCalendar, startAgain }
+
+    static func verdict(calendarID: String, chosen: [String], enabled: Bool, started: Date, now: Date) -> Verdict {
+        if now.timeIntervalSince(started) > longest { return .startAgain }
+        return enabled && chosen.contains(calendarID) ? .go : .skipCalendar
     }
 }
 

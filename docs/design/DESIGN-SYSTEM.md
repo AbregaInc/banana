@@ -175,16 +175,19 @@ three of those in a column are thin, one colour, and easy to pass over.
 
 ## First run — `OnboardingView`, `OnboardingFlow`, `OnboardingScenes`
 Since 6 Nov 2026, led by Banana (the mascot) on every page, and built from artwork the owner
-accepted (`output/imagegen/onboarding-v12`, outside the tree): the welcome, what Banana looks
-after, "When do you wake up?", "When do you wind down?", then the calendar's pages: connect
-(one Google screen for Calendar and, in builds with Email, Email too: two rows, both on; Email
+accepted (`output/imagegen/onboarding-v12`, outside the tree). Since 28 Dec 2026 signing in comes
+straight after the welcome, on iPhone, iPad and Mac. Someone whose account another device already
+uses goes from there to their own day and is asked nothing. Everyone else is asked what Banana looks
+after, "When do you wake up?" and "When do you wind down?", then sees the calendar's pages.
+Answers given without signing in carry no edit time, so an account joined later keeps its own.
+Connect is one page (one Google screen for Calendar and, in builds with Email, Email too: two rows, both on; Email
 starts only if Gmail was granted and the account is offered Email, otherwise it stays off quietly
 and the service forgets the unused Mail grant; Stable reads as Calendar alone and "Connecting only
 reads your calendars"), what makes you busy (Show and Busy per calendar, two system switches;
 shared calendars start shown and not busy), copy busy time (only with a calendar of your own and
 no answer yet; the numbers come from `BusyCopyPlanner`, the planner the write-back pass uses, and
 are planned again before the yes is applied), and a receipt (Shown, Busy, Copies). Without a
-calendar the app opens after the connect page. "Keep viewing only" is a success, not a skip.
+calendar the app opens after the questions. "Keep viewing only" is a success, not a skip.
 The page is saved as it shows, so a relaunch or a trip to Google's sign-in comes back to it.
 
 Look: the ivory page (`Brand.ivory`), the website's ink (`Brand.night`) for type and the main
@@ -195,8 +198,9 @@ is one image per page (`Mascot…` in Brand.xcassets) with that page's pose and 
 where it overlaps colour, rising above the band, never sunk into it. Banana is a rounded square
 (about 1:1, never stretched; the image is always aspect-fit), drawn last in every picture: nothing
 covers him, and he stays inside the picture so no words or controls reach him (`FirstRunArt`,
-checked by `OnboardingFlowTests`). The modules page no longer offers Email; the receipt lists
-Calendar and, where the build has it, Email. Words and controls are
+checked by `OnboardingFlowTests`). The modules page lists Email as always on,
+beside the plan, when the account has it; the receipt lists Calendar and, where the build has it,
+Email. Words and controls are
 never in a picture. An iPad or a Mac window gets the same page in a 560-pt column, the bands
 running out to the window's edges. Debug routes: `--onboarding-step <name>`, and
 `--onboarding-sample` for the calendar pages (a simulator has no Google account).

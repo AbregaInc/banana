@@ -339,6 +339,11 @@ final class SyncFoundationTests: XCTestCase {
             XCTAssertEqual(try tx.waitingIDs(type: type, .refused), ["held"])
             XCTAssertEqual(try tx.waitingIDs(type: type, .redeliver), ["again", "later"])
             XCTAssertTrue(try tx.waitingIDs(type: "absent", .redeliver).isEmpty)
+            XCTAssertFalse(try tx.hasRecord(notWrittenBy: "phone"), "records without clocks came from nobody")
+            let elsewhere = try Row.fetchAll(tx.db, sql: "EXPLAIN QUERY PLAN " + MirrorTransaction.recordFromElsewhereSQL,
+                                             arguments: ["suffix": ".phone"]).map { $0["detail"] as String }.joined(separator: "\n")
+            XCTAssertEqual(elsewhere.components(separatedBy: "SCAN record").count, 2, elsewhere)
+            XCTAssertFalse(elsewhere.contains("TEMP B-TREE"), elsewhere)
             for state in [RecordMirror.Waiting.redeliver, .refused] {
                 let plan = try Row.fetchAll(tx.db, sql: "EXPLAIN QUERY PLAN " + MirrorTransaction.waitingReplaySQL,
                                             arguments: [type, state.rawValue])

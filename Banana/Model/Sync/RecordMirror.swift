@@ -348,6 +348,15 @@ struct MirrorTransaction {
         try db.execute(sql: "UPDATE seedPending SET rejected = 1 WHERE type = ? AND id = ?", arguments: [key.type, key.id])
     }
 
+    static let recordFromElsewhereSQL = """
+        SELECT EXISTS (SELECT 1 FROM record, json_each(record.clocks)
+                       WHERE record.deleted IS NULL AND substr(json_each.value, -length(:suffix)) <> :suffix)
+        """
+
+    func hasRecord(notWrittenBy device: String) throws -> Bool {
+        try Bool.fetchOne(db, sql: Self.recordFromElsewhereSQL, arguments: ["suffix": "." + device]) ?? false
+    }
+
     func seedCounts() throws -> (waiting: Int, rejected: Int) {
         let waiting = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM seedPending WHERE rejected = 0") ?? 0
         let rejected = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM seedPending WHERE rejected = 1") ?? 0

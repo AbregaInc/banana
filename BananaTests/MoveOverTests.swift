@@ -912,6 +912,17 @@ final class MoveOverTests: XCTestCase {
         XCTAssertTrue(phone.state.returningChecked)
     }
 
+    func testASpaceHoldingOnlyThisDevicesRecordsIsNotSomeoneComingBack() async throws {
+        server.inject(extra, "own", set: item("A"), clock: HLC(ms: 1_760_000_000_000, counter: 0, device: "phone").text)
+        let store = TestStore(types: [extra])
+        var returned = 0
+        let phone = move("phone", hub: true, engine: try await engine("phone", hub: true, store: store),
+                         channels: [], adapters: [store], modes: modes("phone"), returning: { returned += 1 })
+        await phone.start(listening: false)
+        XCTAssertTrue(phone.state.returningChecked)
+        XCTAssertEqual(returned, 0, "a new person's own first records must not close their first run")
+    }
+
     private func waitUntil(timeout: TimeInterval = 5, _ condition: @escaping () -> Bool) async throws {
         let end = Date().addingTimeInterval(timeout)
         while !condition() {

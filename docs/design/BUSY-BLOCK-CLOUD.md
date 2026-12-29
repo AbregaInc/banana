@@ -34,3 +34,15 @@ and [conditional modification](https://developers.google.com/workspace/calendar/
 Its [insert API](https://developers.google.com/workspace/calendar/api/v3/reference/events/insert)
 does not guarantee collision detection at creation time. The implementation therefore reuses
 SQLite/D1 claims and the existing journal rather than relying on matching event IDs alone.
+
+## What people see and control
+
+- A new setup copies to each account's main calendar. Any other calendar is turned on by the person.
+  Setups that already copied keep their calendars.
+- A pass checks the current choice before each write and starts again after ten minutes, so a pass
+  that slept never writes an old plan.
+- Leaving a calendar removes its copies without a second question. Events that vanish from a chosen
+  calendar still go through the mass-removal stop. A device with no known choice treats every removal
+  as unexpected.
+- Settings shows `BusyCopyNotice` only when there is work or a problem: one sentence, one action. A
+  change the service is still finishing is not a problem.

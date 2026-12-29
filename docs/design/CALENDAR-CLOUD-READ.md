@@ -62,7 +62,10 @@ accepted from clients. Provider requests remain fixed to Google's Calendar API.
 
 For eligible accounts, `GoogleCalendarService` uses this transport for calendar lists, details,
 searches and incremental event reads. Existing native windows, caches, normalization and failed
-read retention remain in place. This avoids splitting the native 114-day working window into
+read retention remain in place. The calendar accounts on a device are its own Google sign-ins plus
+every calendar account `/v1/account` lists (`LinkedGoogleAccounts`), so one sign-in brings all of
+them to a new device. An account whose access lapsed stays listed and asks to be signed in again.
+This avoids splitting the native 114-day working window into
 many eight-day snapshots. `/snapshot` and `/window` remain separate bounded contracts.
 
 Page and sync tokens are encrypted, expire, and are bound to the Banana account, Google grant,

@@ -136,3 +136,30 @@ final class ScreensOpenUITest: XCTestCase {
         #endif
     }
 }
+
+final class BusyBlockNoticeUITest: XCTestCase {
+    func testEachProblemSaysWhatHappenedWithOneWayOut() {
+        let expected = [
+            "signIn": "Sign In", "unreadable": "Try Again", "choose": "Choose Calendars",
+            "confirm": "Remove Busy Blocks", "failed": "Try Again", "removing": nil,
+        ]
+        for (name, action) in expected.sorted(by: { $0.key < $1.key }) {
+            let app = XCUIApplication()
+            app.launchArguments = ["--settings", "--settings-page", "calendar", "--busy-notice=\(name)", "--disable-icloud",
+                                   "--no-space-sync", "-onboardingCompleted", "YES", "-calendarWriteBack.enabled", "YES"]
+            app.launch()
+            let notice = app.descendants(matching: .any)["busyBlocks.notice"].firstMatch
+            XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 20))
+            XCTAssertTrue(notice.waitForExistence(timeout: 5) && notice.isHittable, "\(name) is not explained where the page opens")
+            let button = app.buttons["busyBlocks.noticeAction"].firstMatch
+            if action != nil { XCTAssertTrue(button.isHittable, "\(name) hides its way out") }
+            XCTAssertEqual(button.exists ? button.label : nil, action, name)
+            XCTAssertFalse(app.staticTexts["Needs attention"].exists, name)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "busy-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+            app.terminate()
+        }
+    }
+}

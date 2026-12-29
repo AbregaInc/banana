@@ -68,8 +68,18 @@ final class RoutineStore: ObservableObject {
         return removed
     }
 
+    private static let answeredKey = "routinesAnsweredBeforeSignIn"
+
+    func answeredBeforeSignIn(_ id: UUID) {
+        let known = UserDefaults.standard.stringArray(forKey: Self.answeredKey) ?? []
+        guard !known.contains(id.uuidString) else { return }
+        UserDefaults.standard.set(known + [id.uuidString], forKey: Self.answeredKey)
+    }
+
     func dropRedundantDefaults(order: [UUID: Int64]) {
-        let redundant = Routine.redundantDefaults(in: routines, templates: Self.seed(), order: order)
+        let answered = Set((UserDefaults.standard.stringArray(forKey: Self.answeredKey) ?? []).compactMap(UUID.init(uuidString:)))
+        let redundant = Routine.redundantDefaults(in: routines, templates: Self.seed(), order: order, answeredBeforeSignIn: answered)
+        if !answered.isDisjoint(with: order.keys) || !answered.isDisjoint(with: redundant) { UserDefaults.standard.removeObject(forKey: Self.answeredKey) }
         guard !redundant.isEmpty else { return }
         for id in redundant.sorted(by: { $0.uuidString < $1.uuidString }) { delete(id) }
         PlaybackDiagnostics.shared.log("☑️ cues", "removed \(redundant.count) default cue(s) the account already had")

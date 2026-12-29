@@ -81,6 +81,13 @@ final class OnboardingStore: NSObject, ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.stepKey)
     }
 
+    var isReturning: Bool {
+        #if DEBUG
+        if OnboardingView.isSample { return ProcessInfo.processInfo.arguments.contains("--onboarding-returning") }
+        #endif
+        return ReturningPerson.isKnown(devicesOnAccount: BananaAccount.shared.account?.devices)
+    }
+
     func connectCalendarAndEmail() async -> ConnectAttempt {
         connectProblem = nil
         #if DEBUG
@@ -237,6 +244,7 @@ final class OnboardingStore: NSObject, ObservableObject {
     func applyAnchors() {
         let anchors = anchors.clamped
         let store = RoutineStore.shared
+        let signedIn = BananaAccount.shared.isSignedIn
         for routine in store.routines {
             let kind: DayAnchors.Kind = routine.cueType == .wake ? .wake : routine.cueType == .windDown ? .windDown : .other
             guard let time = anchors.time(for: kind),
@@ -244,11 +252,10 @@ final class OnboardingStore: NSObject, ObservableObject {
             var moved = routine
             moved.hour = time.hour
             moved.minute = time.minute
+            if !signedIn { store.answeredBeforeSignIn(moved.id) }
             store.upsert(moved)
         }
-        if SmartScheduleStore.shared.settings.defaultWakeMinutes != anchors.wakeMinutes {
-            SmartScheduleStore.shared.settings.defaultWakeMinutes = anchors.wakeMinutes
-        }
+        SmartScheduleStore.shared.answerWake(minutes: anchors.wakeMinutes, signedIn: signedIn)
     }
 
     func completeForReturningUser() {
