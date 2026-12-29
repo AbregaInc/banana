@@ -3155,14 +3155,15 @@ test('a draft failure cannot turn into a success claim in the final response', a
 
 test('finding the original message is not a receipt for a rejected reply', async () => {
   const { guardrailedGeneration } = await import('./guardrails.ts');
-  const r = request('Draft a reply to the last message.', ['read_mail_thread', 'prepare_mail_reply']);
-  r.messages.push(
-    { role: 'toolResult', toolName: 'read_mail_thread', isError: false, text: 'Found one message.' },
-    { role: 'toolResult', toolName: 'prepare_mail_reply', isError: true, text: 'The message changed.' },
-  );
-  for (const run of [routeGeneration, guardrailedGeneration]) {
-    const out = await run(r, async () => ({ content: [{ type: 'text', text: 'The reply is ready.' }] }));
-    assert.equal(textPart(out).text, 'I couldn’t prepare that for review.');
+  const read = { role: 'toolResult' as const, toolName: 'read_mail_thread', isError: false, text: 'Found one message.' };
+  const write = { role: 'toolResult' as const, toolName: 'prepare_mail_reply', isError: true, text: 'The message changed.' };
+  for (const batch of [[read, write], [write, read]]) {
+    for (const run of [routeGeneration, guardrailedGeneration]) {
+      const r = request('Draft a reply to the last message.', ['read_mail_thread', 'prepare_mail_reply']);
+      r.messages.push(...batch);
+      const out = await run(r, async () => ({ content: [{ type: 'text', text: 'The reply is ready.' }] }));
+      assert.equal(textPart(out).text, 'I couldn’t prepare that for review.');
+    }
   }
 });
 

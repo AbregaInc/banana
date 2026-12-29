@@ -27888,9 +27888,14 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   ]);
   function failedDraftOnly(messages) {
     const user = messages.findLastIndex((entry2) => entry2.role === "user");
-    const last = messages.at(-1);
-    if (user < 0 || last?.role !== "toolResult" || last.isError !== true || !WRITE_DRAFT_TOOLS.has(last.toolName)) return false;
-    return !messages.slice(user + 1).some((entry2) => entry2.role === "toolResult" && WRITE_DRAFT_TOOLS.has(entry2.toolName) && entry2.isError !== true);
+    if (user < 0 || messages.at(-1)?.role !== "toolResult") return false;
+    let rejected = false;
+    for (const entry2 of messages.slice(user + 1)) {
+      if (entry2.role !== "toolResult" || !WRITE_DRAFT_TOOLS.has(entry2.toolName)) continue;
+      if (entry2.isError !== true) return false;
+      rejected = true;
+    }
+    return rejected;
   }
   var draftFailureReply = "I couldn\u2019t prepare that for review.";
   var MAIL_FOLDER_TOOLS = /* @__PURE__ */ new Set(["search_mail", "read_mail_inbox", "read_mail_thread"]);

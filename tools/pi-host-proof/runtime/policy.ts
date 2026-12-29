@@ -38,10 +38,14 @@ export const WRITE_DRAFT_TOOLS = new Set([
 
 export function failedDraftOnly(messages: readonly NativeMessage[]) {
   const user = messages.findLastIndex((entry) => entry.role === 'user');
-  const last = messages.at(-1);
-  if (user < 0 || last?.role !== 'toolResult' || last.isError !== true || !WRITE_DRAFT_TOOLS.has(last.toolName)) return false;
-  return !messages.slice(user + 1).some((entry) =>
-    entry.role === 'toolResult' && WRITE_DRAFT_TOOLS.has(entry.toolName) && entry.isError !== true);
+  if (user < 0 || messages.at(-1)?.role !== 'toolResult') return false;
+  let rejected = false;
+  for (const entry of messages.slice(user + 1)) {
+    if (entry.role !== 'toolResult' || !WRITE_DRAFT_TOOLS.has(entry.toolName)) continue;
+    if (entry.isError !== true) return false;
+    rejected = true;
+  }
+  return rejected;
 }
 
 export const draftFailureReply = 'I couldn’t prepare that for review.';
