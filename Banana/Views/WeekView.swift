@@ -34,14 +34,14 @@ private struct CalendarUntimedLabel: View {
 
     private var symbol: String? {
         if let sync = occurrence.syncState { return sync.symbolName }
-        let allDaySymbol = occurrence.blocksWholeDay ? "calendar.badge.clock" : nil
+        let allDaySymbol = occurrence.fillsTopRow ? "calendar.badge.clock" : nil
         return occurrence.calendarStatus().symbol(distinguish: distinguish,
-            fallback: occurrence.behavior == .allDay ? allDaySymbol : occurrence.icon)
+            fallback: occurrence.sitsInTopRow ? allDaySymbol : occurrence.icon)
     }
 
     var body: some View {
-        let busy = occurrence.blocksWholeDay
-        let free = occurrence.behavior == .allDay && !busy
+        let busy = occurrence.fillsTopRow
+        let free = occurrence.lastsADayOrLonger ? occurrence.showsAsFree : occurrence.behavior == .allDay && !busy
         let weight: Font.Weight = busy ? .semibold : .medium
         HStack(spacing: DS.Space.xs) {
             Capsule()
@@ -443,8 +443,11 @@ struct MacWeekView: View {
     private let hourHeight: CGFloat = 58
     private let dayHeaderHeight: CGFloat = 30
     private var allDayHeight: CGFloat {
-        let crowded = days.contains { untimedItems($0).count > 2 }
-        return crowded ? 64 : 48
+        switch days.map({ untimedItems($0).count }).max() ?? 0 {
+        case ...1: 28
+        case 2: 48
+        default: 64
+        }
     }
     private let reminderRowHeight: CGFloat = 34
     private let maxVisibleReminderRows = 3
@@ -900,7 +903,7 @@ struct MacWeekView: View {
             HStack(spacing: 0) {
                 gutterLabel("No time")
                 ForEach(days) { day in
-                    let untimed = AllDayEvents.busyFirst(untimedItems(day), blocks: \.blocksWholeDay)
+                    let untimed = AllDayEvents.busyFirst(untimedItems(day), blocks: \.fillsTopRow)
                     let fitting = AllDayEvents.fitting(untimed, limit: 2)
                     VStack(alignment: .leading, spacing: DS.Space.xs) {
                         ForEach(fitting.shown) { occurrence in
@@ -1541,7 +1544,7 @@ struct MacWeekView: View {
             CalendarUntimedLabel(occurrence: occurrence, tint: tint, fillsRow: true, height: 18)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(occurrence.isUntimedCue ? "\(occurrence.title), no set time" : "\(occurrence.title), all day\(occurrence.blocksWholeDay ? ", busy" : ", free")")
+        .accessibilityLabel(occurrence.isUntimedCue ? "\(occurrence.title), no set time" : "\(occurrence.title), \(occurrence.topRowSpokenTime)")
         .accessibilityValue(CalendarEventAccessibility.state(of: occurrence))
         .contextMenu { occurrenceMenu(occurrence) }
         .accessibilityIdentifier("mac.week.occurrence.\(occurrence.id)")
@@ -1601,7 +1604,7 @@ struct MacWeekView: View {
     }
 
     private func activate(_ occurrence: Occurrence) {
-        if occurrence.hasScheduledTime && occurrence.behavior != .allDay {
+        if occurrence.sitsAmongTheHours {
             macGridFocus = CalendarGridFocus(time: occurrence.start, itemID: occurrence.meeting?.id ?? occurrence.id)
         }
         switch occurrence.behavior {
@@ -1879,7 +1882,7 @@ struct MacWeekView: View {
 
     private static func makeTimedLayout(for day: MacWeekDay) -> TimedLayout {
         RenderStats.note("MacWeekTimedLayout")
-        let timed = day.items.filter { $0.hasScheduledTime && $0.behavior != .block
+        let timed = day.items.filter { $0.sitsAmongTheHours
             && !OutstandingReminders.leavesTheGrid(overdueReminder: $0.isOverdueReminder,
                                                    onToday: day.isToday, lineIsTodays: true) }
         return TimedLayout(CalendarLaneAllocator.placements(timed))
@@ -1960,7 +1963,7 @@ struct MacWeekView: View {
         #endif
         let calendar = Calendar.current
         let earliestHour = days.flatMap { day in
-            day.items.filter { $0.hasScheduledTime && $0.behavior != .block
+            day.items.filter { $0.sitsAmongTheHours
                 && !OutstandingReminders.leavesTheGrid(overdueReminder: $0.isOverdueReminder,
                     onToday: day.isToday, lineIsTodays: true) }
         }
@@ -1990,8 +1993,8 @@ struct MacWeekView: View {
 
     private func untimedItems(_ day: MacWeekDay) -> [Occurrence] {
         day.items.filter { occurrence in
-            !occurrence.hasScheduledTime && occurrence.behavior != .block
-                && occurrence.behavior != .task && occurrence.behavior != .cue
+            occurrence.sitsInTopRow || (!occurrence.hasScheduledTime && occurrence.behavior != .block
+                && occurrence.behavior != .task && occurrence.behavior != .cue)
         }
     }
 
@@ -2348,7 +2351,7 @@ private struct MacWeekDay: Identifiable, Equatable {
 
     var scheduleSummary: String {
         let count = items.filter {
-            $0.hasScheduledTime && $0.behavior != .block && $0.behavior != .task
+            $0.sitsAmongTheHours && $0.behavior != .task
         }.count
         return count == 0 ? "Open" : "\(count) scheduled"
     }
@@ -3447,7 +3450,7 @@ private struct MobileAllDayStrip: View {
     @ScaledMetric(relativeTo: .caption2) private var chipHeight: CGFloat = 18
 
     private func events(_ day: WeekView.DayData) -> [Occurrence] {
-        AllDayEvents.busyFirst(day.items.filter { $0.behavior == .allDay }, blocks: \.blocksWholeDay)
+        AllDayEvents.busyFirst(day.items.filter(\.sitsInTopRow), blocks: \.fillsTopRow)
     }
 
     private var height: CGFloat {
@@ -3553,7 +3556,7 @@ private struct MobileAllDayStrip: View {
         }
         .accessibilityLabel(occurrence.isUntimedCue
                             ? "\(occurrence.title), no set time"
-                            : "\(occurrence.title), all day\(busy ? ", busy" : ", free")")
+                            : "\(occurrence.title), \(occurrence.topRowSpokenTime)")
         .accessibilityValue(CalendarEventAccessibility.state(of: occurrence))
         .accessibilityIdentifier(occurrence.isUntimedCue ? "untimed.cue" : "allDay.chip")
     }
@@ -3933,7 +3936,7 @@ struct WeekView: View {
             preparedPlacements = WeekView.reuseGridLayouts
                 ? CalendarLaneAllocator.placements(items.filter {
                     $0.hasScheduledTime && (!calendarGrid ||
-                        ($0.behavior != .block && $0.start < range.end && $0.resolvedEnd > range.start))
+                        ($0.sitsAmongTheHours && $0.start < range.end && $0.resolvedEnd > range.start))
                 }) : []
         }
         var load: Double { min(1, committed / 16) }
@@ -4359,8 +4362,8 @@ struct WeekView: View {
     }
 
     @ViewBuilder private func mobileAllDayBand(_ day: DayData?) -> some View {
-        let events = AllDayEvents.busyFirst((day?.items ?? []).filter { $0.behavior == .allDay },
-                                            blocks: \.blocksWholeDay)
+        let events = AllDayEvents.busyFirst((day?.items ?? []).filter(\.sitsInTopRow),
+                                            blocks: \.fillsTopRow)
         if !events.isEmpty {
             WrappingLayout(spacing: DS.Space.s, lineSpacing: DS.Space.xs + 2, fitsWidth: true) {
                 ForEach(events) { allDayEventChip($0) }
@@ -4398,7 +4401,7 @@ struct WeekView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            if let meeting = occ.meeting {
+            if occ.behavior == .allDay, let meeting = occ.meeting {
                 Button { AllDayBlocking.set(meeting, busy: !busy) } label: {
                     Label(busy ? "Don\u{2019}t block this day" : "Block this day",
                           systemImage: busy ? "calendar" : "calendar.badge.clock")
@@ -4408,7 +4411,7 @@ struct WeekView: View {
                 }
             }
         }
-        .accessibilityLabel("\(occ.title), all day\(busy ? ", busy" : ", free")")
+        .accessibilityLabel("\(occ.title), \(occ.topRowSpokenTime)")
         .accessibilityValue(CalendarEventAccessibility.state(of: occ))
         .accessibilityIdentifier("allDay.chip")
     }
@@ -4455,8 +4458,8 @@ struct WeekView: View {
     }
 
     @ViewBuilder private func mobileUntimedRow(_ day: DayData?) -> some View {
-        let events = dayMode ? AllDayEvents.busyFirst((day?.items ?? []).filter { $0.behavior == .allDay },
-                                                      blocks: \.blocksWholeDay) : []
+        let events = dayMode ? AllDayEvents.busyFirst((day?.items ?? []).filter(\.sitsInTopRow),
+                                                      blocks: \.fillsTopRow) : []
         let untimed = (day?.items ?? [])
             .filter { $0.behavior == .task && !$0.hasScheduledTime }
             .sorted { ($0.overdue ? 0 : 1, $0.title) < ($1.overdue ? 0 : 1, $1.title) }
@@ -4493,7 +4496,7 @@ struct WeekView: View {
     }
 
     private func drawnAmongTheHours(_ occurrence: Occurrence, on day: DayData) -> Bool {
-        occurrence.hasScheduledTime && occurrence.behavior != .block
+        occurrence.sitsAmongTheHours
             && !OutstandingReminders.leavesTheGrid(overdueReminder: occurrence.isOverdueReminder,
                                                    onToday: day.isToday,
                                                    lineIsTodays: remindersLineIsTodays)
@@ -4600,9 +4603,7 @@ struct WeekView: View {
                         .modifier(SideBarEdgeClip())
                 }
                 Divider()
-                if calendarDays.contains(where: { $0.items.contains {
-                    $0.behavior == .allDay
-                } }) {
+                if calendarDays.contains(where: { $0.items.contains(where: \.sitsInTopRow) }) {
                     HStack(spacing: 0) {
                         Color(uiColor: .systemBackground).frame(width: timeWidth)
                         MobileAllDayStrip(
@@ -4894,7 +4895,7 @@ struct WeekView: View {
                 guard let day = dayAt(point) else { return false }
                 let date = mobileGridDate(on: day.date, y: point.y, startHour: 0, hourHeight: hourHeight)
                 return !day.items.contains { item in
-                    let timed = dayMode ? drawnAmongTheHours(item, on: day) : item.hasScheduledTime && item.behavior != .block
+                    let timed = dayMode ? drawnAmongTheHours(item, on: day) : item.sitsAmongTheHours
                     return timed && item.start <= date && item.resolvedEnd > date
                 }
             },
@@ -5441,7 +5442,7 @@ struct WeekView: View {
                 to: input.start) else { return nil }
             let items = DayColumn.occurrences(input.occurrences, on: day, calendar: calendar)
             let committed = items
-                .filter { $0.behavior == .event || ($0.behavior == .task && $0.hasScheduledTime) }
+                .filter { ($0.behavior == .event && !$0.lastsADayOrLonger) || ($0.behavior == .task && $0.hasScheduledTime) }
                 .reduce(0.0) { $0 + $1.resolvedEnd.timeIntervalSince($1.start) } / 3_600
             return DayData(
                 id: dayMode ? offset + 1 : offset,

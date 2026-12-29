@@ -444,7 +444,10 @@ struct MacRootView: View {
             }
         }
         .sheet(isPresented: $commands.showsShortcuts) { MacShortcutsSheet() }
-        .onAppear { MacKeyMonitor.shared.install() }
+        .onAppear {
+            MacKeyMonitor.shared.install()
+            MacTitleBarDoubleClick.shared.install()
+        }
     }
 
 }

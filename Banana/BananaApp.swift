@@ -421,12 +421,14 @@ struct BananaApp: App {
         return group
             .defaultSize(width: 1120, height: 780)
             .windowResizability(.contentMinSize)
+            .windowIdealSize(.maximum)
             .commands { MacCommands() }
             .defaultLaunchBehavior(MailKeyDriver.requested || CalendarRig.isRequested ? .suppressed : .automatic)
         #else
         return group
             .defaultSize(width: 1120, height: 780)
             .windowResizability(.contentMinSize)
+            .windowIdealSize(.maximum)
             .commands { MacCommands() }
         #endif
         #else

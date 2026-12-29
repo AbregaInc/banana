@@ -784,6 +784,7 @@ targets:
       - path: Banana/Model/GoogleMeetCreation.swift
       - path: Banana/Model/GoogleEventWindow.swift
       - path: Banana/Model/AllDayEvents.swift
+      - path: Banana/Model/CalendarLanePlan.swift
       - path: Banana/Model/OutstandingReminders.swift
       - path: Banana/Model/UntimedMoments.swift
       - path: Banana/Model/WorkoutRoutineCompletion.swift
