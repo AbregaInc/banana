@@ -114,6 +114,7 @@ header,.playback-bar{width:calc(100% - clamp(32px,8vw,100px))}
 header nav{display:flex;gap:clamp(8px,2vw,25px);align-items:center;font-size:13px}
 header nav a:not(.btn){color:var(--ink);text-underline-offset:4px;text-decoration-color:transparent;padding-block:5px}
 header nav a:hover,header nav a:focus-visible{text-decoration-color:currentColor}
+.github-link{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.github-link svg{flex:none;width:16px;height:16px}
 .features{max-width:1180px;width:calc(100% - clamp(32px,8vw,100px));margin:clamp(46px,7vw,92px) auto 0}
 .feature{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.4fr);align-items:center;gap:clamp(21px,6vw,86px);padding:clamp(35px,6vw,80px) 0;border-top:2px solid var(--line);scroll-margin-top:20px}
 .feature:first-child{padding-top:clamp(25px,4vw,56px)}
@@ -179,6 +180,7 @@ button:focus-visible{outline:3px solid #7460ac;outline-offset:3px}
   .lane h3::before{width:5px;height:5px}
   header{flex-wrap:wrap;column-gap:10px;row-gap:4px;padding-block:11px 8px}
   header nav{order:1;width:100%;font-size:11px;gap:9px;justify-content:space-between}
+  .github-link{gap:4px}
   .feature{grid-template-columns:minmax(0,1fr);padding-block:31px}
   :is(.plan-feature,.booking-feature) :is(figure,.feature-copy){grid-area:auto}
   .feature-copy>p:not(.feature-label){margin-top:10px}

@@ -268,6 +268,11 @@ class StoreSwitchTests(unittest.TestCase):
     URL = 'https://apps.apple.com/app/banana-daily-planner/id1234567890'
     SITE = Path(__file__).parent / 'site'
 
+    def test_every_main_menu_links_to_the_source(self):
+        for name in ('index.html', 'about.html', 'blog/index.html', 'calendar/index.html', 'email/index.html', 'compare/index.html'):
+            menu = (self.SITE / name).read_text().split('<nav', 1)[1].split('</nav>', 1)[0]
+            self.assertIn('href="https://github.com/AbregaInc/banana"', menu, name)
+
     def test_email_uses_standard_release_downloads(self):
         from bs4 import BeautifulSoup
         import store_links
