@@ -56,7 +56,7 @@ final class SharedReadTests: XCTestCase {
         let first = Task { @MainActor in
             await shared.run(after: {}, if: { !source.fresh }) { await source.read() }
         }
-        await Task.yield()
+        for _ in 0..<1_000 where !shared.isReading { await Task.yield() }
         XCTAssertTrue(shared.isReading)
         await shared.run(after: {}, if: { !source.fresh }) { await source.read() }
         await first.value
