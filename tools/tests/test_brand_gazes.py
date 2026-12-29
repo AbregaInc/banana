@@ -23,8 +23,8 @@ DIRECTIONS = {
 def pupil_offsets(image):
     face = image.convert("RGB").resize((256, 256), Image.Resampling.LANCZOS)
     for box in ((28, 80, 118, 178), (137, 70, 228, 174)):
-        red, _, blue = face.crop(box).split()
-        pupil = red.point(lambda value: 255 if value < 100 else 0)
+        red, green, blue = face.crop(box).split()
+        pupil = ImageChops.lighter(ImageChops.lighter(red, green), blue).point(lambda value: 255 if value < 100 else 0)
         white = blue.point(lambda value: 255 if value > 150 else 0)
         pupil_bounds = pupil.getbbox()
         eye = ImageChops.lighter(white, pupil).getbbox()
@@ -54,7 +54,7 @@ class BrandGazeTests(unittest.TestCase):
 
     def test_alternate_icons_previews_and_dock_images_agree(self):
         for gaze in DIRECTIONS:
-            for channel in ("AppIcons", "BetaAppIcons"):
+            for channel in ("AppIcons", "BetaAppIcons", "NextAppIcons"):
                 catalog = ROOT / "Brand" / f"{channel}.xcassets"
                 choice = catalog / f"IconChoice{gaze}.imageset"
                 self.assert_gaze(choice / "preview.png", gaze)
@@ -199,6 +199,16 @@ class BrandGazeTests(unittest.TestCase):
             overlap = ImageChops.darker(*silhouettes).histogram()[255]
             union = ImageChops.lighter(*silhouettes).histogram()[255]
             self.assertGreater(overlap / union, .95)
+
+    def test_the_direct_build_is_green_in_every_gaze(self):
+        catalog = ROOT / "Brand/NextAppIcons.xcassets"
+        for name in ["Next", *(DIRECTIONS.keys() - {"Center"})]:
+            with self.subTest(name=name), Image.open(catalog / f"AppIcon{name}.appiconset/icon.png") as icon:
+                for point in ((40, 512), (512, 60), (984, 512), (512, 960)):
+                    red, green, blue = icon.getpixel(point)
+                    self.assertGreater(green, red + 40)
+                    self.assertGreater(red, blue)
+        self.assert_gaze(catalog / "AppIconNext.appiconset/icon.png", "Center")
 
     def test_beta_badge_is_preserved_for_every_alternate(self):
         for gaze in DIRECTIONS.keys() - {"Center"}:

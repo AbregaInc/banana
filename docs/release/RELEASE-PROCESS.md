@@ -95,6 +95,13 @@ System permissions and preferences may persist. Verify sign-in, push delivery an
 versions on a test device before claiming those flows work. Mac Beta uses Developer ID, notarization
 and Sparkle. Dev remains a manual install with its own identity.
 
+The Beta installed directly on an iPhone or iPad is **Banana Next**, with a green icon, beside the App
+Store app. TestFlight's Beta is **Banana Beta**. Keep TestFlight builds off a device that needs both.
+
+The App Store and TestFlight apps share settings on a device but have different account ids. Each keeps
+its own sync binding (`SyncAccountBinding`), so switching asks once whose data the device holds. The person can
+keep it, clear it or not sync.
+
 Apple can show both kinds of iOS build under one app. Keep the upload receipt in
 `private/releases/beta-N/ios-upload.json` or `private/releases/stable-N/ios-upload.json`. External
 testing requires the matching TestFlight receipt, version and approved source. Attaching or submitting

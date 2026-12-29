@@ -9,7 +9,8 @@ gaze moves it 16 units on both axes.
 Run `python3 tools/app-store/brand.py` to rebuild the eight SVGs in `Gazes/`, the
 native PNGs, website marks, and both App Store brand packages. The exporter uses
 librsvg and Pillow. `BananaMascot.png` is the opaque 1024px export of the default.
-The app targets include their own `AppIcons.xcassets` or `BetaAppIcons.xcassets`.
+The app targets include their own `AppIcons.xcassets`, `BetaAppIcons.xcassets` or, for Banana Next,
+the green `NextAppIcons.xcassets`.
 The eight alternate Home Screen icons and their Settings previews carry the same
 badge as the installed app. Mac uses the masked rendition from the same catalog
 for its Dock icon and restores the selection on launch. Watch uses the centered

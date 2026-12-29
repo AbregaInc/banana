@@ -1,0 +1,16 @@
+{
+  "images": [
+    {
+      "filename": "preview.png",
+      "idiom": "universal"
+    },
+    {
+      "filename": "dock.png",
+      "idiom": "mac"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

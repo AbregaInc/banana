@@ -412,6 +412,7 @@ targets:
           destination: productsDirectory
           subpath: $(BANANA_BETA_WATCH_EMBED_PATH)
     sources:
+      - path: Brand/NextAppIcons.xcassets
       - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppInbox.swift
       - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppNames.swift
       - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppRecovery.swift
@@ -421,10 +422,14 @@ targets:
         script: '/bin/sh "$SRCROOT/tools/whatsapp/mobile/build.sh"'
         basedOnDependencyAnalysis: false
     settings:
+      base:
+        EXCLUDED_SOURCE_FILE_NAMES: "$(inherited) NextAppIcons.xcassets"
       configs:
         Release:
+          BANANA_BETA_DISPLAY_NAME: Banana Next
+          ASSETCATALOG_COMPILER_APPICON_NAME: AppIconNext
           BANANA_LOCAL_EMAIL: YES
-          EXCLUDED_SOURCE_FILE_NAMES: "$(inherited) BananaWidgetExtension.appex"
+          EXCLUDED_SOURCE_FILE_NAMES: "$(inherited) BetaAppIcons.xcassets BananaWidgetExtension.appex"
           BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
           SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
           OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
@@ -930,6 +935,7 @@ targets:
       - path: Banana/Model/Sync/LocalEditJournal.swift
       - path: Banana/Model/Sync/SyncTriggers.swift
       - path: Banana/Model/Sync/LegacyCloud.swift
+      - path: Banana/Model/Sync/SyncAccountBinding.swift
       - path: Banana/Model/Sync/SpaceSyncFlag.swift
       - path: Banana/Model/Sync/MoveOver.swift
       - path: Banana/Model/KeepAwake.swift
@@ -1355,22 +1361,22 @@ targetTemplates:
           - com.boris.banana.meals.estimate.*
           - com.boris.banana.meals.catchup
         NSSupportsLiveActivities: true
-        NSPhotoLibraryUsageDescription: "Banana Beta looks for photos of meals — only when you turn on Find meal photos automatically — so it can ask what you ate and log it."
+        NSPhotoLibraryUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) looks for photos of meals — only when you turn on Find meal photos automatically — so it can ask what you ate and log it."
         BananaPrivateCloudCompute: false
-        NSAlarmKitUsageDescription: "Banana Beta schedules alarms so it can wake you at the times you turn on — ringing through silent mode and Focus, even when the app is closed."
-        NSAppleMusicUsageDescription: "Banana Beta plays a playlist, album, or song from your Apple Music library as your wake-up sound after an alarm."
-        NSRemindersFullAccessUsageDescription: "Banana Beta reads your reminders on-device so it can schedule tasks onto your day."
-        NSLocationWhenInUseUsageDescription: "Banana Beta uses your location for your local forecast and travel estimates."
-        NSLocationAlwaysAndWhenInUseUsageDescription: "Banana Beta notes where you arrive and leave — only when you turn on Learn from my trips — so travel times match how long your trips really take."
-        NSMotionUsageDescription: "Banana Beta reads whether you were on foot or in a vehicle — only when you turn on Learn from my trips."
-        NSHealthShareUsageDescription: "Banana Beta reads your workouts and health metrics from Apple Health so it can show and analyze your fitness in one place."
-        NSHealthUpdateUsageDescription: "Banana Beta saves workouts recorded with Banana to Apple Health and updates them when you trim a workout."
-        NSSpeechRecognitionUsageDescription: "Banana Beta transcribes downloaded episodes on your device."
-        NSMicrophoneUsageDescription: "Banana Beta uses the microphone for on-device dictation, spoken questions and voice notes."
-        NSAudioCaptureUsageDescription: "Banana Beta captures meeting audio from calls on your Mac so it can separate speakers and transcribe meetings on-device."
-        NSCameraUsageDescription: "Banana Beta uses the camera when you choose to photograph meals or supplement labels, scan product barcodes, or pair with your Mac by QR code."
-        NSContactsUsageDescription: "Banana Beta uses Contacts to suggest event guests and show saved contact details when you open a person."
-        NSLocalNetworkUsageDescription: "Banana Beta uses your local network to connect to a Mac for AI and share downloaded podcasts with your devices."
+        NSAlarmKitUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) schedules alarms so it can wake you at the times you turn on — ringing through silent mode and Focus, even when the app is closed."
+        NSAppleMusicUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) plays a playlist, album, or song from your Apple Music library as your wake-up sound after an alarm."
+        NSRemindersFullAccessUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) reads your reminders on-device so it can schedule tasks onto your day."
+        NSLocationWhenInUseUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) uses your location for your local forecast and travel estimates."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) notes where you arrive and leave — only when you turn on Learn from my trips — so travel times match how long your trips really take."
+        NSMotionUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) reads whether you were on foot or in a vehicle — only when you turn on Learn from my trips."
+        NSHealthShareUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) reads your workouts and health metrics from Apple Health so it can show and analyze your fitness in one place."
+        NSHealthUpdateUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) saves workouts recorded with Banana to Apple Health and updates them when you trim a workout."
+        NSSpeechRecognitionUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) transcribes downloaded episodes on your device."
+        NSMicrophoneUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) uses the microphone for on-device dictation, spoken questions and voice notes."
+        NSAudioCaptureUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) captures meeting audio from calls on your Mac so it can separate speakers and transcribe meetings on-device."
+        NSCameraUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) uses the camera when you choose to photograph meals or supplement labels, scan product barcodes, or pair with your Mac by QR code."
+        NSContactsUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) uses Contacts to suggest event guests and show saved contact details when you open a person."
+        NSLocalNetworkUsageDescription: "$(BANANA_BETA_DISPLAY_NAME) uses your local network to connect to a Mac for AI and share downloaded podcasts with your devices."
         NSBonjourServices:
           - _$(BANANA_PEER_SERVICE)._tcp
           - _banana-link._tcp

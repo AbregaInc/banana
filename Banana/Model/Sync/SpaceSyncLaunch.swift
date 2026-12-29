@@ -17,14 +17,14 @@ enum SpaceSyncLaunch {
     private static var networkBack: AnyCancellable?
     static let quitLimit: Duration = .seconds(5)
     static let tick: Duration = .seconds(60)
-    private static let boundKey = LegacyCloud.boundAccountKey
+    private static let binding = SyncAccountBinding.current
     private static var stores: SyncStores?
     private static var adapters: [any RecordAdapter]?
     private static var moveOver: MoveOver?
     private static var accountReadAt: Date?
     private static var startingToken: UUID?
 
-    static var boundAccount: String? { UserDefaults.standard.string(forKey: boundKey) }
+    static var boundAccount: String? { binding.account }
 
     static func startIfAsked() {
         guard SpaceSyncFlag.isOn, BananaService.isAvailable, watching == nil else { return }
@@ -60,17 +60,23 @@ enum SpaceSyncLaunch {
             stopEngine(reason: "signed out")
             return
         }
-        if let bound = boundAccount, bound != id {
-            accountChanged(from: bound, to: id)
+        if let change = binding.change(signingInAs: id) {
+            accountChanged(change)
             return
         }
         start(account: id)
     }
 
-    static func accountChanged(from old: String, to new: String) {
+    static func accountChanged(_ change: SyncAccountChange) {
         stopEngine(reason: "another account signed in")
-        PlaybackDiagnostics.shared.log("☁️ space", "another account signed in: nothing syncs until this device is cleared")
-        SpaceSyncQuestions.shared.accountChanged(from: old, to: new)
+        PlaybackDiagnostics.shared.log("☁️ space", "another account signed in: nothing syncs until the person says what to do with this device\u{2019}s data")
+        SpaceSyncQuestions.shared.accountChanged(change)
+    }
+
+    static func keepDataThenStart(as account: String) {
+        guard BananaAccount.shared.account?.id == account else { return }
+        PlaybackDiagnostics.shared.log("☁️ space", "the person kept the data this device already had")
+        start(account: account)
     }
 
     static func clearDeviceThenStart(from old: String, to new: String) {
@@ -89,6 +95,7 @@ enum SpaceSyncLaunch {
             PlaybackDiagnostics.shared.log("☁️ space", "cleared \(cleared) item(s) of the other account from this device")
             guard BananaAccount.shared.account?.id == new else { return }
             forget(account: old)
+            binding.bindAfterClearing(new)
             start(account: new)
         }
     }
@@ -105,7 +112,7 @@ enum SpaceSyncLaunch {
         let opening = starting
         if engineAccount == account || boundAccount == account { stopEngine(reason: "account deleted") }
         if boundAccount == account {
-            UserDefaults.standard.removeObject(forKey: boundKey)
+            binding.forget(account)
             LegacyCloud.modes.bind(account: nil)
         }
         UserDefaults.standard.removeObject(forKey: MoveOver.stateKey(account: account))
@@ -129,7 +136,7 @@ enum SpaceSyncLaunch {
     private static func start(account: String) -> Task<Void, Never>? {
         guard engine == nil, let host = BananaService.host else { return starting }
         if let starting { return starting }
-        UserDefaults.standard.set(account, forKey: boundKey)
+        binding.bind(account)
         LegacyCloud.modes.bind(account: account)
         let device = BananaAccount.shared.deviceIdentifier
         let token = UUID()
