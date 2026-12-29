@@ -6,29 +6,35 @@ final class OnboardingFlowTests: XCTestCase {
     private let connected = Situation(accounts: 1, copiesSettled: false, ownsWritableCalendar: true)
 
     func testThereIsOnePath() {
-        XCTAssertEqual(OnboardingStep.allCases, [.welcome, .modules, .wake, .windDown, .connect, .calendars, .copies, .done])
-        XCTAssertEqual(OnboardingFlow.next(after: .welcome, in: nothing), .modules)
+        XCTAssertEqual(OnboardingStep.allCases, [.welcome, .connect, .modules, .wake, .windDown, .calendars, .copies, .done])
+        XCTAssertEqual(OnboardingFlow.next(after: .welcome, in: nothing), .connect, "signing in comes before any question")
+        XCTAssertEqual(OnboardingFlow.next(after: .connect, in: nothing), .modules)
         XCTAssertEqual(OnboardingFlow.next(after: .modules, in: nothing), .wake)
         XCTAssertEqual(OnboardingFlow.next(after: .wake, in: nothing), .windDown)
-        XCTAssertEqual(OnboardingFlow.next(after: .windDown, in: nothing), .connect)
+    }
+
+    func testAnAccountAnotherDeviceUsesBelongsToSomeoneReturning() {
+        XCTAssertFalse(ReturningPerson.isKnown(devicesOnAccount: nil))
+        XCTAssertFalse(ReturningPerson.isKnown(devicesOnAccount: 1), "only the device signing in")
+        XCTAssertTrue(ReturningPerson.isKnown(devicesOnAccount: 2))
     }
 
     func testABuildWithNoModuleToChooseSkipsTheModulesPage() {
         var calendarOnly = nothing
         calendarOnly.offersModules = false
-        XCTAssertEqual(OnboardingFlow.next(after: .welcome, in: calendarOnly), .wake)
-        XCTAssertEqual(OnboardingFlow.previous(before: .wake, in: calendarOnly), .welcome)
+        XCTAssertEqual(OnboardingFlow.next(after: .connect, in: calendarOnly), .wake)
+        XCTAssertEqual(OnboardingFlow.previous(before: .wake, in: calendarOnly), .connect)
         XCTAssertEqual(OnboardingFlow.resume(.modules, in: calendarOnly), .wake)
         XCTAssertEqual(OnboardingFlow.previous(before: .wake, in: nothing), .modules)
         XCTAssertEqual(OnboardingFlow.resume(.modules, in: nothing), .modules)
     }
 
     func testWithoutACalendarTheAppOpensWithNoReceipt() {
-        XCTAssertNil(OnboardingFlow.next(after: .connect, in: nothing))
+        XCTAssertNil(OnboardingFlow.next(after: .windDown, in: nothing))
     }
 
     func testAConnectedCalendarIsSetUpShownBusyThenCopies() {
-        XCTAssertEqual(OnboardingFlow.next(after: .connect, in: connected), .calendars)
+        XCTAssertEqual(OnboardingFlow.next(after: .windDown, in: connected), .calendars)
         XCTAssertEqual(OnboardingFlow.next(after: .calendars, in: connected), .copies)
         XCTAssertEqual(OnboardingFlow.next(after: .copies, in: connected), .done)
         XCTAssertNil(OnboardingFlow.next(after: .done, in: connected))
@@ -54,11 +60,11 @@ final class OnboardingFlowTests: XCTestCase {
 
     func testBackRetracesTheSameSteps() {
         XCTAssertNil(OnboardingFlow.previous(before: .welcome))
-        XCTAssertEqual(OnboardingFlow.previous(before: .modules), .welcome)
+        XCTAssertEqual(OnboardingFlow.previous(before: .connect), .welcome)
+        XCTAssertEqual(OnboardingFlow.previous(before: .modules), .connect)
         XCTAssertEqual(OnboardingFlow.previous(before: .wake), .modules)
         XCTAssertEqual(OnboardingFlow.previous(before: .windDown), .wake)
-        XCTAssertEqual(OnboardingFlow.previous(before: .connect), .windDown)
-        XCTAssertEqual(OnboardingFlow.previous(before: .calendars), .connect)
+        XCTAssertEqual(OnboardingFlow.previous(before: .calendars), .windDown)
         XCTAssertEqual(OnboardingFlow.previous(before: .copies), .calendars)
         XCTAssertNil(OnboardingFlow.previous(before: .done), "what the receipt lists has been applied")
     }

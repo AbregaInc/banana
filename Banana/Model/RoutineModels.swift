@@ -253,10 +253,22 @@ extension Routine {
         }
     }
 
-    static func redundantDefaults(in routines: [Routine], templates: [Routine], order: [UUID: Int64]) -> Set<UUID> {
+    func isUntouchedApartFromTime(among templates: [Routine]) -> Bool {
+        templates.contains { template in
+            var copy = self
+            copy.id = template.id
+            copy.hour = template.hour
+            copy.minute = template.minute
+            return copy == template
+        }
+    }
+
+    static func redundantDefaults(in routines: [Routine], templates: [Routine], order: [UUID: Int64],
+                                  answeredBeforeSignIn answered: Set<UUID> = []) -> Set<UUID> {
         RedundantDefaults.ids(among: routines.map { routine in
             RedundantDefaults.Candidate(id: routine.id, kind: routine.defaultKind,
-                                        untouched: routine.isUntouchedDefault(among: templates), order: order[routine.id])
+                                        untouched: routine.isUntouchedDefault(among: templates), order: order[routine.id],
+                                        answeredSignedOut: answered.contains(routine.id) && routine.isUntouchedApartFromTime(among: templates))
         })
     }
 }

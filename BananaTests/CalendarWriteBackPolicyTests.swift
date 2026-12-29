@@ -131,98 +131,104 @@ final class BusyBlockDuplicatesTests: XCTestCase {
     }
 }
 
-final class WriteBackStatusTests: XCTestCase {
-    private func resolve(
-        enabled: Bool = true,
-        calendarAuthorized: Bool = true,
-        lastError: String? = nil,
-        cleanupPending: Bool = false,
-        cleanupRunning: Bool = false,
-        adoption: WriteBackStatus.AdoptionPhase = .finished,
-        heldRemovalCount: Int = 0,
-        hasDegradedSources: Bool = false,
-        destinationCount: Int = 1
-    ) -> WriteBackStatus {
-        WriteBackStatus.resolve(
-            enabled: enabled,
-            calendarAuthorized: calendarAuthorized,
-            lastError: lastError,
-            cleanupPending: cleanupPending,
-            cleanupRunning: cleanupRunning,
-            adoption: adoption,
-            heldRemovalCount: heldRemovalCount,
-            hasDegradedSources: hasDegradedSources,
-            destinationCount: destinationCount
-        )
+final class BusyCopyNoticeTests: XCTestCase {
+    private func notice(_ change: (inout BusyCopyNotice.Facts) -> Void) -> BusyCopyNotice? {
+        var facts = BusyCopyNotice.Facts()
+        change(&facts)
+        return BusyCopyNotice.resolve(facts)
     }
 
-    func testDisabledStatesReflectOffCleanupPendingAndCleanupRunning() {
-        let off = resolve(enabled: false, lastError: "Ignored while off", hasDegradedSources: true, destinationCount: 0)
-        XCTAssertEqual(off, .off)
-        XCTAssertEqual(off.connectionStatus, .off)
-        XCTAssertEqual(off.detailLabel, "Off")
-        XCTAssertEqual(off.featureSummary, "Busy blocks off")
-
-        let pending = resolve(enabled: false, cleanupPending: true)
-        XCTAssertEqual(pending, .cleanupPending)
-        XCTAssertEqual(pending.connectionStatus, .attention)
-        XCTAssertEqual(pending.detailLabel, "Cleanup pending")
-        XCTAssertEqual(pending.featureSummary, "Cleanup pending")
-
-        let running = resolve(enabled: false, cleanupPending: true, cleanupRunning: true)
-        XCTAssertEqual(running, .working)
-        XCTAssertEqual(running.connectionStatus, .working)
-        XCTAssertEqual(running.detailLabel, "Updating")
-        XCTAssertEqual(running.featureSummary, "Updating")
+    func testNothingIsSaidWhenBusyBlocksWorkOrAreOff() {
+        XCTAssertNil(notice { _ in })
+        XCTAssertNil(notice { $0.enabled = false; $0.destinationCount = 0; $0.hasDegradedSources = true })
     }
 
-    func testEnabledErrorsAuthorizationDegradedSourcesAndEmptyDestinationsNeedAttention() {
-        let errorStatus = resolve(
-            lastError: "Sync failed",
-            cleanupPending: true,
-            cleanupRunning: true,
-            adoption: .running,
-            heldRemovalCount: 25
-        )
-        XCTAssertEqual(errorStatus, .needsAttention)
-        XCTAssertEqual(errorStatus.connectionStatus, .attention)
-        XCTAssertEqual(errorStatus.detailLabel, "Needs attention")
-        XCTAssertEqual(errorStatus.featureSummary, "Needs attention")
-
-        XCTAssertEqual(resolve(calendarAuthorized: false), .needsAttention)
-        XCTAssertEqual(resolve(adoption: .running, hasDegradedSources: true), .needsAttention)
-        XCTAssertEqual(resolve(adoption: .running, destinationCount: 0), .needsAttention)
-        XCTAssertEqual(resolve(cleanupPending: true), .cleanupPending)
-        XCTAssertEqual(resolve(cleanupPending: true, cleanupRunning: true), .working)
+    func testEveryProblemSaysWhatItIsAndOffersOneWayOut() {
+        let problems: [BusyCopyNotice?] = [
+            notice { $0.signInAgain = ["noor@plan.example"] },
+            notice { $0.hasDegradedSources = true; $0.sinceSettled = BusyCopyNotice.patience },
+            notice { $0.destinationCount = 0 }, notice { $0.heldRemovalCount = 42 }, notice { $0.lastError = "Google is down." },
+            notice { $0.enabled = false; $0.cleanupPending = true }]
+        for problem in problems {
+            XCTAssertNotNil(problem?.action)
+            XCTAssertNotNil(problem?.actionTitle)
+            XCTAssertNotNil(problem?.summary)
+            XCTAssertNotEqual(problem?.summary, "Needs attention")
+        }
+        XCTAssertEqual(Set(problems.compactMap { $0?.text }).count, problems.count)
     }
 
-    func testEnabledAdoptionAndHeldRemovalsReportWorkingOrPaused() {
-        let adopting = resolve(adoption: .running, heldRemovalCount: 30)
-        XCTAssertEqual(adopting, .working)
-        XCTAssertEqual(adopting.connectionStatus, .working)
-        XCTAssertEqual(adopting.detailLabel, "Updating")
-        XCTAssertEqual(adopting.featureSummary, "Updating")
-
-        let awaiting = resolve(adoption: .awaitingConfirmation)
-        XCTAssertEqual(awaiting, .paused)
-        XCTAssertEqual(awaiting.connectionStatus, .attention)
-        XCTAssertEqual(awaiting.detailLabel, "Paused")
-        XCTAssertEqual(awaiting.featureSummary, "Paused")
-
-        XCTAssertEqual(resolve(adoption: .notStarted), .paused)
-        XCTAssertEqual(resolve(adoption: .finished, heldRemovalCount: 20), .paused)
+    func testTroubleThatSettlesItselfIsOnlyShownAfterADay() {
+        for trouble in [{ $0.hasDegradedSources = true }, { $0.unsettledError = "Banana couldn\u{2019}t be reached." },
+                        { $0.hasDegradedSources = true; $0.destinationCount = 0 }] as [(inout BusyCopyNotice.Facts) -> Void] {
+            XCTAssertNil(notice { trouble(&$0); $0.sinceSettled = BusyCopyNotice.patience - 1 })
+            XCTAssertNotNil(notice { trouble(&$0); $0.sinceSettled = BusyCopyNotice.patience })
+        }
+        XCTAssertEqual(notice { $0.lastError = "Permission denied." }, .failed("Permission denied."))
     }
 
-    func testActiveOnlyWhenEnabledAuthorizedPermittedAndHealthy() {
-        let finished = resolve(adoption: .finished)
-        XCTAssertEqual(finished, .active)
-        XCTAssertEqual(finished.connectionStatus, .ok)
-        XCTAssertEqual(finished.detailLabel, "Active")
-        XCTAssertEqual(finished.featureSummary, "Busy blocks on")
+    func testAnExpiredSignInIsTheCauseShownBeforeItsEffects() {
+        XCTAssertEqual(notice { $0.signInAgain = ["b@plan.example", "a@plan.example"]; $0.lastError = "Failed"; $0.hasDegradedSources = true },
+                       .signIn(["a@plan.example", "b@plan.example"]))
+    }
 
-        let skipped = resolve(adoption: .skipped)
-        XCTAssertEqual(skipped, .active)
-        XCTAssertEqual(skipped.connectionStatus, .ok)
+    func testWorkUnderWayAsksForNothing() {
+        for working in [notice { $0.removingCount = 1 }, notice { $0.rebuilding = true }, notice { $0.enabled = false; $0.cleanupRunning = true }] {
+            XCTAssertNotNil(working)
+            XCTAssertNil(working?.action)
+            XCTAssertNil(working?.summary)
+        }
+        XCTAssertEqual(notice { $0.removingCount = 1 }?.text, "Removing 1 busy block\u{2026}")
+    }
+
+    func testRemovalQuestionCountsBlocks() {
+        XCTAssertEqual(notice { $0.heldRemovalCount = 42 }?.text, "42 busy blocks no longer match an event. Remove them?")
+        XCTAssertEqual(notice { $0.heldRemovalCount = 1 }?.text, "1 busy block no longer matches an event. Remove it?")
+    }
+}
+
+final class ChosenRemovalsTests: XCTestCase {
+    private let calendars = ["a": "family", "b": "family", "c": "work"]
+
+    func testLeavingACalendarNeedsNoSecondConfirmation() {
+        let split = ChosenRemovals.split(["a", "b", "c"], calendarOf: { calendars[$0] }, chosen: ["work"], choiceIsKnown: true)
+        XCTAssertEqual(split.asked, ["a", "b"])
+        XCTAssertEqual(split.unexpected, ["c"], "events that vanished from a chosen calendar still go through the safety stop")
+    }
+
+    func testADeviceThatDoesNotKnowTheChoiceTreatsEveryRemovalAsUnexpected() {
+        let split = ChosenRemovals.split(["a", "c"], calendarOf: { calendars[$0] }, chosen: [], choiceIsKnown: false)
+        XCTAssertTrue(split.asked.isEmpty)
+        XCTAssertEqual(split.unexpected, ["a", "c"])
+    }
+}
+
+final class BusyCopyDefaultCalendarsTests: XCTestCase {
+    private let main = WriteBackDestinations.Calendar(infoID: "main", titles: ["Noor"], accountEmail: "noor@plan.example", isOwner: true, isPrimary: true)
+    private let family = WriteBackDestinations.Calendar(infoID: "family", titles: ["Family"], accountEmail: "noor@plan.example", isOwner: true)
+
+    private func chosen(_ settings: SmartScheduleSettings, copying: Bool = false) -> [String] {
+        WriteBackDestinations.destinations(
+            [main, family], excludedIDs: settings.writeBackExcludedCalendarIDs, excludedIdentities: [],
+            includedShared: settings.writeBackSharedCalendarIDs, everyOwnCalendar: settings.everyOwnCalendarStartsOn(alreadyCopying: copying))
+    }
+
+    func testANewSetupCopiesOnlyToMainCalendarsUntilAnotherIsChosen() {
+        var settings = SmartScheduleSettings()
+        XCTAssertEqual(chosen(settings), ["main"])
+        settings.startCopyingBusyTime()
+        XCTAssertEqual(chosen(settings), ["main"])
+        settings.writeBackSharedCalendarIDs.insert("family")
+        XCTAssertEqual(chosen(settings), ["family", "main"])
+    }
+
+    func testSomeoneAlreadyCopyingKeepsTheirCalendars() throws {
+        var settings = SmartScheduleSettings()
+        XCTAssertEqual(chosen(settings, copying: true), ["family", "main"])
+        settings.writeBackEnabled = false
+        settings.startCopyingBusyTime()
+        XCTAssertEqual(chosen(settings), ["family", "main"])
+        XCTAssertEqual(try JSONDecoder().decode(SmartScheduleSettings.self, from: JSONEncoder().encode(settings)), settings)
     }
 }
 

@@ -16,6 +16,8 @@ final class BananaAccount: ObservableObject {
                 FeatureAccessStore.shared.receive(account: account.id, policy: account.featureAccess,
                                                   mailAccounts: account.google.map { $0.email.lowercased() })
             }
+            GoogleCalendarService.shared.followLinkedAccounts(LinkedGoogleAccounts.credentials(
+                from: account, calendarThroughService: FeatureAccessStore.shared.allows("calendarCloud")))
             let need = BananaService.accountsToSignInAgain(connected: GoogleCalendarService.shared.accounts.map(\.id), account: account)
             if need != GoogleCalendarService.shared.accountsNeedingServiceSignIn {
                 PlaybackDiagnostics.shared.log("☁️ account", need.isEmpty

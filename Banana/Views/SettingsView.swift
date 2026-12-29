@@ -106,8 +106,7 @@ struct SettingsView: View {
     @State private var searchSelection = 0
     @State private var settingsSearch = ""
 
-    @State private var purgedCount = 0
-    @State private var showPurgeResult = false
+    @State private var choosingBusyCalendars = false
     @State private var confirmPurge = false
     @State private var confirmDisableWriteBack = false
     @State private var confirmDisconnectAll = false
@@ -384,6 +383,9 @@ struct SettingsView: View {
             })
         case .calendar:
             AnyView(Group {
+                if let notice = busyCopyNotice {
+                    Section { BusyCopyNoticeRow(notice: notice, perform: resolve) }
+                }
                 plannerSection
                 calendarCoverageSection
                 eventRemindersSection.id("calendar.reminders")
@@ -559,28 +561,52 @@ struct SettingsView: View {
         return "Live \u{00B7} \(calendars) calendar\(calendars == 1 ? "" : "s")"
     }
 
-    private var writeBackStatus: WriteBackStatus {
-        let destinationCount = calendarWriteBack.resolvedDestinationIDs(
-            excluding: smart.settings.writeBackExcludedCalendarIDs,
-            includingShared: smart.settings.writeBackSharedCalendarIDs
-        ).count
-        return WriteBackStatus.resolve(
+    private var busyCopyNotice: BusyCopyNotice? {
+        #if DEBUG
+        if let sample = BusyCopyNotice.sample { return sample }
+        #endif
+        guard calendarWriteBack.calendarAuthorized else { return nil }
+        return BusyCopyNotice.resolve(.init(
             enabled: calendarWriteBack.enabled,
-            calendarAuthorized: calendarWriteBack.calendarAuthorized,
-            lastError: calendarWriteBack.lastError,
-            cleanupPending: calendarWriteBack.cleanupPending,
-            cleanupRunning: calendarWriteBack.cleanupRunning,
-            adoption: calendarWriteBack.adoption.statusPhase,
-            heldRemovalCount: calendarWriteBack.heldRemovalCount,
+            signInAgain: Array(googleCalendar.accountsToSignInAgain),
             hasDegradedSources: googleCalendar.hasDegradedSources,
-            destinationCount: destinationCount
-        )
+            destinationCount: calendarWriteBack.resolvedDestinationIDs(
+                excluding: smart.settings.writeBackExcludedCalendarIDs,
+                includingShared: smart.settings.writeBackSharedCalendarIDs).count,
+            heldRemovalCount: calendarWriteBack.heldRemovalCount,
+            removingCount: calendarWriteBack.removingCount,
+            lastError: calendarWriteBack.lastError,
+            unsettledError: calendarWriteBack.unsettledError,
+            sinceSettled: Date().timeIntervalSince(calendarWriteBack.settledAt),
+            rebuilding: calendarWriteBack.rebuilding,
+            cleanupRunning: calendarWriteBack.cleanupRunning,
+            cleanupPending: calendarWriteBack.cleanupPending))
+    }
+
+    private var calendarSummary: String? {
+        if let summary = busyCopyNotice?.summary { return summary }
+        if case .awaitingConfirmation = calendarWriteBack.adoption { return "Older busy blocks" }
+        return nil
+    }
+
+    private func resolve(_ action: BusyCopyNotice.Action) {
+        switch action {
+        case .signIn(let email): reconnect(email)
+        case .chooseCalendars: choosingBusyCalendars = true
+        case .confirmRemoval:
+            calendarWriteBack.approveHeldRemovals()
+            occurrences.requestRecompute(reason: "held removals approved")
+        case .tryAgain:
+            if calendarWriteBack.enabled { occurrences.requestRecompute(reason: "busy blocks retried") }
+            else { Task { await calendarWriteBack.retryCleanup() } }
+        case .removeLeftovers: Task { await calendarWriteBack.retryCleanup() }
+        }
     }
 
     private func summary(for page: SettingsPage) -> String? {
         switch page {
         case .accounts: accountStatus
-        case .calendar: writeBackStatus.connectionStatus == .attention ? "Needs attention" : nil
+        case .calendar: calendarSummary
         case .booking: bookingSummary
         case .travel: smart.settings.transitMode.label
         case .wake: smart.settings.enabled ? "On" : "Off"
@@ -1205,14 +1231,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             } else {
                 legacyAdoptionRows
-                heldRemovalRows
                 writeBackControls
-            }
-
-            if let error = calendarWriteBack.lastError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(DS.Palette.danger)
             }
         } header: {
             Text("Busy blocks")
@@ -1262,25 +1281,6 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
         default:
             EmptyView()
-        }
-    }
-
-    @ViewBuilder private var heldRemovalRows: some View {
-        if calendarWriteBack.heldRemovalCount > 0 {
-            VStack(alignment: .leading, spacing: 6) {
-                Label {
-                    Text("\(calendarWriteBack.heldRemovalCount) busy blocks waiting to be removed")
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(DS.Palette.warning)
-                }
-                Text("Banana would remove a large share of its blocks at once, so it is holding them until you confirm. If a calendar or account recently stopped showing meetings, fix that first — removing these would make that time bookable.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Button("Remove them", role: .destructive) {
-                calendarWriteBack.approveHeldRemovals()
-                occurrences.requestRecompute(reason: "held removals approved")
-            }
         }
     }
 
@@ -1337,25 +1337,8 @@ struct SettingsView: View {
             Text("Every busy block Banana wrote is removed from your calendars, on every device’s behalf. That time becomes bookable.")
         }
 
-        if !calendarWriteBack.enabled {
-            Button(calendarWriteBack.cleanupRunning ? "Removing Banana’s busy copies…" : "Remove remaining Banana busy copies", role: .destructive) {
-                Task { await calendarWriteBack.retryCleanup() }
-            }
-            .disabled(calendarWriteBack.cleanupRunning)
-            Text("Reconnect every affected Google account first. This removes only copies marked as written by this Banana app, across all dates on connected writable calendars. Original appointments stay. Copying remains off.")
-                .font(.footnote).foregroundStyle(.secondary)
-            if calendarWriteBack.cleanupPending {
-                Text("Cleanup is pending. Keep accounts connected and retry if a read or deletion fails.")
-                    .font(.footnote)
-            }
-            if calendarWriteBack.cleanupRemovedCount > 0 {
-                Text("Removed \(calendarWriteBack.cleanupRemovedCount) Banana copies in the last cleanup attempt.")
-                    .font(.footnote)
-            }
-        }
-
         if calendarWriteBack.enabled {
-            DisclosureGroup {
+            DisclosureGroup(isExpanded: $choosingBusyCalendars) {
                 WriteBackCalendarPicker()
             } label: {
                 Text("Calendars receiving busy blocks")
@@ -1367,25 +1350,17 @@ struct SettingsView: View {
                 Text("Rebuild busy blocks")
             }
             .accessibilityIdentifier("settings.rebuildBusyBlocks")
-            .disabled(!calendarWriteBack.adoptionPermitsWriting)
+            .disabled(!calendarWriteBack.adoptionPermitsWriting || calendarWriteBack.rebuilding)
             .confirmationDialog("Rebuild busy blocks?", isPresented: $confirmPurge,
                                 titleVisibility: .visible) {
                 Button("Remove and rewrite", role: .destructive) {
                     Task {
-                        purgedCount = await calendarWriteBack.purgeMarkedBlocks()
-                        showPurgeResult = true
+                        await calendarWriteBack.purgeMarkedBlocks()
                         occurrences.requestRecompute(reason: "busy blocks rebuilt")
                     }
                 }
             } message: {
                 Text("Removes every busy block Banana has written, on every calendar, then writes them again from your current schedule. For a moment that time is bookable.")
-            }
-            .alert("Busy blocks rebuilt", isPresented: $showPurgeResult) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(purgedCount == 0
-                     ? "No Banana busy blocks were found to remove. Your calendars will be rewritten from your current schedule."
-                     : "Removed \(purgedCount) block\(purgedCount == 1 ? "" : "s"). They will be written again from your current schedule.")
             }
 
             Toggle(isOn: $smart.settings.reserveTaskTime) {
@@ -1395,13 +1370,6 @@ struct SettingsView: View {
                 Text("Tasks make no busy blocks.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-            }
-        }
-
-        LabeledContent("Status") {
-            HStack(spacing: DS.Space.xs + 2) {
-                StatusDot(status: writeBackStatus.connectionStatus)
-                Text(writeBackStatus.detailLabel)
             }
         }
     }

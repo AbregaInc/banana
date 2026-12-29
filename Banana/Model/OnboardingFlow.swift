@@ -3,10 +3,10 @@ import Foundation
 
 enum OnboardingStep: String, Equatable, CaseIterable {
     case welcome
+    case connect
     case modules
     case wake
     case windDown
-    case connect
     case calendars
     case copies
     case done
@@ -28,11 +28,11 @@ enum OnboardingFlow {
 
     static func next(after step: OnboardingStep, in situation: Situation) -> OnboardingStep? {
         switch step {
-        case .welcome: return situation.offersModules ? .modules : .wake
+        case .welcome: return .connect
+        case .connect: return situation.offersModules ? .modules : .wake
         case .modules: return .wake
         case .wake: return .windDown
-        case .windDown: return .connect
-        case .connect: return situation.accounts > 0 ? .calendars : nil
+        case .windDown: return situation.accounts > 0 ? .calendars : nil
         case .calendars: return asksAboutCopies(situation) ? .copies : .done
         case .copies: return .done
         case .done: return nil
@@ -42,11 +42,11 @@ enum OnboardingFlow {
     static func previous(before step: OnboardingStep, in situation: Situation = Situation()) -> OnboardingStep? {
         switch step {
         case .welcome, .done: nil
-        case .modules: .welcome
-        case .wake: situation.offersModules ? .modules : .welcome
+        case .connect: .welcome
+        case .modules: .connect
+        case .wake: situation.offersModules ? .modules : .connect
         case .windDown: .wake
-        case .connect: .windDown
-        case .calendars: .connect
+        case .calendars: .windDown
         case .copies: .calendars
         }
     }
@@ -62,6 +62,10 @@ enum OnboardingFlow {
         default: return saved
         }
     }
+}
+
+enum ReturningPerson {
+    static func isKnown(devicesOnAccount: Int?) -> Bool { (devicesOnAccount ?? 0) > 1 }
 }
 
 struct CalendarChoice: Identifiable, Equatable {

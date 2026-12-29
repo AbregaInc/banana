@@ -155,10 +155,7 @@ struct OnboardingView: View {
             }
             if emails.isEmpty {
                 GoogleButton(working: connecting, cornerRadius: FirstRun.buttonRadius) { Task { await connectGoogle() } }
-                Button("Not now") {
-                    Telemetry.shared.record(.onboarding(.calendar, .skipped))
-                    finish()
-                }
+                Button("Not now") { skip() }
                 .buttonStyle(FirstRun.quiet)
                 .accessibilityIdentifier("onboarding.notNow")
                 #if os(macOS)
@@ -167,7 +164,7 @@ struct OnboardingView: View {
             } else {
                 Button("Continue") {
                     onboarding.settleEmail()
-                    advance()
+                    advanceFromConnect()
                 }
                 .buttonStyle(FirstRun.primary)
                 .disabled(connecting)
@@ -329,7 +326,7 @@ struct OnboardingView: View {
         problem = nil
         let attempt = await onboarding.connectCalendarAndEmail()
         connecting = false
-        if attempt == .connected { advance() }
+        if attempt == .connected { advanceFromConnect() }
     }
 
     @MainActor
@@ -352,9 +349,19 @@ struct OnboardingView: View {
         }
     }
 
+    private func advanceFromConnect() {
+        guard onboarding.isReturning else { return advance() }
+        Telemetry.shared.record(.onboarding(.calendar, .continued))
+        finish()
+    }
+
     private func skip() {
         if let counted = Self.counted(onboarding.step) { Telemetry.shared.record(.onboarding(counted, .skipped)) }
-        if let next = OnboardingFlow.next(after: onboarding.step, in: situation) { onboarding.step = next }
+        if let next = OnboardingFlow.next(after: onboarding.step, in: situation) {
+            onboarding.step = next
+        } else {
+            finish()
+        }
     }
 
     private func back() {
@@ -741,6 +748,13 @@ private struct ModuleChooser: View {
         Row(module: .podcasts, title: "Listen to podcasts"),
     ]
 
+    private var showsEmail: Bool {
+        #if DEBUG
+        if OnboardingView.isSample { return ProcessInfo.processInfo.arguments.contains("--onboarding-email-eligible") }
+        #endif
+        return OnboardingStore.emailInBuild && availableModules.emailAlwaysOn
+    }
+
     private var everything: Bool {
         rows.filter { availableModules.selectable.contains($0.module) }.allSatisfy { choice.includes($0.module) }
     }
@@ -752,6 +766,13 @@ private struct ModuleChooser: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityValue("Always on")
                 .accessibilityIdentifier("onboarding.plan")
+            if showsEmail {
+                line(title: "Answer your email", symbol: AppModule.email.symbol,
+                     colour: AppModule.email.tint, on: true, fixed: true)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue("Always on")
+                    .accessibilityIdentifier("onboarding.email")
+            }
             ForEach(rows.filter { availableModules.selectable.contains($0.module) }, id: \.module) { row in
                 let on = choice.includes(row.module)
                 Button {

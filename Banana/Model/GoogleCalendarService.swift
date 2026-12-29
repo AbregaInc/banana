@@ -133,6 +133,35 @@ final class GoogleCalendarService: ObservableObject {
     private static let log = Logger(subsystem: "com.boris.banana", category: "google")
 
     @Published private(set) var accounts: [GoogleAccountCredential] = []
+    private var heldAccounts: [GoogleAccountCredential] = [] { didSet { joinAccounts() } }
+    private var linkedAccounts: [GoogleAccountCredential] = [] { didSet { joinAccounts() } }
+    private static let linkedAccountsKey = "googleAccountsLinkedOnService"
+
+    private func joinAccounts() {
+        let next = LinkedGoogleAccounts.joined(held: heldAccounts, linked: linkedAccounts)
+        if next != accounts { accounts = next }
+    }
+
+    private static func rememberedLinkedAccounts() -> [GoogleAccountCredential] {
+        UserDefaults.standard.data(forKey: linkedAccountsKey)
+            .flatMap { try? JSONDecoder().decode([GoogleAccountCredential].self, from: $0) } ?? []
+    }
+
+    func followLinkedAccounts(_ linked: [GoogleAccountCredential]) {
+        #if DEBUG
+        if CalendarRig.isRequested || SmartScheduleStore.isStoreCapture { return }
+        #endif
+        guard isConfigured, linked != linkedAccounts else { return }
+        UserDefaults.standard.set(try? JSONEncoder().encode(linked), forKey: Self.linkedAccountsKey)
+        let before = Set(accounts.map(\.id))
+        linkedAccounts = linked
+        guard Set(accounts.map(\.id)) != before, !isWorking else { return }
+        Task { @MainActor in
+            await refresh()
+            CalendarWriteBack.shared.refreshCalendars()
+            OccurrenceStore.shared.requestRecompute(reason: "the account's Google accounts changed")
+        }
+    }
 
     @Published private(set) var accountsNeedingReconnect: Set<String> = []
 
@@ -260,7 +289,8 @@ final class GoogleCalendarService: ObservableObject {
                 infoID: Self.calendarInfoID($0.id),
                 titles: [$0.summaryOverride, $0.summary].compactMap { $0 }.filter { !$0.isEmpty },
                 accountEmail: $0.accountEmail,
-                isOwner: $0.isOwnedByAccount)
+                isOwner: $0.isOwnedByAccount,
+                isPrimary: $0.isPrimary)
         }
     }
 
@@ -270,7 +300,8 @@ final class GoogleCalendarService: ObservableObject {
                 infoID: Self.calendarInfoID($0.id),
                 titles: [$0.summaryOverride, $0.summary].compactMap { $0 }.filter { !$0.isEmpty },
                 accountEmail: $0.accountEmail,
-                isOwner: $0.isOwnedByAccount)
+                isOwner: $0.isOwnedByAccount,
+                isPrimary: $0.isPrimary)
         }
     }
 
@@ -294,7 +325,9 @@ final class GoogleCalendarService: ObservableObject {
             GIDSignIn.sharedInstance.configuration = GIDConfiguration(
                 clientID: clientID,
                 serverClientID: BananaService.isAvailable ? BananaService.googleServerClientID : nil)
-            accounts = Self.storedAccounts()
+            linkedAccounts = Self.rememberedLinkedAccounts()
+            heldAccounts = Self.storedAccounts()
+            joinAccounts()
         }
         observeAccountHint()
         Task { @MainActor [weak self] in
@@ -532,7 +565,9 @@ final class GoogleCalendarService: ObservableObject {
         }
         #endif
         GoogleAccountStore.removeAll()
-        accounts = []
+        UserDefaults.standard.removeObject(forKey: Self.linkedAccountsKey)
+        linkedAccounts = []
+        heldAccounts = []
         calendars = []
         tokenCache = [:]
         eventCache = [:]
@@ -552,17 +587,16 @@ final class GoogleCalendarService: ObservableObject {
     @discardableResult
     func adoptAccountsFromStore() -> Bool {
         let stored = Self.storedAccounts()
-        let known = Set(accounts.map(\.id))
+        let known = Set(heldAccounts.map(\.id))
         let added = stored.filter { !known.contains($0.id) }
         let retired = Set(stored.filter { $0.cloudOnly == true }.map(\.id))
-        let changed = accounts.contains { retired.contains($0.id) && $0.cloudOnly != true }
+        let changed = heldAccounts.contains { retired.contains($0.id) && $0.cloudOnly != true }
         guard !added.isEmpty || changed else { return false }
         for email in retired {
-            accounts = GoogleAccountStore.retiringDirectAccess(accounts, email: email)
+            heldAccounts = GoogleAccountStore.retiringDirectAccess(heldAccounts, email: email)
             tokenCache[email] = nil
         }
-        accounts = (accounts + added)
-            .sorted { $0.email.localizedCaseInsensitiveCompare($1.email) == .orderedAscending }
+        heldAccounts += added
         #if !BANANA_PUBLIC
         if !added.isEmpty {
             cancelVoicePurge(accounts: added.map(\.email))
@@ -576,7 +610,7 @@ final class GoogleCalendarService: ObservableObject {
         guard GoogleAccountStore.retireDirectAccess(email: email) else {
             throw CalendarEventCreationError.saveFailed("Cloud is connected, but the old device credential could not be removed.")
         }
-        accounts = GoogleAccountStore.retiringDirectAccess(accounts, email: email)
+        heldAccounts = GoogleAccountStore.retiringDirectAccess(heldAccounts, email: email)
         tokenCache[email.lowercased()] = nil
         accountsNeedingReconnect.remove(email.lowercased())
         reconnectReasons[email.lowercased()] = nil
@@ -2309,7 +2343,7 @@ final class GoogleCalendarService: ObservableObject {
         #if DEBUG
         if SmartScheduleStore.isStoreCapture { return }
         #endif
-        accounts = Self.storedAccounts()
+        heldAccounts = Self.storedAccounts()
 
         if AppVariant.mayMigrateGoogleSDKSession, accounts.isEmpty, GIDSignIn.sharedInstance.hasPreviousSignIn() {
             do {
@@ -2348,7 +2382,7 @@ final class GoogleCalendarService: ObservableObject {
         guard let email = user.profile?.email, !email.isEmpty else {
             throw GoogleCalendarError.notConnected
         }
-        accounts = GoogleAccountStore.upsert(GoogleAccountCredential(
+        heldAccounts = GoogleAccountStore.upsert(GoogleAccountCredential(
             email: email,
             refreshToken: user.refreshToken.tokenString,
             grantedScopes: user.grantedScopes ?? []))
@@ -2554,7 +2588,8 @@ final class GoogleCalendarService: ObservableObject {
 
     func disconnect(email: String) async {
         await BananaAccount.shared.googleDisconnected(email: email)
-        accounts = GoogleAccountStore.remove(email: email)
+        linkedAccounts.removeAll { $0.id == email.lowercased() }
+        heldAccounts = GoogleAccountStore.remove(email: email)
         tokenCache[email.lowercased()] = nil
         calendars.removeAll { $0.accountEmail.lowercased() == email.lowercased() }
         if accounts.isEmpty { clearAccountHint() }
@@ -3073,7 +3108,7 @@ extension GoogleCalendarService {
                 next.append(calendar)
             }
         }
-        accounts = sample.map { GoogleAccountCredential(email: $0.account, refreshToken: "", grantedScopes: []) }
+        heldAccounts = sample.map { GoogleAccountCredential(email: $0.account, refreshToken: "", grantedScopes: []) }
         calendars = next
     }
 }

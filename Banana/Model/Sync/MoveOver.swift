@@ -413,7 +413,7 @@ final class MoveOver {
         guard status.epoch != nil else { return false }
         state.returningChecked = true
         save()
-        if status.cursor > 0, state.personal.phase == .waiting, state.health.phase == .waiting {
+        if await deps.engine.holdsRecordsFromAnotherDevice, state.personal.phase == .waiting, state.health.phase == .waiting {
             log("the space already has data: someone coming back")
             deps.returningPerson()
         }

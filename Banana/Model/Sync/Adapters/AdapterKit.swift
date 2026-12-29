@@ -166,6 +166,16 @@ private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
+enum SettingsAdoption {
+    static func takes(_ incoming: Date, over own: Date, fromAccount: Bool) -> Bool {
+        SyncStamp.isLater(incoming, than: own) || (fromAccount && own == .distantPast)
+    }
+
+    static func dates(answerSignedIn signedIn: Bool, over own: Date) -> Bool {
+        signedIn || own != .distantPast
+    }
+}
+
 enum SyncStamp {
     static func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
     static func isLater(_ date: Date, than other: Date) -> Bool { ms(date) > ms(other) }

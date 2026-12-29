@@ -6,6 +6,8 @@ enum MacDebugSnapshotViews {
     static func view(named name: String, smart: SmartScheduleStore) -> AnyView? {
         switch name {
         case "menu-bar": return AnyView(MenuBarAgendaPreview(smart: smart))
+        case "settings": return AnyView(SettingsView().toastHost())
+        case "onboarding": return AnyView(OnboardingView())
         case "command-menu": return AnyView(MacCommandMenu().padding(40))
         case "shortcuts": return AnyView(MacShortcutsSheet())
         case "availability": return AnyView(AvailabilitySheet())
