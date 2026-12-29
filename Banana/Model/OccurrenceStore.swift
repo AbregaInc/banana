@@ -1932,6 +1932,21 @@ final class OccurrenceStore: ObservableObject {
                 ], calendar: cal)
             }
         }
+        if ProcessInfo.processInfo.arguments.contains("--day-long-preview") {
+            let today = cal.startOfDay(for: now)
+            func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+                cal.date(byAdding: .minute, value: hour * 60 + minute, to: cal.date(byAdding: .day, value: day, to: today) ?? today) ?? today
+            }
+            seeded += OccurrenceProducers.external(meetings: [
+                MeetingInfo(start: at(-70, 0), end: at(100, 0), isVirtual: false, title: "Busy",
+                            eventID: "preview-long-span", isAvailabilityOnly: true, calendarBlocksTime: false),
+            ] + (-6...6).flatMap { day in [
+                MeetingInfo(start: at(day, 9), end: at(day, 10), isVirtual: true, title: "Design review",
+                            eventID: "preview-long-a\(day)"),
+                MeetingInfo(start: at(day, 9, 30), end: at(day, 10, 30), isVirtual: true, title: "Budget call",
+                            eventID: "preview-long-b\(day)"),
+            ] })
+        }
         #endif
         if let anchorMeeting {
             let departure = anchorMeeting.end ?? anchorMeeting.start

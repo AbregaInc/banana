@@ -70,10 +70,10 @@ check(CalendarLanePlan.horizontalSpan(width: 160, inset: 3, lane: 1, lanes: 2, s
 check(CalendarLanePlan.horizontalSpan(width: 4, inset: 3, lane: 1, lanes: 2, span: 1) == 2..<2, "a collapsed column has no usable space")
 for width: CGFloat in [64, 117.666666667, 187.214285714, 353, 1024] {
     let capacity = CalendarLanePlan.visibleMobileLanes(width: width)
-    check(capacity > 0, "each supported column has a visible lane")
-    for lane in 0..<capacity {
+    check(capacity >= 2, "each supported column shows two overlapping events")
+    for lane in 0..<capacity where capacity > 2 {
         let full = CalendarLanePlan.horizontalSpan(width: width, inset: 3, lane: lane, lanes: capacity, span: 1)
-        check(full.upperBound - full.lowerBound >= CalendarLanePlan.mobileTileWidth - 1e-8, "a retained lane must fit readable text and a tap")
+        check(full.upperBound - full.lowerBound >= CalendarLanePlan.mobileTileWidth - 1e-8, "a third or later lane must fit readable text and a tap")
     }
     let tooMany = CalendarLanePlan.horizontalSpan(width: width, inset: 3, lane: capacity, lanes: capacity + 1, span: 1)
     check(tooMany.upperBound - tooMany.lowerBound < CalendarLanePlan.mobileTileWidth, "overflow begins at the first unreadably narrow lane")
@@ -82,7 +82,7 @@ check(CalendarLanePlan.visibleMobileLanes(width: 353) == 6, "the crowded phone d
 check(CalendarLanePlan.visibleMobileLanes(width: 117.666666667) == 2, "the crowded phone week presents two readable lanes")
 check(CalendarLanePlan.visibleMobileLanes(width: 187.214285714) == 3, "the crowded tablet week presents three readable lanes")
 check(CalendarLanePlan.visibleMobileLanes(width: 187, minimumTileWidth: 74) == 2, "larger text needs wider lanes")
-check(CalendarLanePlan.visibleMobileLanes(width: 64, minimumTileWidth: 74) == 1, "a narrow split keeps the entire available column")
+check(CalendarLanePlan.visibleMobileLanes(width: 64, minimumTileWidth: 74) == 2, "a narrow split still shows two overlapping events")
 let populatedDay = (0..<100).map { i in
     let start = Double(i * 600)
     return interval("stress-event-\(i)", start, start + (i.isMultiple(of: 10) ? 86400 : 1800))
@@ -118,10 +118,10 @@ for step in 0...2048 {
         for lane in 0..<count {
             let frame = CalendarLanePlan.horizontalSpan(width: width, inset: inset, lane: lane, lanes: count, span: 1)
             check(frame.lowerBound >= 0 && frame.upperBound <= width, "a visible lane fits its column")
-            if count > 1 {
+            if count > 2 {
                 check(frame.upperBound - frame.lowerBound >= minimum - 0.0001, "an added lane must be readable")
             }
-            if let previous { check(abs(frame.lowerBound - previous - 2) < 0.0001, "adjacent lanes keep their gap") }
+            if let previous, width >= 16 { check(abs(frame.lowerBound - previous - 2) < 0.0001, "adjacent lanes keep their gap") }
             previous = frame.upperBound
         }
         let full = CalendarLanePlan.horizontalSpan(width: width, inset: inset, lane: 0, lanes: count, span: count)
@@ -137,8 +137,8 @@ for width in [CGFloat.infinity, -.infinity, .nan] {
 
 for width in [CGFloat(64), 80, 100, 125, 126, 144, 185, 186, 220, 880] {
     let capacity = CalendarLanePlan.desktopCapacity(width: width)
-    let expected = width >= 186 ? 3 : width >= 126 ? 2 : 1
-    check(capacity == expected, "each extra lane gets at least 58 points after insets")
+    let expected = width >= 186 ? 3 : 2
+    check(capacity == expected, "two events always fit and a third gets at least 58 points after insets")
     if CalendarLanePlan.hasRoomForBadge(width: width, badge: 38) {
         check((width - 38 - 8 - 2 * CGFloat(capacity - 1)) / CGFloat(capacity) >= 58,
               "a nearby overflow button cannot cover the event title")

@@ -131,6 +131,8 @@ jobs:
           python3 tools/calendar-header-tests/run.py --out .build/calendar-core/header-delivery
           swiftc -O -parse-as-library Banana/Model/CalendarMobileNeighbors.swift Banana/Model/CalendarDayClockGeometry.swift Banana/Model/CalendarLanePlan.swift tools/calendar-library-benchmark/Shared/Fixtures.swift tools/calendar-neighbor-tests/main.swift -o .build/calendar-core/neighbor-tests
           .build/calendar-core/neighbor-tests .build/calendar-core/neighbor-ablation.json
+          swiftc -O -parse-as-library -target "$(uname -m)-apple-macos26.0" Banana/Views/Shell/MacTitleBarDoubleClick.swift tools/mac-title-bar-tests/TitleBarTests.swift -o .build/calendar-core/title-bar-tests
+          .build/calendar-core/title-bar-tests
           swiftc -O Banana/Model/CalendarLanePlan.swift tools/calendar-lane-tests/main.swift -o .build/calendar-core/lane-tests
           .build/calendar-core/lane-tests .build/calendar-core/lane-ablation.json
           swiftc -O -parse-as-library -target "$(uname -m)-apple-macos15.0" Shared/BananaDesign.swift Banana/Model/CalendarNowLine.swift Banana/Views/FreeIndicator.swift Banana/Views/CalendarEventDecorations.swift Banana/Views/CalendarEventArtwork.swift tools/calendar-artwork-tests/LegacyArtwork.swift tools/calendar-artwork-tests/main.swift -o .build/calendar-core/artwork-tests

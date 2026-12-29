@@ -17,6 +17,17 @@ enum AllDayEvents {
         return count > 1 ? "All day \u{00B7} \(count) days" : "All day"
     }
 
+    static func lastsADayOrLonger(from start: Date, to end: Date, calendar: Calendar = .current) -> Bool {
+        guard end.timeIntervalSince(start) >= 82_800,
+              let nextDay = calendar.date(byAdding: .day, value: 1, to: start) else { return false }
+        return end >= nextDay
+    }
+
+    static func spokenSpan(from start: Date, to end: Date) -> String {
+        let style = Date.FormatStyle.dateTime.month().day().hour().minute()
+        return "from \(start.formatted(style)) to \(end.formatted(style))"
+    }
+
     static func busyFirst<Event>(_ events: [Event], blocks: (Event) -> Bool) -> [Event] {
         events.filter(blocks) + events.filter { !blocks($0) }
     }

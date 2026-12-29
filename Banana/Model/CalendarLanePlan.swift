@@ -19,10 +19,17 @@ enum CalendarLanePlan {
     static let mobileInset: CGFloat = 3
     static let mobileTileWidth: CGFloat = 48
 
-    private static func capacity(width: CGFloat, inset: CGFloat, minimum: CGFloat) -> Int {
+    private static let leastLanes = 2
+
+    private static func roomyLanes(width: CGFloat, inset: CGFloat, minimum: CGFloat) -> Int {
         guard width.isFinite else { return 1 }
         let count = (max(0, width - 2 * inset) + gap) / (minimum + gap)
         return max(1, Int(exactly: count.rounded(.down)) ?? 1)
+    }
+
+    private static func capacity(width: CGFloat, inset: CGFloat, minimum: CGFloat) -> Int {
+        guard width.isFinite, width > 0 else { return 1 }
+        return max(leastLanes, roomyLanes(width: width, inset: inset, minimum: minimum))
     }
 
     static func visibleMobileLanes(width: CGFloat, minimumTileWidth: CGFloat = mobileTileWidth) -> Int {
@@ -49,8 +56,7 @@ enum CalendarLanePlan {
     }
 
     static func hasRoomForBadge(width: CGFloat, badge: CGFloat) -> Bool {
-        let remaining = width - badge
-        return remaining >= desktopTileWidth + 2 * desktopInset && desktopCapacity(width: remaining) == desktopCapacity(width: width)
+        roomyLanes(width: width - badge, inset: desktopInset, minimum: desktopTileWidth) >= desktopCapacity(width: width)
     }
 
     static func slots(_ items: [MobileItem], capacity: Int) -> [MobileSlot?] {

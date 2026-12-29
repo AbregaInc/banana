@@ -38,6 +38,7 @@ struct MacSharedToolbar: ViewModifier {
                         ToolbarItem(placement: .navigation) {
                             leading(slots.leading)
                                 .frame(width: layout.leading, height: 36, alignment: .leading)
+                                .background { MacTitleBarSpace() }
                                 .environment(\.wideShell, true)
                         }
                         .sharedBackgroundVisibility(.hidden)
@@ -64,6 +65,7 @@ struct MacSharedToolbar: ViewModifier {
                                 }
                             }
                             .frame(width: layout.trailing, height: 36, alignment: .trailing)
+                            .background { MacTitleBarSpace() }
                             .environment(\.wideShell, true)
                         }
                         .sharedBackgroundVisibility(.hidden)
@@ -94,7 +96,7 @@ struct MacSharedToolbar: ViewModifier {
         if let page {
             page
         } else {
-            PageTitleText(title: section.sidebarHome.title)
+            PageTitleText(title: section.sidebarHome.title).allowsHitTesting(false)
         }
     }
 }

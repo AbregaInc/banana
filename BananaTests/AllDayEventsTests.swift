@@ -192,4 +192,25 @@ final class AllDayEventsTests: XCTestCase {
                                           timeZoneID: "America/New_York", appItemID: "mirror-1", variant: "banana")
         XCTAssertNotNil((timed["start"] as? [String: Any])?["dateTime"] as? String)
     }
+
+    private func time(_ value: String, _ hour: Int, _ minute: Int = 0) -> Date {
+        newYork.date(bySettingHour: hour, minute: minute, second: 0, of: day(value))!
+    }
+
+    func testAnEventOfADayOrLongerLeavesTheHours() {
+        func long(_ start: Date, _ end: Date) -> Bool { AllDayEvents.lastsADayOrLonger(from: start, to: end, calendar: newYork) }
+        XCTAssertTrue(long(day("2026-10-19"), day("2027-04-07")))
+        XCTAssertTrue(long(time("2026-10-10", 14), time("2026-10-11", 14)))
+        XCTAssertFalse(long(time("2026-10-10", 14), time("2026-10-11", 13, 59)))
+        XCTAssertFalse(long(time("2026-10-10", 22), time("2026-10-11", 6)))
+        XCTAssertFalse(long(time("2026-10-10", 9), time("2026-10-10", 9)))
+        XCTAssertFalse(long(time("2026-10-11", 9), time("2026-10-10", 9)))
+    }
+
+    func testAWholeCalendarDayCountsEvenWhenTheClocksChange() {
+        XCTAssertEqual(day("2027-03-15").timeIntervalSince(day("2027-03-14")), 23 * 3_600)
+        XCTAssertTrue(AllDayEvents.lastsADayOrLonger(from: day("2027-03-14"), to: day("2027-03-15"), calendar: newYork))
+        XCTAssertEqual(day("2026-11-02").timeIntervalSince(day("2026-11-01")), 25 * 3_600)
+        XCTAssertTrue(AllDayEvents.lastsADayOrLonger(from: day("2026-11-01"), to: day("2026-11-02"), calendar: newYork))
+    }
 }
