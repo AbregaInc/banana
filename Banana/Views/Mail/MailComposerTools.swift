@@ -53,7 +53,8 @@ struct MailComposerGlyph: View {
 @propertyWrapper
 struct MailFormatBarVisibility: DynamicProperty {
     @AppStorage("mailFormatBarShown") private var card = true
-    @AppStorage("mailFormatBarShownInBox") private var docked = false
+    static let boxKey = "mailFormatBarShownInBox"
+    @AppStorage(MailFormatBarVisibility.boxKey) private var docked = false
     @Environment(\.mailComposerBox) private var box
 
     var wrappedValue: Bool {

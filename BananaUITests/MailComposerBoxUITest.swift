@@ -250,13 +250,14 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertFalse(send.isEnabled)
         to.tap(); to.typeText("sam@lee.example,")
         XCTAssertTrue(element(MailID.chip("sam@lee.example")).waitForExistence(timeout: 3))
-        XCTAssertTrue(waitUntil(timeout: 3) { send.isEnabled })
+        XCTAssertFalse(send.isEnabled)
         let subject = app.textFields[MailID.composerSubject].firstMatch
         XCTAssertGreaterThanOrEqual(subject.frame.height, 44)
         subject.tap()
         _ = waitUntil(timeout: 2) { (subject.value(forKey: "hasKeyboardFocus") as? Bool) == true }
         if (subject.value(forKey: "hasKeyboardFocus") as? Bool) != true { subject.tap() }
         subject.typeText("Resumed new message")
+        XCTAssertTrue(waitUntil(timeout: 3) { send.isEnabled })
         type("Keep and send this test draft")
         let handle = element(MailID.composerHandle)
         let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -278,6 +279,44 @@ final class MailComposerBoxUITest: MailUITestCase {
         snap("continued-new-message-after-send")
         show(place: "Inbox")
         XCTAssertTrue(element(MailID.list).waitForExistence(timeout: 5))
+    }
+
+    func testFirstBulletIndentsWithTheButtonAndOutdentsWithASwipe() {
+        launchShell()
+        _ = openReply()
+        type("Plan")
+        let body = app.textViews[MailID.composerBody].firstMatch
+        let bullets = element(MailID.formatBullets)
+        if !bullets.exists {
+            let toggle = element(MailID.formatToggle)
+            if !toggle.exists { element(MailID.attach).tap() }
+            XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+            toggle.tap()
+        }
+        XCTAssertTrue(waitUntil(timeout: 3) { bullets.isHittable })
+        bullets.tap()
+        let indent = element(MailID.formatIndent)
+        XCTAssertTrue(waitUntil(timeout: 3) { indent.isHittable && indent.isEnabled })
+        indent.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { body.value as? String == "  • Plan" })
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        indent.coordinate(withNormalizedOffset: center).press(forDuration: 0.08, thenDragTo: bullets.coordinate(withNormalizedOffset: center))
+        XCTAssertTrue(waitUntil(timeout: 3) { body.value as? String == "• Plan" })
+        XCTAssertFalse(element(MailID.formatOutdent).isEnabled)
+    }
+
+    func testCancelMissingAttachmentKeepsTheReplyEditable() {
+        launchShell()
+        _ = openReply()
+        let draft = "Please find attached the signed lease."
+        type(draft)
+        element(MailID.send).tap()
+        let warning = app.alerts["Missing attachment?"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 4))
+        warning.buttons["Cancel"].tap()
+        XCTAssertTrue(waitGone(warning, timeout: 3))
+        type(" Thanks.")
+        XCTAssertEqual(app.textViews[MailID.composerBody].firstMatch.value as? String, draft + " Thanks.")
     }
 
     func testReplyOpensTheBoxAsReplyAllAndItGrowsToFourLines() {

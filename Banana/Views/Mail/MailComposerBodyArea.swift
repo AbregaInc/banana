@@ -48,6 +48,7 @@ struct MailComposerBodyArea: View {
                               linkLabel: $formatModel.linkLabel, inserting: formatModel.insertingLink,
                               existing: formatModel.originalLink != nil, direction: $formatModel.direction,
                               act: act, applyLink: applyLink, removeLink: removeLink, cancelLink: cancelLink)
+                    .id(MailID.formatBar)
             }
         }
         .background { keys }

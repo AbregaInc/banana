@@ -21,6 +21,7 @@ struct MailComposerBox: View {
     @ObservedObject var navigation: MailNavigation
     var fullHeight: CGFloat?
 
+    @AppStorage(MailFormatBarVisibility.boxKey) private var showsFormatBar = false
     @FocusState private var focused: MailComposerModel.Field?
     private var linking: Bool { model.editingLink }
     @GestureState private var pull: CGFloat = 0
@@ -142,6 +143,9 @@ struct MailComposerBox: View {
                 .onChange(of: model.timePicker != nil) { _, open in
                     if open { proxy.scrollTo(MailID.timePicker, anchor: .top) }
                     else if let focused { proxy.scrollTo(focused) }
+                }
+                .onChange(of: showsFormatBar) { _, shown in
+                    if shown && !linking && model.timePicker == nil { proxy.scrollTo(MailID.formatBar) }
                 }
                 .onChange(of: linking) { _, open in
                     if open { proxy.scrollTo(MailID.formatLinkField) }
