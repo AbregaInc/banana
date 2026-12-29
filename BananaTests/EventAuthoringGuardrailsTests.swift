@@ -110,6 +110,95 @@ final class EventAuthoringGuardrailsTests: XCTestCase {
         )
     }
 
+    func testOnlySimpleTimedEditsStartWithTheShortForm() {
+        for flags in 0..<128 {
+            let quick = EventTimeEditor.compact(editable: flags & 1 == 0, calendarAvailable: flags & 2 == 0,
+                allDay: flags & 4 != 0, recurring: flags & 8 != 0, guests: flags & 16, needsRoom: flags & 32 != 0,
+                expanded: flags & 64 != 0)
+            XCTAssertEqual(quick, flags == 0)
+        }
+    }
+
+    func testSlotSummaryIncludesBothDatesAcrossMidnightAndOmitsInvalidRanges() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let locale = Locale(identifier: "en_US")
+        let night = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 31, hour: 23, minute: 30)))
+        func text(_ minutes: Int) -> String {
+            EventTimeEditor.title(start: night, end: night.addingTimeInterval(TimeInterval(minutes * 60)),
+                                  calendar: calendar, locale: locale)
+        }
+        XCTAssertEqual(text(-1), "")
+        XCTAssertEqual(text(0), "")
+        XCTAssertTrue(text(10).contains("Oct 31"))
+        XCTAssertFalse(text(10).contains("Nov"))
+        XCTAssertTrue(text(60).contains("Oct 31"))
+        XCTAssertTrue(text(60).contains("Nov 1"))
+        XCTAssertTrue(text(60).contains("12:30 AM"))
+    }
+
+    func testSlotSummaryDistinguishesBothClocksAcrossOffsetChanges() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        calendar.timeZone = zone
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 1)))
+        let end = day.addingTimeInterval(150 * 60)
+        for start in [day.addingTimeInterval(90 * 60), day.addingTimeInterval(-30 * 60)] {
+            let left = try XCTUnwrap(zone.abbreviation(for: start))
+            let right = try XCTUnwrap(zone.abbreviation(for: end))
+            XCTAssertNotEqual(left, right)
+            for language in ["en_US", "en_GB"] {
+                let title = EventTimeEditor.title(start: start, end: end, calendar: calendar,
+                                                  locale: Locale(identifier: language))
+                XCTAssertTrue(title.contains(left) && title.contains(right), title)
+            }
+        }
+    }
+
+
+
+    func testEditingExcludesItsOwnOccurrenceAndMirrorButKeepsOtherOverlaps() {
+        func overlaps(_ id: String?, copies: [String] = [], seconds: Double = 0) -> Bool {
+            EventTimeEditor.overlaps(start: start, end: end,
+                busy: DateInterval(start: start.addingTimeInterval(seconds), duration: 3600),
+                eventID: id, copies: copies, editing: ["original", "alias"], sourceKey: "own")
+        }
+        XCTAssertFalse(overlaps("original"))
+        XCTAssertFalse(overlaps("alias"))
+        XCTAssertFalse(overlaps("mirror", copies: ["own"]))
+        XCTAssertTrue(overlaps("mirror", copies: ["own", "other"]))
+        XCTAssertTrue(overlaps("other"))
+        XCTAssertTrue(overlaps(nil))
+        XCTAssertFalse(overlaps("before", seconds: -3600))
+        XCTAssertFalse(overlaps("after", seconds: 3600))
+        XCTAssertTrue(overlaps("night", seconds: -3599))
+        XCTAssertFalse(EventTimeEditor.overlaps(start: start, end: end, busy: nil, eventID: nil, copies: [],
+                                                 editing: [], sourceKey: nil))
+    }
+
+    func testAnUnavailableCalendarPreventsMovingAnEventAndPreservesPersonalOnlyEdits() {
+        func valid(full: Bool = true, personal: Bool = true, writable: Bool = true, title: String = "Team",
+                   duration: TimeInterval = 1800) -> Bool {
+            EventTimeEditor.canSave(editable: full, personalChanges: personal, calendarAvailable: writable,
+                                    title: title, start: start, end: start.addingTimeInterval(duration))
+        }
+        XCTAssertTrue(valid())
+        XCTAssertFalse(valid(writable: false))
+        XCTAssertFalse(valid(title: " \t "))
+        XCTAssertFalse(valid(duration: 0))
+        XCTAssertTrue(valid(full: false, writable: false))
+        XCTAssertFalse(valid(full: false, personal: false))
+        var draft = makeEditBaseline()
+        draft.firstAlert = 15
+        draft.secondAlert = 1440
+        var moved = draft
+        moved.start = start.addingTimeInterval(120)
+        moved.end = end.addingTimeInterval(120)
+        XCTAssertTrue(moved.hasUnsavedChanges(comparedTo: draft))
+        XCTAssertEqual([moved.firstAlert, moved.secondAlert], [15, 1440])
+        XCTAssertEqual([draft.start, draft.end], [start, end])
+    }
+
     func testEventEditorAlertMapsSaveAndDeleteTitlesDistinctly() {
         let saveAlert = EventEditorAlert.saveFailure(detail: "Disk full")
         XCTAssertEqual(saveAlert.title, "Couldn\u{2019}t save event")

@@ -26,6 +26,7 @@ final class MailNavigation: ObservableObject {
     @Published fileprivate(set) var archiveOnSend: Bool
     @Published var discardingDrafts = Set<MailDraftID>()
     @Published private(set) var composer: MailComposerModel?
+    private(set) var draftRequest: UInt64 = 0
     @Published fileprivate(set) var dock: MailComposerDock?
     @Published fileprivate(set) var snoozeAsk: MailSnoozeAsk?
     @Published fileprivate(set) var senderBlockAsk: MailSenderBlockAsk?
@@ -43,9 +44,20 @@ final class MailNavigation: ObservableObject {
 
     var open: MailConversationID? { reader?.id ?? openWhatsApp }
 
+    @discardableResult
+    func advanceDraftRequest() -> UInt64 {
+        draftRequest &+= 1
+        return draftRequest
+    }
+
     func setComposer(_ model: MailComposerModel?, full: Bool = false) {
+        advanceDraftRequest()
         composer = model
         dock = model.map { _ in MailComposerDock(new: full) }
+    }
+
+    func revealComposer() {
+        if dock?.isFolded == true { _ = dock?.handle(.resume) }
     }
 
     func setPane(_ on: Bool, persist: Bool = true) {
@@ -454,6 +466,7 @@ final class MailSession {
 
     func leave(screen: UUID? = nil) {
         guard visibleScreens.remove(screen ?? defaultScreen) != nil, visibleScreens.isEmpty else { return }
+        navigation.advanceDraftRequest()
         end()
         source.setVisible(false)
     }
@@ -485,7 +498,7 @@ final class MailSession {
     }
 
     func openFromPush(_ id: MailConversationID, hintMessageID: String? = nil) {
-        leaveNewMessage()
+        guard prepareToOpen(id) else { return }
         if scope.isWriting || scope.place != .mailbox(.inbox) {
             show(.inbox)
         }
@@ -586,10 +599,11 @@ final class MailSession {
             present(MailToast(text: text, action: .editDraft)) { [weak self] in
                 guard let self, self.source.liveMailSource?.draftContext == context else { return }
                 if let composer = self.composer, composer.draftID == draft {
-                    composer.askForFocus()
+                    self.focusComposer()
                     return
                 }
-                self.closeComposer()
+                self.requestCloseComposer()
+                guard self.composer == nil else { return }
                 self.begin(.continuing(draft))
             }
         case .draftSaved(let id, let editedAt, let state):
@@ -647,16 +661,14 @@ final class MailSession {
 
     func switchTo(_ target: MailScope) {
         let origin = MailSearchOrigin.kept(entering: target, from: currentPlace, keeping: searchOrigin)
-        move(to: target)
-        searchOrigin = origin
+        if move(to: target) { searchOrigin = origin }
     }
 
     func search(_ target: MailScope, emailOnly: Bool) {
         guard case .search = target.place else { return switchTo(target) }
         let origin = MailSearchOrigin.kept(entering: target, from: currentPlace, keeping: searchOrigin)
         let narrowed = emailOnly ? inboxController.map { MessagesAccountSelection(.email, account: $0.emailAccount) } : nil
-        move(to: target, selection: narrowed)
-        searchOrigin = origin
+        if move(to: target, selection: narrowed) { searchOrigin = origin }
     }
 
     var isSearching: Bool {
@@ -669,8 +681,9 @@ final class MailSession {
     func leaveSearch() {
         guard isSearching else { return }
         let origin = searchOrigin
-        move(to: origin?.scope ?? Self.inbox, selection: origin?.selection, lane: origin?.lane)
-        searchOrigin = nil
+        if move(to: origin?.scope ?? Self.inbox, selection: origin?.selection, lane: origin?.lane) {
+            searchOrigin = nil
+        }
     }
 
     func goBack() {
@@ -686,8 +699,10 @@ final class MailSession {
         MailSearchOrigin(scope: scope, selection: inboxController?.selection, lane: inboxController?.lane)
     }
 
-    private func move(to target: MailScope, selection: MessagesAccountSelection? = nil, lane: MessagesInboxLane? = nil) {
-        guard target != scope else { return }
+    private func move(to target: MailScope, selection: MessagesAccountSelection? = nil, lane: MessagesInboxLane? = nil) -> Bool {
+        guard target != scope else { return true }
+        guard prepareToLeaveComposer() else { return false }
+        navigation.advanceDraftRequest()
         pendingOpenRestore = nil
         closeComposer()
         if model.open != nil { run(model.handle(.close)) }
@@ -703,11 +718,16 @@ final class MailSession {
         pane.follow(model)
         commands.follow(model)
         if isEntered { begin() }
+        return true
     }
 
     func retrySearch() {
         guard case .search = scope.place, isEntered else { return }
-        end(); begin()
+        if case .done(_, more: true)? = feed.shown.remote {
+            source.askGmail(model.scope)
+        } else {
+            retryPaging()
+        }
     }
 
     func retryPaging() { send(.retryPaging) }
@@ -725,9 +745,9 @@ final class MailSession {
         if navigation.dock != dock { navigation.dock = dock }
         switch effect {
         case .none: break
-        case .focusBody: composer.askForFocus(.body)
-        case .keepFocus: composer.askForFocus()
-        case .putAway: closeComposer()
+        case .keepFocus:
+            if !composer.editingLink, composer.timePicker == nil { composer.askForFocus() }
+        case .putAway: requestCloseComposer()
         }
     }
 
@@ -782,6 +802,33 @@ final class MailSession {
 
     func setPaneVisible(_ visible: Bool) { pane.setActive(visible) }
 
+    func resizeReadingPane(visible: Bool) {
+        guard pane.isActive != visible else { return }
+        let composer = navigation.composer
+        let refocus = composer?.hasFocus == true && composer?.format.isPresentingSheet != true
+        if visible, let reader = navigation.reader, model.transferReader(reader.id, toPane: true) {
+            reader.resumeAfterResize = reader.place
+            pane.setActive(true, retaining: reader)
+            navigation.reader = nil
+            preparedReaders.removeAll()
+            hostCommands.send(.reveal(reader.id, beyond: nil))
+        } else if !visible, navigation.open == nil, let reader = pane.reader,
+                  model.cursorWasChosen || composer?.host == reader.id,
+                  composer == nil || composer?.host == reader.id,
+                  model.transferReader(reader.id, toPane: false) {
+            reader.resumeAfterResize = reader.place
+            navigation.reader = reader
+            navigation.pagerEpoch &+= 1
+            pane.setActive(false)
+            if model.rows.first(where: { $0.id == reader.id })?.isUnread == true {
+                run([.markReadAfter(reader.id, delay: MailListModel.readDelay)])
+            }
+        } else {
+            pane.setActive(visible)
+        }
+        if refocus { composer?.askForFocus() }
+    }
+
     func noteConversationRead(_ id: MailConversationID) {
         send(.keptRead(id))
     }
@@ -791,6 +838,18 @@ final class MailSession {
     }
 
     func send(_ input: MailListInput) {
+        if model.open != nil, composer != nil {
+            switch input {
+            case .close, .back, .step:
+                guard prepareToLeaveComposer() else { return }
+            default: break
+            }
+        }
+        switch input {
+        case .move, .jumpToOldest, .jumpToNewest, .page, .open, .openExternal, .openAndReply, .close, .back, .place, .step:
+            navigation.advanceDraftRequest()
+        default: break
+        }
         if whatsAppReplyTarget.value != nil {
             switch input {
             case .move, .close, .place, .open, .back: whatsAppReplyTarget.send(nil)
@@ -854,18 +913,18 @@ final class MailSession {
     }
 
     func open(_ id: MailConversationID) {
-        leaveNewMessage()
         if scope.isDrafts { openDraft(id); return }
+        guard prepareToOpen(id) else { return }
         send(.open(id))
     }
     func select(_ id: MailConversationID) {
-        leaveNewMessage()
         if scope.isDrafts { openDraft(id); return }
+        guard prepareToOpen(id) else { return }
         send(.place(id))
     }
     func close() {
         send(.close)
-        if !pane.isActive { send(.dropLeavingKept) }
+        if model.open == nil, !pane.isActive { send(.dropLeavingKept) }
     }
     func reanchorPager() {
         guard navigation.open != nil else { return }
@@ -944,7 +1003,7 @@ final class MailSession {
                 restoreSchedule(draft, at: at)
                 return
             }
-            switchTo(entry.scope)
+            if composer == nil { switchTo(entry.scope) }
             registeringUndo = true
             let answer = source.undo(entry.receipt)
             if answer.restoresMailOnly { entry.rowsBefore.removeAll { $0.id.isWhatsApp } }
@@ -957,11 +1016,11 @@ final class MailSession {
             if case .discard(let draft) = entry.kind {
                 if answer.count != nil || answer.sequence == 0 {
                     showToast(outcome.toast)
-                    if case .undone = outcome { begin(.continuing(draft)) }
+                    if case .undone = outcome, composer == nil { begin(.continuing(draft)) }
                 }
             } else {
                 showToast(outcome.toast)
-                if case .undone = outcome { run(model.handle(.restore(entry, through: answer.sequence))) }
+                if case .undone = outcome, composer == nil { run(model.handle(.restore(entry, through: answer.sequence))) }
             }
             registeringUndo = false
             while !registeringUndo && !pendingEvents.isEmpty { received(pendingEvents.removeFirst()) }

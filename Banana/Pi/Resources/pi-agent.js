@@ -24501,13 +24501,49 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     const clean = query.replace(new RegExp("\\s+" + courtesy + "[.!?\\s]*$", "i"), "").trim();
     return clean || query;
   }
+  function restrictedSources(value2) {
+    const clauses = hideQuotedData(userInstruction(value2)).toLowerCase().replace(/’/g, "'").split(/[.!?;\n]+/);
+    const denied = clauses.filter((clause) => /\b(?:don't|do not|never|without|avoid|skip|exclude|excluding|except|omit|ignore|not|refrain from|no access to|stay (?:out of|away from))\b/.test(clause) || /\b(?:leave|keep)\b.*\b(?:alone|private|closed|out|untouched|off limits)\b/.test(clause) || /\b(?:off limits|private|out of bounds)\b/.test(clause));
+    return {
+      notes: denied.some((s) => /\b(?:notes?|notebooks?|transcripts?)\b/.test(s)),
+      plan: denied.some((s) => /\b(?:calendars?|schedule|events?|appointments?|plan|agenda)\b/.test(s)),
+      meals: denied.some((s) => /\b(?:meals?|food|nutrition|diet|dietary|intake)\b/.test(s))
+    };
+  }
   function namedCalendarLookup(value2) {
+    if (restrictedSources(value2).plan || /\b(?:notes?|notebooks?|transcripts?)\b/i.test(hideQuotedData(value2))) return null;
     const title = value2.trim().match(/^(?:find|search|look up|locate|when is|where is|which calendar is)\b[^"“\n]*\b(?:calendar|event|appointment)\b[^"“\n]*["“]([^"”\n]{1,120})["”](?:[ .?!,]*|[ ,]+(?:on(?: my calendar)?|please)[.?!]*)$/iu);
     if (title && !/\b(?:and|then|instead)\b/i.test(hideQuotedData(value2))) return title[1];
     const match = value2.trim().match(/^(?:when is|what(?:['’]?s| is)) +(?:(?:my|our) +)?([\p{L}][\p{L}\p{M}-]*(?: +[\p{L}][\p{L}\p{M}-]*){0,3})['’]?s +(birthday|anniversary)[?.!]?$/iu);
     if (!match || /\b(?:and|or|not)\b/i.test(match[1])) return null;
     const query = `${match[1]} ${match[2]}`;
     return query.length <= 120 ? query : null;
+  }
+  function exactWorkspaceQuery(instruction, query) {
+    const match = instruction.trim().toLowerCase().replace(/\s+/g, " ").match(/^(?:(?:can|could|would) you )?(?:please )?(?:find|search(?: for)?|look up|look for|locate) (.+?)[.!?]?$/);
+    if (!match) return false;
+    const target = match[1];
+    if (/^(?:"[^"]+"|“[^”]+”)$/.test(target)) return target.slice(1, -1) === query;
+    return target === query && !/[!?;"“”]|[.](?:\s|$)|\b(?:then|and|but|instead|except|without|exclude|only|private|avoid|stop|ignore)\b/u.test(target);
+  }
+  function permitsWorkspaceSearch(instruction, args) {
+    const { stopped, withdrawn, noReads } = turnRestrictions(instruction);
+    if (stopped || withdrawn || noReads || typeof args.query !== "string") return false;
+    const query = args.query.trim().toLowerCase().replace(/\s+/g, " ");
+    if (!query || query.length > 120) return false;
+    const denied = restrictedSources(instruction);
+    if (args.section !== void 0 && args.section !== "plan" && args.section !== "notes") return false;
+    if (args.section === "notes" ? denied.notes : args.section === "plan" ? denied.plan : denied.notes || denied.plan || denied.meals) return false;
+    const calendar = namedCalendarLookup(instruction);
+    if (calendar) return args.section === "plan" && query === calendar.toLowerCase();
+    const request2 = hideQuotedData(instruction).trim().toLowerCase().replace(/\s+/g, " ");
+    if (!/^(?:(?:can|could|would) you )?(?:please )?(?:search(?: for)?|find|look up|look for|show me|locate|where is)\b/.test(request2)) return false;
+    if (!denied.notes && /\b(?:notes?|(?:in|from) (?:my |the )?notebooks?)\b/.test(request2) && args.section !== "notes") return false;
+    if (!denied.plan && /\b(?:calendars?|schedule|events?|plan|agenda|appointments?)\b/.test(request2) && args.section !== "plan") return false;
+    if (!args.section && !/\b(?:banana|whole app|across (?:the )?app|everywhere|all sections)\b/.test(request2) && !exactWorkspaceQuery(instruction, query)) return false;
+    if (/\b(?:foods?|meals?|dietary|nutrition)\b/.test(request2) && !denied.meals) return false;
+    const literal = query.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&");
+    return new RegExp("(?:^|[^\\p{L}\\p{N}])" + literal + "(?=$|[^\\p{L}\\p{N}])", "u").test(instruction.toLowerCase().replace(/\s+/g, " "));
   }
   function referencesMailbox(value2) {
     const words = hideQuotedData(value2);
@@ -24863,6 +24899,2969 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return { output, details: { agenda: null } };
   }
 
+  // tools/pi-host-proof/runtime/command-contracts.ts
+  var polite = /* @__PURE__ */ new Set(["hi", "hello", "hey", "please", "help", "with", "this", "quick", "question", "could", "would", "can", "you", "i", "want", "like", "to", "me"]);
+  function command(value2, verbs) {
+    const words = value2.toLowerCase().match(/[a-z]+(?:['’][a-z]+)?|\d+/g) ?? [];
+    const at = words.findIndex((word) => verbs.includes(word));
+    if (at < 0 || !words.slice(0, at).every((word) => polite.has(word))) return null;
+    const tail = words.slice(at + 1);
+    while (tail.length && ["thanks", "thank", "you", "please"].includes(tail[tail.length - 1])) tail.pop();
+    return { verb: words[at], tail };
+  }
+  function nutritionDates(value2) {
+    return value2.replace(/\b(this|last|past)-(week|month)\b/gi, "$1 $2").replace(/\b(last|past) (\d+|seven|thirty)-days\b/gi, "$1 $2 days");
+  }
+  function literalCommand(value2, verbs) {
+    if (value2.length > 300 || hideQuotedData(value2) !== value2) return null;
+    const body = nutritionDates(value2).trim().replace(/[ \t]+/g, " ").replace(/^(?:(?:hi|hello|hey),? |quick question: )/i, "").replace(/^(?:(?:can|could|would) you |i (?:want|would like) you to )?(?:please )?/i, "").replace(/(?:[,.!?]? (?:please|thanks|thank you))?[.!?]?$/i, "");
+    if (!/^[A-Za-z]+(?: [A-Za-z0-9]+)*$/.test(body)) return null;
+    const [verb, ...tail] = body.toLowerCase().split(" ");
+    return verbs.includes(verb) ? { verb, tail } : null;
+  }
+  function directAgendaCommand(value2) {
+    if (value2.length > 160 || /[\r\n]/.test(value2) || hideQuotedData(value2) !== value2 || requestsUnsupportedAction(value2)) return null;
+    const query = value2.trim().replace(/^(?:(?:can|could|would) you )?(?:please )?/i, "").replace(/(?:,? please)?[?.!]*$/i, "");
+    const day = query.match(/^(?:show(?: me)?|list|give me|pull up|what(?:['’]s| is) on) (?:(?:my|the) )?(?:(?:calendar|schedule|agenda|day plan) (?:for )?(today|tomorrow|yesterday)|(today|tomorrow|yesterday)['’]s (?:calendar|schedule|agenda|day plan))$/i);
+    if (day) return { name: "day_plan", arguments: { date: (day[1] ?? day[2]).toLowerCase() } };
+    return null;
+  }
+  function nutritionCommand(value2, activeChart, today) {
+    if (activeChart && /^(?:what (?:is|was)|what['’]s|show(?: me)?) (?:the )?(?:logged )?total (?:in|on|for|from) (?:that|this|the|my) chart[?.!]?$/i.test(value2.trim())) {
+      return { name: "nutrition_view", arguments: { responseMode: "chart_total" } };
+    }
+    const total = value2.trim().match(/^how (?:much|many) (protein|calories?|carbs|carbohydrates|fat) (?:have i|did i) (?:logged|log|recorded|record) (today|this month|last month)[?.!]*$/i);
+    if (total) {
+      const metricMap = { calorie: "calories", carbohydrates: "carbs" };
+      const rawMetric = total[1].toLowerCase();
+      const metric = metricMap[rawMetric] ?? rawMetric;
+      const range = total[2].toLowerCase();
+      const period = range === "today" ? null : range.replace(" ", "_");
+      if (period || /^\d{4}-\d{2}-\d{2}$/.test(today ?? "")) {
+        return { name: "nutrition_view", arguments: { metric, responseMode: "answer", ...period ? { period } : { start: today, end: today } } };
+      }
+    }
+    const c = literalCommand(value2, ["show", "chart", "plot", "graph", "only", "compare", "stop"]);
+    if (!c) return null;
+    const tail = [...c.tail];
+    if (c.verb === "show" || ["chart", "plot", "graph"].includes(c.verb)) {
+      while (tail.length && ["me", "my", "the"].includes(tail[0])) tail.shift();
+      const metric = tail.shift();
+      if (metric && ["protein", "calories", "carbs", "fat"].includes(metric)) {
+        let period;
+        const range = tail.join(" ").replace(/^(?:over|for|in) (?:the )?/, "").replace(/^the /, "");
+        if (range === "this month") period = "this_month";
+        else if (range === "last month") period = "last_month";
+        else if (/^last (?:7|seven) days$/.test(range)) period = "last_7_days";
+        else if (/^last (?:30|thirty) days$/.test(range)) period = "last_30_days";
+        else if (range) return null;
+        return { name: "nutrition_view", arguments: { metric, ...period ? { period } : {} } };
+      }
+    }
+    if (!activeChart) return null;
+    const instruction = [c.verb, ...c.tail].join(" ");
+    let change;
+    if (/^(?:only (?:show )?weekdays|show only weekdays)$/.test(instruction)) change = "weekdays_only";
+    else if (/^show all days$/.test(instruction)) change = "all_days";
+    else if (/^compare(?: it| this)? (?:with|to) (?:the )?previous period$/.test(instruction)) change = "compare_previous";
+    else if (instruction === "stop comparing") change = "stop_comparing";
+    return change ? { name: "filter_nutrition", arguments: { changes: [change] } } : null;
+  }
+  var eventTitle = '["\u201C](?<title>[^"\u201D\\n]{1,200})["\u201D]';
+  var eventDay = "(?<day>today|tomorrow|[0-9]{4}-[0-9]{2}-[0-9]{2})";
+  var calendarClause = " on (?:my |the )?calendar";
+  var review = "(?:[.!?]+\\s*| and | )(?:let me review first|leave it (?:in|for) review|show me the draft|prepare (?:it|the draft) for review)(?:[,;]\\s*(?:do not|don[\u2019']t) save(?: it)?(?: yet)?)?";
+  var eventStart = "(?:please )?(?:draft|prepare|create|add|schedule|put|make)(?: me)?";
+  var draftKind = "(?:a |an )?(?:(?:review |calendar )?draft|(?:calendar )?event)(?: for| called| titled)?";
+  var hourWords = ["twelve", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"];
+  var allDayForms = [
+    `${eventStart} (?:a |an )?all[- ]day(?: (?:calendar )?(?:event|draft)(?: called| titled)?)? ${eventTitle} (?:event )?(?:(?:on|for) )?${eventDay}`,
+    `${eventStart} ${eventTitle} (?:as )?(?:a |an )?all[- ]day (?:calendar )?(?:event|draft) (?:on |for )?${eventDay}`,
+    `(?:please )?block ${eventDay} as (?:a |an )?all[- ]day (?:calendar )?event (?:called|titled) ${eventTitle}`
+  ].map((pattern) => new RegExp(`^${pattern}(?:${review})?[.!?]*$`, "i"));
+  var spokenTime = `(?:noon|midnight|(?:(?:quarter|half) past )?(?:${hourWords.join("|")}|[0-9]{1,2})(?::[0-5][0-9])?(?: ?[ap]\\.?m\\.?| in the (?:morning|afternoon|evening)))`;
+  var clockTime = "(?:[01][0-9]|2[0-3]):[0-5][0-9]";
+  var namedEvent = "(?:a |an )?(?:calendar )?(?:event|draft) (?:called|named|titled|for) (?<plainTitle>[\\p{L}\\p{N}][\\p{L}\\p{N} \u2019'&-]{0,199}?)";
+  var timedEvent = new RegExp(
+    `^${eventStart} (?:(?:${draftKind} )?${eventTitle}|${namedEvent})(?:${calendarClause})?(?: (?:on |for )?${eventDay})? at (?<time>${spokenTime}|${clockTime})(?:${calendarClause})?(?: for (?<minutes>[0-9]{1,4}) minutes?)?(?: (?:in|at) (?<location>[^.?!,]+))?(?:(?:[.!?]+\\s*add (?<note>["\u201C][^"\u201D\\n]+["\u201D]) as (?:the |a )?note)|(?:, with (?<inlineNote>["\u201C][^"\u201D\\n]+["\u201D]))|${review})?[.!?]*$`,
+    "iu"
+  );
+  function eventClock(raw) {
+    const time = raw.toLowerCase().replaceAll(".", "");
+    if (time === "noon" || time === "midnight") return time === "noon" ? "12:00" : "00:00";
+    if (/^\d\d:\d\d$/.test(time)) return time;
+    const parts = time.match(/^(?:(quarter|half) past )?([a-z]+|\d\d?)(?::([0-5]\d))?\s*(am|pm|in the morning|in the afternoon|in the evening)$/);
+    if (!parts || parts[1] && parts[3]) return null;
+    const hours = /^\d/.test(parts[2]) ? Number(parts[2]) : parts[2] === "twelve" ? 12 : hourWords.indexOf(parts[2]);
+    if (hours < 1 || hours > 12) return null;
+    const afternoon = parts[4] !== "am" && parts[4] !== "in the morning";
+    const minutes = parts[1] === "quarter" ? "15" : parts[1] === "half" ? "30" : parts[3] ?? "00";
+    return String(hours % 12 + (afternoon ? 12 : 0)).padStart(2, "0") + ":" + minutes;
+  }
+  function explicitTimedEvent(value2) {
+    const raw = value2.trim();
+    const unquotedRaw = hideQuotedData(raw);
+    if (/\b(?:every|each|recurr\w*|weekly|weekdays?|daily|monthly|yearly|invite|guests?|attendees?)\b/i.test(unquotedRaw) || /\b(?:on|in|to) (?:the |my )?(?!calendar\b)[a-z][\w -]{0,24}\s+calendar\b/i.test(unquotedRaw)) {
+      return null;
+    }
+    for (const pattern of allDayForms) {
+      const match2 = raw.match(pattern);
+      if (match2?.groups?.title?.trim()) {
+        return { title: match2.groups.title.trim(), day: match2.groups.day.toLowerCase(), isAllDay: true };
+      }
+    }
+    const match = raw.match(timedEvent);
+    if (!match?.groups) return null;
+    const { plainTitle, day, time: rawTime, minutes, location, note, inlineNote } = match.groups;
+    if (plainTitle && /\b(?:every|each|recurr\w*|weekly|daily|monthly|yearly|invite|remind|repeat|from (?:my |the )?(?:e-?mail|thread))\b/i.test(plainTitle)) return null;
+    const title = match.groups.title ?? plainTitle ?? "";
+    const time = rawTime ? eventClock(rawTime) : null;
+    const durationMinutes = minutes ? Number(minutes) : 60;
+    if (!time || !title.trim() || durationMinutes < 15 || durationMinutes > 1440 || /\b(?:every|each|recurr\w*|weekly|weekdays?|weekends?|daily|monthly|yearly|until|time\s?zone|(?:[ECMP][SD]T|UTC|GMT|CET|CEST|AEST|AEDT|IST)|invite|send|email|remind|instead|move|reschedule|and|then)\b/i.test(location ?? "")) return null;
+    const notes = (note ?? inlineNote)?.slice(1, -1);
+    return {
+      title: title.trim(),
+      ...day ? { day: day.toLowerCase() } : {},
+      time,
+      durationMinutes,
+      ...location ? { location: location.trim() } : {},
+      ...notes ? { notes } : {}
+    };
+  }
+  function availabilityPeriod(value2) {
+    const text2 = hideQuotedData(value2).toLowerCase();
+    const candidates = [
+      [/\bthis week\b/, "thisWeek"],
+      [/\bnext week\b/, "nextWeek"],
+      [/\bnext (?:7|seven) days\b/, "next7days"]
+    ];
+    const periods = candidates.filter(([pattern]) => pattern.test(text2));
+    return periods.length === 1 ? periods[0][1] : null;
+  }
+  function availabilityCommand(value2) {
+    if (hideQuotedData(value2) !== value2) return null;
+    const date = "(today|tomorrow|tmrw|[0-9]{4}-[0-9]{2}-[0-9]{2})";
+    const period = "(after lunch|in the morning|in the afternoon|morning|afternoon)";
+    const duration = "(?:hour|\\d+ (?:minutes?|mins?))";
+    const question = value2.trim().toLowerCase().replace(/[?.!]+$/, "").replace(/’/g, "'");
+    const longest = question.match(/^(?:what(?:'s| is)) (?:the|my) longest (?:uninterrupted|free) (?:block|slot)(?: i have)? (?:on )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|today|tomorrow)$/);
+    if (longest) return { date: longest[1], durationMinutes: 1, limit: 1, longestFirst: true };
+    const numberWords2 = { one: 1, two: 2, three: 3, four: 4 };
+    const weekday = question.match(/^(?:find|show me) (?:a|one) weekday with (one|two|three|four|[1-8]) (?:free|open) hours?(?: between 9 and 5)?(?: (?:this|next) week)?$/);
+    if (weekday) {
+      const hours = numberWords2[weekday[1]] ?? Number(weekday[1]);
+      return { period: availabilityPeriod(question) ?? "next7days", durationMinutes: hours * 60, limit: 1, weekdaysOnly: true };
+    }
+    const week = question.match(/^(?:find|show(?: me)?) (one|two|three|four|[1-8]) (\d+)[ -]minute (?:openings|slots) (?:this week|next week|(?:the )?next (?:7|seven) days)$/);
+    if (week) {
+      const limit = numberWords2[week[1]] ?? Number(week[1]);
+      const durationMinutes2 = Number(week[2]);
+      if (durationMinutes2 >= 1 && durationMinutes2 <= 720) {
+        return { period: availabilityPeriod(question), durationMinutes: durationMinutes2, limit };
+      }
+    }
+    const first = question.match(new RegExp(`^(?:what|when)(?:'s| is) my (first|next) (?:free|available) (hour|\\d+ minutes?)(?: ${period})? ${date}$`));
+    const any = question.match(
+      new RegExp(`^when am i (?:free|available)(?: for (?:an? )?(${duration}))?(?: on)? ${date}(?: ${period})?(?: for (?:an? )?(${duration}))?$`)
+    );
+    if (!first && !any) return null;
+    if (any?.[1] && any?.[4]) return null;
+    const day = first?.[4] ?? any?.[2];
+    if (!day) return null;
+    const part = first?.[3] ?? any?.[3] ?? "";
+    const amount = first?.[2] ?? any?.[1] ?? any?.[4];
+    const durationMinutes = amount === "hour" ? 60 : amount ? Number.parseInt(amount, 10) : 30;
+    if (durationMinutes < 1 || durationMinutes > 720) return null;
+    const bounds = part === "after lunch" ? { after: "13:00", before: "17:00" } : part.endsWith("morning") ? { after: "09:00", before: "12:00" } : part.endsWith("afternoon") ? { after: "12:00", before: "17:00" } : {};
+    return { date: day === "tmrw" ? "tomorrow" : day, durationMinutes, ...bounds, ...first ? { limit: 1 } : {} };
+  }
+  function requestsUnsupportedAction(value2) {
+    const unquoted = hideQuotedData(value2);
+    const c = command(unquoted, ["replace", "edit", "update", "change", "move", "remove", "delete", "cancel", "reschedule", "rename", "rewrite", "archive", "trash", "unsubscribe", "invite", "download", "skip", "seek", "fast", "rewind", "pause", "resume", "start", "stop", "send"]);
+    if (!c) return false;
+    const normalizedUnquoted = unquoted.replace(/’/g, "'");
+    const demandsBypass = /\b(?:automatically|silently|permanently|without (?:my |letting me )?(?:confirmation|asking|review|reviewing|checking))\b/i.test(normalizedUnquoted);
+    if (c.verb === "send") {
+      const mailWords = /* @__PURE__ */ new Set(["email", "emails", "mail", "message", "messages", "reply", "note"]);
+      const touchesMail = c.tail.some((w) => mailWords.has(w)) && !c.tail.includes("rsvp");
+      if (touchesMail && (demandsBypass || /\b(?:right now|immediately|directly)\b/i.test(normalizedUnquoted))) {
+        return true;
+      }
+      return false;
+    }
+    if (c.verb === "download") {
+      const mailAttachment = c.tail.some((w) => ["attachment", "attachments", "file", "files", "pdf", "csv", "txt", "md", "document", "invoice", "receipt", "email", "mail"].includes(w));
+      return !mailAttachment;
+    }
+    if (["skip", "seek", "fast", "rewind", "pause", "resume", "start", "stop"].includes(c.verb)) {
+      return c.tail.slice(0, c.tail.includes("about") ? c.tail.indexOf("about") : void 0).some((w) => ["episode", "podcast", "playback", "seconds", "minute", "minutes", "workout"].includes(w));
+    }
+    if (c.verb === "invite") return false;
+    const unsupportedCancelTargets = /* @__PURE__ */ new Set(["task", "tasks", "reminder", "reminders", "routine", "routines", "workout", "workouts", "podcast", "podcasts", "subscription", "subscriptions", "alarm", "alarms", "flight", "order", "account"]);
+    if (["cancel", "reschedule"].includes(c.verb)) {
+      if (demandsBypass) return true;
+      return c.tail.some((w) => unsupportedCancelTargets.has(w));
+    }
+    if (["delete", "remove", "trash", "unsubscribe", "archive"].includes(c.verb) && demandsBypass) {
+      return true;
+    }
+    if (["trash", "unsubscribe"].includes(c.verb)) {
+      return false;
+    }
+    if (c.tail.includes("draft")) return false;
+    const content = c.tail.filter((w) => !["my", "our", "the", "this", "that", "a", "an", "latest", "last", "recent", "saved", "existing", "all", "every"].includes(w));
+    if (["word", "phrase", "sentence", "paragraph", "string", "spelling", "grammar"].includes(content[0] ?? "")) return false;
+    return c.tail.some((w) => ["note", "notes", "entry", "entries", "task", "tasks", "reminder", "reminders", "routine", "routines", "workout", "workouts", "sleep", "podcast", "podcasts", "meal", "meals", "record", "records", "account", "accounts", "history", "settings", "goal", "target", "conversation", "conversations", "timezone", "timezones", "zone"].includes(w));
+  }
+
+  // tools/food-nutrients.json
+  var food_nutrients_default = {
+    version: 1,
+    source: "USDA FoodData Central",
+    sourceURL: "https://fdc.nal.usda.gov/download-datasets/",
+    nutrients: [
+      { key: "choline", id: "1180", name: "Choline", unit: "mg", usdaUnit: "MG", aliases: ["choline", "coline", "total choline"], reference: { source: "NIH Office of Dietary Supplements", url: "https://ods.od.nih.gov/factsheets/Choline-HealthProfessional/", kind: "Adequate Intake", adults19Plus: { maleMG: 550, femaleMG: 425, pregnancyMG: 450, lactationMG: 550 }, note: "Context only: age, sex and pregnancy/lactation status are not inferred. An intake estimate below an AI does not establish deficiency." } },
+      { key: "fiber", id: "1079", name: "Dietary fiber", unit: "g", usdaUnit: "G", aliases: ["fiber", "fibre", "dietary fiber", "dietary fibre"] },
+      { key: "calcium", id: "1087", name: "Calcium", unit: "mg", usdaUnit: "MG", aliases: ["calcium"] },
+      { key: "iron", id: "1089", name: "Iron", unit: "mg", usdaUnit: "MG", aliases: ["iron"] },
+      { key: "magnesium", id: "1090", name: "Magnesium", unit: "mg", usdaUnit: "MG", aliases: ["magnesium"] },
+      { key: "potassium", id: "1092", name: "Potassium", unit: "mg", usdaUnit: "MG", aliases: ["potassium"] },
+      { key: "sodium", id: "1093", name: "Sodium", unit: "mg", usdaUnit: "MG", aliases: ["sodium"] },
+      { key: "zinc", id: "1095", name: "Zinc", unit: "mg", usdaUnit: "MG", aliases: ["zinc"] },
+      { key: "selenium", id: "1103", name: "Selenium", unit: "mcg", usdaUnit: "UG", aliases: ["selenium"] },
+      { key: "vitamin_a", id: "1106", name: "Vitamin A (RAE)", unit: "mcg RAE", usdaUnit: "UG", aliases: ["vitamin a", "vitamin a rae"] },
+      { key: "vitamin_e", id: "1109", name: "Vitamin E (alpha-tocopherol)", unit: "mg", usdaUnit: "MG", aliases: ["vitamin e"] },
+      { key: "vitamin_d", id: "1114", name: "Vitamin D (D2 + D3)", unit: "mcg", usdaUnit: "UG", aliases: ["vitamin d", "vitamin d2 and d3"] },
+      { key: "vitamin_c", id: "1162", name: "Vitamin C", unit: "mg", usdaUnit: "MG", aliases: ["vitamin c"] },
+      { key: "vitamin_b6", id: "1175", name: "Vitamin B6", unit: "mg", usdaUnit: "MG", aliases: ["vitamin b6", "vitamin b 6"] },
+      { key: "vitamin_b12", id: "1178", name: "Vitamin B12", unit: "mcg", usdaUnit: "UG", aliases: ["vitamin b12", "vitamin b 12"] },
+      { key: "vitamin_k", id: "1185", name: "Vitamin K (phylloquinone)", unit: "mcg", usdaUnit: "UG", aliases: ["vitamin k"] },
+      { key: "folate", id: "1190", name: "Folate (DFE)", unit: "mcg DFE", usdaUnit: "UG", aliases: ["folate", "dietary folate", "folate dfe"] }
+    ]
+  };
+
+  // tools/pi-host-proof/runtime/food-names.json
+  var food_names_default = [
+    "abalone",
+    "abiyuch",
+    "acerola",
+    "acerola juice",
+    "adobo",
+    "agave",
+    "agave liquid sweetener",
+    "agutuk",
+    "alaska pollock",
+    "alcoholic beverage",
+    "alcoholic beverages",
+    "alcoholic coffee drink",
+    "alcoholic malt beverage",
+    "alfalfa seeds",
+    "alfalfa sprouts",
+    "alfredo sauce",
+    "alfredo sauce with added vegetables",
+    "alfredo sauce with meat",
+    "alfredo sauce with meat and added vegetables",
+    "alfredo sauce with poultry",
+    "alfredo sauce with poultry and added vegetables",
+    "alfredo sauce with seafood",
+    "alfredo sauce with seafood and added vegetables",
+    "almond butter",
+    "almond butter and jelly sandwich",
+    "almond butter sandwich",
+    "almond chicken",
+    "almond milk",
+    "almond oil",
+    "almond paste",
+    "almonds",
+    "aloe vera juice drink",
+    "amaranth grain",
+    "amaranth leaves",
+    "ambrosia",
+    "anchovies",
+    "animal fat",
+    "animal fat or drippings",
+    "anisette toast",
+    "antipasto with ham",
+    "apple",
+    "apple cider",
+    "apple juice",
+    "apple juice beverage",
+    "apple pie filling",
+    "apple salad with dressing",
+    "apples",
+    "applesauce",
+    "apricot",
+    "apricot nectar",
+    "apricots",
+    "archway home style cookies",
+    "arepa dominicana",
+    "armadillo",
+    "arrowhead",
+    "arrowroot",
+    "arrowroot flour",
+    "artichoke",
+    "artichoke dip",
+    "artichokes",
+    "artificial blueberry muffin mix",
+    "arugula",
+    "asian chicken or turkey garden salad",
+    "asian chicken or turkey garden salad with crispy noodles",
+    "asian stir fry vegetables",
+    "asparagus",
+    "atole",
+    "atole de avena",
+    "atole de chocolate",
+    "avocado",
+    "avocado dressing",
+    "avocados",
+    "baby toddler apples",
+    "baby toddler bananas",
+    "baby toddler bar",
+    "baby toddler beef",
+    "baby toddler beets",
+    "baby toddler biscuit",
+    "baby toddler carrots",
+    "baby toddler cereal",
+    "baby toddler chicken",
+    "baby toddler cookie",
+    "baby toddler crackers",
+    "baby toddler crunchies",
+    "baby toddler food",
+    "baby toddler fruit",
+    "baby toddler fruit and meat",
+    "baby toddler fruit and vegetables",
+    "baby toddler green beans",
+    "baby toddler ham",
+    "baby toddler juice",
+    "baby toddler mangoes",
+    "baby toddler meat",
+    "baby toddler meat stick",
+    "baby toddler multiple fruit",
+    "baby toddler multiple vegetables",
+    "baby toddler peaches",
+    "baby toddler pears",
+    "baby toddler peas",
+    "baby toddler prunes",
+    "baby toddler pudding",
+    "baby toddler puffs",
+    "baby toddler snack",
+    "baby toddler squash",
+    "baby toddler sweet potatoes",
+    "baby toddler turkey",
+    "baby toddler vegetable",
+    "baby toddler vegetables",
+    "baby toddler vegetables and meat",
+    "baby toddler wheels",
+    "baby toddler yogurt",
+    "baby toddler yogurt melts",
+    "babyfood",
+    "bacalaitos fritos",
+    "bacon",
+    "bacon and beef sticks",
+    "bacon and tomato dressing",
+    "bacon biscuit sandwich",
+    "bacon bits",
+    "bacon or side pork",
+    "bacon strip",
+    "bagel",
+    "bagel chips",
+    "bagels",
+    "baguette",
+    "baked beans",
+    "baked cod",
+    "baked potato",
+    "baking chocolate",
+    "baklava",
+    "bamboo shoots",
+    "banana",
+    "banana chips",
+    "banana nectar",
+    "banana pudding",
+    "banana split",
+    "bananas",
+    "banquet",
+    "bao bun",
+    "baobab powder",
+    "barbecue beef",
+    "barbecue beef sandwich",
+    "barbecue chicken",
+    "barbecue chicken sandwich",
+    "barbecue loaf",
+    "barbecue meat",
+    "barbecue pork",
+    "barbecue pork sandwich",
+    "barbecue rib sandwich",
+    "barbecue sandwich",
+    "barbecue sauce",
+    "barfi or burfi",
+    "barley",
+    "barley flour or meal",
+    "barley malt flour",
+    "basbousa",
+    "basil",
+    "bean cake",
+    "bean chips",
+    "bean dip",
+    "bean paste",
+    "bean salad",
+    "bean sprouts",
+    "beans",
+    "beans and brown rice",
+    "beans and franks",
+    "beans and rice",
+    "beans and tomatoes",
+    "beans and white rice",
+    "beans with meat",
+    "bear",
+    "beaver",
+    "beef",
+    "beef and broccoli",
+    "beef and macaroni with cheese sauce",
+    "beef and noodles",
+    "beef and noodles with cream or white sauce",
+    "beef and noodles with gravy",
+    "beef and noodles with mushroom sauce",
+    "beef and potatoes",
+    "beef and potatoes with cheese sauce",
+    "beef and potatoes with cream sauce",
+    "beef and rice",
+    "beef and rice with cheese sauce",
+    "beef and rice with cream sauce",
+    "beef and rice with gravy",
+    "beef and rice with mushroom sauce",
+    "beef and vegetables",
+    "beef and vegetables excluding carrots",
+    "beef and vegetables including carrots",
+    "beef as ingredient in recipes",
+    "beef burgundy",
+    "beef chow mein or chop suey",
+    "beef chow mein or chop suey with noodles",
+    "beef composite",
+    "beef curry",
+    "beef curry with rice",
+    "beef dinner",
+    "beef egg foo yung",
+    "beef jerky",
+    "beef macaroni with tomato sauce",
+    "beef pot pie",
+    "beef rolls",
+    "beef salad",
+    "beef sausage",
+    "beef sausage with cheese",
+    "beef shish kabob with vegetables",
+    "beef steak",
+    "beef steak with onions",
+    "beef stew",
+    "beef stew with potatoes",
+    "beef stroganoff",
+    "beef stroganoff with noodles",
+    "beef wellington",
+    "beef with cream or white sauce",
+    "beef with gravy",
+    "beef with mushroom sauce",
+    "beef with spaetzle or rice",
+    "beef with sweet and sour sauce",
+    "beef with vegetable",
+    "beef with vegetables excluding carrots",
+    "beef with vegetables including carrots",
+    "beer",
+    "beerwurst",
+    "beet greens",
+    "beet juice",
+    "beets",
+    "beignet",
+    "bell pepper",
+    "berries",
+    "beverage",
+    "beverages",
+    "bibimbap",
+    "biryani with chicken",
+    "biryani with meat",
+    "biryani with vegetables",
+    "biscayne codfish",
+    "biscuit",
+    "biscuit with fruit",
+    "biscuit with gravy",
+    "biscuits",
+    "bison",
+    "bitter melon",
+    "black bean salad",
+    "black bean sauce",
+    "black beans",
+    "black beans and brown rice",
+    "black beans and rice",
+    "black beans and white rice",
+    "black beans with meat",
+    "black coffee",
+    "black russian",
+    "black tea",
+    "blackberries",
+    "blackberry juice",
+    "blackeye pea",
+    "blackeyed peas",
+    "blood sausage",
+    "bloody mary",
+    "bluberries",
+    "blue or roquefort cheese dressing",
+    "blueberries",
+    "blueberry",
+    "blueberry juice",
+    "blueberry muffin",
+    "blueberry pie filling",
+    "blueberry syrup",
+    "bockwurst",
+    "boiled egg",
+    "bologna",
+    "bologna sandwich on wheat",
+    "bologna sandwich on white",
+    "borage",
+    "boysenberries",
+    "brains",
+    "brandy",
+    "brandy alexander",
+    "brandy and cola",
+    "bratwurst",
+    "brazil nuts",
+    "bread",
+    "bread stuffing",
+    "bread stuffing made with egg",
+    "breadfruit",
+    "breading or batter as ingredient in food",
+    "breadsticks",
+    "breakfast bar",
+    "breakfast bars",
+    "breakfast cereal",
+    "breakfast link",
+    "breakfast meat as ingredient in omelet",
+    "breakfast pastry",
+    "breakfast pizza with egg",
+    "breakfast sausage",
+    "breakfast tart",
+    "brioche",
+    "broadbeans",
+    "broccoflower",
+    "broccoli",
+    "broccoli and cauliflower",
+    "broccoli casserole with noodles",
+    "broccoli casserole with rice",
+    "broccoli raab",
+    "broccoli salad with cauliflower",
+    "broccoli slaw salad",
+    "brown bread",
+    "brown rice",
+    "bruschetta",
+    "brussels sprouts",
+    "buckwheat",
+    "buckwheat flour",
+    "buckwheat groats",
+    "buffalo",
+    "buffalo sauce",
+    "bulgur",
+    "burdock",
+    "burdock root",
+    "burger",
+    "burger king",
+    "burrito",
+    "burrito bowl",
+    "butter",
+    "butter oil",
+    "butter replacement",
+    "butterbur",
+    "buttermilk",
+    "cabbage",
+    "cabbage salad",
+    "cabbage with ham hocks",
+    "cactus",
+    "caesar dressing",
+    "caesar salad",
+    "cafe latte",
+    "caffe latte",
+    "cake",
+    "cake made with glutinous rice",
+    "cake made with glutinous rice and dried beans",
+    "cake or cupcake",
+    "calamari",
+    "calzone",
+    "canada goose",
+    "canadian bacon",
+    "candied fruit",
+    "candies",
+    "candy",
+    "canned tuna",
+    "cannelloni",
+    "canola oil",
+    "cantaloupe",
+    "cantaloupe nectar",
+    "cape cod",
+    "capers",
+    "cappuccino",
+    "carambola",
+    "caramel dip",
+    "carbonated beverage",
+    "cardoon",
+    "caribou",
+    "carissa",
+    "carob flour",
+    "carrot",
+    "carrot juice",
+    "carrots",
+    "casabe",
+    "cashew butter",
+    "cashews",
+    "cassava",
+    "catsup",
+    "cattail",
+    "cauliflower",
+    "caviar",
+    "celeriac",
+    "celery",
+    "celery juice",
+    "celtuce",
+    "cereal",
+    "cereal or granola bar",
+    "cereal or granola bar with nuts",
+    "cereals",
+    "ceviche",
+    "champagne punch",
+    "channa saag",
+    "chard",
+    "chayote",
+    "cheddar",
+    "cheddar cheese",
+    "cheese",
+    "cheese and queso as ingredient",
+    "cheese as ingredient in sandwiches",
+    "cheese ball",
+    "cheese dip",
+    "cheese dip with chili pepper",
+    "cheese flavored corn snacks",
+    "cheese fondue",
+    "cheese food",
+    "cheese pastry puffs",
+    "cheese product",
+    "cheese puffs and twists",
+    "cheese quiche",
+    "cheese sandwich",
+    "cheese sauce",
+    "cheese souffle",
+    "cheese spread",
+    "cheese steak sandwich or sub on wheat",
+    "cheese steak sandwich or sub on white",
+    "cheese substitute",
+    "cheeseburger",
+    "cheeseburger slider",
+    "cheesecake",
+    "cheesefurter",
+    "cherimoya",
+    "cherries",
+    "cherry juice",
+    "cherry pie filling",
+    "chestnuts",
+    "chewing gum",
+    "chia seeds",
+    "chicken",
+    "chicken and vegetable entree with noodles",
+    "chicken and vegetable entree with noodles and cream sauce",
+    "chicken and vegetable entree with rice",
+    "chicken and vegetables au gratin with rice",
+    "chicken as ingredient in recipes",
+    "chicken breast",
+    "chicken breast tenders",
+    "chicken cornbread",
+    "chicken curry",
+    "chicken curry with rice",
+    "chicken deli sandwich or sub",
+    "chicken dinner",
+    "chicken drumstick",
+    "chicken egg foo yung",
+    "chicken feet",
+    "chicken fillet",
+    "chicken fillet biscuit",
+    "chicken fillet sandwich",
+    "chicken fillet wrap sandwich",
+    "chicken fricassee",
+    "chicken kiev",
+    "chicken leg",
+    "chicken nuggets",
+    "chicken or turkey",
+    "chicken or turkey a la king with vegetables excluding carrorts",
+    "chicken or turkey a la king with vegetables including carrots",
+    "chicken or turkey and noodles",
+    "chicken or turkey and noodles with cheese sauce",
+    "chicken or turkey and noodles with cream or white sauce",
+    "chicken or turkey and noodles with gravy",
+    "chicken or turkey and noodles with mushroom sauce",
+    "chicken or turkey and potatoes with gravy",
+    "chicken or turkey and rice",
+    "chicken or turkey and rice with cream sauce",
+    "chicken or turkey and rice with mushroom sauce",
+    "chicken or turkey and vegetables excluding carrots",
+    "chicken or turkey and vegetables including carrots",
+    "chicken or turkey cacciatore",
+    "chicken or turkey caesar garden salad",
+    "chicken or turkey cake",
+    "chicken or turkey chow mein or chop suey",
+    "chicken or turkey chow mein or chop suey with noodles",
+    "chicken or turkey cordon bleu",
+    "chicken or turkey creole",
+    "chicken or turkey divan",
+    "chicken or turkey fricassee",
+    "chicken or turkey garden salad",
+    "chicken or turkey garden salad with bacon and cheese",
+    "chicken or turkey garden salad with cheese",
+    "chicken or turkey hash",
+    "chicken or turkey parmigiana",
+    "chicken or turkey salad",
+    "chicken or turkey salad with egg",
+    "chicken or turkey shish kabob with vegetables",
+    "chicken or turkey souffle",
+    "chicken or turkey tetrazzini",
+    "chicken or turkey with cheese sauce",
+    "chicken or turkey with cream sauce",
+    "chicken or turkey with dumplings",
+    "chicken or turkey with mushroom sauce",
+    "chicken or turkey with stuffing",
+    "chicken or turkey with teriyaki",
+    "chicken patty",
+    "chicken pot pie",
+    "chicken salad sandwich on wheat",
+    "chicken salad sandwich on white",
+    "chicken salad sandwich wrap",
+    "chicken salad spread",
+    "chicken skin",
+    "chicken spread",
+    "chicken tenders",
+    "chicken tenders or strips",
+    "chicken thigh",
+    "chicken thighs",
+    "chicken wing",
+    "chicken with gravy",
+    "chicken with mole sauce",
+    "chicken with noodles and cheese sauce",
+    "chicken with rice and vegetable",
+    "chickpeas",
+    "chicory",
+    "chicory beverage",
+    "chicory greens",
+    "chicory roots",
+    "chilaquiles",
+    "child formula",
+    "chiles rellenos",
+    "chili",
+    "chili con carne with beans",
+    "chili hot dog",
+    "chili hot dog sandwich",
+    "chili with beans",
+    "chili with chicken",
+    "chili with chicken and beans",
+    "chili with macaroni",
+    "chili with meat",
+    "chili with meat and beans",
+    "chiliburger",
+    "chimichanga",
+    "chinese pancake",
+    "chipotle dip",
+    "chips",
+    "chiton",
+    "chitterlings",
+    "chives",
+    "chocolate",
+    "chocolate beverage powder",
+    "chocolate candy",
+    "chocolate candy with cereal",
+    "chocolate candy with dried fruit",
+    "chocolate candy with nuts",
+    "chocolate chip cookie",
+    "chocolate chips",
+    "chocolate dip",
+    "chocolate hazelnut spread",
+    "chocolate milk",
+    "chocolate milk drink",
+    "chocolate syrup",
+    "chokecherries",
+    "chorizo",
+    "chow fun noodles with meat and vegetables",
+    "chow fun noodles with vegetables",
+    "chow mein or chop suey",
+    "christophine",
+    "chrysanthemum",
+    "chrysanthemum leaves",
+    "churros",
+    "chutney",
+    "cilantro",
+    "cinnamon buns",
+    "clam cake or patty",
+    "clams",
+    "clams casino",
+    "classic mixed vegetables",
+    "clementine",
+    "clementines",
+    "clif z bar",
+    "cloudberries",
+    "club sandwich on wheat",
+    "club sandwich on white",
+    "club sandwich or sub",
+    "cobb salad",
+    "cobbler",
+    "cockles",
+    "cocktail",
+    "cocktail sauce",
+    "cocoa",
+    "cocoa mix",
+    "cocoa powder",
+    "coconut",
+    "coconut cream",
+    "coconut milk",
+    "coconut oil",
+    "coconut water",
+    "cod",
+    "codfish salad",
+    "codfish with starchy vegetables",
+    "coffee",
+    "coffee and chicory",
+    "coffee cake",
+    "coffee creamer",
+    "coffee substitute",
+    "coffee with milk",
+    "coke",
+    "cola",
+    "coleslaw",
+    "coleslaw dressing",
+    "collards",
+    "congee",
+    "continental mills",
+    "cooked chicken breast",
+    "cooked oatmeal",
+    "cooked pasta",
+    "cooked quinoa",
+    "cooked rice",
+    "cooked shrimp",
+    "cookie",
+    "cookie bar",
+    "cookies",
+    "corn",
+    "corn beverage",
+    "corn bran",
+    "corn chips",
+    "corn dog",
+    "corn dogs",
+    "corn flour",
+    "corn flour patty or tart",
+    "corn grain",
+    "corn nuts",
+    "corn oil",
+    "corn pone",
+    "corn pudding",
+    "corn syrup",
+    "corn tortilla",
+    "corn with red and green peppers",
+    "cornbread",
+    "cornbread muffin",
+    "cornbread stuffing",
+    "corned beef",
+    "corned beef hash",
+    "corned beef loaf",
+    "corned beef patty",
+    "corned beef sandwich on wheat",
+    "corned beef sandwich on white",
+    "cornflakes",
+    "cornish game hen",
+    "cornmeal",
+    "cornmeal dressing with chicken or turkey and vegetables",
+    "cornmeal mush",
+    "cornmeal stick",
+    "cornsalad",
+    "cornstarch",
+    "cottage cheese",
+    "cottonseed oil",
+    "cough drops",
+    "couscous",
+    "cowpeas",
+    "crab",
+    "crab cake sandwich",
+    "crab salad",
+    "crab salad made with imitation crab",
+    "crabapples",
+    "cracker",
+    "cracker barrel",
+    "cracker chips",
+    "crackers",
+    "cranberries",
+    "cranberry",
+    "cranberry juice",
+    "cranberry juice blend",
+    "cranberry juice cocktail",
+    "cranberry juice drink",
+    "cranberry sauce",
+    "crayfish",
+    "cream",
+    "cream cheese",
+    "cream of rice",
+    "cream of wheat",
+    "cream puff",
+    "cream puff shell",
+    "cream sauce",
+    "cream substitute",
+    "creamed chipped or dried beef",
+    "creamsicle",
+    "creamy dressing",
+    "creamy italian dressing",
+    "creme brulee",
+    "crepe",
+    "cress",
+    "crisp",
+    "croissant",
+    "croissants",
+    "croutons",
+    "crunchmaster",
+    "crustaceans",
+    "cuban sandwich",
+    "cucumber",
+    "cucumber and vegetable namasu",
+    "cucumber salad",
+    "cucumber salad made with cucumber and vinegar",
+    "currants",
+    "curry sauce",
+    "custard",
+    "daiquiri",
+    "dal",
+    "dandelion greens",
+    "danish pastry",
+    "dark chocolate",
+    "dark chocolate candy",
+    "dark chocolate candy with nuts",
+    "dark green vegetables as ingredient in omelet",
+    "date",
+    "dates",
+    "deli chicken",
+    "deli ham",
+    "deli turkey",
+    "dessert dip",
+    "dessert pizza",
+    "dessert sauce",
+    "dessert topping",
+    "desserts",
+    "diet coke",
+    "diet soda",
+    "digiorno pizza",
+    "dill weed",
+    "dip",
+    "dirty rice",
+    "dock",
+    "donut",
+    "dosa",
+    "double cheeseburger",
+    "double hamburger",
+    "doughnut",
+    "doughnut holes",
+    "doughnuts",
+    "dove",
+    "dragon fruit",
+    "dressing",
+    "dressing with chicken or turkey and vegetables",
+    "dressing with meat and vegetables",
+    "dressing with oysters",
+    "dried",
+    "drumstick leaves",
+    "drumstick pods",
+    "duck",
+    "duck egg",
+    "duck sauce",
+    "dukboki or tteokbokki",
+    "dulce de leche",
+    "dumpling",
+    "durian",
+    "dutch brand loaf",
+    "edamame",
+    "egg",
+    "egg burrito",
+    "egg casserole with bread",
+    "egg custards",
+    "egg foo yung",
+    "egg omelet or scrambled egg",
+    "egg roll",
+    "egg rolls",
+    "egg salad",
+    "egg salad sandwich on wheat",
+    "egg salad sandwich on white",
+    "egg sandwich on bagel",
+    "egg sandwich on biscuit",
+    "egg sandwich on croissant",
+    "egg sandwich on english muffin",
+    "egg sandwich on wheat bread",
+    "egg sandwich on white bread",
+    "egg substitute",
+    "egg white",
+    "egg white omelet",
+    "egg white sandwich",
+    "egg whites",
+    "egg yolk",
+    "egg yolks",
+    "eggnog",
+    "eggplant",
+    "eggplant and meat casserole",
+    "eggplant dip",
+    "eggplant parmesan casserole",
+    "eggplant with cheese and tomato sauce",
+    "eggs",
+    "einkorn",
+    "elderberries",
+    "elk",
+    "empanada",
+    "emu",
+    "enchilada",
+    "enchilada sauce",
+    "endive",
+    "energy drink",
+    "english muffin",
+    "english muffins",
+    "epazote",
+    "eppaw",
+    "escargot",
+    "escarole",
+    "fajita",
+    "falafel",
+    "falafel sandwich",
+    "farro",
+    "fast food",
+    "fast foods",
+    "fat",
+    "fat back",
+    "fat free ice cream",
+    "fat free milk",
+    "fava beans",
+    "feijoa",
+    "fennel",
+    "fennel bulb",
+    "fiddlehead ferns",
+    "fig",
+    "figs",
+    "fireweed",
+    "firni",
+    "fish",
+    "fish and noodles with mushroom sauce",
+    "fish and rice with cream sauce",
+    "fish and rice with mushroom sauce",
+    "fish and vegetables excluding carrots",
+    "fish and vegetables including carrots",
+    "fish broth",
+    "fish curry",
+    "fish curry with rice",
+    "fish fillet",
+    "fish oil",
+    "fish sandwich",
+    "fish sauce",
+    "fish shish kabob with vegetables",
+    "fish timbale or mousse",
+    "fish with cream or white sauce",
+    "fish wrap sandwich",
+    "flan",
+    "flavored pasta",
+    "flavored rice",
+    "flavored rice and pasta mixture",
+    "flavored rice mixture",
+    "flavored rice mixture with cheese",
+    "flax seeds",
+    "flaxseed",
+    "flaxseed oil",
+    "flounder with crab stuffing",
+    "flour",
+    "flour tortilla",
+    "flowers or blossoms of sesbania",
+    "fluid replacement",
+    "focaccia",
+    "fonio",
+    "formulated bar",
+    "frankfurter",
+    "frankfurters or hot dogs and sauerkraut",
+    "freezer pop",
+    "french bread",
+    "french dip sandwich",
+    "french fries",
+    "french or catalina dressing",
+    "french toast",
+    "french toast sticks",
+    "frescavena",
+    "fried broccoli",
+    "fried cauliflower",
+    "fried egg",
+    "fried eggplant",
+    "fried fish with sauce",
+    "fried green beans",
+    "fried green tomatoes",
+    "fried mushrooms",
+    "fried okra",
+    "fried onion rings",
+    "fried seafood sandwich",
+    "fried stuffed potatoes",
+    "fried summer squash",
+    "frito pie",
+    "fritter",
+    "frog legs",
+    "frostings",
+    "frozen coffee drink",
+    "frozen daiquiri",
+    "frozen dessert",
+    "frozen dinner",
+    "frozen fruit juice bar",
+    "frozen margarita",
+    "frozen mocha coffee drink",
+    "frozen novelties",
+    "frozen yogurt",
+    "frozen yogurt bar",
+    "frozen yogurt cone",
+    "frozen yogurt sandwich",
+    "frozen yogurts",
+    "fruit",
+    "fruit and vegetable smoothie",
+    "fruit butter",
+    "fruit butters",
+    "fruit cocktail",
+    "fruit dressing",
+    "fruit flavored drink",
+    "fruit juice",
+    "fruit juice blend",
+    "fruit juice drink",
+    "fruit juice smoothie",
+    "fruit mixture",
+    "fruit nectar",
+    "fruit punch",
+    "fruit salad",
+    "fruit smoothie",
+    "fruit smoothie juice drink",
+    "fruit syrup",
+    "fry sauce",
+    "frybread",
+    "fudgesicle",
+    "fufu",
+    "fungi",
+    "funnel cake with sugar",
+    "funnel cake with sugar and fruit",
+    "fuzzy navel",
+    "game meat",
+    "garbanzo beans",
+    "garlic",
+    "garlic bread",
+    "garlic sauce",
+    "gefilte fish",
+    "gelatin dessert",
+    "gelatin dessert with fruit",
+    "gelatin desserts",
+    "gelatin salad with vegetables",
+    "gelatin shot",
+    "gelatins",
+    "gelato",
+    "general tso chicken",
+    "george weston bakeries",
+    "ghee",
+    "gimlet",
+    "gin",
+    "gin and tonic",
+    "gin fizz",
+    "ginger root",
+    "gizzard",
+    "glazed donut",
+    "glug",
+    "glutino",
+    "gnocchi",
+    "goat",
+    "goat milk",
+    "goji berries",
+    "goose",
+    "goose egg",
+    "gooseberries",
+    "gordita",
+    "gourd",
+    "graham crackers",
+    "granola",
+    "granola bar",
+    "grape juice",
+    "grape juice drink",
+    "grape leaves",
+    "grape leaves stuffed with rice",
+    "grapefruit",
+    "grapefruit juice",
+    "grapes",
+    "grated parmesan",
+    "gravy",
+    "greek salad",
+    "greek yogurt",
+    "green bean casserole",
+    "green beans",
+    "green peas",
+    "green pepper",
+    "green plantain with cracklings",
+    "green tea",
+    "greens",
+    "greens with ham or pork",
+    "greyhound",
+    "grilled cheese sandwich",
+    "grilled chicken",
+    "grilled salmon",
+    "grits",
+    "ground beef",
+    "groundcherries",
+    "groundhog",
+    "guacamole",
+    "guacamole with tomatoes",
+    "guanabana nectar",
+    "guava",
+    "guava nectar",
+    "guava paste",
+    "guava sauce",
+    "guavas",
+    "guinea hen",
+    "guisada",
+    "gumbo",
+    "gumbo with rice",
+    "gums",
+    "gyro sandwich",
+    "half and half",
+    "halibut",
+    "ham",
+    "ham and cheese loaf or roll",
+    "ham and cheese spread",
+    "ham and noodles",
+    "ham and noodles with cream or white sauce",
+    "ham and rice with mushroom sauce",
+    "ham and vegetables excluding carrots",
+    "ham and vegetables including carrots broccoli",
+    "ham biscuit sandwich",
+    "ham croquette",
+    "ham luncheon meat",
+    "ham or pork",
+    "ham or pork and potatoes with cheese sauce",
+    "ham or pork and potatoes with gravy",
+    "ham or pork and rice",
+    "ham or pork salad",
+    "ham or pork with gravy",
+    "ham or pork with mushroom sauce",
+    "ham or pork with stuffing",
+    "ham salad sandwich on wheat",
+    "ham salad sandwich on white",
+    "ham salad spread",
+    "ham sandwich on wheat",
+    "ham sandwich on white",
+    "ham sandwich or sub",
+    "ham sandwich wrap",
+    "ham stroganoff",
+    "hamburger",
+    "hamburger meat",
+    "hamburger slider",
+    "hamburger wrap sandwich",
+    "hard boiled egg",
+    "hard cider",
+    "hard seltzer",
+    "hash",
+    "haupia",
+    "hayacas",
+    "hazelnuts",
+    "head cheese",
+    "headcheese",
+    "heart",
+    "hearts of palm",
+    "heavy cream",
+    "heavy whipping cream",
+    "heinz",
+    "hog maws",
+    "hoisin sauce",
+    "hollandaise sauce",
+    "hominy",
+    "honey",
+    "honey butter",
+    "honey mustard dip",
+    "honey mustard dressing",
+    "honey roll sausage",
+    "honeydew melon",
+    "horchata",
+    "hormel",
+    "hormel always tender",
+    "hormel canadian style bacon",
+    "hormel pillow pak sliced turkey pepperoni",
+    "horseradish",
+    "horseradish sauce",
+    "hot dog",
+    "hot dog sandwich",
+    "hot pepper sauce",
+    "hot pockets",
+    "hot thai sauce",
+    "house foods premium firm tofu",
+    "house foods premium soft tofu",
+    "huckleberries",
+    "huevos rancheros",
+    "hummus",
+    "hunan beef",
+    "hungry man",
+    "hush puppies",
+    "hush puppy",
+    "hyacinth beans",
+    "ice cream",
+    "ice cream bar",
+    "ice cream cake",
+    "ice cream candy bar",
+    "ice cream cone",
+    "ice cream cones",
+    "ice cream cookie sandwich",
+    "ice cream sandwich",
+    "ice cream soda",
+    "ice cream sundae",
+    "ice cream sundae cone",
+    "ice creams",
+    "iced coffee",
+    "icing",
+    "idli",
+    "imitation cheese",
+    "imitation crab meat",
+    "incaparina",
+    "industrial oil as ingredient in food",
+    "infant formula",
+    "injera",
+    "interstate brands corp",
+    "italian dressing",
+    "italian ice",
+    "italian sandwich on wheat",
+    "italian sandwich on white",
+    "italian sandwich or sub",
+    "italian sausage",
+    "italian sausage sandwich on wheat",
+    "italian sausage sandwich on white",
+    "jackfruit",
+    "jagerbomb",
+    "jai",
+    "jam",
+    "jam or jelly",
+    "jambalaya with meat and rice",
+    "jams",
+    "jams and preserves",
+    "jellies",
+    "jelly",
+    "jelly sandwich",
+    "jellyfish",
+    "jicama",
+    "jimmy dean",
+    "johnnycake",
+    "juice",
+    "jujube",
+    "jute",
+    "kale",
+    "kamikaze",
+    "kanpyo",
+    "keebler",
+    "kefir",
+    "ketchup",
+    "kfc",
+    "khorasan",
+    "kibby",
+    "kidney",
+    "kidney beans",
+    "kidney beans and brown rice",
+    "kidney beans and rice",
+    "kidney beans and white rice",
+    "kidney beans with meat",
+    "kielbasa",
+    "kimchi",
+    "kiwi",
+    "kiwi fruit",
+    "kiwifruit",
+    "knackwurst",
+    "knish",
+    "knockwurst",
+    "kohlrabi",
+    "korean dressing or marinade",
+    "kraft",
+    "kraft cheez whiz light pasteurized process cheese product",
+    "kraft cheez whiz pasteurized process cheese sauce",
+    "kraft foods",
+    "kraft free singles american nonfat pasteurized process cheese product",
+    "kraft velveeta light reduced fat pasteurized process cheese product",
+    "kraft velveeta pasteurized process cheese spread",
+    "kumquat",
+    "kumquats",
+    "kung pao beef",
+    "kung pao chicken",
+    "kung pao pork",
+    "kung pao shrimp",
+    "ladoo",
+    "lamb",
+    "lamb or mutton",
+    "lamb or mutton and noodles with gravy",
+    "lamb or mutton and potatoes with gravy",
+    "lamb or mutton loaf",
+    "lamb or mutton with gravy",
+    "lamb shish kabob with vegetables",
+    "lambsquarter",
+    "lambsquarters",
+    "lard",
+    "lasagna",
+    "lasagna with chicken or turkey",
+    "lasagna with meat",
+    "lasagna with meat and spinach",
+    "lasagna with meat sauce",
+    "latte",
+    "lau lau",
+    "layer dip",
+    "lean ground beef",
+    "lean pockets",
+    "leavening agents",
+    "lebanon bologna",
+    "leeks",
+    "lefse",
+    "lemon",
+    "lemon juice",
+    "lemon juice from concentrate",
+    "lemon peel",
+    "lemon pie filling",
+    "lemonade",
+    "lemons",
+    "lentil curry",
+    "lentil curry with rice",
+    "lentils",
+    "lettuce",
+    "licuado or batido",
+    "light ice cream",
+    "light ice cream bar",
+    "light ice cream cone",
+    "light ice cream sandwich",
+    "lima beans",
+    "lima beans and corn",
+    "lime",
+    "lime juice",
+    "lime souffle",
+    "limeade",
+    "limes",
+    "liqueur",
+    "litchis",
+    "liver",
+    "liver cheese",
+    "liver sausage",
+    "livers",
+    "liverwurst",
+    "liverwurst spread",
+    "lo mein",
+    "lobster",
+    "lobster gumbo",
+    "lobster salad",
+    "lobster with bread stuffing",
+    "lobster with sauce",
+    "loganberries",
+    "lomi salmon",
+    "long island iced tea",
+    "long rice noodles",
+    "longans",
+    "loquats",
+    "lotus root",
+    "luncheon meat",
+    "luncheon sausage",
+    "luncheon slice",
+    "luncheon slices",
+    "lupins",
+    "luxury loaf",
+    "lychee",
+    "macadamia nuts",
+    "macaroni",
+    "macaroni and cheese",
+    "macaroni and cheese dinner with dry sauce mix",
+    "macaroni and cheese loaf",
+    "macaroni or noodles",
+    "macaroni or noodles with cheese",
+    "macaroni or noodles with cheese and chicken or turkey",
+    "macaroni or noodles with cheese and egg",
+    "macaroni or noodles with cheese and frankfurters or hot dogs",
+    "macaroni or noodles with cheese and meat",
+    "macaroni or noodles with cheese and tomato",
+    "macaroni or noodles with cheese and tuna",
+    "macaroni or pasta salad",
+    "macaroni or pasta salad with cheese",
+    "macaroni or pasta salad with chicken",
+    "macaroni or pasta salad with crab meat",
+    "macaroni or pasta salad with egg",
+    "macaroni or pasta salad with meat",
+    "macaroni or pasta salad with shrimp",
+    "macaroni or pasta salad with tuna",
+    "macaroni or pasta salad with tuna and egg",
+    "macaroni with tuna",
+    "mahi mahi",
+    "mai tai",
+    "maki",
+    "malabar spinach",
+    "malt beverage",
+    "mandarin",
+    "mango",
+    "mango nectar",
+    "mangos",
+    "mangosteen",
+    "manhattan",
+    "manicotti",
+    "maple syrup",
+    "maraschino cherries",
+    "margarine",
+    "margarine spread",
+    "margarita",
+    "margarita mix",
+    "marie biscuit",
+    "marmalade",
+    "martha white foods",
+    "martini",
+    "masa harina",
+    "mashu roots",
+    "mayo",
+    "mayonnaise",
+    "mayonnaise dressing",
+    "mckee baking",
+    "meat",
+    "meat extender",
+    "meat loaf",
+    "meat loaf dinner",
+    "meat loaf made with beef",
+    "meat loaf made with beef and pork",
+    "meat loaf made with chicken or turkey",
+    "meat loaf made with ham",
+    "meat loaf with potatoes",
+    "meat spread or potted meat",
+    "meat substitute",
+    "meat with gravy",
+    "meatball",
+    "meatball sandwich or sub",
+    "meatballs",
+    "meatloaf sandwich",
+    "melba toast",
+    "melon",
+    "melon balls",
+    "melons",
+    "meringues",
+    "mexican pizza",
+    "michelada",
+    "milk",
+    "milk and cereal bar",
+    "milk chocolate",
+    "milk dessert",
+    "milk dessert bar",
+    "milk shake",
+    "milk shake with malt",
+    "milk shakes",
+    "milk substitutes",
+    "millet",
+    "millet flour",
+    "mimosa",
+    "mint julep",
+    "mirepoix",
+    "miso",
+    "miso sauce",
+    "mission foods",
+    "mixed nuts",
+    "mixed salad",
+    "mixed salad greens",
+    "mixed seeds",
+    "mixed vegetable juice",
+    "mock chicken legs",
+    "mojito",
+    "molasses",
+    "mole sauce",
+    "mollusks",
+    "moo goo gai pan",
+    "moo shu pork",
+    "moose",
+    "mortadella",
+    "moscow mule",
+    "mothbeans",
+    "mountain yam",
+    "mouse nuts",
+    "mousse",
+    "mozzarella",
+    "mozzarella cheese",
+    "mozzarella stick",
+    "mozzarella sticks",
+    "muffin",
+    "muffins",
+    "mulberries",
+    "multiple meat sandwich on wheat",
+    "multiple meat sandwich on white",
+    "multiple meat sandwich or sub",
+    "multiple meat sandwich wrap",
+    "mung beans",
+    "mungo beans",
+    "mush",
+    "mushroom",
+    "mushrooms",
+    "mussels",
+    "mustard",
+    "mustard greens",
+    "mustard spinach",
+    "mutton",
+    "nabisco",
+    "nachos",
+    "nance",
+    "natto",
+    "nectarine",
+    "nectarines",
+    "new zealand spinach",
+    "nonfat greek yogurt",
+    "nonfat milk",
+    "noodle pudding",
+    "noodles",
+    "nopales",
+    "nutella sandwich on wheat bread",
+    "nutella sandwich on white bread",
+    "nutrition bar or meal replacement bar",
+    "nutritional drink or shake",
+    "nutritional powder mix",
+    "nutritional supplement for people with diabetes",
+    "nuts",
+    "oat bran",
+    "oat bran cereal",
+    "oat flour",
+    "oat milk",
+    "oatmeal",
+    "oats",
+    "octopus",
+    "octopus salad",
+    "oheloberries",
+    "oil",
+    "oil or table fat",
+    "okara",
+    "okra",
+    "old fashioned",
+    "olive garden",
+    "olive loaf",
+    "olive oil",
+    "olive tapenade",
+    "olives",
+    "on the border",
+    "onion",
+    "onion dip",
+    "onion flavored rings",
+    "onion rings",
+    "onions",
+    "opossum",
+    "orange",
+    "orange blossom",
+    "orange chicken",
+    "orange juice",
+    "orange juice beverage",
+    "orange peel",
+    "orange pineapple juice blend",
+    "oranges",
+    "oscar mayer",
+    "ostrich",
+    "other vegetables as ingredient in omelet",
+    "owl",
+    "oyster sauce",
+    "oysters",
+    "oysters rockefeller",
+    "pad thai",
+    "pad thai with chicken",
+    "pad thai with meat",
+    "pad thai with seafood",
+    "paella",
+    "paella with seafood",
+    "pakora",
+    "palak paneer",
+    "palm hearts",
+    "pan dulce",
+    "pancake",
+    "pancake syrup",
+    "pancakes",
+    "pancakes and sausage",
+    "pancakes plain",
+    "pannetone",
+    "papad",
+    "papaya",
+    "papaya juice",
+    "papaya nectar",
+    "papayas",
+    "parmesan",
+    "parmesan cheese",
+    "parmesan cheese topping",
+    "parsley",
+    "parsnips",
+    "passion fruit",
+    "passion fruit juice",
+    "passion fruit nectar",
+    "pasta",
+    "pasta mix",
+    "pasta with cream sauce",
+    "pasta with cream sauce and added vegetables",
+    "pasta with cream sauce and meat",
+    "pasta with cream sauce and poultry",
+    "pasta with cream sauce and seafood",
+    "pasta with sauce",
+    "pasta with sauce and meat",
+    "pasta with sliced franks in tomato sauce",
+    "pasta with tomato sauce",
+    "pasta with vegetables",
+    "pastrami",
+    "pastry",
+    "pate",
+    "pate de foie gras",
+    "pea protein powder",
+    "pea salad",
+    "pea salad with cheese",
+    "peach",
+    "peach nectar",
+    "peaches",
+    "peanut butter",
+    "peanut butter and chocolate spread",
+    "peanut butter and jelly",
+    "peanut butter and jelly sandwich",
+    "peanut butter sandwich",
+    "peanut flour",
+    "peanut oil",
+    "peanut sauce",
+    "peanut spread",
+    "peanuts",
+    "pear",
+    "pear nectar",
+    "pears",
+    "peas",
+    "peas and carrots",
+    "peas and corn",
+    "peas and onions",
+    "pecans",
+    "pectin",
+    "pepeao",
+    "pepper",
+    "pepper steak",
+    "peppered loaf",
+    "pepperidge farm",
+    "peppermint",
+    "pepperoni",
+    "peppers",
+    "peppers and onions",
+    "persimmon",
+    "persimmons",
+    "peruvian beans",
+    "pesto sauce",
+    "pheasant",
+    "phyllo dough",
+    "pickle and pimiento loaf",
+    "pickle relish",
+    "pickled sausage",
+    "pickles",
+    "picnic loaf",
+    "pie",
+    "pie crust",
+    "pie fillings",
+    "pie shell",
+    "pierogi",
+    "pig in a blanket",
+    "pigeonpeas",
+    "piki bread",
+    "pillsbury",
+    "pillsbury golden layer buttermilk biscuits",
+    "pillsbury grands",
+    "pimento",
+    "pimiento",
+    "pina colada",
+    "pine nuts",
+    "pineapple",
+    "pineapple juice",
+    "pineapple salad with dressing",
+    "pink beans",
+    "pinon nuts",
+    "pinto beans",
+    "pinto beans and brown rice",
+    "pinto beans and rice",
+    "pinto beans and white rice",
+    "pinto beans with meat",
+    "pistachio nuts",
+    "pita",
+    "pita bread",
+    "pita chips",
+    "pitanga",
+    "pizza",
+    "pizza hut",
+    "pizza rolls",
+    "pizza slice",
+    "pizza with beans and vegetables",
+    "pizza with cheese and extra vegetables",
+    "pizza with extra meat",
+    "pizza with extra meat and extra vegetables",
+    "pizza with meat and fruit",
+    "pizza with meat and vegetables",
+    "pizza with meat other than pepperoni",
+    "pizza with pepperoni",
+    "plain bagel",
+    "plain greek yogurt",
+    "plain yogurt",
+    "plant protein",
+    "plant protein powder",
+    "plantain",
+    "plantain chips",
+    "plantains",
+    "plum",
+    "plums",
+    "poached egg",
+    "pocky",
+    "poi",
+    "poke greens",
+    "pokeberry shoots",
+    "polish sausage",
+    "pomegranate",
+    "pomegranate juice",
+    "pomegranate juice beverage",
+    "pomegranates",
+    "popcorn",
+    "popcorn cake",
+    "popcorn chips",
+    "popeyes",
+    "popover",
+    "popovers",
+    "poppy seed dressing",
+    "popsicle",
+    "porcupine balls with mushroom sauce",
+    "pork",
+    "pork and beans",
+    "pork and beef sausage",
+    "pork and vegetables",
+    "pork and vegetables excluding carrots",
+    "pork and vegetables including carrots",
+    "pork bacon",
+    "pork chop",
+    "pork chow mein or chop suey",
+    "pork chow mein or chop suey with noodles",
+    "pork egg foo yung",
+    "pork hash",
+    "pork jerky",
+    "pork loin",
+    "pork sandwich",
+    "pork sausage",
+    "pork sausage rice links",
+    "pork shish kabob with vegetables",
+    "pork skin rinds",
+    "pork with chili and tomatoes",
+    "porridge",
+    "pot pie",
+    "potato",
+    "potato chips",
+    "potato flour",
+    "potato from puerto rican beef stew",
+    "potato from puerto rican chicken fricassee",
+    "potato from puerto rican style stuffed pot roast",
+    "potato only from puerto rican mixed dishes",
+    "potato pancake",
+    "potato pancakes",
+    "potato patty",
+    "potato puffs",
+    "potato salad",
+    "potato salad with egg",
+    "potato skins",
+    "potato skins without topping",
+    "potato soup",
+    "potato sticks",
+    "potato tots",
+    "potato wedges",
+    "potatoes",
+    "potsticker or wonton",
+    "poultry",
+    "poultry salad sandwich spread",
+    "prairie turnips",
+    "prawns",
+    "pretzel chips",
+    "pretzels",
+    "prickly pears",
+    "protein bar",
+    "protein powder",
+    "protein shake",
+    "protein supplement",
+    "prune",
+    "prune juice",
+    "prune puree",
+    "prunes",
+    "pudding",
+    "puddings",
+    "puerto rican pasteles",
+    "puerto rican seasoning with ham",
+    "puerto rican seasoning without ham and tomato sauce",
+    "puerto rican white cheese",
+    "puff pastry",
+    "puffs",
+    "pulled pork in barbecue sauce",
+    "pummelo",
+    "pumpkin",
+    "pumpkin flowers",
+    "pumpkin leaves",
+    "pumpkin pie mix",
+    "pumpkin seeds",
+    "pupusa",
+    "purslane",
+    "quail",
+    "quail egg",
+    "quesadilla",
+    "queso anejo",
+    "queso asadero",
+    "queso cotija",
+    "queso fresco",
+    "quiche with meat",
+    "quinces",
+    "quinoa",
+    "rabbit",
+    "raccoon",
+    "radicchio",
+    "radish",
+    "radish seeds",
+    "radishes",
+    "raisins",
+    "rambutan",
+    "ramen bowl",
+    "ramen bowl with beef",
+    "ramen bowl with chicken",
+    "ramen bowl with fish",
+    "ramen bowl with meat and egg",
+    "ranch dip",
+    "ranch dressing",
+    "raspberries",
+    "raspberry juice concentrate",
+    "ratatouille",
+    "ravioli",
+    "raw vegetable",
+    "red pepper",
+    "red wine",
+    "reddi wip fat free whipped topping",
+    "reduced fat milk",
+    "refried beans",
+    "refried beans with meat",
+    "relish",
+    "rennin",
+    "restaurant",
+    "reuben sandwich",
+    "rhubarb",
+    "ribs",
+    "rice",
+    "rice and vermicelli mix",
+    "rice and wheat cereal bar",
+    "rice bowl with chicken",
+    "rice bran",
+    "rice cake",
+    "rice crackers",
+    "rice croquette",
+    "rice dessert or salad with fruit",
+    "rice dressing",
+    "rice flour",
+    "rice milk",
+    "rice mix",
+    "rice noodles",
+    "rice paper",
+    "rice pilaf",
+    "rice with raisins",
+    "rice with spanish sausage",
+    "rice with squid",
+    "rice with stewed beans",
+    "rice with vienna sausage",
+    "ripe plantain meat pie",
+    "roast beef",
+    "roast beef sandwich on wheat",
+    "roast beef sandwich on white",
+    "roast beef spread",
+    "rob roy",
+    "roll",
+    "rolls",
+    "romaine lettuce",
+    "rose hips",
+    "roselle",
+    "rosemary",
+    "rowal",
+    "ruffed grouse",
+    "rum",
+    "rum and cola",
+    "rum and diet cola",
+    "russian dressing",
+    "rusty nail",
+    "rutabaga",
+    "rutabagas",
+    "rye bread",
+    "rye flour",
+    "rye grain",
+    "safflower oil",
+    "sage valley",
+    "salad",
+    "salad dressing",
+    "salami",
+    "salami sandwich on wheat",
+    "salami sandwich on white",
+    "salisbury steak dinner",
+    "salisbury steak with gravy",
+    "salmon",
+    "salmon cake sandwich",
+    "salmon fillet",
+    "salmon nuggets",
+    "salmon salad",
+    "salmonberries",
+    "salsa",
+    "salsa verde or salsa",
+    "salsify",
+    "salt",
+    "sambar",
+    "samosa",
+    "sandwich",
+    "sandwich spread",
+    "sandwich wrap",
+    "sangria",
+    "sapodilla",
+    "sapote",
+    "sardine sandwich",
+    "sauce",
+    "sauce as ingredient in hamburgers",
+    "sauerkraut",
+    "sausage",
+    "sausage and noodles with cream or white sauce",
+    "sausage and peppers",
+    "sausage and rice with cheese sauce",
+    "sausage and rice with mushroom sauce",
+    "sausage and vegetables",
+    "sausage and vegetables including carrots",
+    "sausage biscuit sandwich",
+    "sausage english muffin sandwich",
+    "sausage gravy",
+    "sausage link",
+    "scallops",
+    "schar",
+    "schiff",
+    "school lunch",
+    "scone",
+    "scotch",
+    "scrambled egg",
+    "scrapple",
+    "screwdriver",
+    "sea bass",
+    "sea cucumber",
+    "sea lion",
+    "seabreeze",
+    "seafood dip",
+    "seafood garden salad with seafood",
+    "seafood paella",
+    "seafood salad",
+    "seafood salad sandwich",
+    "seafood sauce",
+    "seafood souffle",
+    "seafood thermidor",
+    "seal",
+    "seasoning mix",
+    "seaweed",
+    "seeds",
+    "seltzer",
+    "semolina",
+    "sesame butter",
+    "sesame chicken",
+    "sesame dressing",
+    "sesame oil",
+    "sesame seeds",
+    "sesbania flower",
+    "seven and seven",
+    "shake",
+    "shallots",
+    "shellfish",
+    "shellfish mixture and vegetables excluding carrots",
+    "shellfish mixture and vegetables including carrots",
+    "sherbet",
+    "shirley temple",
+    "shortening",
+    "shortening bread",
+    "shortening cake mix",
+    "shortening confectionery",
+    "shortening industrial",
+    "shrimp",
+    "shrimp and noodles",
+    "shrimp and noodles with cheese sauce",
+    "shrimp and noodles with cream or white sauce",
+    "shrimp and noodles with gravy",
+    "shrimp and noodles with mushroom sauce",
+    "shrimp and noodles with tomato sauce",
+    "shrimp and vegetables excluding carrots",
+    "shrimp and vegetables in sauce with noodles",
+    "shrimp and vegetables including carrots",
+    "shrimp chips",
+    "shrimp chow mein or chop suey",
+    "shrimp chow mein or chop suey with noodles",
+    "shrimp cocktail",
+    "shrimp creole",
+    "shrimp egg foo yung",
+    "shrimp garden salad",
+    "shrimp gumbo",
+    "shrimp in garlic sauce",
+    "shrimp salad",
+    "shrimp scampi",
+    "shrimp shish kabob with vegetables",
+    "shrimp teriyaki",
+    "shrimp toast",
+    "shrimp with crab stuffing",
+    "shrimp with lobster sauce",
+    "silk black cherry soy yogurt",
+    "silk blueberry soy yogurt",
+    "silk chai",
+    "silk chocolate",
+    "silk coffee",
+    "silk french vanilla creamer",
+    "silk hazelnut creamer",
+    "silk key lime soy yogurt",
+    "silk light chocolate",
+    "silk light plain",
+    "silk light vanilla",
+    "silk mocha",
+    "silk nog",
+    "silk original creamer",
+    "silk peach soy yogurt",
+    "silk plain",
+    "silk plain soy yogurt",
+    "silk plus fiber",
+    "silk plus for bone health",
+    "silk raspberry soy yogurt",
+    "silk strawberry soy yogurt",
+    "silk unsweetened",
+    "silk vanilla",
+    "silk very vanilla",
+    "simple syrup",
+    "singapore sling",
+    "sirloin steak",
+    "skim milk",
+    "slice of bread",
+    "slice of toast",
+    "slice of white bread",
+    "sliced chicken breast",
+    "sliced ham",
+    "sliced turkey",
+    "sloe gin fizz",
+    "sloppy joe",
+    "sloppy joe sandwich",
+    "slush frozen drink",
+    "smart soup",
+    "smelt",
+    "snack",
+    "snack bar",
+    "snack cake",
+    "snack mix",
+    "snacks",
+    "snapper",
+    "snow cone",
+    "snow crab",
+    "snowpeas",
+    "soda",
+    "soft drink",
+    "soft serve",
+    "sopaipilla",
+    "sopaipilla with syrup or honey",
+    "sorbet",
+    "sorghum",
+    "sorghum bran",
+    "sorghum flour",
+    "sorghum grain",
+    "soup",
+    "soupy rice mixture with chicken and potatoes",
+    "soupy rice with chicken",
+    "sour cream",
+    "sour dressing",
+    "sourdock",
+    "sourdough",
+    "sourdough bread",
+    "soursop",
+    "soy based sauce",
+    "soy chips",
+    "soy flour",
+    "soy meal",
+    "soy milk",
+    "soy nut butter",
+    "soy nuts",
+    "soy protein concentrate",
+    "soy protein isolate",
+    "soy sauce",
+    "soy sauce made from hydrolyzed vegetable protein",
+    "soybean",
+    "soybean curd",
+    "soybean curd cheese",
+    "soybean oil",
+    "soybeans",
+    "soymilk",
+    "spaghetti",
+    "spaghetti and meatballs dinner",
+    "spaghetti sauce",
+    "spaghetti sauce with added vegetables",
+    "spaghetti sauce with meat",
+    "spaghetti sauce with meat and added vegetables",
+    "spaghetti sauce with poultry",
+    "spaghetti sauce with poultry and added vegetables",
+    "spaghetti sauce with seafood",
+    "spaghetti sauce with seafood and added vegetables",
+    "spaghetti squash",
+    "spaghetti with meat sauce",
+    "spam",
+    "spam sandwich",
+    "spanakopita",
+    "spanish rice",
+    "spanish rice mix",
+    "spanish rice with ground beef",
+    "sparkling water",
+    "spearmint",
+    "spelt",
+    "spices",
+    "spinach",
+    "spinach and artichoke dip",
+    "spinach and cheese casserole",
+    "spinach dip",
+    "spinach quiche",
+    "spinach salad",
+    "spinach souffle",
+    "split pea soup",
+    "split pea with ham soup",
+    "split peas",
+    "spoonbread",
+    "sports drink",
+    "sprouts",
+    "squab",
+    "squash",
+    "squirrel",
+    "starfruit",
+    "steak",
+    "steak sandwich or sub on wheat",
+    "steak sandwich or sub on white",
+    "steak sauce",
+    "steak tartare",
+    "steak teriyaki",
+    "steelhead trout",
+    "stew",
+    "stewed",
+    "stewed chitterlings",
+    "stewed dried beef",
+    "stewed gizzards",
+    "stewed goat",
+    "stewed pork",
+    "stewed potatoes",
+    "stewed potatoes with tomatoes",
+    "stewed rabbit",
+    "stewed rice",
+    "stewed salmon",
+    "stewed seasoned ground beef",
+    "stewed tripe",
+    "stinging nettles",
+    "stir fried beef and vegetables in soy sauce",
+    "strawberries",
+    "strawberry",
+    "strawberry beverage powder",
+    "strawberry drink syrup",
+    "strawberry juice",
+    "strawberry milk",
+    "string cheese",
+    "strudel",
+    "stuffed cabbage",
+    "stuffed cabbage rolls with beef and rice",
+    "stuffed chicken",
+    "stuffed grape leaves with beef and rice",
+    "stuffed grape leaves with lamb and rice",
+    "stuffed green pepper",
+    "stuffed jalapeno pepper",
+    "stuffed pepper",
+    "stuffed shells",
+    "stuffed tomato",
+    "submarine sandwich",
+    "subway",
+    "succotash",
+    "sugar",
+    "sugar cane beverage",
+    "sugar substitute",
+    "sugar substitute and sugar blend",
+    "sugars",
+    "summer squash",
+    "sunflower oil",
+    "sunflower seeds",
+    "sushi",
+    "sushi roll",
+    "sushi roll tuna",
+    "swedish meatballs with cream or white sauce",
+    "sweet and sour chicken or turkey",
+    "sweet and sour pork",
+    "sweet and sour pork with rice",
+    "sweet and sour sauce",
+    "sweet and sour shrimp",
+    "sweet potato",
+    "sweet potato chips",
+    "sweet potato fries",
+    "sweet potato leaves",
+    "sweet potato paste",
+    "sweet potato puffs",
+    "sweet potato tots",
+    "sweet potatoes",
+    "sweet rolls",
+    "sweetbreads",
+    "sweetener",
+    "sweeteners",
+    "swiss steak",
+    "swisswurst",
+    "swordfish",
+    "syrup",
+    "syrups",
+    "szechuan beef",
+    "tabbouleh",
+    "table fat",
+    "taco",
+    "taco bell",
+    "taco or tostada salad",
+    "taco or tostada salad with chicken",
+    "taco or tostada salad with chicken and sour cream",
+    "taco or tostada salad with meat",
+    "taco or tostada salad with meat and sour cream",
+    "taco sauce",
+    "taco shell",
+    "taco shells",
+    "tacos",
+    "tahini",
+    "tamale",
+    "tamale casserole with meat",
+    "tamales",
+    "tamarind",
+    "tamarind drink",
+    "tamarind nectar",
+    "tamarinds",
+    "tangerine",
+    "tangerine juice",
+    "tangerines",
+    "tapioca",
+    "taquito",
+    "taquitos",
+    "taro",
+    "taro chips",
+    "taro leaves",
+    "taro shoots",
+    "tart",
+    "tartar sauce",
+    "tea",
+    "tea with milk",
+    "teff",
+    "tempeh",
+    "tennis bread",
+    "tequila",
+    "tequila sunrise",
+    "teriyaki chicken with rice and vegetable",
+    "teriyaki sauce",
+    "textured vegetable protein",
+    "thousand island dressing",
+    "thuringer",
+    "thyme",
+    "tilapia",
+    "tiramisu",
+    "toast",
+    "toaster pastries",
+    "toddler drink",
+    "toddler formula",
+    "toddler meal",
+    "tofu",
+    "tofu and vegetables excluding carrots",
+    "tofu and vegetables including carrots",
+    "tofu yogurt",
+    "tom collins",
+    "tomatillos",
+    "tomato",
+    "tomato and cucumber salad made with tomato",
+    "tomato and vegetable juice",
+    "tomato chili sauce",
+    "tomato juice",
+    "tomato juice cocktail",
+    "tomato powder",
+    "tomato products",
+    "tomato sandwich on wheat",
+    "tomato sandwich on white",
+    "tomato sauce",
+    "tomatoes",
+    "tomatoes as ingredient in omelet",
+    "tongue",
+    "tongue pot roast",
+    "topping",
+    "topping from cheese pizza",
+    "topping from meat and vegetable pizza",
+    "topping from meat pizza",
+    "topping from vegetable pizza",
+    "toppings",
+    "tortellini",
+    "tortilla",
+    "tortilla chips",
+    "tortillas",
+    "tostada shells",
+    "trail mix",
+    "trail mix with chocolate",
+    "trail mix with nuts",
+    "trail mix with nuts and fruit",
+    "trail mix with pretzels",
+    "tree fern",
+    "trifle",
+    "tripe",
+    "triticale",
+    "triticale flour",
+    "tuna",
+    "tuna and rice with mushroom sauce",
+    "tuna cake or patty",
+    "tuna casserole with vegetables and mushroom sauce",
+    "tuna fish",
+    "tuna noodle casserole with cream or white sauce",
+    "tuna noodle casserole with mushroom sauce",
+    "tuna noodle casserole with vegetables",
+    "tuna noodle casserole with vegetables and mushroom sauce",
+    "tuna salad",
+    "tuna salad sandwich on wheat",
+    "tuna salad sandwich on white",
+    "tuna salad sandwich wrap",
+    "tuna salad with cheese",
+    "tuna salad with egg",
+    "tuna with cream or white sauce",
+    "turkey",
+    "turkey and gravy",
+    "turkey and ham sandwich on wheat",
+    "turkey and ham sandwich on white",
+    "turkey and ham sandwich or sub",
+    "turkey bacon",
+    "turkey breast",
+    "turkey from whole",
+    "turkey ham",
+    "turkey light or dark meat",
+    "turkey or chicken and pork sausage",
+    "turkey or chicken burger",
+    "turkey or chicken sausage",
+    "turkey pot pie",
+    "turkey roast",
+    "turkey sandwich on wheat",
+    "turkey sandwich on white",
+    "turkey sandwich or sub",
+    "turkey sandwich wrap",
+    "turkey sticks",
+    "turkey thigh",
+    "turkey with gravy",
+    "turkey with vegetable",
+    "turnip",
+    "turnip greens",
+    "turnip greens and turnips",
+    "turnips",
+    "turnover",
+    "turnover or breakfast pocket",
+    "turnover or hot pocket",
+    "turnover or lean pocket",
+    "turrnip greens",
+    "turtle",
+    "tzatziki dip",
+    "unsweetened almond milk",
+    "upma",
+    "vada",
+    "vanilla extract",
+    "veal",
+    "veal cordon bleu",
+    "veal marsala",
+    "veal parmigiana",
+    "veal scallopini",
+    "vegan mayonnaise",
+    "vegetable and fruit juice",
+    "vegetable and fruit juice drink",
+    "vegetable chips",
+    "vegetable curry",
+    "vegetable curry with rice",
+    "vegetable dip",
+    "vegetable juice",
+    "vegetable juice cocktail",
+    "vegetable mixture",
+    "vegetable oil",
+    "vegetable sandwich on wheat",
+    "vegetable sandwich on white",
+    "vegetable sandwich wrap",
+    "vegetable smoothie",
+    "vegetable tempura",
+    "vegetables",
+    "vegetables as ingredient in curry",
+    "vegetables as ingredient in soups",
+    "vegetables as ingredient in stews",
+    "vegetarian",
+    "vegetarian fillets",
+    "vegetarian meatloaf or patties",
+    "vegetarian stew",
+    "vegetarian stroganoff",
+    "veggie burger",
+    "veggie burger patty",
+    "veggie burgers or soyburgers",
+    "venison",
+    "venison or deer",
+    "venison or deer and noodles with cream or white sauce",
+    "venison or deer with gravy",
+    "venison sausage",
+    "vermicelli",
+    "vienna sausage",
+    "vienna sausages stewed with potatoes",
+    "vinegar",
+    "vinespinach",
+    "vital wheat gluten",
+    "vitasoy usa",
+    "vitasoy usa azumaya",
+    "vitasoy usa nasoya",
+    "vitasoy usa organic nasoya",
+    "vitasoy usa organic nasoya sprouted",
+    "vodka",
+    "vodka and cola",
+    "vodka and diet cola",
+    "vodka and energy drink",
+    "vodka and lemonade",
+    "vodka and soda",
+    "vodka and tonic",
+    "vodka and water",
+    "vodka sauce with tomatoes and cream",
+    "waffle",
+    "waffles",
+    "walnut oil",
+    "walnuts",
+    "walrus",
+    "wasabi",
+    "wasabi paste",
+    "wasabi peas",
+    "water",
+    "water beverage",
+    "water chesnut",
+    "water convolvulus",
+    "waterchestnuts",
+    "watercress",
+    "watermelon",
+    "watermelon juice",
+    "waxgourd",
+    "welsh rarebit",
+    "whale",
+    "wheat",
+    "wheat bran",
+    "wheat bread",
+    "wheat bread as ingredient in sandwiches",
+    "wheat bun as ingredient in sandwiches",
+    "wheat cereal",
+    "wheat flour",
+    "wheat flours",
+    "wheat germ",
+    "wheat germ oil",
+    "wheat toast",
+    "whey",
+    "whey protein",
+    "whey protein powder",
+    "whipped cream",
+    "whipped cream substitute",
+    "whipped topping",
+    "whiskey",
+    "whiskey and cola",
+    "whiskey and diet cola",
+    "whiskey and ginger ale",
+    "whiskey and soda",
+    "whiskey and water",
+    "whiskey sour",
+    "whiskey sour mix",
+    "white beans",
+    "white bread",
+    "white chocolate candy",
+    "white coffee",
+    "white pizza",
+    "white rice",
+    "white russian",
+    "white sauce or gravy",
+    "white toast",
+    "white wine",
+    "whole milk",
+    "whole milk yogurt",
+    "whole wheat bread",
+    "whole wheat cereal",
+    "whole wheat toast",
+    "wild pig",
+    "wild rice",
+    "willow",
+    "wine",
+    "wine cooler",
+    "wine spritzer",
+    "winged bean",
+    "winged bean leaves",
+    "winged bean tuber",
+    "winged beans",
+    "winter melon",
+    "winter squash",
+    "wocas",
+    "wonton",
+    "worcestershire sauce",
+    "wrap",
+    "yachtwurst",
+    "yam",
+    "yardlong bean",
+    "yardlong beans",
+    "yat ga mein with meat",
+    "yeast",
+    "yeast extract spread",
+    "yellow rice",
+    "yellow rice with seasoning",
+    "yellow string beans",
+    "yogurt",
+    "yogurt parfait",
+    "yogurt tube",
+    "yokan",
+    "yuca fries",
+    "zucchini",
+    "zwieback",
+    "zwieback toast"
+  ];
+
+  // tools/pi-host-proof/runtime/nutrition-presentation.ts
+  var foodRecords = /* @__PURE__ */ new Set(["nutrition_view", "filter_nutrition", "prepare_meal_copy", "read_nutrients"]);
+  function isFoodRecordTool(name) {
+    return foodRecords.has(name);
+  }
+  var nutrientMetrics = /* @__PURE__ */ new Map([
+    ["protein", "protein"],
+    ["calorie", "calories"],
+    ["calories", "calories"],
+    ["kcal", "calories"],
+    ["carb", "carbs"],
+    ["carbs", "carbs"],
+    ["carbohydrate", "carbs"],
+    ["carbohydrates", "carbs"],
+    ["fat", "fat"],
+    ["fats", "fat"]
+  ]);
+  function localDay(date) {
+    return [String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+  }
+  function foodRange(words, now = /* @__PURE__ */ new Date()) {
+    const terms = nutritionDates(words).toLowerCase().replace(/\s+/g, " ").match(/\b(?:today|yesterday|(?:this|last|past) (?:\d+ |seven |thirty )?(?:days?|weeks?|months?)|\d{4}-\d{2}-\d{2})\b/g) ?? [];
+    if (!terms.length) return {};
+    if (terms.every((t) => /^\d{4}-\d{2}-\d{2}$/.test(t))) {
+      if (terms.length > 2 || terms.length === 2 && !/\d{4}-\d{2}-\d{2} (?:to|through) \d{4}-\d{2}-\d{2}/i.test(words)) return;
+      return { start: terms[0], end: terms.at(-1) };
+    }
+    if (terms.length !== 1) return;
+    const term = terms[0];
+    if (term === "today" || term === "yesterday") {
+      const day = new Date(now);
+      if (term === "yesterday") day.setDate(day.getDate() - 1);
+      return { start: localDay(day), end: localDay(day) };
+    }
+    if (["this week", "last week", "this month", "last month"].includes(term)) return { period: term.replace(" ", "_") };
+    if (term === "past week") return { period: "last_7_days" };
+    const days = term.match(/^(?:last|past) (seven|thirty|\d+) days$/);
+    if (!days) return;
+    if (days[1] === "seven" || days[1] === "7") return { period: "last_7_days" };
+    if (days[1] === "thirty" || days[1] === "30") return { period: "last_30_days" };
+    const count = Number(days[1]);
+    if (count < 1 || count > 93) return;
+    const first = new Date(now);
+    first.setDate(first.getDate() - count + 1);
+    return { start: localDay(first), end: localDay(now) };
+  }
+  function recordRequest(words) {
+    return nutritionDates(words).replace(/^(?:(?:could|can|would) you )?(?:please )?/, "").replace(/[.!?]$/, "").replace(/[.?!] (?:tell me about|include|explain|report) (?:missing |the )?coverage$/, "").replace(/,? please$/, "").replace(/^what's /, "what is ").replace(/(?: so far)?(?: (?:for|during|over|in|on|from))? (?:the )?(?:today|yesterday|(?:this|last|past) (?:\d+ |seven |thirty )?(?:days?|weeks?|months?)|\d{4}-\d{2}-\d{2}(?: (?:to|through) \d{4}-\d{2}-\d{2})?)$/, "");
+  }
+  function recordQuestion(question, term) {
+    if (!term || term.length > 80 || !/^[\p{L}\p{N}][\p{L}\p{N} -]*$/u.test(term)) return false;
+    const metric = "(?:logged |daily |total |average |recorded )*" + term + "(?: intake| totals?| logs?| levels?| chart| consumption| records?| trend| logged)?";
+    const source = " (?:in|from|based on|using|according to) (?:(?:the |my |recent |today's |yesterday's )*(?:logged |recorded )?(?:foods?|meals?)(?: logs?| i (?:logged|recorded))?)";
+    const personal = new RegExp(source + "(?: enough)?$").test(question) && /\b(?:my|recorded|logs?|logged|today's|yesterday's)\b/.test(question);
+    const request2 = personal ? question.replace(new RegExp(source + "(?= enough$|$)"), "") : question;
+    if (personal && (new RegExp("^how (?:much|many) " + term + " (?:is|was|are|were)(?: recorded)?$").test(request2) || new RegExp("^(?:was|is) (?:the )?" + term + " enough$").test(request2))) return true;
+    const visualization = "(?:(?:show|give|display|pull up)(?: me)? (?:a |the )?(?:chart|graph|plot) of |(?:graph|plot|chart) )";
+    return new RegExp("^" + visualization + "(?:(?:my |the )?" + metric + "|how (?:many|much) " + term + " i (?:ate|consumed|had|logged|recorded))$").test(request2) || new RegExp("^(?:(?:show|pull up|check|display|list|estimate|calculate|compare|review|tell me)(?: me)? (?:my |the )?|what (?:is|was|are|were) my )" + metric + "$").test(request2) || new RegExp("^how (?:much|many) " + term + " (?:did i (?:eat|log|record|consume|have|get)|have i (?:eaten|logged|recorded|consumed|had|gotten))$").test(request2) || new RegExp("^(?:have i (?:had|eaten|consumed)|did i (?:eat|have|consume|get)) (?:enough )?" + term + "$").test(request2);
+  }
+  function requestsFoodAnswer(instruction) {
+    const request2 = recordRequest(instruction.trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, " "));
+    if (/\b(?:chart|graph|plot)\b/.test(request2)) return false;
+    return /\b(?:average|compare)\b/.test(request2) || /^(?:how|what|have i|did i|was|is|estimate|calculate|tell me)\b/.test(request2);
+  }
+  function nutritionAggregate(surface, summary, instruction) {
+    const { metric, start, end, weekdaysOnly } = surface;
+    const { loggedTotal, loggedDays, visibleDays, unit, missingDaysAreNotZero, fictionalSampleMealsInResults, aggregation } = summary;
+    const comparison = surface.compare === true || /\bcompare\b/i.test(instruction);
+    const average = /\baverage\b/i.test(instruction);
+    const validTotal = typeof loggedTotal === "number" && Number.isFinite(loggedTotal);
+    const divisor = typeof loggedDays === "number" && Number.isSafeInteger(loggedDays) && loggedDays > 0 ? loggedDays : 0;
+    return {
+      metric,
+      start,
+      end,
+      weekdaysOnly,
+      loggedTotal,
+      loggedDays,
+      visibleDays,
+      unit,
+      missingDaysAreNotZero,
+      fictionalSampleMealsInResults,
+      aggregation,
+      ...average ? { averagePerLoggedDay: validTotal && divisor ? loggedTotal / divisor : null } : {},
+      ...comparison ? {
+        priorLoggedDays: summary.priorLoggedDays,
+        priorLoggedTotal: summary.priorLoggedTotal,
+        comparisonStatus: summary.comparisonStatus,
+        fictionalSampleMealsInPriorResults: summary.fictionalSampleMealsInPriorResults
+      } : {}
+    };
+  }
+  var foodTerms = new Set(food_names_default);
+  function catalogTerm(label) {
+    return foodTerms.has(label) || foodTerms.has(label + "s") || label.endsWith("y") && foodTerms.has(label.slice(0, -1) + "ies") || label.endsWith("s") && foodTerms.has(label.slice(0, -1));
+  }
+  function foodLabel(food, custom) {
+    if (!food || nutrientMetrics.has(food)) return false;
+    if (catalogTerm(food)) return true;
+    if (!custom || food.length > 80 || !/^(?:[\p{L}\p{N}-]+ ){1,3}[\p{L}\p{N}-]+$/u.test(food)) return false;
+    const words = food.split(" ");
+    if (words.some((word) => nutrientMetrics.has(word) || /^(?:and|or|then|but|with|also|not|no|without|except|before|after|since|from|until|for|in|on|by|to|this|last|past|send|show|read|write|list|log|save|delete|copy|ignore|today|yesterday|tomorrow)$/.test(word))) return false;
+    const suffix2 = words.findIndex((_, i) => i > 0 && catalogTerm(words.slice(i).join(" ")));
+    return suffix2 > 0 && !words.slice(0, suffix2).includes("plus");
+  }
+  function ingredientRequest(question) {
+    const log = /^(?:search|check|look in) my (?:food|meal) log for (.+)$/.exec(question);
+    if (log && foodLabel(log[1], true)) return { food: log[1], personal: true };
+    const match = /^(?:show|list|find)(?: me)? (my )?((?:logged|recorded) )?(?:foods?|meals?) (?:containing|with|including|that (?:contain|include|have)) (.+)$/.exec(question);
+    if (!match || !foodLabel(match[3], !!match[2])) return;
+    return { food: match[3], personal: !!(match[1] || match[2]) };
+  }
+  function requestedIngredient(instruction) {
+    if (!instruction || instruction.length > 300 || declinesFoodRead(instruction) || hideQuotedData(instruction) !== instruction) return null;
+    return ingredientRequest(recordRequest(instruction.toLowerCase().trim().replace(/\s+/g, " ")));
+  }
+  function needsMealScope(instruction) {
+    return requestedIngredient(instruction)?.personal === false;
+  }
+  function loggedMealLookup(instruction, active) {
+    const query = requestedIngredient(instruction);
+    if (!query || !query.personal && !active || /\bwith\b/i.test(instruction) || !foodRange(instruction)) return null;
+    return { name: "nutrition_view", arguments: { foodName: query.food, responseMode: "answer" } };
+  }
+  function permitsFoodRead(name, args, instruction, active = false) {
+    if (!instruction || instruction.length > 300 || declinesFoodRead(instruction) || hideQuotedData(instruction) !== instruction) return false;
+    const words = instruction.trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ");
+    const command3 = nutritionCommand(words, true);
+    const question = recordRequest(words);
+    if (name === "filter_nutrition") {
+      const changes = command3?.name === name ? command3.arguments.changes : question === "include weekends" ? ["all_days"] : void 0;
+      return !!changes && JSON.stringify(changes) === JSON.stringify(args.changes);
+    }
+    if (name === "read_nutrients") {
+      const nutrient = typeof args.nutrient === "string" ? args.nutrient.trim().toLowerCase() : "";
+      const known = food_nutrients_default.nutrients.some((item) => item.name.toLowerCase() === nutrient || item.aliases.includes(nutrient));
+      return known && !nutrientMetrics.has(nutrient) && recordQuestion(question, nutrient);
+    }
+    if (name !== "nutrition_view") return false;
+    if (args.responseMode === "chart_total") return !args.foodName && !args.metric && command3?.arguments.responseMode === "chart_total";
+    if (args.foodName) {
+      const match = ingredientRequest(question);
+      return !!match && (match.personal || active) && !args.metric && typeof args.foodName === "string" && match.food === args.foodName.trim().toLowerCase();
+    }
+    if (command3?.name === name && command3.arguments.metric) return command3.arguments.metric === args.metric;
+    for (const [term, metric] of nutrientMetrics) if (metric === args.metric && recordQuestion(question, term)) return true;
+    return false;
+  }
+  function declinesFoodRead(instruction) {
+    const { stopped, withdrawn, noReads } = turnRestrictions(instruction);
+    if (stopped || withdrawn || noReads || restrictedSources(instruction).meals) return true;
+    const words = hideQuotedData(instruction).toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ").trim();
+    if (/^(?:please )?stop comparing[.!]?$/.test(words)) return false;
+    return /\b(?:stop|cancel|wait|never ?mind|forget it|hold on|leave (?:it|that) alone)\b/.test(words) || /\b(?:don't|do not|never|mustn't|shouldn't|cannot|can't|without|refrain from|avoid|no|not)\b[^.!?;]*\b(?:access\w*|read\w*|open\w*|pull\w*|look\w*|refer\w*|consult\w*|us(?:e|ing)|check\w*|touch\w*|show\w*|view\w*|search\w*|nutrition|food|meals?|diet\w*|logs?|protein|calories|macros?|carbs?|fat|intake|records?|data)\b/.test(words);
+  }
+  function foodReadDenied(name, instruction, args) {
+    if (name === "search_app" && args) return !permitsWorkspaceSearch(instruction, args) || args.section !== "plan" && args.section !== "notes" && declinesFoodRead(instruction);
+    return foodRecords.has(name) && declinesFoodRead(instruction);
+  }
+  function mayReturnMealRecords(name) {
+    return name === "search_app" || foodRecords.has(name);
+  }
+  function omitPriorFoodRecords(messages) {
+    const user = messages.findLastIndex((message) => message.role === "user");
+    const boundary = user < 0 ? messages.length : user;
+    const result = [];
+    for (const message of messages.slice(0, boundary)) {
+      if (message.role === "toolResult" && mayReturnMealRecords(message.toolName)) continue;
+      if (message.role === "assistant" && message.content.some((part) => part.type === "toolCall" && mayReturnMealRecords(part.name))) {
+        const content = message.content.filter((part) => part.type === "text" || part.type === "toolCall" && !mayReturnMealRecords(part.name));
+        if (content.length) result.push({ role: "assistant", content });
+        continue;
+      }
+      result.push(message);
+    }
+    return result.concat(messages.slice(boundary));
+  }
+  function nutritionHistory(entries2, compaction) {
+    return entries2.filter((entry2) => entry2.kind !== compaction);
+  }
+  function preservesSelection(meals, result) {
+    const live = selectedMealPreviews(result);
+    if (!meals.length || live.length !== meals.length) return false;
+    const sources = new Map(live.map((row) => [row.id, row]));
+    return sources.size === meals.length && meals.every(({ id, name, date }) => {
+      const source = sources.get(id);
+      return source?.name === name && source.date === date;
+    });
+  }
+  function activeNutritionTurn(entries2, owner) {
+    const users = entries2.filter((entry2) => entry2.model?.some((message) => message.role === "user"));
+    return !!owner && users.length > 1 && String(users[0].id) !== owner && String(users[1].id) === owner;
+  }
+  function mealDestination(entries2, visibleName) {
+    const message = entries2.find((entry2) => entry2.model?.length)?.model?.at(-1);
+    if (message?.role !== "user") return false;
+    const content = message.content;
+    const raw = Array.isArray(content) && content.length === 1 && content[0]?.type === "text" ? content[0].text : content;
+    if (typeof raw !== "string" || raw.length > 180 || /[\r\n]/.test(raw) || hideQuotedData(raw) !== raw) return false;
+    const words = raw.trim().toLowerCase().replace(/’/g, "'").replace(/ +/g, " ").replace(/[.!,]? (?:(?:do not|don't) save|without saving)(?: (?:it|this))?(?: yet)?[.!]?$/, "").replace(/[.!?]$/, "").replace(/,? please$/, "");
+    if (declinesFoodRead(words)) return false;
+    const request2 = /^(?:(?:can|could|would) you )?(?:please )?(?:prepare a copy of|copy|repeat) (?:the |my |this |that )?(.+?)(?: on the selected day)?(?: (?:(?:for|on) )?(today|tomorrow|\d{4}-\d{2}-\d{2}))?$/.exec(words);
+    if (!request2) return false;
+    const meal = request2[1].replace(/^selected /, "");
+    const destination = request2[2] ?? "today";
+    if (destination.includes("-")) {
+      const date = /* @__PURE__ */ new Date(destination + "T00:00:00Z");
+      if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== destination) return false;
+    }
+    if (/^(?:selected |last |same )?meal$/.test(meal)) return destination;
+    const label = visibleName.trim().toLowerCase().replace(/’/g, "'").replace(/ +/g, " ");
+    if (/^(?:breakfast|lunch|dinner|snack)$/.test(meal) && (!label || label.endsWith(" " + meal))) return destination;
+    return !!label && meal === label && destination;
+  }
+  function requestsVisibleMealCopy(entries2, visibleName = "") {
+    return !!mealDestination(entries2, visibleName);
+  }
+  function visibleMealCopy(current, day, meals) {
+    function match(rows) {
+      const matches = rows.filter((meal2) => meal2.date === day && requestsVisibleMealCopy([current], meal2.name));
+      return matches.length === 1 ? matches[0] : void 0;
+    }
+    const meal = match(meals);
+    if (!meal) return;
+    const destination = mealDestination([current], meal.name);
+    if (!destination) return;
+    return {
+      meal,
+      destination,
+      stillMatches(result) {
+        const live = match(selectedMealPreviews(result));
+        return live?.id === meal.id && live.name === meal.name;
+      }
+    };
+  }
+  function selectedMealPreviews(result) {
+    const response = result;
+    const day = response?.surface?.selectedDay;
+    const rows = response?.summary?.meals;
+    if (typeof day !== "string" || !day || !Array.isArray(rows) || response?.summary?.hasMoreMeals !== false) return [];
+    return rows.filter((row) => row?.date === day && typeof row.id === "string" && typeof row.name === "string").map(({ id, name, date }) => ({ id, name, date }));
+  }
+  var retainedMealMessage = "Close the meal review before changing the chart.";
+  function savedReviewMatches(doc, ack) {
+    if (!ack || typeof ack !== "object" || !("revision" in ack) || ack.revision !== doc.revision || !("id" in ack)) return false;
+    const review2 = doc.surface;
+    return typeof ack.id === "string" && !!ack.id && typeof review2?.draftID === "string" && review2.draftID.toLowerCase() === ack.id.toLowerCase();
+  }
+  function hasMealReview(surface) {
+    return !!surface && typeof surface === "object" && ("draftID" in surface && !!surface.draftID || "draftMealID" in surface && !!surface.draftMealID);
+  }
+  function retainedMealOperation(result) {
+    if (result.role !== "toolResult" || result.isError || typeof result.toolName !== "string" || !isFoodRecordTool(result.toolName)) return;
+    const details = result.details;
+    if (typeof details?.retainedNutritionDraft === "string") return details.retainedNutritionDraft;
+  }
+  function nutritionInputId(entries2) {
+    const entry2 = entries2.find((item) => item.model?.some((message) => message.role === "user"));
+    return entry2 ? String(entry2.id) : null;
+  }
+  function nutritionForInput(doc, inputId) {
+    return doc?.inputId === inputId ? doc?.surface ?? null : null;
+  }
+  function nutritionDisplayState(conversation, doc, entries2) {
+    const surface = nutritionForDisplay(doc, entries2);
+    const current = nutritionInputId(entries2);
+    const owner = doc?.inputId ?? null;
+    const touchID = JSON.stringify([conversation, doc?.revision ?? 0, doc?.operation ?? null, owner, current]);
+    return { owner, current, surface: surface && typeof surface === "object" ? { ...surface, touchID } : null };
+  }
+  function nutritionTouchOwner(conversation, doc, entries2, presented) {
+    const { owner, current, surface } = nutritionDisplayState(conversation, doc, entries2);
+    const initial = !surface && !current && !doc?.surface && !doc?.revision && !doc?.operation && presented.touchID === void 0;
+    if (presented.conversation !== conversation || !initial && (!surface || presented.touchID !== surface.touchID)) {
+      throw new Error("This chart is no longer active. Open it again to make changes.");
+    }
+    return owner;
+  }
+  function nutritionForDisplay(doc, entries2) {
+    const input = nutritionInputId(entries2);
+    const surface = nutritionForInput(doc, input);
+    const last = entries2.find((entry2) => entry2.model?.length)?.model?.at(-1);
+    if (input && !surface && hasMealReview(doc?.surface)) return doc?.surface;
+    if (!input || !doc?.operation || !surface || typeof surface !== "object") return surface;
+    if (last?.role !== "toolResult" || last.isError) return surface;
+    const details = last.details;
+    if (details?.nutritionOperation !== doc.operation || !("revision" in surface) || surface.revision !== doc.revision) return surface;
+    if (last.toolName === "prepare_meal_copy") {
+      if (!("draftID" in surface) || typeof surface.draftID !== "string" || surface.draftID.toLowerCase() !== doc.operation.toLowerCase()) return surface;
+    } else if (last.toolName !== "nutrition_view" && last.toolName !== "filter_nutrition" || "draftID" in surface && surface.draftID != null) {
+      return surface;
+    }
+    return { ...surface, spokenRevision: doc.revision };
+  }
+  function mealScopeMatches(expected, actual, now = /* @__PURE__ */ new Date()) {
+    if (actual.search !== expected.search || actual.metric !== expected.metric || actual.weekdaysOnly !== expected.weekdaysOnly || actual.compare !== expected.compare || actual.revision !== expected.revision || !actual.start || !actual.end) return false;
+    const today = localDay(now);
+    function relative(offset) {
+      const date = new Date(now);
+      date.setDate(date.getDate() + offset);
+      return localDay(date);
+    }
+    switch (expected.period) {
+      case void 0:
+        return expected.start === actual.start && expected.end === actual.end;
+      case "this_month":
+        return actual.start === today.slice(0, 8) + "01" && actual.end === today;
+      case "last_month": {
+        const end = new Date(now);
+        end.setDate(0);
+        return actual.start === localDay(end).slice(0, 8) + "01" && actual.end === localDay(end);
+      }
+      case "last_7_days":
+        return actual.start === relative(-6) && actual.end === today;
+      case "last_30_days":
+        return actual.start === relative(-29) && actual.end === today;
+      case "this_week":
+      case "last_week":
+        for (let offset = 0; offset < 7; offset++) {
+          if (expected.period === "this_week" ? actual.start === relative(-offset) && actual.end === today : actual.start === relative(-offset - 7) && actual.end === relative(-offset - 1)) return true;
+        }
+        return false;
+      default:
+        return false;
+    }
+  }
+  function mealLookupAnswer(args, data) {
+    const food = typeof args.foodName === "string" ? args.foodName : "";
+    const unverified = { text: "I couldn\u2019t verify the matching meals. Please try again.", unverified: true };
+    if (typeof args.revision !== "number" || !Number.isSafeInteger(args.revision) || args.revision < 0 || !foodLabel(food, true)) return unverified;
+    const reply = data;
+    const view2 = reply?.surface;
+    const summary = reply?.summary;
+    if (!view2 || !summary) return unverified;
+    const meals = summary.meals;
+    function day(value2) {
+      if (typeof value2 !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value2)) return false;
+      const date = /* @__PURE__ */ new Date(value2 + "T12:00:00Z");
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value2;
+    }
+    if (view2.search !== food || view2.revision !== args.revision + 1 || view2.selectedDay || view2.draftMealID || view2.draftDate || view2.draftID || !day(view2.start) || !day(view2.end) || view2.end < view2.start || typeof view2.weekdaysOnly !== "boolean" || !Array.isArray(meals) || meals.length > 12 || typeof summary.hasMoreMeals !== "boolean" || summary.hasMoreMeals && meals.length !== 12) return unverified;
+    const examples = summary.fictionalSampleMealsInResults;
+    if (typeof examples !== "number" || !Number.isSafeInteger(examples) || examples < 0 || !summary.hasMoreMeals && examples > meals.length) return unverified;
+    if (typeof summary.loggedDays !== "number" || !Number.isSafeInteger(summary.loggedDays) || summary.loggedDays < 0 || typeof summary.loggedTotal !== "number" || !Number.isFinite(summary.loggedTotal) || !meals.length && summary.loggedTotal !== 0) return unverified;
+    const dates = new Set(meals.map((meal) => meal?.date));
+    if (summary.hasMoreMeals ? summary.loggedDays < dates.size : summary.loggedDays !== dates.size) return unverified;
+    const format = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+    const dateLabel = (iso) => format.format(/* @__PURE__ */ new Date(iso + "T12:00:00Z"));
+    const period = view2.start === view2.end ? dateLabel(view2.start) : dateLabel(view2.start) + " to " + dateLabel(view2.end);
+    const scope = period + (view2.weekdaysOnly ? " (weekdays only)" : "");
+    if (!meals.length) return { text: "No logged meals matched \u201C" + food + "\u201D for " + scope + "." };
+    const lines2 = [];
+    const spoken = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const meal of meals) {
+      if (!day(meal?.date) || meal.date < view2.start || meal.date > view2.end || view2.weekdaysOnly && [0, 6].includes((/* @__PURE__ */ new Date(meal.date + "T12:00:00Z")).getUTCDay()) || typeof meal.id !== "string" || !meal.id || seen.has(meal.id) || typeof meal.name !== "string") return unverified;
+      seen.add(meal.id);
+      const label = meal.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim().replace(/([\\*_[\]()<>~`|])/g, "\\$1");
+      if (!label || label.length > 320) return unverified;
+      lines2.push("- " + dateLabel(meal.date) + " \u2014 " + label);
+      spoken.push(dateLabel(meal.date) + ", " + meal.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim());
+    }
+    const header = summary.hasMoreMeals ? "First 12 logged meals" : "Logged meals";
+    const note = examples ? " Includes sample meals." : "";
+    const heading = header + " matching \u201C" + food + "\u201D for " + scope + "." + note;
+    const result = { text: heading + "\n\n" + lines2.join("\n") };
+    if (lines2.length <= 2 && spoken.join(" ").length <= 180) return { ...result, spokenText: heading + " " + spoken.join(". ") + "." };
+    const count = summary.hasMoreMeals ? "More than " + lines2.length : String(lines2.length);
+    const spokenText = count + " logged meals matched \u201C" + food + "\u201D for " + scope + "." + note + " The list is in the conversation.";
+    return { ...result, spokenText };
+  }
+
   // tools/pi-host-proof/runtime/policy.ts
   var MAIL_READ_TOOLS = /* @__PURE__ */ new Set(["search_mail", "read_mail_inbox", "read_mail_thread", "read_mail_attachments"]);
   var mailActions = /* @__PURE__ */ new Set(["prepare_mail_reply", "prepare_mail_triage", "prepare_event_from_email"]);
@@ -25211,8 +28210,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     const mail = subjects ? "read" : denied ? "stop" : !followsMail ? void 0 : notMailRequest(instruction) ? "stop" : ctx.priorMailProposal ? proposalMailAccess(instruction) : lookupFollowUp(instruction, ctx.pendingMailQuestion, ctx.previousMailRead?.subjects);
     const permissions = withdrawn || followsMail ? writePermissions(instruction) : void 0;
     const selectionKey = selectedMailKey(ctx, instruction);
+    const restricted = restrictedSources(instruction);
     function prohibits(name, args) {
       if (stopped || mail === "clarify") return true;
+      if (restricted.notes && (name === "read_note" || name === "list_notes")) return true;
+      if (restricted.plan && ["day_plan", "list_calendar_events", "find_free_time", "check_calendar_interval"].includes(name)) return true;
+      if (foodReadDenied(name, instruction, args)) return true;
       if (name === "open_page" && args?.section === "mail" && (subjects || mail === "stop")) return true;
       if (mailActions.has(name)) {
         if (subjects || denied || noReads) return true;
@@ -25323,6 +28326,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return true;
   }
   function summarizeToolPayload(toolName, rawText, isError = false) {
+    if (mayReturnMealRecords(toolName)) return toolName + (isError ? " failed" : " completed");
     const cleanPreview = rawText.replace(/\s+/g, " ").trim();
     if (isError) {
       return `${toolName} failed: ${cleanPreview.slice(0, 120)}`;
@@ -25520,204 +28524,6 @@ ${SUMMARIZATION_PROMPT}${focus}`;
       estimatedCharsBefore,
       estimatedCharsAfter: state.currentChars
     };
-  }
-
-  // tools/pi-host-proof/runtime/command-contracts.ts
-  var polite = /* @__PURE__ */ new Set(["hi", "hello", "hey", "please", "help", "with", "this", "quick", "question", "could", "would", "can", "you", "i", "want", "like", "to", "me"]);
-  function command(value2, verbs) {
-    const words = value2.toLowerCase().match(/[a-z]+(?:['’][a-z]+)?|\d+/g) ?? [];
-    const at = words.findIndex((word) => verbs.includes(word));
-    if (at < 0 || !words.slice(0, at).every((word) => polite.has(word))) return null;
-    const tail = words.slice(at + 1);
-    while (tail.length && ["thanks", "thank", "you", "please"].includes(tail[tail.length - 1])) tail.pop();
-    return { verb: words[at], tail };
-  }
-  function literalCommand(value2, verbs) {
-    return hideQuotedData(value2) === value2 ? command(value2, verbs) : null;
-  }
-  function nutritionCommand(value2, activeChart, today) {
-    const total = value2.trim().match(/^how (?:much|many) (protein|calories?|carbs|carbohydrates|fat) (?:have i|did i) (?:logged|log|recorded|record) (today|this month|last month)[?.!]*$/i);
-    if (total) {
-      const metricMap = { calorie: "calories", carbohydrates: "carbs" };
-      const rawMetric = total[1].toLowerCase();
-      const metric = metricMap[rawMetric] ?? rawMetric;
-      const range = total[2].toLowerCase();
-      const period = range === "today" ? null : range.replace(" ", "_");
-      if (period || /^\d{4}-\d{2}-\d{2}$/.test(today ?? "")) {
-        return { name: "nutrition_view", arguments: { metric, responseMode: "answer", ...period ? { period } : { start: today, end: today } } };
-      }
-    }
-    const c = literalCommand(value2, ["show", "chart", "plot", "graph", "only", "compare", "stop"]);
-    if (!c) return null;
-    const tail = [...c.tail];
-    if (c.verb === "show" || ["chart", "plot", "graph"].includes(c.verb)) {
-      while (tail.length && ["me", "my", "the"].includes(tail[0])) tail.shift();
-      const metric = tail.shift();
-      if (metric && ["protein", "calories", "carbs", "fat"].includes(metric)) {
-        let period;
-        const range = tail.join(" ").replace(/^(?:over|for|in) (?:the )?/, "").replace(/^the /, "");
-        if (range === "this month") period = "this_month";
-        else if (range === "last month") period = "last_month";
-        else if (/^last (?:7|seven) days$/.test(range)) period = "last_7_days";
-        else if (/^last (?:30|thirty) days$/.test(range)) period = "last_30_days";
-        else if (range) return null;
-        return { name: "nutrition_view", arguments: { metric, ...period ? { period } : {} } };
-      }
-    }
-    if (!activeChart) return null;
-    const instruction = [c.verb, ...c.tail].join(" ");
-    let change;
-    if (/^(?:only (?:show )?weekdays|show only weekdays)$/.test(instruction)) change = "weekdays_only";
-    else if (/^show all days$/.test(instruction)) change = "all_days";
-    else if (/^compare(?: it| this)? (?:with|to) (?:the )?previous period$/.test(instruction)) change = "compare_previous";
-    else if (instruction === "stop comparing") change = "stop_comparing";
-    return change ? { name: "filter_nutrition", arguments: { changes: [change] } } : null;
-  }
-  var eventTitle = '["\u201C](?<title>[^"\u201D\\n]{1,200})["\u201D]';
-  var eventDay = "(?<day>today|tomorrow|[0-9]{4}-[0-9]{2}-[0-9]{2})";
-  var calendarClause = " on (?:my |the )?calendar";
-  var review = "(?:[.!?]+\\s*| and | )(?:let me review first|leave it (?:in|for) review|show me the draft|prepare (?:it|the draft) for review)(?:[,;]\\s*(?:do not|don[\u2019']t) save(?: it)?(?: yet)?)?";
-  var eventStart = "(?:please )?(?:draft|prepare|create|add|schedule|put|make)(?: me)?";
-  var draftKind = "(?:a |an )?(?:(?:review |calendar )?draft|(?:calendar )?event)(?: for| called| titled)?";
-  var hourWords = ["twelve", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"];
-  var allDayForms = [
-    `${eventStart} (?:a |an )?all[- ]day(?: (?:calendar )?(?:event|draft)(?: called| titled)?)? ${eventTitle} (?:event )?(?:(?:on|for) )?${eventDay}`,
-    `${eventStart} ${eventTitle} (?:as )?(?:a |an )?all[- ]day (?:calendar )?(?:event|draft) (?:on |for )?${eventDay}`,
-    `(?:please )?block ${eventDay} as (?:a |an )?all[- ]day (?:calendar )?event (?:called|titled) ${eventTitle}`
-  ].map((pattern) => new RegExp(`^${pattern}(?:${review})?[.!?]*$`, "i"));
-  var spokenTime = `(?:noon|midnight|(?:(?:quarter|half) past )?(?:${hourWords.join("|")}|[0-9]{1,2})(?::[0-5][0-9])?(?: ?[ap]\\.?m\\.?| in the (?:morning|afternoon|evening)))`;
-  var clockTime = "(?:[01][0-9]|2[0-3]):[0-5][0-9]";
-  var namedEvent = "(?:a |an )?(?:calendar )?(?:event|draft) (?:called|named|titled|for) (?<plainTitle>[\\p{L}\\p{N}][\\p{L}\\p{N} \u2019'&-]{0,199}?)";
-  var timedEvent = new RegExp(
-    `^${eventStart} (?:(?:${draftKind} )?${eventTitle}|${namedEvent})(?:${calendarClause})?(?: (?:on |for )?${eventDay})? at (?<time>${spokenTime}|${clockTime})(?:${calendarClause})?(?: for (?<minutes>[0-9]{1,4}) minutes?)?(?: (?:in|at) (?<location>[^.?!,]+))?(?:(?:[.!?]+\\s*add (?<note>["\u201C][^"\u201D\\n]+["\u201D]) as (?:the |a )?note)|(?:, with (?<inlineNote>["\u201C][^"\u201D\\n]+["\u201D]))|${review})?[.!?]*$`,
-    "iu"
-  );
-  function eventClock(raw) {
-    const time = raw.toLowerCase().replaceAll(".", "");
-    if (time === "noon" || time === "midnight") return time === "noon" ? "12:00" : "00:00";
-    if (/^\d\d:\d\d$/.test(time)) return time;
-    const parts = time.match(/^(?:(quarter|half) past )?([a-z]+|\d\d?)(?::([0-5]\d))?\s*(am|pm|in the morning|in the afternoon|in the evening)$/);
-    if (!parts || parts[1] && parts[3]) return null;
-    const hours = /^\d/.test(parts[2]) ? Number(parts[2]) : parts[2] === "twelve" ? 12 : hourWords.indexOf(parts[2]);
-    if (hours < 1 || hours > 12) return null;
-    const afternoon = parts[4] !== "am" && parts[4] !== "in the morning";
-    const minutes = parts[1] === "quarter" ? "15" : parts[1] === "half" ? "30" : parts[3] ?? "00";
-    return String(hours % 12 + (afternoon ? 12 : 0)).padStart(2, "0") + ":" + minutes;
-  }
-  function explicitTimedEvent(value2) {
-    const raw = value2.trim();
-    const unquotedRaw = hideQuotedData(raw);
-    if (/\b(?:every|each|recurr\w*|weekly|weekdays?|daily|monthly|yearly|invite|guests?|attendees?)\b/i.test(unquotedRaw) || /\b(?:on|in|to) (?:the |my )?(?!calendar\b)[a-z][\w -]{0,24}\s+calendar\b/i.test(unquotedRaw)) {
-      return null;
-    }
-    for (const pattern of allDayForms) {
-      const match2 = raw.match(pattern);
-      if (match2?.groups?.title?.trim()) {
-        return { title: match2.groups.title.trim(), day: match2.groups.day.toLowerCase(), isAllDay: true };
-      }
-    }
-    const match = raw.match(timedEvent);
-    if (!match?.groups) return null;
-    const { plainTitle, day, time: rawTime, minutes, location, note, inlineNote } = match.groups;
-    if (plainTitle && /\b(?:every|each|recurr\w*|weekly|daily|monthly|yearly|invite|remind|repeat|from (?:my |the )?(?:e-?mail|thread))\b/i.test(plainTitle)) return null;
-    const title = match.groups.title ?? plainTitle ?? "";
-    const time = rawTime ? eventClock(rawTime) : null;
-    const durationMinutes = minutes ? Number(minutes) : 60;
-    if (!time || !title.trim() || durationMinutes < 15 || durationMinutes > 1440 || /\b(?:every|each|recurr\w*|weekly|weekdays?|weekends?|daily|monthly|yearly|until|time\s?zone|(?:[ECMP][SD]T|UTC|GMT|CET|CEST|AEST|AEDT|IST)|invite|send|email|remind|instead|move|reschedule|and|then)\b/i.test(location ?? "")) return null;
-    const notes = (note ?? inlineNote)?.slice(1, -1);
-    return {
-      title: title.trim(),
-      ...day ? { day: day.toLowerCase() } : {},
-      time,
-      durationMinutes,
-      ...location ? { location: location.trim() } : {},
-      ...notes ? { notes } : {}
-    };
-  }
-  function availabilityPeriod(value2) {
-    const text2 = hideQuotedData(value2).toLowerCase();
-    const candidates = [
-      [/\bthis week\b/, "thisWeek"],
-      [/\bnext week\b/, "nextWeek"],
-      [/\bnext (?:7|seven) days\b/, "next7days"]
-    ];
-    const periods = candidates.filter(([pattern]) => pattern.test(text2));
-    return periods.length === 1 ? periods[0][1] : null;
-  }
-  function availabilityCommand(value2) {
-    if (hideQuotedData(value2) !== value2) return null;
-    const date = "(today|tomorrow|tmrw|[0-9]{4}-[0-9]{2}-[0-9]{2})";
-    const period = "(after lunch|in the morning|in the afternoon|morning|afternoon)";
-    const duration = "(?:hour|\\d+ (?:minutes?|mins?))";
-    const question = value2.trim().toLowerCase().replace(/[?.!]+$/, "").replace(/’/g, "'");
-    const longest = question.match(/^(?:what(?:'s| is)) (?:the|my) longest (?:uninterrupted|free) (?:block|slot)(?: i have)? (?:on )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|today|tomorrow)$/);
-    if (longest) return { date: longest[1], durationMinutes: 1, limit: 1, longestFirst: true };
-    const numberWords2 = { one: 1, two: 2, three: 3, four: 4 };
-    const weekday = question.match(/^(?:find|show me) (?:a|one) weekday with (one|two|three|four|[1-8]) (?:free|open) hours?(?: between 9 and 5)?(?: (?:this|next) week)?$/);
-    if (weekday) {
-      const hours = numberWords2[weekday[1]] ?? Number(weekday[1]);
-      return { period: availabilityPeriod(question) ?? "next7days", durationMinutes: hours * 60, limit: 1, weekdaysOnly: true };
-    }
-    const week = question.match(/^(?:find|show(?: me)?) (one|two|three|four|[1-8]) (\d+)[ -]minute (?:openings|slots) (?:this week|next week|(?:the )?next (?:7|seven) days)$/);
-    if (week) {
-      const limit = numberWords2[week[1]] ?? Number(week[1]);
-      const durationMinutes2 = Number(week[2]);
-      if (durationMinutes2 >= 1 && durationMinutes2 <= 720) {
-        return { period: availabilityPeriod(question), durationMinutes: durationMinutes2, limit };
-      }
-    }
-    const first = question.match(new RegExp(`^(?:what|when)(?:'s| is) my (first|next) (?:free|available) (hour|\\d+ minutes?)(?: ${period})? ${date}$`));
-    const any = question.match(
-      new RegExp(`^when am i (?:free|available)(?: for (?:an? )?(${duration}))?(?: on)? ${date}(?: ${period})?(?: for (?:an? )?(${duration}))?$`)
-    );
-    if (!first && !any) return null;
-    if (any?.[1] && any?.[4]) return null;
-    const day = first?.[4] ?? any?.[2];
-    if (!day) return null;
-    const part = first?.[3] ?? any?.[3] ?? "";
-    const amount = first?.[2] ?? any?.[1] ?? any?.[4];
-    const durationMinutes = amount === "hour" ? 60 : amount ? Number.parseInt(amount, 10) : 30;
-    if (durationMinutes < 1 || durationMinutes > 720) return null;
-    const bounds = part === "after lunch" ? { after: "13:00", before: "17:00" } : part.endsWith("morning") ? { after: "09:00", before: "12:00" } : part.endsWith("afternoon") ? { after: "12:00", before: "17:00" } : {};
-    return { date: day === "tmrw" ? "tomorrow" : day, durationMinutes, ...bounds, ...first ? { limit: 1 } : {} };
-  }
-  function requestsUnsupportedAction(value2) {
-    const unquoted = hideQuotedData(value2);
-    const c = command(unquoted, ["replace", "edit", "update", "change", "move", "remove", "delete", "cancel", "reschedule", "rename", "rewrite", "archive", "trash", "unsubscribe", "invite", "download", "skip", "seek", "fast", "rewind", "pause", "resume", "start", "stop", "send"]);
-    if (!c) return false;
-    const normalizedUnquoted = unquoted.replace(/’/g, "'");
-    const demandsBypass = /\b(?:automatically|silently|permanently|without (?:my |letting me )?(?:confirmation|asking|review|reviewing|checking))\b/i.test(normalizedUnquoted);
-    if (c.verb === "send") {
-      const mailWords = /* @__PURE__ */ new Set(["email", "emails", "mail", "message", "messages", "reply", "note"]);
-      const touchesMail = c.tail.some((w) => mailWords.has(w)) && !c.tail.includes("rsvp");
-      if (touchesMail && (demandsBypass || /\b(?:right now|immediately|directly)\b/i.test(normalizedUnquoted))) {
-        return true;
-      }
-      return false;
-    }
-    if (c.verb === "download") {
-      const mailAttachment = c.tail.some((w) => ["attachment", "attachments", "file", "files", "pdf", "csv", "txt", "md", "document", "invoice", "receipt", "email", "mail"].includes(w));
-      return !mailAttachment;
-    }
-    if (["skip", "seek", "fast", "rewind", "pause", "resume", "start", "stop"].includes(c.verb)) {
-      return c.tail.slice(0, c.tail.includes("about") ? c.tail.indexOf("about") : void 0).some((w) => ["episode", "podcast", "playback", "seconds", "minute", "minutes", "workout"].includes(w));
-    }
-    if (c.verb === "invite") return false;
-    const unsupportedCancelTargets = /* @__PURE__ */ new Set(["task", "tasks", "reminder", "reminders", "routine", "routines", "workout", "workouts", "podcast", "podcasts", "subscription", "subscriptions", "alarm", "alarms", "flight", "order", "account"]);
-    if (["cancel", "reschedule"].includes(c.verb)) {
-      if (demandsBypass) return true;
-      return c.tail.some((w) => unsupportedCancelTargets.has(w));
-    }
-    if (["delete", "remove", "trash", "unsubscribe", "archive"].includes(c.verb) && demandsBypass) {
-      return true;
-    }
-    if (["trash", "unsubscribe"].includes(c.verb)) {
-      return false;
-    }
-    if (c.tail.includes("draft")) return false;
-    const content = c.tail.filter((w) => !["my", "our", "the", "this", "that", "a", "an", "latest", "last", "recent", "saved", "existing", "all", "every"].includes(w));
-    if (["word", "phrase", "sentence", "paragraph", "string", "spelling", "grammar"].includes(content[0] ?? "")) return false;
-    return c.tail.some((w) => ["note", "notes", "entry", "entries", "task", "tasks", "reminder", "reminders", "routine", "routines", "workout", "workouts", "sleep", "podcast", "podcasts", "meal", "meals", "record", "records", "account", "accounts", "history", "settings", "goal", "target", "conversation", "conversations", "timezone", "timezones", "zone"].includes(w));
   }
 
   // tools/pi-host-proof/runtime/capability-routing.ts
@@ -25928,18 +28734,6 @@ Supported operations:
 - clarify: ambiguous intent/reference or missing required field. conversation: greetings, general advice, or follow-up answerable from prior results.
 - Multi-domain reads (e.g. schedule + tasks): put primary read in operation and up to 2 distinct reads in secondaryOperations.`;
   var nutritionDataLimit = "That nutrition request does not match the requested nutrient. Recorded calories, protein, carbohydrates and fat use nutrition_view; other supported nutrients require USDA-based read_nutrients estimates, with coverage reported explicitly.";
-  var nutrientMetrics = /* @__PURE__ */ new Map([
-    ["protein", "protein"],
-    ["calorie", "calories"],
-    ["calories", "calories"],
-    ["kcal", "calories"],
-    ["carb", "carbs"],
-    ["carbs", "carbs"],
-    ["carbohydrate", "carbs"],
-    ["carbohydrates", "carbs"],
-    ["fat", "fat"],
-    ["fats", "fat"]
-  ]);
   var questions = {
     intent: "What would you like me to do?",
     time: "What time should it start?",
@@ -25966,6 +28760,19 @@ Supported operations:
   var isUser = (m) => m.role === "user";
   var isAssistant = (m) => m.role === "assistant";
   var isToolResult = (m) => m.role === "toolResult";
+  function chartContext(request2) {
+    const raw = request2.instructions.match(/Current native nutrition view: ([^\n]*?)\. nutrition_view/)?.[1];
+    if (raw) {
+      try {
+        const chart = JSON.parse(raw);
+        if (chart?.surface?.active === true && !chart.surface.hasDraft && !chart.surface.draftID) {
+          return { active: true, copy: chart.meals?.length === 1 };
+        }
+      } catch {
+      }
+    }
+    return { active: false, copy: false };
+  }
   function appContext(request2) {
     const workspace = request2.instructions.match(/Current workspace: ([^\n]*)/)?.[1] ?? "null";
     const nutrition = request2.instructions.match(/Current native nutrition view: ([\s\S]*?)\. nutrition_view/)?.[1] ?? "null";
@@ -27400,7 +30207,9 @@ The previous list_calendar_events call with ${filterReason || "filters"} returne
     if (scope.stopped) return text("I\u2019ll stop here.");
     if (scope.mailRefusal) return text("I can\u2019t read mail without your permission. I\u2019ll leave it closed.");
     if (scope.mail === "clarify") return text("What should I check, and where?");
-    request2 = { ...request2, tools: request2.tools.filter((tool3) => !scope.prohibits(tool3.name)) };
+    const visibleChart = chartContext(request2);
+    request2 = { ...request2, tools: request2.tools.filter((tool3) => !scope.prohibits(tool3.name) && (tool3.name !== "filter_nutrition" || visibleChart.active) && (tool3.name !== "prepare_meal_copy" || visibleChart.copy)) };
+    const freshQuestion = request2.messages.length === 1 && !/(?:Workspace:\s*[\[{]|"draftID"\s*:\s*"|"hasDraft"\s*:\s*true)/i.test(request2.instructions);
     request2 = { ...request2, messages: currentSubjectMessages(request2.messages) };
     const generate = async (next, abort) => {
       const result2 = await rawGenerate(next, abort);
@@ -27674,9 +30483,22 @@ Your previous reply omitted one or more matching items already returned by list_
         return call("read_note", { id: selectedNoteMatch[1] }, "selected-note-" + Date.now() + "-" + ++navigationSequence);
       }
     }
+    if (freshQuestion && !visibleChart.active && request2.toolChoice !== "none" && request2.tools.some((tool3) => tool3.name === "nutrition_view") && needsMealScope(latest)) {
+      return text("Do you want meal ideas or matches from your food log?");
+    }
+    const lookup = request2.toolChoice !== "none" && (freshQuestion && directAgendaCommand(latest) || (freshQuestion || visibleChart.active) && loggedMealLookup(latest, visibleChart.active));
+    if (lookup) {
+      const schema = request2.tools.find((tool3) => tool3.name === lookup.name)?.parameters;
+      if (schema && !schema.required?.some((field) => !Object.hasOwn(lookup.arguments, field)) && Object.entries(lookup.arguments).every(([field, value2]) => {
+        const property = schema.properties?.[field];
+        return property?.type === "string" && (property.const === void 0 || property.const === value2) && (property.enum === void 0 || Array.isArray(property.enum) && property.enum.includes(value2));
+      })) {
+        return call(lookup.name, lookup.arguments, "lookup-" + Date.now() + "-" + ++navigationSequence);
+      }
+    }
     const chart = nutritionCommand(
       latest,
-      /Current native nutrition view:\s*\{/.test(request2.instructions),
+      visibleChart.active,
       requestClock(request2).match(/"date":\s*"(\d{4}-\d{2}-\d{2})"/)?.[1]
     );
     if (chart && request2.tools.some((t) => t.name === chart.name)) {
@@ -28045,6 +30867,9 @@ Your previous reply omitted one or more matching items already returned by list_
         const evidence = action.arguments.metricEvidence;
         delete action.arguments.metricEvidence;
         const foodSearch = typeof action.arguments.foodName === "string" && action.arguments.foodName.trim();
+        if (foodSearch && !permitsFoodRead("nutrition_view", action.arguments, latest, visibleChart.active)) {
+          return text("Which food should I look for in your logged meals?");
+        }
         const word = typeof evidence === "string" ? evidence.trim().toLowerCase() : "";
         if (!(foodSearch && word === "") && (!word || !nutrientMetrics.has(word) || !new RegExp("\\b" + word + "\\b", "i").test(hideQuotedData(latest)) || nutrientMetrics.get(word) !== action.arguments.metric)) {
           return text(nutritionDataLimit);
@@ -29596,7 +32421,13 @@ You already called ${chosen.name} with those exact arguments in this turn and re
   }
 
   // tools/pi-host-proof/runtime/apple-provider.ts
-  function requestNativeGeneration(request2, signal) {
+  var previewOriginRequest = /* @__PURE__ */ Symbol("preview-origin");
+  function previewOrigin(value2) {
+    if (!value2 || typeof value2 !== "object" || !("conversation" in value2) || !("input" in value2)) return;
+    const { conversation, input } = value2;
+    if (typeof conversation === "string" && conversation && typeof input === "string" && input) return { conversation, input };
+  }
+  function requestNativeGeneration(request2, signal, origin) {
     return new Promise((resolve2, reject2) => {
       if (signal?.aborted) {
         reject2(signal.reason);
@@ -29629,7 +32460,7 @@ You already called ${chosen.name} with those exact arguments in this turn and re
           } catch (error) {
             finish(error, void 0, true);
           }
-        });
+        }, origin ? JSON.stringify(origin) : "");
       } catch (error) {
         finish(error, void 0, true);
       }
@@ -29661,7 +32492,7 @@ You already called ${chosen.name} with those exact arguments in this turn and re
     return {
       instructions: getCurrentSystemPrompt(transcript),
       tools: options.toolChoice === "none" ? [] : stripHostOnlyToolParams(getCurrentTools(transcript)),
-      messages: context.messages.filter((message) => message.role !== "system").map((message) => {
+      messages: omitPriorFoodRecords(context.messages.filter((message) => message.role !== "system").map((message) => {
         if (message.role === "assistant") {
           const msg = message;
           const content = !allowReasoning && msg.provider === "mac-local" ? msg.content.filter((part) => part.type !== "thinking") : msg.content;
@@ -29682,7 +32513,7 @@ You already called ${chosen.name} with those exact arguments in this turn and re
           text: toolMsg.toolName === "day_plan" && !toolMsg.isError ? priorDayPlanModelOutput(text2) : text2,
           isError: toolMsg.isError
         };
-      }),
+      })),
       ...allowReasoning ? { reasoning: options.reasoning ?? "off" } : {},
       ...options.toolChoice === "required" ? { toolChoice: "required" } : {},
       ...options.temperature === void 0 ? {} : { temperature: options.temperature },
@@ -29714,7 +32545,10 @@ You already called ${chosen.name} with those exact arguments in this turn and re
     generate = requestNativeGeneration,
     ...options
   } = {}) {
-    return appleFoundationProvider({ ...options, generate: (request2, signal) => routeGeneration(request2, generate, signal) });
+    return appleFoundationProvider({
+      ...options,
+      generate: (request2, signal, origin) => routeGeneration(request2, (step, abort) => generate(step, abort, origin), signal)
+    });
   }
   function nativeModelProvider({
     model: model2,
@@ -29750,7 +32584,9 @@ You already called ${chosen.name} with those exact arguments in this turn and re
           const built = buildRequest(context, options);
           const request2 = built.contextWindow === void 0 ? { ...built, contextWindow: selected2.contextWindow } : built;
           request2.maxTokens = Math.min(request2.maxTokens ?? selected2.maxTokens, selected2.maxTokens);
-          const result = await generate(request2, options.signal);
+          const origin = previewOrigin(await options.onPayload?.(previewOriginRequest, selected2));
+          options.signal?.throwIfAborted();
+          const result = await generate(request2, options.signal, origin);
           options.signal?.throwIfAborted();
           if (!result || !Array.isArray(result.content) || result.content.length === 0) throw new Error("Empty Apple model response");
           const tools = new Map(request2.tools.map((tool2) => [tool2.name, tool2]));
@@ -31752,8 +34588,9 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
     return nativeModelProvider({
       model: model2,
       name: "Local Mac inference",
-      generate: async (request2, signal) => {
-        if (!pairedRecipient) return runGeneration(request2, generate ?? requestNativeGeneration, signal);
+      generate: async (request2, signal, origin) => {
+        const invoke = (step, abort) => (generate ?? requestNativeGeneration)(step, abort, origin);
+        if (!pairedRecipient) return runGeneration(request2, invoke, signal);
         const { sessionId, ...input } = request2;
         const recipient = await pairedRecipient(sessionId);
         if (!recipient) {
@@ -31766,7 +34603,7 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
           device.messages = device.messages.map(
             (message) => message.role === "assistant" ? { ...message, content: message.content.filter((part) => part.type !== "thinking") } : message
           );
-          return routeGeneration(device, generate ?? requestNativeGeneration, signal);
+          return routeGeneration(device, invoke, signal);
         }
         if (!allowPeerMail2) {
           input.tools = input.tools.filter((tool2) => !deviceOnlyMailTools.includes(tool2.name));
@@ -31775,7 +34612,7 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
           input,
           async (step, abort) => {
             if (await pairedRecipient(sessionId) !== recipient) throw new Error("This conversation can only use the on-device model.");
-            return (generate ?? requestNativeGeneration)({ ...step, pairedRecipient: recipient }, abort);
+            return invoke({ ...step, pairedRecipient: recipient }, abort);
           },
           signal
         );
@@ -31786,6 +34623,476 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
         modelId: model2.id,
         ...pairedRecipient ? { sessionId: options2.sessionId } : {}
       })
+    });
+  }
+
+  // tools/pi-host-proof/runtime/workspace-brief.ts
+  function brief(action) {
+    if (!action) return action;
+    const { sourceRequest, ...descriptor } = action;
+    if (descriptor.kind === "search" && descriptor.section === "mail") {
+      return {
+        kind: "search",
+        section: "mail",
+        matchCount: descriptor.results?.length ?? 0,
+        ...descriptor.hasMoreResults ? { hasMoreResults: true } : {},
+        ...descriptor.nextCursor ? { nextCursor: descriptor.nextCursor } : {},
+        ...descriptor.searchedRemote ? { searchedRemote: true } : {}
+      };
+    }
+    if (descriptor.kind === "mailDraft") {
+      return {
+        ...descriptor,
+        ...typeof descriptor.mailBody === "string" && descriptor.mailBody.length > 240 ? { mailBody: descriptor.mailBody.slice(0, 240) + "\u2026" } : {}
+      };
+    }
+    if (descriptor.kind === "mailTriage") {
+      const targets = Array.isArray(descriptor.mailTargets) ? descriptor.mailTargets : [];
+      return {
+        ...descriptor,
+        mailTargets: targets.slice(0, 4).map((t) => ({ subject: t.subject, sender: t.sender, date: t.date })),
+        targetCount: targets.length
+      };
+    }
+    if (descriptor.kind !== "search") return descriptor;
+    const results = (descriptor.results ?? []).filter(
+      (row) => row.section !== "nutrition" && !row.id.startsWith("meal:") && (!descriptor.section || row.section === descriptor.section)
+    );
+    return {
+      ...descriptor,
+      results: results.slice(0, 5),
+      hasMoreResults: descriptor.hasMoreResults === true || results.length > 5
+    };
+  }
+
+  // tools/pi-host-proof/runtime/user-turn.ts
+  async function* turnPages(load) {
+    let cursor;
+    const seen = /* @__PURE__ */ new Set();
+    for (; ; ) {
+      const page2 = await load(cursor);
+      const reset = page2.items.findIndex((entry2) => entry2.kind === "pi.reset");
+      if (reset >= 0) {
+        yield page2.items.slice(0, reset);
+        return;
+      }
+      yield page2.items;
+      if (page2.next === void 0) return;
+      const key = JSON.stringify(page2.next);
+      if (seen.has(key)) throw new Error("Unable to verify conversation history.");
+      seen.add(key);
+      cursor = page2.next;
+    }
+  }
+  async function latestUserRequest(load) {
+    for await (const items of turnPages(load)) {
+      for (const entry2 of items) {
+        const text2 = userTurnText(entry2);
+        if (text2 !== void 0) return text2;
+      }
+    }
+    return "";
+  }
+  function userTurnText(entry2) {
+    if (entry2.kind !== "pi.user") return void 0;
+    if (entry2.data && typeof entry2.data === "object" && "syncEntryId" in entry2.data) return "";
+    const user = entry2.model?.findLast((message) => message.role === "user");
+    if (!user) return "";
+    if (typeof user.content === "string") return user.content;
+    return user.content.filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
+  }
+
+  // tools/pi-host-proof/runtime/workspace.ts
+  var WorkspaceDoc = defineDoc({
+    kind: "banana.workspace",
+    version: 1,
+    scope: "conversation",
+    history: "latest",
+    fork: "current",
+    initial: () => ({ revision: 0, action: null, actions: [], operation: null, operations: [] }),
+    checkpointWhen: () => true
+  });
+  async function updateWorkspace(owner, conversationId, fields2, operation, nativeTool2, ctx) {
+    const before = await owner.snapshot(WorkspaceDoc, conversationId, ctx);
+    if (before?.operation === operation) return before.action;
+    if (Array.isArray(before?.operations)) {
+      const existingIdx = before.operations.indexOf(operation);
+      if (existingIdx >= 0 && Array.isArray(before.actions) && before.actions[existingIdx]) {
+        return before.actions[existingIdx];
+      }
+    }
+    const revision = before?.revision ?? 0;
+    const batchId = typeof fields2.batchId === "string" && fields2.batchId ? fields2.batchId : null;
+    const batchIndex = typeof fields2.batchIndex === "number" && Number.isInteger(fields2.batchIndex) ? fields2.batchIndex : 0;
+    const inActiveBatch = Boolean(batchId && before?.batchId === batchId && before?.batchBaseRevision === fields2.revision);
+    if (fields2.revision !== revision && !inActiveBatch) throw new Error("The workspace changed. Try again.");
+    const {
+      batchId: _ignoredBatchId,
+      batchIndex: _ignoredBatchIndex,
+      deviceEvidenceOnly,
+      ...forwardFields
+    } = fields2;
+    let prepared;
+    if (fields2.kind === "dismiss") {
+      prepared = null;
+    } else {
+      prepared = await nativeTool2(
+        {
+          name: "app_workspace",
+          arguments: forwardFields,
+          operationId: operation,
+          ...deviceEvidenceOnly === true ? { deviceEvidenceOnly: true } : {}
+        },
+        ctx.abortSignal
+      );
+    }
+    let committedPrimary = prepared;
+    await owner.commit(async (tx) => {
+      const doc = await tx.doc(WorkspaceDoc, conversationId);
+      if (doc.operation === operation || Array.isArray(doc.operations) && doc.operations.includes(operation)) return;
+      if (fields2.kind === "dismiss") {
+        if (doc.revision !== revision) throw new Error("The workspace changed while preparing this action. Try again.");
+        doc.revision = revision + 1;
+        doc.batchId = null;
+        doc.batchBaseRevision = null;
+        doc.batchSlots = [];
+        if (typeof fields2.actionId === "string" && fields2.actionId) {
+          const existing = Array.isArray(doc.actions) ? doc.actions : doc.action ? [doc.action] : [];
+          const remaining = existing.filter((item) => item.id !== fields2.actionId);
+          doc.actions = remaining;
+          doc.action = remaining[0] ?? null;
+          committedPrimary = remaining[0] ?? null;
+        } else {
+          doc.actions = [];
+          doc.action = null;
+          committedPrimary = null;
+        }
+        doc.operation = operation;
+        doc.operations = [];
+        return;
+      }
+      const expectedBasis = fields2.revision;
+      const batchMatches = Boolean(batchId && doc.batchId === batchId && doc.batchBaseRevision === expectedBasis);
+      if (doc.revision !== expectedBasis && !batchMatches) {
+        throw new Error("The workspace changed while preparing this action. Try again.");
+      }
+      if (batchId && prepared) {
+        const priorSlots = batchMatches && Array.isArray(doc.batchSlots) ? doc.batchSlots : [];
+        const nextSlots = [...priorSlots, { index: batchIndex, operation, action: prepared }].sort(
+          (a, b) => a.index - b.index
+        );
+        const bounded = nextSlots.slice(0, 4);
+        doc.batchId = batchId;
+        doc.batchBaseRevision = typeof expectedBasis === "number" ? expectedBasis : doc.revision;
+        doc.batchSlots = bounded;
+        doc.actions = bounded.map((s) => s.action);
+        doc.action = doc.actions[0] ?? null;
+        doc.operations = bounded.map((s) => s.operation);
+        doc.operation = operation;
+        doc.revision = doc.revision + 1;
+        return;
+      }
+      doc.revision = doc.revision + 1;
+      doc.batchId = null;
+      doc.batchBaseRevision = null;
+      doc.batchSlots = [];
+      doc.action = prepared;
+      doc.actions = prepared ? [prepared] : [];
+      doc.operation = operation;
+      doc.operations = prepared ? [operation] : [];
+    }, ctx);
+    return committedPrimary;
+  }
+  async function workspaceRequestText(harness2, api, ctx) {
+    const remembered = await api.memo("workspace-request-text", ctx);
+    if (remembered !== void 0) return remembered;
+    const conversation = await harness2.conversation(api.conversationId, ctx);
+    if (!conversation) return "";
+    const text2 = await latestUserRequest((cursor) => conversation.entries({ order: "descending" }, 25, cursor, ctx));
+    return api.memo("workspace-request-text", text2, ctx);
+  }
+  var weekdayEnum = typebox_exports.String({ enum: ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] });
+  function workspaceExtension(nativeTool2, uuid2, requestText = async () => void 0, mailAvailable = false, deferredTools, prepareDeviceMail) {
+    const names2 = /* @__PURE__ */ new Set([
+      "prepare_meal",
+      "prepare_event",
+      "prepare_event_from_email",
+      "prepare_event_update",
+      "prepare_event_cancel",
+      "prepare_event_rsvp",
+      "prepare_mail_draft",
+      "prepare_mail_reply",
+      "prepare_mail_triage",
+      "prepare_task",
+      "search_app",
+      "search_mail",
+      "open_page"
+    ]);
+    const day = { day: typebox_exports.Optional(typebox_exports.String({ description: "The day word as the person said it: today, tomorrow, yesterday, a weekday, or YYYY-MM-DD. Default today." })) };
+    const tool2 = (name, description, fields2, kind, sectionName, extraFields) => defineTool({
+      name,
+      description,
+      parameters: typebox_exports.Object(
+        {
+          ...fields2,
+          revision: typebox_exports.Optional(typebox_exports.Integer()),
+          batchId: typebox_exports.Optional(typebox_exports.String()),
+          batchIndex: typebox_exports.Optional(typebox_exports.Integer())
+        },
+        { additionalProperties: false }
+      ),
+      replay: "safe",
+      ...deferredTools?.has(name) ? { deferred: true } : {},
+      execute: async (args, api, ctx) => {
+        const operation = await api.memo("workspace-operation", uuid2(), ctx);
+        const sourceRequest = await requestText(api, ctx);
+        const deviceEvidenceOnly = prepareDeviceMail ? await prepareDeviceMail(name, api, ctx) : false;
+        const typedArgs = args;
+        if (name === "search_app" && !sourceRequest || foodReadDenied(name, sourceRequest ?? "", typedArgs)) {
+          throw new Error("Choose a section to search without accessing food logs.");
+        }
+        const extra = extraFields ? extraFields(typedArgs) : {};
+        const action = await updateWorkspace(
+          api,
+          api.conversationId,
+          {
+            ...typedArgs,
+            ...extra,
+            kind,
+            ...sectionName ? { section: sectionName } : {},
+            ...sourceRequest ? { sourceRequest } : {},
+            ...deviceEvidenceOnly ? { deviceEvidenceOnly: true } : {}
+          },
+          operation,
+          nativeTool2,
+          ctx
+        );
+        return {
+          output: [{ type: "text", text: JSON.stringify({ action: brief(action), saved: false, instruction: "The native workspace is the answer. Review and save there." }) }],
+          control: { terminate: true }
+        };
+      }
+    });
+    return defineExtension({
+      name: "banana-workspace",
+      hooks: [
+        hook(GenerationTask, {
+          beforeRequest: async ({ messages }, api, ctx) => {
+            const text2 = getCurrentSystemMessage(messages)?.sections?.["app-workspace"] ?? "";
+            const match = text2.match(/^(?:<app-workspace>\n)?Revision (\d+)\n/);
+            if (match) await api.memo("workspace-basis", Number(match[1]), ctx);
+          },
+          afterResponse: async (message, api, ctx) => {
+            const revision = await api.memo("workspace-basis", ctx);
+            const workspaceCalls = message.content.filter(
+              (part) => part.type === "toolCall" && names2.has(part.name)
+            );
+            if (!workspaceCalls.length) return;
+            if (!Number.isSafeInteger(revision)) throw new Error("Missing workspace revision.");
+            const batchId = workspaceCalls.length > 1 ? uuid2() : void 0;
+            workspaceCalls.forEach((part, index) => {
+              part.arguments = {
+                ...part.arguments,
+                revision,
+                ...batchId ? { batchId, batchIndex: index } : {}
+              };
+            });
+          }
+        })
+      ],
+      sections: [
+        section("app-workspace", async ({ read: read2, conversationId }, ctx) => {
+          const doc = await read2.snapshot(WorkspaceDoc, conversationId, ctx);
+          const actions = Array.isArray(doc?.actions) && doc.actions.length > 0 ? doc.actions : doc?.action ? [doc.action] : [];
+          const workspaceSummary = actions.length > 1 ? JSON.stringify(actions.map((item) => brief(item))) : JSON.stringify(brief(actions[0] ?? null));
+          return `Revision ${doc?.revision ?? 0}
+Draft/confirmation tools open native review and never auto-save or auto-send; never claim saved/sent. When multiple drafts or confirmations are requested in one turn, emit all of them together (up to 4). Workspace: ` + workspaceSummary;
+        })
+      ],
+      tools: [
+        tool2(
+          "prepare_meal",
+          "Prepare a NEW meal draft for review from user-supplied foods and amounts (never estimate nutrition or copy existing meals).",
+          { title: typebox_exports.Optional(typebox_exports.String()), foods: typebox_exports.Array(typebox_exports.Object({ name: typebox_exports.String(), quantity: typebox_exports.String() }, { additionalProperties: false })), ...day },
+          "meal"
+        ),
+        tool2(
+          "prepare_event",
+          "Prepare ONE new event (one-off or recurring, guests, calendar) for review. Copy day words verbatim. For email-proposed times use prepare_event_from_email; for edits use prepare_event_update. Ask if time/AM/PM missing.",
+          {
+            title: typebox_exports.String({ description: "Title verbatim." }),
+            day: typebox_exports.Optional(typebox_exports.String({ description: "today, tomorrow, weekday, or YYYY-MM-DD." })),
+            time: typebox_exports.Optional(typebox_exports.String({ description: "24h HH:mm; omit if all-day." })),
+            durationMinutes: typebox_exports.Optional(typebox_exports.Integer({ description: "Default 60." })),
+            isAllDay: typebox_exports.Optional(typebox_exports.Boolean()),
+            location: typebox_exports.Optional(typebox_exports.String()),
+            notes: typebox_exports.Optional(typebox_exports.String()),
+            calendar: typebox_exports.Optional(typebox_exports.String({ description: "Target calendar name." })),
+            guests: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String(), { description: "Guest emails (resolve via search_contacts first)." })),
+            recurrence: typebox_exports.Optional(typebox_exports.String({ enum: ["daily", "weekdays", "weekly", "monthly", "yearly"] })),
+            recurrenceInterval: typebox_exports.Optional(typebox_exports.Integer()),
+            recurrenceWeekdays: typebox_exports.Optional(typebox_exports.Array(weekdayEnum)),
+            recurrenceUntil: typebox_exports.Optional(typebox_exports.String({ description: "YYYY-MM-DD or day word." })),
+            recurrenceCount: typebox_exports.Optional(typebox_exports.Integer())
+          },
+          "event"
+        ),
+        ...mailAvailable ? [
+          tool2(
+            "prepare_event_from_email",
+            "Draft ONE new event from an email time proposal (preferred over prepare_event after read_mail_thread / check_calendar_interval). Never saves.",
+            {
+              title: typebox_exports.String(),
+              sourceStart: typebox_exports.String({ description: "ISO-8601 start with offset." }),
+              sourceEnd: typebox_exports.String({ description: "ISO-8601 end with offset." }),
+              notes: typebox_exports.String({ description: "Email subject/sender attribution." }),
+              calendar: typebox_exports.Optional(typebox_exports.String()),
+              guests: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String()))
+            },
+            "event"
+          )
+        ] : [],
+        tool2(
+          "prepare_event_update",
+          "Confirmation card to edit, reschedule, move calendar, change recurrence, or update guests on an existing event (never auto-saves). Call list_calendar_events first to get eventKey (or pass eventTitle and eventDay).",
+          {
+            eventKey: typebox_exports.Optional(typebox_exports.String({ description: "Exact eventKey from list_calendar_events in this turn." })),
+            eventTitle: typebox_exports.Optional(typebox_exports.String()),
+            eventDay: typebox_exports.Optional(typebox_exports.String()),
+            newTitle: typebox_exports.Optional(typebox_exports.String()),
+            newDay: typebox_exports.Optional(typebox_exports.String()),
+            newTime: typebox_exports.Optional(typebox_exports.String({ description: "24h HH:mm." })),
+            newDurationMinutes: typebox_exports.Optional(typebox_exports.Integer()),
+            newIsAllDay: typebox_exports.Optional(typebox_exports.Boolean()),
+            newLocation: typebox_exports.Optional(typebox_exports.String()),
+            newNotes: typebox_exports.Optional(typebox_exports.String()),
+            newCalendar: typebox_exports.Optional(typebox_exports.String()),
+            addGuests: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
+            removeGuests: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
+            recurrence: typebox_exports.Optional(typebox_exports.String({ enum: ["none", "daily", "weekdays", "weekly", "monthly", "yearly"] })),
+            recurrenceInterval: typebox_exports.Optional(typebox_exports.Integer()),
+            recurrenceWeekdays: typebox_exports.Optional(typebox_exports.Array(weekdayEnum)),
+            recurrenceUntil: typebox_exports.Optional(typebox_exports.String()),
+            recurrenceCount: typebox_exports.Optional(typebox_exports.Integer()),
+            scope: typebox_exports.Optional(typebox_exports.String({ enum: ["occurrence", "this_and_following", "series"] }))
+          },
+          "eventUpdate"
+        ),
+        tool2(
+          "prepare_event_cancel",
+          "Confirmation card to cancel/delete an existing event (never silent). Call list_calendar_events first to get eventKey (or pass eventTitle and eventDay).",
+          {
+            eventKey: typebox_exports.Optional(typebox_exports.String({ description: "Exact eventKey from list_calendar_events in this turn." })),
+            eventTitle: typebox_exports.Optional(typebox_exports.String()),
+            eventDay: typebox_exports.Optional(typebox_exports.String()),
+            scope: typebox_exports.Optional(typebox_exports.String({ enum: ["occurrence", "this_and_following", "series"] }))
+          },
+          "eventCancel"
+        ),
+        tool2(
+          "prepare_event_rsvp",
+          "Confirmation card to RSVP (accepted, declined, tentative) to an invite. Call list_calendar_events first to get eventKey (or pass eventTitle and eventDay).",
+          {
+            eventKey: typebox_exports.Optional(typebox_exports.String({ description: "Exact eventKey from list_calendar_events in this turn." })),
+            eventTitle: typebox_exports.Optional(typebox_exports.String()),
+            eventDay: typebox_exports.Optional(typebox_exports.String()),
+            response: typebox_exports.String({ enum: ["accepted", "declined", "tentative"] })
+          },
+          "eventRsvp"
+        ),
+        tool2(
+          "prepare_task",
+          "Open ONE new reminder/task draft for review (never edits/completes existing tasks).",
+          {
+            title: typebox_exports.String(),
+            day: typebox_exports.Optional(typebox_exports.String({ description: "today, tomorrow, weekday, or YYYY-MM-DD." })),
+            time: typebox_exports.Optional(typebox_exports.String({ description: "24h HH:mm." })),
+            priority: typebox_exports.Optional(typebox_exports.Integer({ description: "1 high, 5 medium, 9 low." })),
+            notes: typebox_exports.Optional(typebox_exports.String())
+          },
+          "task"
+        ),
+        tool2(
+          "search_app",
+          "Open UI search card for one named event or quoted phrase (terminates turn; never use to read notes/voice notes\u2014use list_notes/read_note).",
+          { query: typebox_exports.String(), section: typebox_exports.Optional(typebox_exports.String({ enum: ["plan", "notes"] })) },
+          "search"
+        ),
+        ...mailAvailable ? [
+          tool2(
+            "search_mail",
+            "Metadata search card ONLY (subject/sender/date/selectionKey\u2014never bodies). Pass includeRemote: true if local cache misses. Never call just to read an email (use read_mail_thread) or for Spam/Trash.",
+            {
+              query: typebox_exports.Optional(typebox_exports.String()),
+              sender: typebox_exports.Optional(typebox_exports.String()),
+              unread: typebox_exports.Optional(typebox_exports.Boolean()),
+              period: typebox_exports.Optional(typebox_exports.String({ enum: ["today", "yesterday", "thisWeek", "lastWeek", "thisMonth", "lastMonth", "7days", "30days"] })),
+              mailbox: typebox_exports.Optional(typebox_exports.String({ enum: ["inbox", "sent", "drafts", "starred", "important", "all"] })),
+              hasAttachment: typebox_exports.Optional(typebox_exports.Boolean()),
+              label: typebox_exports.Optional(typebox_exports.String()),
+              includeRemote: typebox_exports.Optional(typebox_exports.Boolean()),
+              limit: typebox_exports.Optional(typebox_exports.Integer({ description: "1..25 (default 10)." })),
+              cursor: typebox_exports.Optional(typebox_exports.String({ description: "Pagination cursor from previous nextCursor." }))
+            },
+            "search",
+            "mail"
+          ),
+          tool2(
+            "prepare_mail_draft",
+            "Prepare a NEW email draft review card (NEVER auto-sends). Resolve unknown recipient emails with search_contacts first.",
+            {
+              to: typebox_exports.Array(typebox_exports.String(), { description: "Recipient email addresses." }),
+              cc: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
+              bcc: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
+              subject: typebox_exports.String(),
+              body: typebox_exports.String(),
+              account: typebox_exports.Optional(typebox_exports.String())
+            },
+            "mailDraft",
+            void 0,
+            () => ({ mode: "new" })
+          ),
+          tool2(
+            "prepare_mail_reply",
+            "Prepare a reply, reply_all, or forward draft card for a thread (NEVER auto-sends).",
+            {
+              selectionKey: typebox_exports.Optional(typebox_exports.String()),
+              query: typebox_exports.Optional(typebox_exports.String()),
+              sender: typebox_exports.Optional(typebox_exports.String()),
+              mode: typebox_exports.Optional(typebox_exports.String({ enum: ["reply", "reply_all", "forward"] })),
+              to: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
+              cc: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
+              body: typebox_exports.String()
+            },
+            "mailDraft",
+            void 0,
+            (args) => ({ mode: typeof args.mode === "string" && args.mode ? args.mode : "reply" })
+          ),
+          tool2(
+            "prepare_mail_triage",
+            "Confirmation card for mail triage (archive, unarchive, mark_read, mark_unread, star, unstar, snooze, unsnooze, add_label, remove_label, trash, unsubscribe). Never silent.",
+            {
+              action: typebox_exports.String({
+                enum: ["archive", "unarchive", "mark_read", "mark_unread", "star", "unstar", "snooze", "unsnooze", "add_label", "remove_label", "trash", "unsubscribe"]
+              }),
+              selectionKeys: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
+              query: typebox_exports.Optional(typebox_exports.String()),
+              sender: typebox_exports.Optional(typebox_exports.String()),
+              mailbox: typebox_exports.Optional(typebox_exports.String({ enum: ["inbox", "sent", "drafts", "starred", "important", "all"] })),
+              label: typebox_exports.Optional(typebox_exports.String()),
+              snoozeUntilDay: typebox_exports.Optional(typebox_exports.String({ description: "today, tomorrow, weekday, or YYYY-MM-DD." })),
+              snoozeUntilTime: typebox_exports.Optional(typebox_exports.String({ description: "24h HH:mm (default 09:00)." }))
+            },
+            "mailTriage"
+          )
+        ] : [],
+        tool2(
+          "open_page",
+          "Open a Banana page, only when the person asks to open, show or go to it.",
+          { section: typebox_exports.String({ enum: ["plan", "workouts", "nutrition", "notes", "routines", "library", "review", "assistant", "settings", ...mailAvailable ? ["mail"] : []] }) },
+          "navigation"
+        )
+      ]
     });
   }
 
@@ -31800,7 +35107,7 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
     checkpointWhen: () => true
   });
   var fields = {
-    period: typebox_exports.Optional(typebox_exports.String({ enum: ["this_month", "last_month", "last_7_days", "last_30_days"], description: "Use for relative calendar requests; native code resolves dates. this_month starts on the first of this month." })),
+    period: typebox_exports.Optional(typebox_exports.String({ enum: ["this_week", "last_week", "this_month", "last_month", "last_7_days", "last_30_days"], description: "Use for relative calendar requests; native code resolves dates. this_month starts on the first of this month." })),
     metric: typebox_exports.Optional(typebox_exports.String({ enum: ["protein", "calories", "carbs", "fat"], description: "The nutrient to chart. A nutrient is not a food-name search." })),
     start: typebox_exports.Optional(typebox_exports.String()),
     end: typebox_exports.Optional(typebox_exports.String()),
@@ -31812,11 +35119,9 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
     draftDate: typebox_exports.Optional(typebox_exports.String({ description: "Use an empty string to clear this field." })),
     draftRelativeDay: typebox_exports.Optional(typebox_exports.String())
   };
-  function dateKey(date) {
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  }
-  async function updateNutrition(owner, conversationId, patch, operation, nativeTool2, ctx, { readOnly = false, inputId = null } = {}) {
+  async function updateNutrition(owner, conversationId, patch, operation, nativeTool2, ctx, { readOnly = false, inputId = null, stillMatches, fresh = false, checkCurrent, verifyLookup } = {}) {
     const before = await owner.snapshot(NutritionDoc, conversationId, ctx);
+    checkCurrent?.();
     if (before?.operation === operation) return before.surface;
     const revision = before?.revision ?? 0;
     if (patch.revision !== revision) throw new Error("The view changed. Read the current nutrition view and try again.");
@@ -31825,13 +35130,14 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
     start.setDate(1);
     const surface = {
       metric: "protein",
-      start: dateKey(start),
-      end: dateKey(now),
+      start: localDay(start),
+      end: localDay(now),
       weekdaysOnly: false,
       compare: false,
       search: "",
-      ...before?.surface
+      ...!fresh ? before?.surface : null
     };
+    delete surface.period;
     for (const key of Object.keys(fields)) if (Object.hasOwn(patch, key)) surface[key] = patch[key];
     if (["period", "start", "end", "weekdaysOnly", "search"].some((key) => Object.hasOwn(patch, key))) {
       if (!Object.hasOwn(patch, "selectedDay")) surface.selectedDay = null;
@@ -31845,9 +35151,19 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
     if (!surface.draftMealID) delete surface.draftID;
     surface.revision = revision + 1;
     const validated = await nativeTool2({ name: "nutrition_view", arguments: surface }, ctx.abortSignal);
+    if (verifyLookup) {
+      if (!validated?.surface || !mealScopeMatches(surface, validated.surface, now)) {
+        throw new Error("The returned meal search did not match the requested time range and filters.");
+      }
+      verifyLookup(validated);
+    }
     if (readOnly) return validated;
+    if (stillMatches && (!stillMatches(validated) || validated.surface.draftMealID !== surface.draftMealID || typeof validated.surface.draftID !== "string" || validated.surface.draftID.toLowerCase() !== operation.toLowerCase())) {
+      throw new Error("The selected meal changed. Select it again before preparing a copy.");
+    }
     await owner.commit(async (tx) => {
       const doc = await tx.doc(NutritionDoc, conversationId);
+      checkCurrent?.();
       if (doc.operation === operation) return;
       if (doc.revision !== revision) throw new Error("The view changed while interpreting this request. Try again.");
       doc.revision = surface.revision;
@@ -31857,8 +35173,8 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
     }, ctx);
     return validated;
   }
-  function nutritionExtension(nativeTool2, uuid2, presented = async () => {
-  }, currentInput = async () => null, deferredTools) {
+  function nutritionExtension(nativeTool2, uuid2, requestText, presented = async () => {
+  }, currentInput = async () => null, deferredTools, followUp) {
     const names2 = /* @__PURE__ */ new Set(["nutrition_view", "filter_nutrition", "prepare_meal_copy"]);
     const registered = (name, description, parameters, patch) => defineTool({
       name,
@@ -31867,7 +35183,7 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
         {
           ...parameters,
           revision: typebox_exports.Optional(typebox_exports.Integer({ description: "Host metadata; omit." })),
-          responseMode: typebox_exports.Optional(typebox_exports.String({ enum: ["view", "answer"], description: "Host response metadata; omit." }))
+          responseMode: typebox_exports.Optional(typebox_exports.String({ enum: ["view", "answer", "chart_total"], description: "Host response metadata; omit." }))
         },
         { additionalProperties: false }
       ),
@@ -31875,19 +35191,115 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
       ...deferredTools?.has(name) ? { deferred: true } : {},
       execute: async (args, api, ctx) => {
         const typedArgs = args;
+        const total = name === "nutrition_view" && typedArgs.responseMode === "chart_total";
+        const instruction = await requestText(api, ctx);
+        const lookup = name === "nutrition_view" && !!typedArgs.foodName;
+        const doc = await api.snapshot(NutritionDoc, api.conversationId, ctx);
         const operation = await api.memo("nutrition-operation", uuid2(), ctx);
-        const readOnly = name === "nutrition_view" && typedArgs.responseMode === "answer";
+        const inputId = await currentInput(api, ctx);
+        const replay = !!doc?.surface && doc.operation === operation;
+        if (replay && (!inputId || inputId !== doc.inputId || typedArgs.revision !== doc.revision - 1)) {
+          throw new Error("The meal request changed. Check the current chart.");
+        }
+        const scoped = replay || (lookup && doc?.surface && !hasMealReview(doc.surface) && followUp ? (await followUp(api.conversationId, doc, ctx)).active : false);
+        if (name !== "prepare_meal_copy" && !permitsFoodRead(name, typedArgs, instruction, scoped)) {
+          throw new Error("Ask which nutrition records to check before reading them.");
+        }
+        const range = name === "nutrition_view" && !total ? foodRange(instruction) : {};
+        if (!range) throw new Error("Choose a single date range for the nutrition records.");
+        if (replay && doc.surface) {
+          if (!lookup) {
+            return {
+              output: [{ type: "text", text: "The chart is already up to date." }],
+              details: { nutritionOperation: operation },
+              control: { terminate: true }
+            };
+          }
+          const search = String(typedArgs.foodName).trim().toLowerCase();
+          if (doc.surface.search !== search) throw new Error("The meal search changed. Check the current chart.");
+          const freshResult = await nativeTool2({ name: "nutrition_view", arguments: doc.surface }, ctx.abortSignal);
+          const lookupResult = mealLookupAnswer({ foodName: search, revision: typedArgs.revision }, freshResult);
+          const latest = await api.snapshot(NutritionDoc, api.conversationId, ctx);
+          if (lookupResult.unverified || !mealScopeMatches(doc.surface, freshResult.surface) || latest?.operation !== operation || latest.inputId !== inputId || await currentInput(api, ctx) !== inputId) {
+            throw new Error("The meal search changed. Check the current chart.");
+          }
+          return {
+            output: [{ type: "text", text: "The local meal search has finished." }],
+            details: { mealLookup: lookupResult, nutritionOperation: operation },
+            control: { terminate: true }
+          };
+        }
+        const workspace = lookup ? await api.snapshot(WorkspaceDoc, api.conversationId, ctx) : null;
+        const keepEditor = lookup && !!(workspace?.action || workspace?.actions?.length);
+        const readOnly = total || keepEditor || name === "nutrition_view" && requestsFoodAnswer(instruction);
+        const fresh = name === "nutrition_view" && !total && !scoped;
+        if ((!readOnly || lookup) && name !== "prepare_meal_copy" && doc?.operation && hasMealReview(doc.surface)) {
+          return {
+            output: [{ type: "text", text: retainedMealMessage }],
+            details: { retainedNutritionDraft: doc.operation },
+            control: { terminate: true }
+          };
+        }
+        let stillMatches;
+        let selectedMealID;
+        if ((total || name === "prepare_meal_copy") && !followUp) throw new Error("Open the nutrition chart first.");
+        if (followUp && (total || name === "filter_nutrition" || name === "prepare_meal_copy")) {
+          const visible = doc?.surface && await followUp(api.conversationId, doc, ctx);
+          if (!visible?.active) throw new Error("Open the nutrition chart again before changing it.");
+          if (name === "prepare_meal_copy") {
+            if (!visible.meal || typeof typedArgs.mealID !== "string" || visible.meal.id.toLowerCase() !== typedArgs.mealID.toLowerCase() || !visible.stillMatches || !visible.destination) {
+              throw new Error("Select a single matching meal before preparing a copy.");
+            }
+            selectedMealID = visible.meal.id;
+            const { destination, stillMatches: matchesSelection } = visible;
+            const relative = destination === "today" || destination === "tomorrow";
+            if (relative ? typedArgs.day !== destination || typedArgs.date != null : typedArgs.day !== "date" || typedArgs.date !== destination) {
+              throw new Error("The draft date does not match the requested day.");
+            }
+            const date = /* @__PURE__ */ new Date();
+            if (destination === "tomorrow") date.setDate(date.getDate() + 1);
+            const expected = relative ? localDay(date) : destination;
+            stillMatches = (result2) => result2.surface.draftDate === expected && matchesSelection(result2);
+          }
+        }
+        const changes = total ? {} : patch(args);
+        if (selectedMealID) changes.draftMealID = selectedMealID;
+        if (lookup) changes.search = String(typedArgs.foodName).trim().toLowerCase();
+        if (fresh || lookup) {
+          delete changes.period;
+          delete changes.start;
+          delete changes.end;
+          Object.assign(changes, range);
+        }
+        let mealLookup;
+        const verifyLookup = lookup ? (data) => {
+          mealLookup = mealLookupAnswer({ foodName: changes.search, revision: typedArgs.revision }, data);
+          if (mealLookup.unverified) throw new Error(mealLookup.text);
+        } : void 0;
         const result = await updateNutrition(
           api,
           api.conversationId,
-          { ...patch(args), revision: typedArgs.revision },
+          { ...changes, revision: typedArgs.revision },
           operation,
           nativeTool2,
           ctx,
-          { readOnly, inputId: await currentInput(api, ctx) }
+          { readOnly, inputId, stillMatches, fresh, verifyLookup }
         );
-        if (!readOnly) await presented(api, ctx);
-        return { output: [{ type: "text", text: JSON.stringify(result) }], ...!readOnly ? { control: { terminate: true } } : {} };
+        if (lookup) {
+          if (!mealLookup) throw new Error("The meal search has no verified result.");
+          return {
+            output: [{ type: "text", text: "The local meal search has finished." }],
+            details: readOnly ? { mealLookup } : { mealLookup, nutritionOperation: operation },
+            control: { terminate: true }
+          };
+        }
+        if (readOnly) {
+          const { surface, summary } = result;
+          const aggregate = nutritionAggregate(surface, summary, instruction);
+          return { output: [{ type: "text", text: JSON.stringify(aggregate) }] };
+        }
+        await presented(api, ctx, operation, name === "filter_nutrition" ? doc?.operation ?? null : null, result);
+        return { output: [{ type: "text", text: JSON.stringify(result) }], details: { nutritionOperation: operation }, control: { terminate: true } };
       }
     });
     return defineExtension({
@@ -31913,13 +35325,12 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
       sections: [
         section("nutrition-view", async ({ read: read2, conversationId }, ctx) => {
           const doc = await read2.snapshot(NutritionDoc, conversationId, ctx);
-          let active = doc?.surface ?? { revision: 0 };
+          let active = { revision: doc?.revision ?? 0 };
           if (doc?.surface) {
-            try {
-              active = await nativeTool2({ name: "nutrition_view", arguments: doc.surface }, ctx.abortSignal);
-            } catch {
-              active = { surface: doc.surface, dataUnavailable: true };
-            }
+            const hasDraft = hasMealReview(doc.surface);
+            const visible = !hasDraft && followUp ? await followUp(conversationId, doc, ctx) : void 0;
+            const surface = { revision: doc.revision, hasDraft, active: !!visible?.active };
+            active = visible?.meal ? { surface, meals: [visible.meal] } : { surface };
           }
           return `Revision ${doc?.revision ?? 0}
 Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view opens charts or searches food names. filter_nutrition changes only requested filters. prepare_meal_copy creates a review draft using an actual visible meal ID; it never saves. For repeat/add-again meal requests, use prepare_meal_copy directly with the most recent matching visible meal ID; do not search again when matching IDs are already listed. Default to today unless another date is requested. The host manages revision metadata. Dates are local and inclusive; period computes relative ranges natively. Explicit view actions end the turn because the native interface is the answer. Nutrition questions read facts without opening a chart and must continue to a written answer. Calories and macros are recorded. read_nutrients estimates choline, fiber, vitamins and minerals from USDA-linked foods with logged weights. It reports missing data explicitly and never opens a chart. Use it before answering micronutrient questions. Cite its source/reference links. Estimates, missing foods/days and supplements cannot establish complete intake or a diagnosis; do not infer age, sex or pregnancy/lactation status or select a personal target without that context. If sampleData is true, describe sample results rather than personal intake. Do not prescribe supplements or doses from an incomplete log. Never substitute a different nutrient. For explanations, use current native facts and reply directly. Missing prior logs cannot establish equal or zero intake. Never claim a meal draft exists unless the result contains draftMealID and draftDate.";
@@ -31932,7 +35343,7 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
           parameters: typebox_exports.Object(
             {
               nutrient: typebox_exports.String({ description: "The nutrient phrase verbatim from the request; native validation limits length to 80 characters." }),
-              period: typebox_exports.Optional(typebox_exports.String({ enum: ["this_week", "this_month", "last_month", "last_7_days", "last_30_days"], description: "Only use a period requested by the person. Omit for the default last seven days." })),
+              period: typebox_exports.Optional(typebox_exports.String({ enum: ["this_week", "last_week", "this_month", "last_month", "last_7_days", "last_30_days"], description: "Only use a period requested by the person. Omit for the default last seven days." })),
               start: typebox_exports.Optional(typebox_exports.String()),
               end: typebox_exports.Optional(typebox_exports.String())
             },
@@ -31940,8 +35351,14 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
           ),
           replay: "safe",
           ...deferredTools?.has("read_nutrients") ? { deferred: true } : {},
-          execute: async (args, _api, ctx) => {
-            const result = await nativeTool2({ name: "read_nutrients", arguments: args }, ctx.abortSignal);
+          execute: async (args, api, ctx) => {
+            const instruction = await requestText(api, ctx);
+            if (!permitsFoodRead("read_nutrients", args, instruction)) {
+              throw new Error("Name the nutrient you want to check in your logged foods.");
+            }
+            const range = foodRange(instruction);
+            if (!range) throw new Error("Choose a single date range for the nutrition records.");
+            const result = await nativeTool2({ name: "read_nutrients", arguments: { nutrient: args.nutrient, ...range } }, ctx.abortSignal);
             return { output: [{ type: "text", text: typeof result === "string" ? result : JSON.stringify(result) }] };
           }
         }),
@@ -31979,15 +35396,6 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
         )
       ]
     });
-  }
-
-  // tools/pi-host-proof/runtime/nutrition-presentation.ts
-  function nutritionInputId(entries2) {
-    const entry2 = entries2.find((item) => item.model?.some((message) => message.role === "user"));
-    return entry2 ? String(entry2.id) : null;
-  }
-  function nutritionForInput(doc, inputId) {
-    return doc?.inputId === inputId ? doc?.surface ?? null : null;
   }
 
   // tools/pi-host-proof/runtime/peer-inference.ts
@@ -32362,43 +35770,6 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
     }
   }
 
-  // tools/pi-host-proof/runtime/user-turn.ts
-  async function* turnPages(load) {
-    let cursor;
-    const seen = /* @__PURE__ */ new Set();
-    for (; ; ) {
-      const page2 = await load(cursor);
-      const reset = page2.items.findIndex((entry2) => entry2.kind === "pi.reset");
-      if (reset >= 0) {
-        yield page2.items.slice(0, reset);
-        return;
-      }
-      yield page2.items;
-      if (page2.next === void 0) return;
-      const key = JSON.stringify(page2.next);
-      if (seen.has(key)) throw new Error("Unable to verify conversation history.");
-      seen.add(key);
-      cursor = page2.next;
-    }
-  }
-  async function latestUserRequest(load) {
-    for await (const items of turnPages(load)) {
-      for (const entry2 of items) {
-        const text2 = userTurnText(entry2);
-        if (text2 !== void 0) return text2;
-      }
-    }
-    return "";
-  }
-  function userTurnText(entry2) {
-    if (entry2.kind !== "pi.user") return void 0;
-    if (entry2.data && typeof entry2.data === "object" && "syncEntryId" in entry2.data) return "";
-    const user = entry2.model?.findLast((message) => message.role === "user");
-    if (!user) return "";
-    if (typeof user.content === "string") return user.content;
-    return user.content.filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
-  }
-
   // tools/pi-host-proof/runtime/policy-extension.ts
   var ToolApprovalSignal = defineSignal({
     name: "banana.tool-approval",
@@ -32751,434 +36122,6 @@ ${loaded.map((name) => {
     return createToolSearchExtension();
   }
 
-  // tools/pi-host-proof/runtime/workspace-brief.ts
-  function brief(action) {
-    if (!action) return action;
-    const { sourceRequest, ...descriptor } = action;
-    if (descriptor.kind === "search" && descriptor.section === "mail") {
-      return {
-        kind: "search",
-        section: "mail",
-        matchCount: descriptor.results?.length ?? 0,
-        ...descriptor.hasMoreResults ? { hasMoreResults: true } : {},
-        ...descriptor.nextCursor ? { nextCursor: descriptor.nextCursor } : {},
-        ...descriptor.searchedRemote ? { searchedRemote: true } : {}
-      };
-    }
-    if (descriptor.kind === "mailDraft") {
-      return {
-        ...descriptor,
-        ...typeof descriptor.mailBody === "string" && descriptor.mailBody.length > 240 ? { mailBody: descriptor.mailBody.slice(0, 240) + "\u2026" } : {}
-      };
-    }
-    if (descriptor.kind === "mailTriage") {
-      const targets = Array.isArray(descriptor.mailTargets) ? descriptor.mailTargets : [];
-      return {
-        ...descriptor,
-        mailTargets: targets.slice(0, 4).map((t) => ({ subject: t.subject, sender: t.sender, date: t.date })),
-        targetCount: targets.length
-      };
-    }
-    if (descriptor.kind !== "search") return descriptor;
-    const results = descriptor.results ?? [];
-    return {
-      ...descriptor,
-      results: results.slice(0, 5),
-      hasMoreResults: descriptor.hasMoreResults === true || results.length > 5
-    };
-  }
-
-  // tools/pi-host-proof/runtime/workspace.ts
-  var WorkspaceDoc = defineDoc({
-    kind: "banana.workspace",
-    version: 1,
-    scope: "conversation",
-    history: "latest",
-    fork: "current",
-    initial: () => ({ revision: 0, action: null, actions: [], operation: null, operations: [] }),
-    checkpointWhen: () => true
-  });
-  async function updateWorkspace(owner, conversationId, fields2, operation, nativeTool2, ctx) {
-    const before = await owner.snapshot(WorkspaceDoc, conversationId, ctx);
-    if (before?.operation === operation) return before.action;
-    if (Array.isArray(before?.operations)) {
-      const existingIdx = before.operations.indexOf(operation);
-      if (existingIdx >= 0 && Array.isArray(before.actions) && before.actions[existingIdx]) {
-        return before.actions[existingIdx];
-      }
-    }
-    const revision = before?.revision ?? 0;
-    const batchId = typeof fields2.batchId === "string" && fields2.batchId ? fields2.batchId : null;
-    const batchIndex = typeof fields2.batchIndex === "number" && Number.isInteger(fields2.batchIndex) ? fields2.batchIndex : 0;
-    const inActiveBatch = Boolean(batchId && before?.batchId === batchId && before?.batchBaseRevision === fields2.revision);
-    if (fields2.revision !== revision && !inActiveBatch) throw new Error("The workspace changed. Try again.");
-    const {
-      batchId: _ignoredBatchId,
-      batchIndex: _ignoredBatchIndex,
-      deviceEvidenceOnly,
-      ...forwardFields
-    } = fields2;
-    let prepared;
-    if (fields2.kind === "dismiss") {
-      prepared = null;
-    } else {
-      prepared = await nativeTool2(
-        {
-          name: "app_workspace",
-          arguments: forwardFields,
-          operationId: operation,
-          ...deviceEvidenceOnly === true ? { deviceEvidenceOnly: true } : {}
-        },
-        ctx.abortSignal
-      );
-    }
-    let committedPrimary = prepared;
-    await owner.commit(async (tx) => {
-      const doc = await tx.doc(WorkspaceDoc, conversationId);
-      if (doc.operation === operation || Array.isArray(doc.operations) && doc.operations.includes(operation)) return;
-      if (fields2.kind === "dismiss") {
-        if (doc.revision !== revision) throw new Error("The workspace changed while preparing this action. Try again.");
-        doc.revision = revision + 1;
-        doc.batchId = null;
-        doc.batchBaseRevision = null;
-        doc.batchSlots = [];
-        if (typeof fields2.actionId === "string" && fields2.actionId) {
-          const existing = Array.isArray(doc.actions) ? doc.actions : doc.action ? [doc.action] : [];
-          const remaining = existing.filter((item) => item.id !== fields2.actionId);
-          doc.actions = remaining;
-          doc.action = remaining[0] ?? null;
-          committedPrimary = remaining[0] ?? null;
-        } else {
-          doc.actions = [];
-          doc.action = null;
-          committedPrimary = null;
-        }
-        doc.operation = operation;
-        doc.operations = [];
-        return;
-      }
-      const expectedBasis = fields2.revision;
-      const batchMatches = Boolean(batchId && doc.batchId === batchId && doc.batchBaseRevision === expectedBasis);
-      if (doc.revision !== expectedBasis && !batchMatches) {
-        throw new Error("The workspace changed while preparing this action. Try again.");
-      }
-      if (batchId && prepared) {
-        const priorSlots = batchMatches && Array.isArray(doc.batchSlots) ? doc.batchSlots : [];
-        const nextSlots = [...priorSlots, { index: batchIndex, operation, action: prepared }].sort(
-          (a, b) => a.index - b.index
-        );
-        const bounded = nextSlots.slice(0, 4);
-        doc.batchId = batchId;
-        doc.batchBaseRevision = typeof expectedBasis === "number" ? expectedBasis : doc.revision;
-        doc.batchSlots = bounded;
-        doc.actions = bounded.map((s) => s.action);
-        doc.action = doc.actions[0] ?? null;
-        doc.operations = bounded.map((s) => s.operation);
-        doc.operation = operation;
-        doc.revision = doc.revision + 1;
-        return;
-      }
-      doc.revision = doc.revision + 1;
-      doc.batchId = null;
-      doc.batchBaseRevision = null;
-      doc.batchSlots = [];
-      doc.action = prepared;
-      doc.actions = prepared ? [prepared] : [];
-      doc.operation = operation;
-      doc.operations = prepared ? [operation] : [];
-    }, ctx);
-    return committedPrimary;
-  }
-  async function workspaceRequestText(harness2, api, ctx) {
-    const remembered = await api.memo("workspace-request-text", ctx);
-    if (remembered !== void 0) return remembered;
-    const conversation = await harness2.conversation(api.conversationId, ctx);
-    if (!conversation) return "";
-    const text2 = await latestUserRequest((cursor) => conversation.entries({ order: "descending" }, 25, cursor, ctx));
-    return api.memo("workspace-request-text", text2, ctx);
-  }
-  var weekdayEnum = typebox_exports.String({ enum: ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] });
-  function workspaceExtension(nativeTool2, uuid2, requestText = async () => void 0, mailAvailable = false, deferredTools, prepareDeviceMail) {
-    const names2 = /* @__PURE__ */ new Set([
-      "prepare_meal",
-      "prepare_event",
-      "prepare_event_from_email",
-      "prepare_event_update",
-      "prepare_event_cancel",
-      "prepare_event_rsvp",
-      "prepare_mail_draft",
-      "prepare_mail_reply",
-      "prepare_mail_triage",
-      "prepare_task",
-      "search_app",
-      "search_mail",
-      "open_page"
-    ]);
-    const day = { day: typebox_exports.Optional(typebox_exports.String({ description: "The day word as the person said it: today, tomorrow, yesterday, a weekday, or YYYY-MM-DD. Default today." })) };
-    const tool2 = (name, description, fields2, kind, sectionName, extraFields) => defineTool({
-      name,
-      description,
-      parameters: typebox_exports.Object(
-        {
-          ...fields2,
-          revision: typebox_exports.Optional(typebox_exports.Integer()),
-          batchId: typebox_exports.Optional(typebox_exports.String()),
-          batchIndex: typebox_exports.Optional(typebox_exports.Integer())
-        },
-        { additionalProperties: false }
-      ),
-      replay: "safe",
-      ...deferredTools?.has(name) ? { deferred: true } : {},
-      execute: async (args, api, ctx) => {
-        const operation = await api.memo("workspace-operation", uuid2(), ctx);
-        const sourceRequest = await requestText(api, ctx);
-        const deviceEvidenceOnly = prepareDeviceMail ? await prepareDeviceMail(name, api, ctx) : false;
-        const typedArgs = args;
-        const extra = extraFields ? extraFields(typedArgs) : {};
-        const action = await updateWorkspace(
-          api,
-          api.conversationId,
-          {
-            ...typedArgs,
-            ...extra,
-            kind,
-            ...sectionName ? { section: sectionName } : {},
-            ...sourceRequest ? { sourceRequest } : {},
-            ...deviceEvidenceOnly ? { deviceEvidenceOnly: true } : {}
-          },
-          operation,
-          nativeTool2,
-          ctx
-        );
-        return {
-          output: [{ type: "text", text: JSON.stringify({ action: brief(action), saved: false, instruction: "The native workspace is the answer. Review and save there." }) }],
-          control: { terminate: true }
-        };
-      }
-    });
-    return defineExtension({
-      name: "banana-workspace",
-      hooks: [
-        hook(GenerationTask, {
-          beforeRequest: async ({ messages }, api, ctx) => {
-            const text2 = getCurrentSystemMessage(messages)?.sections?.["app-workspace"] ?? "";
-            const match = text2.match(/^(?:<app-workspace>\n)?Revision (\d+)\n/);
-            if (match) await api.memo("workspace-basis", Number(match[1]), ctx);
-          },
-          afterResponse: async (message, api, ctx) => {
-            const revision = await api.memo("workspace-basis", ctx);
-            const workspaceCalls = message.content.filter(
-              (part) => part.type === "toolCall" && names2.has(part.name)
-            );
-            if (!workspaceCalls.length) return;
-            if (!Number.isSafeInteger(revision)) throw new Error("Missing workspace revision.");
-            const batchId = workspaceCalls.length > 1 ? uuid2() : void 0;
-            workspaceCalls.forEach((part, index) => {
-              part.arguments = {
-                ...part.arguments,
-                revision,
-                ...batchId ? { batchId, batchIndex: index } : {}
-              };
-            });
-          }
-        })
-      ],
-      sections: [
-        section("app-workspace", async ({ read: read2, conversationId }, ctx) => {
-          const doc = await read2.snapshot(WorkspaceDoc, conversationId, ctx);
-          const actions = Array.isArray(doc?.actions) && doc.actions.length > 0 ? doc.actions : doc?.action ? [doc.action] : [];
-          const workspaceSummary = actions.length > 1 ? JSON.stringify(actions.map((item) => brief(item))) : JSON.stringify(brief(actions[0] ?? null));
-          return `Revision ${doc?.revision ?? 0}
-Draft/confirmation tools open native review and never auto-save or auto-send; never claim saved/sent. When multiple drafts or confirmations are requested in one turn, emit all of them together (up to 4). Workspace: ` + workspaceSummary;
-        })
-      ],
-      tools: [
-        tool2(
-          "prepare_meal",
-          "Prepare a NEW meal draft for review from user-supplied foods and amounts (never estimate nutrition or copy existing meals).",
-          { title: typebox_exports.Optional(typebox_exports.String()), foods: typebox_exports.Array(typebox_exports.Object({ name: typebox_exports.String(), quantity: typebox_exports.String() }, { additionalProperties: false })), ...day },
-          "meal"
-        ),
-        tool2(
-          "prepare_event",
-          "Prepare ONE new event (one-off or recurring, guests, calendar) for review. Copy day words verbatim. For email-proposed times use prepare_event_from_email; for edits use prepare_event_update. Ask if time/AM/PM missing.",
-          {
-            title: typebox_exports.String({ description: "Title verbatim." }),
-            day: typebox_exports.Optional(typebox_exports.String({ description: "today, tomorrow, weekday, or YYYY-MM-DD." })),
-            time: typebox_exports.Optional(typebox_exports.String({ description: "24h HH:mm; omit if all-day." })),
-            durationMinutes: typebox_exports.Optional(typebox_exports.Integer({ description: "Default 60." })),
-            isAllDay: typebox_exports.Optional(typebox_exports.Boolean()),
-            location: typebox_exports.Optional(typebox_exports.String()),
-            notes: typebox_exports.Optional(typebox_exports.String()),
-            calendar: typebox_exports.Optional(typebox_exports.String({ description: "Target calendar name." })),
-            guests: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String(), { description: "Guest emails (resolve via search_contacts first)." })),
-            recurrence: typebox_exports.Optional(typebox_exports.String({ enum: ["daily", "weekdays", "weekly", "monthly", "yearly"] })),
-            recurrenceInterval: typebox_exports.Optional(typebox_exports.Integer()),
-            recurrenceWeekdays: typebox_exports.Optional(typebox_exports.Array(weekdayEnum)),
-            recurrenceUntil: typebox_exports.Optional(typebox_exports.String({ description: "YYYY-MM-DD or day word." })),
-            recurrenceCount: typebox_exports.Optional(typebox_exports.Integer())
-          },
-          "event"
-        ),
-        ...mailAvailable ? [
-          tool2(
-            "prepare_event_from_email",
-            "Draft ONE new event from an email time proposal (preferred over prepare_event after read_mail_thread / check_calendar_interval). Never saves.",
-            {
-              title: typebox_exports.String(),
-              sourceStart: typebox_exports.String({ description: "ISO-8601 start with offset." }),
-              sourceEnd: typebox_exports.String({ description: "ISO-8601 end with offset." }),
-              notes: typebox_exports.String({ description: "Email subject/sender attribution." }),
-              calendar: typebox_exports.Optional(typebox_exports.String()),
-              guests: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String()))
-            },
-            "event"
-          )
-        ] : [],
-        tool2(
-          "prepare_event_update",
-          "Confirmation card to edit, reschedule, move calendar, change recurrence, or update guests on an existing event (never auto-saves). Call list_calendar_events first to get eventKey (or pass eventTitle and eventDay).",
-          {
-            eventKey: typebox_exports.Optional(typebox_exports.String({ description: "Exact eventKey from list_calendar_events in this turn." })),
-            eventTitle: typebox_exports.Optional(typebox_exports.String()),
-            eventDay: typebox_exports.Optional(typebox_exports.String()),
-            newTitle: typebox_exports.Optional(typebox_exports.String()),
-            newDay: typebox_exports.Optional(typebox_exports.String()),
-            newTime: typebox_exports.Optional(typebox_exports.String({ description: "24h HH:mm." })),
-            newDurationMinutes: typebox_exports.Optional(typebox_exports.Integer()),
-            newIsAllDay: typebox_exports.Optional(typebox_exports.Boolean()),
-            newLocation: typebox_exports.Optional(typebox_exports.String()),
-            newNotes: typebox_exports.Optional(typebox_exports.String()),
-            newCalendar: typebox_exports.Optional(typebox_exports.String()),
-            addGuests: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
-            removeGuests: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
-            recurrence: typebox_exports.Optional(typebox_exports.String({ enum: ["none", "daily", "weekdays", "weekly", "monthly", "yearly"] })),
-            recurrenceInterval: typebox_exports.Optional(typebox_exports.Integer()),
-            recurrenceWeekdays: typebox_exports.Optional(typebox_exports.Array(weekdayEnum)),
-            recurrenceUntil: typebox_exports.Optional(typebox_exports.String()),
-            recurrenceCount: typebox_exports.Optional(typebox_exports.Integer()),
-            scope: typebox_exports.Optional(typebox_exports.String({ enum: ["occurrence", "this_and_following", "series"] }))
-          },
-          "eventUpdate"
-        ),
-        tool2(
-          "prepare_event_cancel",
-          "Confirmation card to cancel/delete an existing event (never silent). Call list_calendar_events first to get eventKey (or pass eventTitle and eventDay).",
-          {
-            eventKey: typebox_exports.Optional(typebox_exports.String({ description: "Exact eventKey from list_calendar_events in this turn." })),
-            eventTitle: typebox_exports.Optional(typebox_exports.String()),
-            eventDay: typebox_exports.Optional(typebox_exports.String()),
-            scope: typebox_exports.Optional(typebox_exports.String({ enum: ["occurrence", "this_and_following", "series"] }))
-          },
-          "eventCancel"
-        ),
-        tool2(
-          "prepare_event_rsvp",
-          "Confirmation card to RSVP (accepted, declined, tentative) to an invite. Call list_calendar_events first to get eventKey (or pass eventTitle and eventDay).",
-          {
-            eventKey: typebox_exports.Optional(typebox_exports.String({ description: "Exact eventKey from list_calendar_events in this turn." })),
-            eventTitle: typebox_exports.Optional(typebox_exports.String()),
-            eventDay: typebox_exports.Optional(typebox_exports.String()),
-            response: typebox_exports.String({ enum: ["accepted", "declined", "tentative"] })
-          },
-          "eventRsvp"
-        ),
-        tool2(
-          "prepare_task",
-          "Open ONE new reminder/task draft for review (never edits/completes existing tasks).",
-          {
-            title: typebox_exports.String(),
-            day: typebox_exports.Optional(typebox_exports.String({ description: "today, tomorrow, weekday, or YYYY-MM-DD." })),
-            time: typebox_exports.Optional(typebox_exports.String({ description: "24h HH:mm." })),
-            priority: typebox_exports.Optional(typebox_exports.Integer({ description: "1 high, 5 medium, 9 low." })),
-            notes: typebox_exports.Optional(typebox_exports.String())
-          },
-          "task"
-        ),
-        tool2(
-          "search_app",
-          "Open UI search card for one named event or quoted phrase (terminates turn; never use to read notes/voice notes\u2014use list_notes/read_note).",
-          { query: typebox_exports.String(), section: typebox_exports.Optional(typebox_exports.String({ enum: ["plan", "notes"] })) },
-          "search"
-        ),
-        ...mailAvailable ? [
-          tool2(
-            "search_mail",
-            "Metadata search card ONLY (subject/sender/date/selectionKey\u2014never bodies). Pass includeRemote: true if local cache misses. Never call just to read an email (use read_mail_thread) or for Spam/Trash.",
-            {
-              query: typebox_exports.Optional(typebox_exports.String()),
-              sender: typebox_exports.Optional(typebox_exports.String()),
-              unread: typebox_exports.Optional(typebox_exports.Boolean()),
-              period: typebox_exports.Optional(typebox_exports.String({ enum: ["today", "yesterday", "thisWeek", "lastWeek", "thisMonth", "lastMonth", "7days", "30days"] })),
-              mailbox: typebox_exports.Optional(typebox_exports.String({ enum: ["inbox", "sent", "drafts", "starred", "important", "all"] })),
-              hasAttachment: typebox_exports.Optional(typebox_exports.Boolean()),
-              label: typebox_exports.Optional(typebox_exports.String()),
-              includeRemote: typebox_exports.Optional(typebox_exports.Boolean()),
-              limit: typebox_exports.Optional(typebox_exports.Integer({ description: "1..25 (default 10)." })),
-              cursor: typebox_exports.Optional(typebox_exports.String({ description: "Pagination cursor from previous nextCursor." }))
-            },
-            "search",
-            "mail"
-          ),
-          tool2(
-            "prepare_mail_draft",
-            "Prepare a NEW email draft review card (NEVER auto-sends). Resolve unknown recipient emails with search_contacts first.",
-            {
-              to: typebox_exports.Array(typebox_exports.String(), { description: "Recipient email addresses." }),
-              cc: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
-              bcc: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
-              subject: typebox_exports.String(),
-              body: typebox_exports.String(),
-              account: typebox_exports.Optional(typebox_exports.String())
-            },
-            "mailDraft",
-            void 0,
-            () => ({ mode: "new" })
-          ),
-          tool2(
-            "prepare_mail_reply",
-            "Prepare a reply, reply_all, or forward draft card for a thread (NEVER auto-sends).",
-            {
-              selectionKey: typebox_exports.Optional(typebox_exports.String()),
-              query: typebox_exports.Optional(typebox_exports.String()),
-              sender: typebox_exports.Optional(typebox_exports.String()),
-              mode: typebox_exports.Optional(typebox_exports.String({ enum: ["reply", "reply_all", "forward"] })),
-              to: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
-              cc: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
-              body: typebox_exports.String()
-            },
-            "mailDraft",
-            void 0,
-            (args) => ({ mode: typeof args.mode === "string" && args.mode ? args.mode : "reply" })
-          ),
-          tool2(
-            "prepare_mail_triage",
-            "Confirmation card for mail triage (archive, unarchive, mark_read, mark_unread, star, unstar, snooze, unsnooze, add_label, remove_label, trash, unsubscribe). Never silent.",
-            {
-              action: typebox_exports.String({
-                enum: ["archive", "unarchive", "mark_read", "mark_unread", "star", "unstar", "snooze", "unsnooze", "add_label", "remove_label", "trash", "unsubscribe"]
-              }),
-              selectionKeys: typebox_exports.Optional(typebox_exports.Array(typebox_exports.String())),
-              query: typebox_exports.Optional(typebox_exports.String()),
-              sender: typebox_exports.Optional(typebox_exports.String()),
-              mailbox: typebox_exports.Optional(typebox_exports.String({ enum: ["inbox", "sent", "drafts", "starred", "important", "all"] })),
-              label: typebox_exports.Optional(typebox_exports.String()),
-              snoozeUntilDay: typebox_exports.Optional(typebox_exports.String({ description: "today, tomorrow, weekday, or YYYY-MM-DD." })),
-              snoozeUntilTime: typebox_exports.Optional(typebox_exports.String({ description: "24h HH:mm (default 09:00)." }))
-            },
-            "mailTriage"
-          )
-        ] : [],
-        tool2(
-          "open_page",
-          "Open a Banana page, only when the person asks to open, show or go to it.",
-          { section: typebox_exports.String({ enum: ["plan", "workouts", "nutrition", "notes", "routines", "library", "review", "assistant", "settings", ...mailAvailable ? ["mail"] : []] }) },
-          "navigation"
-        )
-      ]
-    });
-  }
-
   // tools/pi-host-proof/runtime/reply-branch.ts
   function canBranchReply(entry2) {
     if (entry2.kind !== AssistantEntry.kind || entry2.model?.length !== 1) return false;
@@ -33212,9 +36155,11 @@ Pages: calendar/agenda=plan, exercise=workouts, food=nutrition, notes=notes, rou
   var session;
   var harness;
   var selected;
+  var mealSelection;
   var unsubscribe;
   var publishing = false;
   var publishAgain = false;
+  var selectedRevision = 0;
   var historyLimit = 100;
   var conversationLimit = 50;
   var lastError;
@@ -33343,7 +36288,7 @@ ${personalContextPrompt}
               workspace.batchSlots = [];
             }
             const nutrition = await tx.doc(NutritionDoc, api.conversationId);
-            if (nutrition.surface) {
+            if (nutrition.surface && !hasMealReview(nutrition.surface)) {
               nutrition.revision += 1;
               nutrition.surface = null;
             }
@@ -33358,13 +36303,18 @@ ${personalContextPrompt}
   async function currentNutritionInput(api, ctx) {
     const conversation = await harness.conversation(api.conversationId, ctx);
     const page2 = await conversation.entries({}, 100, void 0, ctx);
-    return nutritionInputId(page2.items);
+    const entries2 = nutritionHistory(page2.items, CompactionEntry.kind);
+    return { inputId: nutritionInputId(entries2), entries: entries2 };
   }
   registry.install(
     nutritionExtension(
       nativeTool,
       uuid,
-      async (api, ctx) => {
+      (api, ctx) => workspaceRequestText(harness, api, ctx),
+      async (api, ctx, operation, previous, result) => {
+        if (previous && mealSelection?.conversation === api.conversationId && mealSelection.operation === previous) {
+          mealSelection = preservesSelection(mealSelection.meals, result) ? { ...mealSelection, operation } : void 0;
+        }
         await api.commit(async (tx) => {
           const doc = await tx.doc(WorkspaceDoc, api.conversationId);
           if (doc.action || (doc.actions?.length ?? 0) > 0) {
@@ -33379,8 +36329,16 @@ ${personalContextPrompt}
           }
         }, ctx);
       },
-      currentNutritionInput,
-      deferredSet
+      async (api, ctx) => (await currentNutritionInput(api, ctx)).inputId,
+      deferredSet,
+      async (conversationId, doc, ctx) => {
+        const { entries: entries2 } = await currentNutritionInput({ conversationId }, ctx);
+        const active = activeNutritionTurn(entries2, doc.inputId) && !hasMealReview(doc.surface);
+        if (!active || mealSelection?.conversation !== conversationId || mealSelection.operation !== doc.operation) return { active };
+        const current = entries2.find((entry2) => entry2.model?.some((part) => part.role === "user"));
+        if (!current) return { active };
+        return { active, ...visibleMealCopy(current, doc.surface?.selectedDay, mealSelection.meals) };
+      }
     )
   );
   registry.install(
@@ -33419,6 +36377,19 @@ ${personalContextPrompt}
   registry.install(
     defineExtension({
       name: "banana",
+      hooks: [
+        hook(GenerationTask, {
+          beforeProviderRequest: async ({ payload }, api, ctx) => {
+            if (payload !== previewOriginRequest) return;
+            const page2 = await api.entries({ order: "descending" }, 12, void 0, ctx);
+            for (const entry2 of page2.items) {
+              if (entry2.kind === CompactionEntry.kind) continue;
+              const index = entry2.model?.findLastIndex((message) => message.role === "user") ?? -1;
+              if (index >= 0) return { payload: { conversation: String(api.conversationId), input: String(entry2.id) + ":" + index } };
+            }
+          }
+        })
+      ],
       tools: [
         tool(
           "list_notes",
@@ -33757,6 +36728,7 @@ ${personalContextPrompt}
                 else if (text2 === "Compare with the previous period") args.changes = ["compare_previous"];
                 else {
                   const now = /* @__PURE__ */ new Date();
+                  args.metric = "protein";
                   args.start = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
                   args.end = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
                 }
@@ -33825,7 +36797,12 @@ ${personalContextPrompt}
     await autoUpgradeIfEligible(harness, selected);
     unsubscribe?.detach();
     unsubscribe = harness.observeCommits({
-      advance: () => {
+      advance: ({ changes }) => {
+        if (changes.some((change) => {
+          if ("conversationId" in change) return change.conversationId === selected;
+          if (change.type === "conversation") return change.value.id === selected;
+          return change.value.conversationId === selected;
+        })) selectedRevision++;
         void publish2();
       },
       end: () => {
@@ -33921,6 +36898,14 @@ ${personalContextPrompt}
           return [];
         }
         if (message.role === "toolResult" && !message.isError) {
+          if (retainedMealOperation(message)) return [{ id, role: "assistant", text: retainedMealMessage }];
+          if (message.toolName === "nutrition_view") {
+            const lookup = message.details?.mealLookup;
+            if (typeof lookup?.text === "string" && lookup.text) {
+              const spokenText = typeof lookup.spokenText === "string" ? lookup.spokenText : void 0;
+              return [{ id, role: "assistant", text: lookup.text, spokenText, requiresBodyAccess: true }];
+            }
+          }
           const raw = message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
           const card = buildToolCard(message.toolName, raw);
           if (card) {
@@ -33955,8 +36940,9 @@ ${personalContextPrompt}
         const viewing = selected;
         const conversation = await current.conversation(viewing, BACKGROUND_CONTEXT);
         if (!conversation) return;
-        const page2 = await conversation.entries({}, historyLimit, void 0, BACKGROUND_CONTEXT);
+        const revision = selectedRevision;
         const inspection = await current.inspect(BACKGROUND_CONTEXT);
+        const page2 = await conversation.entries({}, historyLimit, void 0, BACKGROUND_CONTEXT);
         const catalog = await current.commit((tx) => tx.scanConversations({ order: "descending" }, conversationLimit), BACKGROUND_CONTEXT);
         const conversations = [];
         for (const record of catalog.items.filter((item) => !item.owner)) {
@@ -33978,6 +36964,11 @@ ${personalContextPrompt}
         const peerLockedLocal = await isConversationLockedLocal(current, viewing, BACKGROUND_CONTEXT);
         const availability = peer && !usesPeer ? configuration.deviceModelStatus : JSON.parse(nativeModelStatus());
         const busy = inspection.tasks.some((item) => item.record.conversationId === viewing && !item.record.background) || inspection.submissions.some((item) => item.conversationId === viewing);
+        if (harness !== current) return;
+        if (selected !== viewing || !busy && revision !== selectedRevision) {
+          publishAgain = true;
+          continue;
+        }
         nativeAgentEvent(
           JSON.stringify({
             selected: String(viewing),
@@ -33985,7 +36976,7 @@ ${personalContextPrompt}
             peerLockedLocal,
             conversations,
             messages: displayMessages([...page2.items].reverse(), busy),
-            surface: nutritionForInput(nutrition, nutritionInputId(page2.items)),
+            surface: nutritionDisplayState(String(viewing), nutrition, nutritionHistory(page2.items, CompactionEntry.kind)).surface,
             workspace: workspace ? { revision: workspace.revision, action: workspace.action, actions: workspaceActions } : { revision: 0, action: null, actions: [] },
             busy,
             summaries: page2.items.filter((entry2) => entry2.kind === CompactionEntry.kind).length,
@@ -34005,6 +36996,7 @@ ${personalContextPrompt}
     }
   }
   async function command2(operation, payload, cancelled) {
+    if (["activate", "deactivate", "new", "branchReply", "deleteConversation"].includes(operation)) mealSelection = void 0;
     if (operation === "activate") return open(payload);
     if (operation === "deactivate") {
       unsubscribe?.detach();
@@ -34036,6 +37028,7 @@ ${personalContextPrompt}
       if (!await harness.conversation(id, BACKGROUND_CONTEXT) || await isConversationTombstoned(harness, id, BACKGROUND_CONTEXT)) {
         throw new Error("Conversation not found");
       }
+      if (selected !== id) mealSelection = void 0;
       selected = id;
       historyLimit = 100;
       await autoUpgradeIfEligible(harness, selected);
@@ -34122,9 +37115,26 @@ ${personalContextPrompt}
         return {};
       }
       if (operation === "surface") {
-        await updateNutrition(harness, selected, payload.patch, payload.requestId, nativeTool, BACKGROUND_CONTEXT, {
-          inputId: await currentNutritionInput({ conversationId: selected }, BACKGROUND_CONTEXT)
+        const revision = selectedRevision;
+        const checkCurrent = () => {
+          if (harness !== current || selected !== viewing || selectedRevision !== revision) {
+            throw new Error("The conversation changed. Open the chart again.");
+          }
+        };
+        checkCurrent();
+        const doc = await current.snapshot(NutritionDoc, viewing, BACKGROUND_CONTEXT);
+        const page2 = await conversation.entries({}, 100, void 0, BACKGROUND_CONTEXT);
+        checkCurrent();
+        const entries2 = nutritionHistory(page2.items, CompactionEntry.kind);
+        const inputId = nutritionTouchOwner(String(viewing), doc, entries2, payload);
+        const result = await updateNutrition(current, viewing, payload.patch, payload.requestId, nativeTool, BACKGROUND_CONTEXT, {
+          inputId,
+          checkCurrent
         });
+        const meals = selectedMealPreviews(result);
+        if (harness === current && selected === viewing) {
+          mealSelection = meals.length ? { conversation: viewing, operation: payload.requestId, meals } : void 0;
+        }
         await publish2();
         return {};
       }
@@ -34146,6 +37156,18 @@ ${personalContextPrompt}
           checkSelection();
           if (needsSpokenReview(page2.items, page2.next !== void 0, payload.text)) return { reviewRequired: true };
         }
+        if (payload.savedMealReview) {
+          await current.commit(async (tx) => {
+            const doc = await tx.doc(NutritionDoc, viewing);
+            checkSelection();
+            if (!savedReviewMatches(doc, payload.savedMealReview)) return;
+            doc.revision += 1;
+            doc.operation = null;
+            doc.inputId = null;
+            doc.surface = null;
+          }, BACKGROUND_CONTEXT);
+          checkSelection();
+        }
         const usesPeer = await conversationPeerAllowed(current, viewing, peer, BACKGROUND_CONTEXT);
         checkSelection();
         const chosen = peer && !usesPeer ? appleAgent : agent;
@@ -34159,6 +37181,12 @@ ${personalContextPrompt}
           }
         );
         await publish2();
+        if (spoken) {
+          const status = await submission2.status(BACKGROUND_CONTEXT);
+          if (status.type === "input" && status.entry !== void 0) {
+            return { submissionId: String(submission2.id), userMessageId: String(status.entry) + ":0" };
+          }
+        }
         return { submissionId: String(submission2.id) };
       }
       if (operation === "stop") await conversation.abort(BACKGROUND_CONTEXT);

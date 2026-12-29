@@ -1,6 +1,59 @@
 import XCTest
 
 final class MailReaderUITest: MailUITestCase {
+    func testInboxRowNamesTheUnreadDotMessageCountAndStatusSymbols() {
+        launch(cursor: "invite")
+        let item = row("q3")
+        XCTAssertTrue(item.waitForExistence(timeout: 10))
+        let labels = ["Unread", "3 messages", "Has attachments", "Starred"]
+        for label in labels {
+            XCTAssertTrue(item.label.contains(label), item.label)
+        }
+        XCTAssertFalse(item.label.contains("Invitation"))
+    }
+
+    func testFindVisitsRepeatedMatchesAndReturnsToTheInitialMessage() {
+        launch(open: "forty")
+        let find = element("mail.thread.find")
+        XCTAssertTrue(find.waitForExistence(timeout: 10))
+        find.tap()
+        let field = element("mail.thread.query")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Wednesday")
+        let status = element("mail.thread.matches")
+        XCTAssertTrue(waitUntil { status.label.hasPrefix("1 of 4 matching messages") })
+        element("mail.thread.nextMatch").tap()
+        XCTAssertTrue(waitUntil { status.label.hasPrefix("2 of 4 matching messages") })
+        element("mail.thread.previousMatch").tap()
+        XCTAssertTrue(waitUntil { status.label.hasPrefix("1 of 4 matching messages") })
+        element("mail.thread.closeFind").tap()
+        XCTAssertTrue(waitUntil { !field.exists && find.isHittable })
+        XCTAssertTrue(waitUntil { self.element("mail.thread.position").label == "Message 1 of 40" })
+    }
+
+    func testFoldedMessageKeepsItsDateAndCanBeExpandedAtLargeText() throws {
+        launch(open: "forty", extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        let view = element(MailID.conversation)
+        XCTAssertTrue(view.waitForExistence(timeout: 10))
+        let prefix = "mail.message.expand."
+        let folded = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+        func visible() -> XCUIElement? {
+            folded.allElementsBoundByIndex.first { $0.isHittable && view.frame.contains($0.frame) }
+        }
+        for _ in 0..<8 where visible() == nil { view.swipeUp() }
+        let header = try XCTUnwrap(visible())
+        let id = String(header.identifier.dropFirst(prefix.count))
+        XCTAssertGreaterThanOrEqual(header.frame.height, 44)
+        XCTAssertFalse(header.label.isEmpty)
+        snap("folded-large")
+        header.tap()
+        let date = element("mail.message.date." + id)
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        XCTAssertFalse(date.label.isEmpty)
+        XCTAssertFalse(element(prefix + id).exists)
+        snap("expanded-large")
+    }
+
     func testThreadArrowsStayPutWhenTheMessageNumberGainsADigit() {
         launch(open: "forty")
         let position = element("mail.thread.position")
@@ -79,6 +132,25 @@ final class MailReaderUITest: MailUITestCase {
         }
     }
 
+    func testInvitationAtAccessibilitySizeKeepsTheDateAndAnswersReachableWithoutResponding() {
+        launch(open: "invite", extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        let date = element("mail.invite.time")
+        XCTAssertTrue(date.waitForExistence(timeout: 10))
+        let answers = ["mail.invite.accepted", "mail.invite.declined", "mail.invite.tentative"]
+        let selected = answers.map { element($0).isSelected }
+        date.tap()
+        let close = element("mail.day.close")
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntil { close.isHittable })
+        for identifier in answers {
+            let controls = app.buttons.matching(identifier: identifier)
+            XCTAssertTrue(waitUntil { controls.allElementsBoundByIndex.contains { $0.isHittable } }, identifier)
+        }
+        close.tap()
+        XCTAssertTrue(waitUntil { !close.exists && date.isHittable })
+        XCTAssertEqual(answers.map { element($0).isSelected }, selected)
+    }
+
     func testAvailableInvitationRetainsItsReplyControls() {
         launch(open: "invite")
         XCTAssertTrue(element("mail.invite.accepted").waitForExistence(timeout: 10))
@@ -87,6 +159,14 @@ final class MailReaderUITest: MailUITestCase {
         let day = Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 6, hour: 9)) ?? .distantPast
         let shown = day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
         let when = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", shown)).firstMatch
+        let date = element("mail.invite.time")
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        date.tap()
+        let close = element("mail.day.close")
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(element("mail.availability.unknown").waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(element("mail.invite.accepted").waitForExistence(timeout: 5))
         XCTAssertTrue(when.waitForExistence(timeout: 5), "the card shows the meeting the sample invitation describes, \(shown): \(app.debugDescription)")
     }
 

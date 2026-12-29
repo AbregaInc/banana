@@ -569,6 +569,7 @@ targets:
       - path: Banana/Pi/AssistantNutrition.swift
       - path: Banana/Pi/AssistantFailure.swift
       - path: Banana/Pi/AssistantSubmission.swift
+      - path: Banana/Pi/AssistantTurn.swift
       - path: Banana/Pi/AssistantNotePayload.swift
       - path: Banana/Pi/Resources/pi-agent.js
         buildPhase: resources

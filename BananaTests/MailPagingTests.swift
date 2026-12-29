@@ -12,6 +12,33 @@ final class MailPagingTests: XCTestCase {
                          hasMore: hasMore, isSlid: isSlid, edge: edge)
     }
 
+    func testCompactSearchUsesSustainedUserTravelAndRestoresOnTheFirstReverse() {
+        var scroll = MailSearchTravel()
+        XCTAssertNil(scroll.move(to: 100, maximum: 900))
+        scroll.begin(at: 110, alreadyTucked: false)
+        XCTAssertNil(scroll.move(to: 165, maximum: 900))
+        XCTAssertNil(scroll.move(to: 164, maximum: 900))
+        XCTAssertNil(scroll.move(to: 219, maximum: 900))
+        XCTAssertEqual(scroll.move(to: 220, maximum: 900), true)
+        XCTAssertNil(scroll.move(to: 240, maximum: 900))
+        scroll.begin(at: 240, alreadyTucked: true)
+        XCTAssertEqual(scroll.move(to: 239.9, maximum: 900), false)
+        XCTAssertNil(scroll.move(to: 235, maximum: 900))
+    }
+
+    func testCompactSearchDoesNotToggleDuringBottomBounceOrOnAShortList() {
+        var scroll = MailSearchTravel()
+        scroll.begin(at: -12, alreadyTucked: false)
+        XCTAssertNil(scroll.move(to: 80, maximum: 0))
+        XCTAssertNil(scroll.move(to: 0, maximum: -12))
+        scroll.begin(at: 70, alreadyTucked: false)
+        XCTAssertEqual(scroll.move(to: 131, maximum: 130), true)
+        for offset in [170.0, 160, 150, 130] {
+            XCTAssertNil(scroll.move(to: offset, maximum: 130))
+        }
+        XCTAssertEqual(scroll.move(to: 129, maximum: 130), false)
+    }
+
     func testOlderMailIsAskedForWhileAboutAScreenIsStillToCome() {
         XCTAssertEqual(MailPaging.decide(state(first: 57, last: 68)), .none, "31 rows to come: not yet")
         XCTAssertEqual(MailPaging.decide(state(first: 58, last: 69)), .grow(limit: 200), "30 to come: now")

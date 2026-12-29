@@ -6,6 +6,88 @@ import UIKit
 import AppKit
 #endif
 
+struct VoiceActionButton: View {
+    let title: String
+    let symbol: String
+    let identifier: String
+    var confirmation = false
+    var showsTitle = false
+    var target = DS.Row.controlTarget
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if showsTitle {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 0) {
+                            Text(title).font(.callout.weight(.medium)).fixedSize()
+                            glyph
+                        }
+                        glyph
+                    }
+                } else {
+                    glyph
+                }
+            }
+            .foregroundStyle(confirmation ? DS.Palette.accent : Color.primary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(identifier)
+        .help(title)
+    }
+
+    private var glyph: some View {
+        Image(systemName: symbol)
+            .font(.title3.weight(.medium))
+            .dynamicTypeSize(...DS.Typeface.gridLargest)
+            .frame(width: target, height: target)
+    }
+}
+
+struct VoiceListeningBar: View {
+    let seconds: Int
+    let transcript: String
+    let warning: String?
+    var prompt = "Listening"
+    var cancelTitle = "Cancel dictation"
+    var finishTitle = "Insert dictation"
+    let cancel: () -> Void
+    let finish: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: DS.Space.xs) {
+            VoiceActionButton(title: cancelTitle, symbol: "xmark", identifier: "voice.cancel", action: cancel)
+            if !typeSize.isAccessibilitySize {
+                Image(systemName: "waveform").foregroundStyle(.red).accessibilityHidden(true)
+            }
+            status
+            if !typeSize.isAccessibilitySize, warning == nil {
+                Text(elapsed).monospacedDigit().foregroundStyle(DS.Palette.quietText).fixedSize().accessibilityHidden(true)
+            }
+            VoiceActionButton(title: finishTitle, symbol: "checkmark.circle.fill", identifier: "voice.finish",
+                              confirmation: true, action: finish)
+        }
+        .font(.callout)
+    }
+
+    private var elapsed: String { String(format: "%d:%02d", seconds / 60, seconds % 60) }
+
+    private var status: some View {
+        Text(warning ?? (transcript.isEmpty ? prompt : transcript))
+            .lineLimit(1)
+            .truncationMode(warning == nil && !transcript.isEmpty ? .head : .tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .privacySensitive(warning == nil && !transcript.isEmpty)
+            .accessibilityLabel(warning ?? (transcript.isEmpty ? prompt : "\(prompt), \(transcript)"))
+            .accessibilityValue(elapsed)
+            .accessibilityIdentifier(warning == nil ? "voice.listening" : "voice.listening.warning")
+    }
+}
+
 struct VoiceControls: View {
     @ObservedObject var voice: VoiceSession
     var conversation = false
@@ -15,135 +97,144 @@ struct VoiceControls: View {
     var recordsOnRestart = true
 
     var body: some View {
-        HStack(spacing: 8) {
-            switch voice.phase {
-            case .idle:
-                mic
+        HStack(spacing: DS.Space.s) {
+            if case .listening(let seconds) = voice.phase {
+                VoiceListeningBar(seconds: seconds, transcript: voice.partialTranscript, warning: voice.healthWarning,
+                                  cancelTitle: cancelTitle, finishTitle: conversation ? "Ask now" : "Insert dictation",
+                                  cancel: voice.cancel, finish: voice.finish)
+            } else if voice.phase == .idle {
                 if let dismissKeyboard {
-                    Spacer()
-                    icon("Dismiss keyboard", "keyboard.chevron.compact.down", "voice.dismiss", action: dismissKeyboard)
+                    VoiceActionButton(title: "Dismiss keyboard", symbol: "keyboard.chevron.compact.down",
+                                      identifier: "voice.dismiss", action: dismissKeyboard)
                 }
-            case .preparing:
-                progress("Preparing…")
-            case .optimizing:
-                progress("Optimizing dictation…")
-            case .offer(let bytes):
-                Button { voice.install(bytes: bytes) } label: {
-                    Text("Download dictation · \(size(bytes))")
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("voice.download")
-                Spacer(minLength: 0)
-            case .downloading(let done, let total):
-                if done == total {
-                    progress("Finishing setup…")
-                } else {
-                    ProgressView(value: Double(done), total: Double(total))
-                        .accessibilityLabel("Downloading dictation")
-                    Text("\(size(done)) / \(size(total))").font(.footnote).monospacedDigit()
-                }
-            case .installed:
-                Text("Ready offline")
                 Spacer(minLength: 0)
                 mic
-            case .listening(let seconds):
-                Image(systemName: "waveform").foregroundStyle(.red).accessibilityHidden(true)
-                if let warning = voice.healthWarning {
-                    Text(warning)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("voice.listening.warning")
-                } else if voice.partialTranscript.isEmpty {
-                    Text("Listening").accessibilityIdentifier("voice.listening")
-                } else {
-                    Text(voice.partialTranscript)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                        .accessibilityIdentifier("voice.listening")
-                }
-                Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
-                    .monospacedDigit().foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                icon(conversation ? "Ask now" : "Insert dictation", "checkmark.circle.fill", "voice.finish",
-                     action: voice.finish)
-            case .stopping:
-                Image(systemName: "waveform").foregroundStyle(.red).accessibilityHidden(true)
-                Text("Stopping…").accessibilityIdentifier("voice.stopping")
-                Spacer(minLength: 0)
-            case .transcribing:
-                progress("Transcribing…")
-            case .awaitingInsertion(let issue):
-                let message = issue == .selection ? "Place cursor" : issue == .rejected ? "Edit refused" : ""
-                ViewThatFits {
-                    HStack {
-                        if !message.isEmpty { Text(message).font(.footnote).fixedSize() }
-                        Spacer(minLength: 0)
-                        insertButton(appendToDraft ? "Append to Draft" : "Insert at Cursor").fixedSize()
-                    }
-                    HStack {
-                        if !message.isEmpty {
-                            Text(message).font(.footnote).lineLimit(1).minimumScaleFactor(0.65).padding(.trailing, 8)
-                        }
-                        Spacer(minLength: 0)
-                        insertButton(appendToDraft ? "Append" : "Insert").layoutPriority(1)
-                    }
-                }
-            case .checkInsertion:
-                Text("Check the edit").lineLimit(1).minimumScaleFactor(0.7).accessibilityIdentifier("voice.check_edit")
-                Spacer(minLength: 0)
-            case .waiting:
-                progress("Thinking…")
-            case .speaking:
-                Text("Speaking").accessibilityIdentifier("voice.speaking")
-                Spacer(minLength: 0)
-                Button(action: voice.interruptReply) {
-                    Text("Interrupt").frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("voice.interrupt")
-            case .denied:
-                Text("Microphone off")
-                Spacer(minLength: 0)
-                #if os(iOS)
-                Link("Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
-                #else
-                Link("System Settings", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
-                #endif
-            case .failed(let reason):
-                let record = recordsOnRestart && voice.lastRecoveryID == nil
-                let label = record ? "Record Again" : "Retry"
-                ViewThatFits {
-                    HStack {
-                        Text(reason).font(.footnote).fixedSize().accessibilityIdentifier("voice.failure")
-                        Spacer(minLength: 0)
-                        Button(action: retry) {
-                            Text(label).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                        }.fixedSize()
-                    }
-                    HStack {
-                        Text(reason == VoiceFailure.interrupted.localizedDescription ? "Interrupted" : reason)
-                            .font(.footnote).lineLimit(1).minimumScaleFactor(0.65)
-                            .accessibilityLabel(reason).accessibilityIdentifier("voice.failure")
-                        Spacer(minLength: 0)
-                        icon(label, record ? "mic.fill" : "arrow.clockwise", "voice.retry", action: retry)
-                    }
-                }
-            }
-            if voice.phase != .idle {
-                icon(conversation ? "End conversation" : "Cancel dictation", "xmark", "voice.cancel",
-                     action: voice.cancel)
+            } else {
+                VoiceActionButton(title: cancelTitle, symbol: "xmark", identifier: "voice.cancel", action: voice.cancel)
+                activity
             }
         }
+        .frame(minHeight: DS.Row.controlTarget)
+        #if os(macOS)
+        .buttonStyle(.bordered)
+        #else
         .buttonStyle(.borderless)
-        .lineLimit(2)
+        #endif
+        .lineLimit(1)
         .font(.callout)
     }
 
-    private func insertButton(_ label: String) -> some View {
-        Button(action: voice.insertAtCursor) {
-            Text(label).lineLimit(1).minimumScaleFactor(0.7)
-                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    private var cancelTitle: String {
+        switch voice.phase {
+        case .installed, .denied, .failed, .offer, .checkInsertion: return "Dismiss"
+        case .downloading: return "Cancel download"
+        case .optimizing: return "Cancel setup"
+        default: return conversation ? "End conversation" : "Cancel dictation"
         }
-        .accessibilityLabel(appendToDraft ? "Append to Draft" : "Insert at Cursor")
+    }
+
+    @ViewBuilder private var activity: some View {
+        switch voice.phase {
+        case .idle, .listening:
+            EmptyView()
+        case .preparing:
+            progress("Preparing…")
+        case .optimizing:
+            progress("Optimizing…")
+        case .offer(let bytes):
+            let action = conversation ? "Download and talk" : "Download and dictate"
+            Spacer(minLength: 0)
+            Button { voice.install(bytes: bytes) } label: {
+                ViewThatFits {
+                    Text("\(action) · \(size(bytes))").fixedSize()
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text(action)
+                        Text(size(bytes)).font(.caption)
+                    }
+                    .fixedSize()
+                    HStack(spacing: DS.Space.xs) {
+                        Image(systemName: "arrow.down.circle").dynamicTypeSize(...DS.Typeface.gridLargest)
+                        Text(size(bytes))
+                        Image(systemName: conversation ? "waveform" : "mic.fill").dynamicTypeSize(...DS.Typeface.gridLargest)
+                    }
+                }
+                .frame(minHeight: DS.Row.controlTarget)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(action), \(size(bytes))")
+            .accessibilityHint("Recording begins after setup if you allow microphone access")
+            .accessibilityIdentifier("voice.download")
+        case .downloading(let done, let total):
+            if done >= total {
+                progress("Finishing setup…")
+            } else {
+                ProgressView(value: Double(done), total: Double(max(1, total)))
+                    .accessibilityLabel("Downloading dictation")
+                ViewThatFits(in: .horizontal) {
+                    Text("\(size(done)) / \(size(total))").fixedSize()
+                    Text(Double(done) / Double(max(1, total)), format: .percent.precision(.fractionLength(0)))
+                }
+                .font(.footnote).monospacedDigit()
+            }
+        case .installed:
+            Text("Ready offline")
+            Spacer(minLength: 0)
+            if recordsOnRestart { mic }
+        case .stopping:
+            Text("Stopping…").accessibilityIdentifier("voice.stopping")
+            Spacer(minLength: 0)
+        case .transcribing:
+            progress("Transcribing…")
+        case .awaitingInsertion(let issue):
+            let message = issue == .selection ? "Selection changed" : issue == .rejected ? "Edit refused" : ""
+            if !message.isEmpty { Text(message).font(.footnote) }
+            Spacer(minLength: 0)
+            insertButton.layoutPriority(1)
+        case .checkInsertion:
+            Text("Check the edit").accessibilityIdentifier("voice.check_edit")
+            Spacer(minLength: 0)
+        case .waiting:
+            progress("Thinking…")
+        case .speaking:
+            Text("Speaking").accessibilityIdentifier("voice.speaking")
+            Spacer(minLength: 0)
+            Button(action: voice.interruptReply) {
+                Text("Interrupt").frame(minHeight: DS.Row.controlTarget).contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("voice.interrupt")
+        case .denied:
+            Text("Microphone off")
+            Spacer(minLength: 0)
+            #if os(iOS)
+            Link("Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
+                .frame(minHeight: DS.Row.controlTarget)
+            #else
+            Link("System Settings", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+            #endif
+        case .failed(let reason):
+            let record = recordsOnRestart && voice.lastRecoveryID == nil
+            let label = record ? "Record Again" : "Retry"
+            Text(reason == VoiceFailure.interrupted.localizedDescription ? "Interrupted" : reason)
+                .font(.footnote)
+                .accessibilityLabel(reason)
+                .accessibilityIdentifier("voice.failure")
+                .help(reason)
+            Spacer(minLength: 0)
+            VoiceActionButton(title: label, symbol: record ? "mic.fill" : "arrow.clockwise",
+                              identifier: "voice.retry", action: retry)
+        }
+    }
+
+    private var insertButton: some View {
+        let title = appendToDraft ? "Append to Draft" : "Insert at Cursor"
+        return Button(action: voice.insertAtCursor) {
+            ViewThatFits(in: .horizontal) {
+                Text(title).fixedSize()
+                Text(appendToDraft ? "Append" : "Insert")
+            }
+            .frame(minWidth: DS.Row.controlTarget, minHeight: DS.Row.controlTarget).contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
         .accessibilityIdentifier(appendToDraft ? "voice.append_to_draft" : "voice.insert_at_cursor")
     }
 
@@ -156,21 +247,10 @@ struct VoiceControls: View {
     }
 
     private var mic: some View {
-        icon(conversation ? "Talk to Banana" : "Dictate", conversation ? "waveform.circle.fill" : "mic.fill",
-             conversation ? "assistant.voice" : "voice.dictate", action: start)
-    }
-
-    private func icon(_ label: String, _ symbol: String, _ id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.title2)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .foregroundStyle(symbol == "xmark" ? Color.secondary : Color.accentColor)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(id)
+        VoiceActionButton(title: conversation ? "Talk to Banana" : "Dictate",
+                          symbol: conversation ? "waveform" : "mic.fill",
+                          identifier: conversation ? "assistant.voice" : "voice.dictate", showsTitle: true, action: start)
+            .accessibilityHint(conversation ? "Ask a question out loud" : "Insert speech as text without sending")
     }
 
     @ViewBuilder private func progress(_ title: String) -> some View {
@@ -189,6 +269,8 @@ struct DictationSettings: View {
     @ObservedObject private var vocabulary = VoiceVocabulary.shared
     @ObservedObject private var recovery = DictationRecoveryStore.shared
     @State private var status: DictationModel.Status?
+    @State private var specialization: String?
+    @AppStorage(DictationResidency.optimizedModelKey) private var optimizedModel = ""
     @State private var failure: String?
     @State private var confirming = false
     @State private var newTerm = ""
@@ -208,8 +290,16 @@ struct DictationSettings: View {
 
     var body: some View {
         Group {
-            Section("Offline dictation") {
+            Section {
                 if case .ready = status {
+                    if voice.phase != .idle {
+                        VoiceControls(voice: voice, start: voice.optimizeInstalledModel, recordsOnRestart: false)
+                    } else if let specialization, optimizedModel != specialization {
+                        Button("Optimize for this device", action: voice.optimizeInstalledModel)
+                            .disabled(VoiceSession.inUse)
+                            .accessibilityHint("Prepare offline dictation without turning on the microphone")
+                            .accessibilityIdentifier("voice.settings.optimize")
+                    }
                     Button("Remove dictation model", role: .destructive) { confirming = true }
                         .confirmationDialog("Remove offline dictation?", isPresented: $confirming) {
                             Button("Remove", role: .destructive) {
@@ -221,12 +311,13 @@ struct DictationSettings: View {
                                 }
                             }
                         }
-                        .disabled(VoiceSession.inUse)
+                        .disabled(VoiceSession.inUse || voice.phase != .idle)
                 } else if case .missing(let bytes) = status {
                     if voice.phase == .idle {
-                        Button("Download · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))") {
+                        Button("Download and optimize · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))") {
                             voice.install(bytes: bytes)
                         }
+                        .accessibilityHint("Prepare offline dictation without turning on the microphone")
                         .accessibilityIdentifier("voice.settings.download")
                     } else {
                         VoiceControls(voice: voice, start: { voice.install(bytes: bytes) }, recordsOnRestart: false)
@@ -311,10 +402,20 @@ struct DictationSettings: View {
                     }
                 }
                 if let failure { Text(failure) }
+            } header: {
+                if status == .ready, let specialization, optimizedModel == specialization, voice.phase == .idle {
+                    Text("Offline dictation · Optimized")
+                } else {
+                    Text("Offline dictation")
+                }
             }
             .task { await refresh() }
-            .onChange(of: voice.phase) { _, phase in
-                if phase == .installed { Task { await refresh() } }
+            .onChange(of: voice.phase) { previous, phase in
+                guard previous != .installed else { return }
+                switch phase {
+                case .idle, .failed, .installed: Task { await refresh() }
+                default: break
+                }
             }
             .onDisappear { voice.cancel() }
 
@@ -466,9 +567,13 @@ struct DictationSettings: View {
         systemDictation.refreshAccessibilityStatus()
         #endif
         do {
-            status = try await DictationModel.shared.status()
+            let phase = voice.phase
+            let current = try await DictationModel.shared.status()
+            guard !Task.isCancelled, phase == voice.phase else { return }
+            status = current
+            specialization = DictationResidency.installedSpecialization
             failure = nil
-            voice.cancel()
+            if phase == .installed { voice.cancel() }
         } catch { failure = error.localizedDescription }
     }
 }

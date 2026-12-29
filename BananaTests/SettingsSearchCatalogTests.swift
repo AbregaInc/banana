@@ -71,6 +71,15 @@ final class SettingsSearchCatalogTests: XCTestCase {
         }
     }
 
+    func testOfflinePreparationSearchRespectsVoiceAvailability() {
+        for query in ["optimize", "optimise", "speech to text"] {
+            var context = fullMacContext()
+            XCTAssertEqual(SettingsSearchCatalog.destinations(for: query, in: context).first?.page, .dictation)
+            context.build.hasVoice = false
+            XCTAssertFalse(SettingsSearchCatalog.destinations(for: query, in: context).contains { $0.page == .dictation })
+        }
+    }
+
     func testTravelSearchTargetsLocationsWithoutEnablingOtherFeatures() {
         var context = iosContext()
         context.moduleNames = ["Workouts and sleep"]

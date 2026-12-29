@@ -50,6 +50,27 @@ struct GoogleCalendar: Decodable, Identifiable, Hashable {
         overrides[id] ?? isOwnedByAccount
     }
 
+    func isVisible(for account: String, excluding excludedIDs: Set<String>) -> Bool {
+        !isDeleted && !isHidden && accountEmail.lowercased() == account.lowercased() &&
+            !excludedIDs.contains(GoogleCalendarIDs.calendarInfoID(id))
+    }
+
+    static func displayOrder(_ first: GoogleCalendar, _ second: GoogleCalendar) -> Bool {
+        let order = first.accountEmail.localizedCaseInsensitiveCompare(second.accountEmail)
+        if order != .orderedSame { return order == .orderedAscending }
+        if first.isPrimary != second.isPrimary { return first.isPrimary }
+        return first.displayTitle.localizedCaseInsensitiveCompare(second.displayTitle) == .orderedAscending
+    }
+
+    static func availabilitySources(in calendars: [GoogleCalendar], account: String,
+                                    excluding excludedIDs: Set<String>, overrides: [String: Bool]) -> [GoogleCalendar] {
+        let address = account.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !address.isEmpty else { return [] }
+        return onePerCalendar(calendars.filter {
+            $0.isVisible(for: address, excluding: excludedIDs) && $0.blocksTime(overrides: overrides)
+        })
+    }
+
     static func onePerCalendar(_ calendars: [GoogleCalendar]) -> [GoogleCalendar] {
         var kept: [String: GoogleCalendar] = [:]
         var order: [String] = []

@@ -47,6 +47,26 @@ final class HIGRulesTests: XCTestCase {
         }
     }
 
+    func testComposerDetailsAreReadableOnFilesSuggestionsAndScheduleChoices() {
+        for (scheme, backgrounds) in pages {
+            let values = environment(scheme)
+            let text = DS.Mail.composerDetail.resolve(in: values)
+            let chip = Color.primary.opacity(DS.Tint.subtle).resolve(in: values)
+            let panel = Color.primary.opacity(DS.Tint.wash).resolve(in: values)
+            let selected = DS.Palette.selection.resolve(in: values)
+            for page in backgrounds {
+                let surface = srgb(page)
+                let picker = over(surface, panel, panel.opacity)
+                let fills = [surface, over(surface, chip, chip.opacity), over(surface, selected, selected.opacity),
+                             picker, over(picker, selected, selected.opacity)]
+                for fill in fills {
+                    let label = over(fill, text, text.opacity)
+                    XCTAssertGreaterThanOrEqual(contrast(label, fill), 4.5, "\(scheme) on #\(String(page, radix: 16))")
+                }
+            }
+        }
+    }
+
     func testTheSystemsTertiaryLabelWasNotReadable() {
         let tertiary = Color(uiColor: .tertiaryLabel).resolve(in: environment(.light))
         XCTAssertLessThan(contrast(over(srgb(0xFFFFFF), tertiary, tertiary.opacity), srgb(0xFFFFFF)), 4.5)
@@ -72,6 +92,75 @@ final class HIGRulesTests: XCTestCase {
                 }
             }
             XCTAssertGreaterThanOrEqual(worst, 4.5, "\(scheme)")
+        }
+    }
+
+    func testCalendarTextResolvesAgainstTintedFillsAcrossEmphasisAndContrastStates() {
+        let states: [CalendarEmphasis] = [.quieter, .usual, .current, .attention]
+        let values = [0.0, 0.5, 1.0]
+        let colors = values.flatMap { red in
+            values.flatMap { green in values.map { blue in Color(red: red, green: green, blue: blue) } }
+        }
+        for (scheme, backgrounds) in pages {
+            let env = environment(scheme)
+            let tints = colors.map { $0.resolve(in: env) }
+            for state in states {
+                let fills = state == .quieter ? [DS.Event.quietFill] : [DS.Event.quietFill, DS.Event.fill]
+                for increased in [false, true] {
+                    let opacity = state.textOpacity(selected: false, increasedContrast: increased)
+                    let ink = Color.primary.opacity(opacity).resolve(in: env)
+                    var worst = Double.infinity
+                    for page in backgrounds {
+                        for tint in tints {
+                            for opacity in fills {
+                                let fill = over(srgb(page), tint, Float(opacity))
+                                let text = over(fill, ink, ink.opacity)
+                                worst = min(worst, contrast(text, fill))
+                            }
+                        }
+                    }
+                    XCTAssertGreaterThanOrEqual(worst, 4.5, "\(scheme) \(state) increased \(increased)")
+                }
+            }
+        }
+    }
+
+    func testFilledControlsKeepTheirLabelsReadableAcrossAccentsAndContrastSettings() {
+        for scheme in [ColorScheme.light, .dark] {
+            let env = environment(scheme)
+            let gray = DS.FilledControl(DS.Palette.quietText)
+            for colors in [DS.FilledControl.action, gray] {
+                let ink = colors.foreground.resolve(in: env)
+                let fill = colors.background.resolve(in: env)
+                XCTAssertGreaterThanOrEqual(contrast(ink, fill), 4.5, "\(scheme)")
+                XCTAssertEqual(fill.opacity, 1)
+                XCTAssertEqual(ink.opacity, 1)
+            }
+            let neutral = gray.background.resolve(in: env)
+            XCTAssertEqual(neutral.red, neutral.blue, accuracy: 0.03)
+        }
+        let levels = (0...16).map { Float($0) / 16 }
+        for increased in [false, true] {
+            var worst = Double.infinity
+            func check(_ tint: Color.Resolved) {
+                let pair = DS.FilledControl.resolve(tint, increasedContrast: increased)
+                worst = min(worst, contrast(pair.foreground, pair.background))
+            }
+            for red in levels {
+                for green in levels {
+                    for blue in levels {
+                        check(Color.Resolved(red: red, green: green, blue: blue))
+                    }
+                }
+            }
+            for hex: UInt32 in [0x0078F9, 0x067EFF, 0x007AFF, 0x6C6C70, 0x98989D, 0x48484A, 0xC7C7CC] {
+                check(srgb(hex))
+            }
+            XCTAssertGreaterThanOrEqual(worst, increased ? 7 : 4.5)
+            for hex: UInt32 in [0x000000, 0xFFFFFF] {
+                let tint = srgb(hex)
+                XCTAssertEqual(DS.FilledControl.resolve(tint, increasedContrast: increased).background, tint)
+            }
         }
     }
 

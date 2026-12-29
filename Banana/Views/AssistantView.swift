@@ -184,6 +184,7 @@ struct AssistantView: View {
 
     private func resetComposer() {
         eventContext = nil
+        noteContext = nil
         showingHistory = false
         composerState.reset(legacyKey: assistant.legacyDraftKey, selected: assistant.selected)
     }
@@ -469,14 +470,17 @@ struct AssistantView: View {
                 }
                 #endif
                 .onChange(of: assistant.workspace?.allActions.map(\.id) ?? []) { _, ids in
-                    if !ids.isEmpty { proxy.scrollTo("assistant.workspace.top", anchor: .top) }
+                    if !ids.isEmpty && compactReply == nil { proxy.scrollTo("assistant.workspace.top", anchor: .top) }
+                }
+                .onChange(of: compactReply?.id) { _, id in
+                    if id != nil { proxy.scrollTo("assistant.reply.top", anchor: .top) }
                 }
                 #if BANANA_MODULE_FOOD
                 .onChange(of: assistant.surface?.draftID) { _, id in
                     if id != nil { proxy.scrollTo("assistant.copy.top", anchor: .top) }
                 }
                 .onChange(of: assistant.surface != nil) { _, visible in
-                    if visible { proxy.scrollTo("assistant.surface.top", anchor: .top) }
+                    if visible && compactReply == nil { proxy.scrollTo("assistant.surface.top", anchor: .top) }
                 }
                 #endif
             }
@@ -574,11 +578,6 @@ struct AssistantView: View {
         return "checkmark"
     }
 
-    private var currentReply: AssistantMessage? {
-        guard let user = assistant.messages.lastIndex(where: { $0.role == "user" }) else { return nil }
-        return assistant.messages.suffix(from: assistant.messages.index(after: user)).last(where: { $0.role == "assistant" })
-    }
-
     @ViewBuilder private var workspaceStack: some View {
         #if os(macOS)
         LazyVStack(alignment: .leading, spacing: 20) { workspaceContent }
@@ -619,11 +618,19 @@ struct AssistantView: View {
 
     private var hasObject: Bool { (bodyAccess.fitnessEligible && assistant.hasSurface) || !visibleActions.isEmpty }
 
+    private var compactReply: AssistantMessage? {
+        guard panelClose == nil, hasObject else { return nil }
+        #if !os(macOS)
+        if sizeClass == .regular { return nil }
+        #endif
+        return AssistantMessage.currentReply(in: assistant.messages)
+    }
+
     @ViewBuilder private var workspaceContent: some View {
         if hasObject {
             if panelClose != nil { conversationMessages }
-            else if let reply = currentReply {
-                AssistantReplyText(reply.text).equatable()
+            else if let reply = compactReply {
+                messageView(reply).id("assistant.reply.top")
             }
             objectContent(showsRequest: panelClose == nil)
             if panelClose == nil { conversationDisclosure }
@@ -642,9 +649,10 @@ struct AssistantView: View {
                 AssistantWorkspaceView(action: action, request: showsRequest && index == 0 ? action.sourceRequest : nil)
                     .id(action.id)
             }
-        } else {
-            nutritionContent
         }
+        #if BANANA_MODULE_FOOD
+        if actions.isEmpty || assistant.surface?.hasMealReview == true { nutritionContent }
+        #endif
     }
 
     @ViewBuilder private var nutritionContent: some View {
@@ -872,6 +880,7 @@ struct AssistantView: View {
         PageChrome.shared.agentPrefill = nil
         searchOrigin = request.text
         eventContext = nil
+        noteContext = nil
         if request.submit {
             composerState.setPendingQuestion(request.text)
             submitPendingQuestion()
@@ -1288,7 +1297,7 @@ private struct SpokenAssistantInput: View {
     @ViewBuilder private var macDictationControls: some View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: DS.Space.s) {
-            if case .awaitingInsertion = dictation.phase, !text.isEmpty {
+            if !text.isEmpty {
                 Text(text).lineLimit(2).truncationMode(.head).privacySensitive()
             }
             VoiceControls(voice: dictation, start: startMacDictation, appendToDraft: true)
@@ -1342,62 +1351,89 @@ private struct SpokenAssistantInput: View {
 
     private func start() {
         let owner = assistant.historyOwner, selection = assistant.selected
+        let session = assistant.spokenLifetime.session
         let origin = AssistantVoiceContext(owner: owner, conversation: selection, scope: scope())
         voice.start(
             conversation: true,
             hints: conversationHints(),
-            onInterrupt: { Task { await assistant.stop() } }
+            onInterrupt: { assistant.interruptSpokenReply(in: session) }
         ) { question, pushDelta in
-            guard owner == assistant.historyOwner, selection == assistant.selected, scope() == origin.scope, text.isEmpty else {
+            guard let revision = assistant.spokenLifetime.current(in: session),
+                  owner == assistant.historyOwner, selection == assistant.selected,
+                  scope() == origin.scope, text.isEmpty else {
                 throw VoiceFailure.changed
             }
             let prompt = question.trimmingCharacters(in: .whitespacesAndNewlines) + origin.scope
             let previous = assistant.messages.last(where: { $0.role == "user" })?.id
             let previousWorkspace = assistant.workspace
+            #if BANANA_MODULE_FOOD
+            let previousSurface = assistant.surface
+            #endif
             let receipt = await assistant.sendSpoken(prompt)
             try Task.checkCancellation()
-            if receipt == .review {
+            guard revision == assistant.spokenRevision else { throw VoiceFailure.changed }
+            if receipt.outcome == .review {
                 let current = AssistantVoiceContext(owner: assistant.historyOwner, conversation: assistant.selected, scope: scope())
                 guard let transcript = origin.review(question, current: current, composer: text) else { throw VoiceFailure.changed }
                 text = transcript
                 focusReview = true
                 throw VoiceSession.ReviewRequired()
             }
-            guard receipt == .accepted else { throw VoiceFailure.answer }
+            guard receipt.outcome == .accepted, let input = receipt.input else { throw VoiceFailure.answer }
             var preview = SpokenPreview()
             let streamObserver = AssistantStreamingState.shared.$text
+                .filter { _ in assistant.previewOrigin?.matches(conversation: selection, input: input) == true }
                 .receive(on: DispatchQueue.main)
                 .sink { markdown in
-                    guard owner == assistant.historyOwner, selection == assistant.selected,
-                          assistant.error == nil, let delta = preview.delta(markdown) else { return }
+                    guard revision == assistant.spokenRevision, owner == assistant.historyOwner, selection == assistant.selected,
+                          assistant.busy, assistant.error == nil,
+                          (try? AssistantSpokenResult.arrived(input: input, prompt: prompt, previous: previous, messages: assistant.messages)) == true,
+                          let delta = preview.delta(markdown) else { return }
                     pushDelta(delta)
                 }
             defer { streamObserver.cancel() }
-            for await busy in assistant.$busy.values {
+            let updates = assistant.$busy.combineLatest(assistant.$error, assistant.$selected)
+                .receive(on: DispatchQueue.main)
+                .timeout(.seconds(120), scheduler: DispatchQueue.main)
+            for await _ in updates.values {
                 try Task.checkCancellation()
-                guard owner == assistant.historyOwner, selection == assistant.selected, assistant.error == nil else {
+                guard revision == assistant.spokenRevision, owner == assistant.historyOwner,
+                      selection == assistant.selected, assistant.error == nil else {
                     throw VoiceFailure.answer
                 }
-                if busy { continue }
-                guard let index = assistant.messages.lastIndex(where: { $0.role == "user" }),
-                      assistant.messages[index].id != previous, assistant.messages[index].text == prompt else {
-                    throw VoiceFailure.answer
+                guard !assistant.busy,
+                      try AssistantSpokenResult.arrived(input: input, prompt: prompt, previous: previous, messages: assistant.messages) else { continue }
+                let reply = try AssistantSpokenResult.resolve(
+                    prompt: prompt, previous: previous, messages: assistant.messages,
+                    workspace: assistant.workspace, previousWorkspace: previousWorkspace,
+                    answer: { response in
+                        if response.requiresBodyAccess == true,
+                           !ModuleStore.shared.fitnessEligible || !FeatureAccessStore.fitnessAllowed {
+                            throw VoiceFailure.answer
+                        }
+                        if let agenda = response.agenda {
+                            return AssistantAgendaReply.description(agenda, locale: .current)
+                        }
+                        if let card = response.card, response.text.isEmpty { return card.title }
+                        guard response.role == "assistant" || response.card != nil else { return nil }
+                        guard !response.text.isEmpty else { throw VoiceFailure.answer }
+                        if let spoken = response.spokenText, !spoken.isEmpty { return spoken }
+                        return SpokenFormatter.plainSpeech(fromMarkdown: response.text)
+                    }
+                ) {
+                    #if BANANA_MODULE_FOOD
+                    return assistant.surface?.spokenResult(since: previousSurface,
+                        allowed: ModuleStore.shared.fitnessEligible && FeatureAccessStore.fitnessAllowed) { id in
+                        WellnessStore.shared.meals.contains { $0.id == id }
+                    }
+                    #else
+                    return nil
+                    #endif
                 }
-                if assistant.workspace?.hasNewProposal(for: prompt, since: previousWorkspace) == true {
-                    return preview.remaining("There’s a proposal to review.")
-                }
-                guard let response = assistant.messages.dropFirst(index + 1).last(where: {
-                    $0.role == "assistant" || $0.agenda != nil || $0.card != nil
-                }) else { throw VoiceFailure.answer }
-                if let agenda = response.agenda {
-                    return preview.remaining(AssistantAgendaReply.description(agenda, locale: .current))
-                }
-                if let card = response.card, response.text.isEmpty { return preview.remaining(card.title) }
-                guard !response.text.isEmpty else { throw VoiceFailure.answer }
-                let finalPlain = SpokenFormatter.plainSpeech(fromMarkdown: response.text)
-                return preview.remaining(finalPlain)
+                return preview.remaining(reply)
             }
-            throw CancellationError()
+            try Task.checkCancellation()
+            throw VoiceFailure.answer
         }
     }
 }

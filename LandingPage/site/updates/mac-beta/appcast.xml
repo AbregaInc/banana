@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.1.0 (266)</title>
-      <description>Sign in first on a new device and your settings, email and calendars come with you.</description>
+      <title>Banana Beta 1.1.0 (267)</title>
+      <description>See more of your message while editing recipients, switching senders and adding attachments.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-266/Banana.dmg" length="423123022" type="application/octet-stream" sparkle:version="266" sparkle:shortVersionString="1.1.0" sparkle:edSignature="mkg3wC4B0h9RPhv2t6CC38WQDgJaVISZ0tPiVDiphUFgiN2pMj//6qLx1tIi+yD1ItFHlqjQFg0VhbDOh97SDw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-267/Banana.dmg" length="423801172" type="application/octet-stream" sparkle:version="267" sparkle:shortVersionString="1.1.0" sparkle:edSignature="mw5mnbO4vwwE9nsDV4vu94/+0c43W/KLmtc1i63EFAuzMhyylQwUVy2woUy3OnbKJH7y74P3LELkTmOILNz/Aw==" />
     </item>
   </channel>
 </rss>

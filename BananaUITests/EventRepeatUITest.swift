@@ -94,6 +94,50 @@ final class EventRepeatUITest: XCTestCase {
         XCTAssertFalse(element(app, "event.repeatDay.TU").isSelected)
     }
 
+    func testQuickTimeEditExpandsWithoutLosingTheDraftOrSaving() {
+        let app = launch(["--event-editor", "--event-editor-single"])
+        XCTAssertTrue(app.navigationBars["Edit event"].waitForExistence(timeout: 8))
+        let more = app.buttons["eventEditor.more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "eventEditor.save").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "sheet.cancel").count, 1)
+        XCTAssertFalse(element(app, "eventEditor.calendar").exists)
+        keep(app, "Time adjustment")
+        reveal(more, in: app)
+        more.tap()
+        XCTAssertTrue(element(app, "eventEditor.calendar").waitForExistence(timeout: 3))
+        let title = app.textFields["eventEditor.title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 3))
+        title.tap()
+        title.typeText(" local")
+        XCTAssertTrue((title.value as? String)?.contains("local") == true)
+        app.buttons["sheet.cancel"].firstMatch.tap()
+        let discard = app.buttons["sheet.discardEdits"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 4))
+        discard.tap()
+        XCTAssertTrue(app.staticTexts["eventEditorPreview.behind"].waitForExistence(timeout: 4))
+    }
+
+    func testUnavailableCalendarKeepsOptionsOpenAndSaveDisabled() {
+        let app = launch(["--event-editor", "--event-editor-single", "--event-editor-unavailable"])
+        XCTAssertTrue(element(app, "eventEditor.unavailable").waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["eventEditor.more"].exists)
+        XCTAssertFalse(app.buttons["eventEditor.save"].isEnabled)
+        keep(app, "Calendar unavailable")
+        app.buttons["sheet.cancel"].firstMatch.tap()
+    }
+
+    func testAccessibilityTextOpensTheEntireTimeEditor() {
+        let app = launch(["--event-editor", "--event-editor-single",
+                          "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(element(app, "eventEditor.title").waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["eventEditor.more"].exists)
+        let repeatRow = element(app, "eventEditor.recurrence")
+        reveal(repeatRow, in: app)
+        XCTAssertTrue(repeatRow.exists)
+        keep(app, "Expanded time edit at large text")
+    }
+
     func testEditorSchedulingMenusExposeSelectionAndKeepBothAlerts() {
         let app = launch(["--event-editor"])
         XCTAssertTrue(app.navigationBars["Edit event"].waitForExistence(timeout: 8))

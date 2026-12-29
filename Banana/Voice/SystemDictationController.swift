@@ -111,6 +111,23 @@ final class DictationHUDLifecycle {
         showTransient(.offerModel(bytes), dismissAfter: .seconds(8))
     }
 
+    func prepareOfflineModel(bytes: Int64, using environment: VoiceEnvironment) {
+        startModelDownload(bytes: bytes) { report in
+            try await PerformanceTelemetry.shared.measure(.dictationSetup, source: .system) {
+                let status = try await environment.status()
+                try Task.checkCancellation()
+                if case .missing = status {
+                    try await PerformanceTelemetry.shared.measure(.dictationInstall, source: .system) {
+                        try await environment.install(report)
+                    }
+                    try Task.checkCancellation()
+                }
+                report(bytes)
+                try await environment.optimize()
+            }
+        }
+    }
+
     func startModelDownload(
         bytes: Int64,
         install: @escaping @MainActor (_ report: @escaping @Sendable (Int64) -> Void) async throws -> Void
@@ -149,7 +166,8 @@ final class DictationHUDLifecycle {
                 self.showTransient(.ready, dismissAfter: self.readyDismissDelay)
             } catch {
                 guard self.downloadGeneration == generation, !Task.isCancelled else { return }
-                self.showPersistent(.failed(error.localizedDescription, retry: .downloadModel(bytes)))
+                let message = error is CancellationError ? VoiceEnvironment.interruptedSetup : error.localizedDescription
+                self.showPersistent(.failed(message, retry: .downloadModel(bytes)))
             }
         }
     }
@@ -302,14 +320,7 @@ final class SystemDictationController: ObservableObject {
     }
 
     func downloadModelFromHUD(bytes: Int64) {
-        hudLifecycle.startModelDownload(bytes: bytes) { report in
-            try await PerformanceTelemetry.shared.measure(.dictationSetup, source: .system) {
-                try await PerformanceTelemetry.shared.measure(.dictationInstall, source: .system) {
-                    try await DictationModel.shared.install(report: report)
-                }
-                try await DictationModel.shared.prewarmIfInstalled()
-            }
-        }
+        hudLifecycle.prepareOfflineModel(bytes: bytes, using: .live)
     }
 
     func retryRecoveryFromHUD(_ id: UUID) {
@@ -387,7 +398,6 @@ final class SystemDictationController: ObservableObject {
             activeHandsFree = true
             if case .listening(let seconds, _) = hudPhase {
                 hudLifecycle.updatePhase(.listening(seconds: seconds, handsFree: true))
-                hud.repositionIfVisible()
             }
         case .stopAndCommit:
             finishRequested = true
@@ -469,6 +479,12 @@ final class SystemDictationController: ObservableObject {
                 showTransientPhase(.failed("Choose a non-private text field", retry: nil), dismissAfterSeconds: 5)
                 return
             }
+            guard !finishRequested else {
+                timing.recording("cancelled")
+                hudLifecycle.dismiss()
+                return
+            }
+            hud.avoidCaret(in: targetProbe)
             let hints = VoiceVocabulary.shared.effectiveTerms(
                 hints: targetProbe.snapshot.map { VoiceVocabulary.extractContextHints(from: $0.value) } ?? []
             )
@@ -495,7 +511,6 @@ final class SystemDictationController: ObservableObject {
             let live = LiveDictation(hints: hints) { [weak self] partial in
                 guard let self, case .listening = self.hudPhase else { return }
                 self.partialTranscript = partial
-                self.hud.repositionIfVisible()
             }
             defer { live.cancel() }
 
@@ -511,11 +526,9 @@ final class SystemDictationController: ObservableObject {
                     if case .listening(let prevSec, let prevHF) = hudPhase,
                        prevSec != seconds || prevHF != activeHandsFree {
                         hudLifecycle.updatePhase(.listening(seconds: seconds, handsFree: activeHandsFree))
-                        hud.repositionIfVisible()
                     }
                     if healthWarning != warning {
                         healthWarning = warning
-                        hud.repositionIfVisible()
                     }
 
                     live.observe(

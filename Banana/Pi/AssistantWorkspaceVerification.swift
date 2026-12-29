@@ -171,6 +171,24 @@ import Foundation
             }
             guard rejected == 5 else { throw AssistantFailure(message: "Native workspace validation accepted malformed fields") }
             report["nativeInvalidInputsRejected"] = rejected
+            let scoped = try await AssistantWorkspace.prepare(
+                ["kind": "search", "query": marker, "section": AppSection.notes.rawValue], operation: UUID().uuidString
+            )
+            guard scoped.section == AppSection.notes.rawValue, let results = scoped.results,
+                  results.contains(where: { $0.id == "note:\(id)" }),
+                  results.allSatisfy({ $0.section == AppSection.notes.rawValue }) else {
+                throw AssistantFailure(message: "A notes search missed the requested note or included an unrelated section.")
+            }
+            for section in ["", "unavailable"] {
+                var denied = false
+                do {
+                    _ = try await AssistantWorkspace.prepare(
+                        ["kind": "search", "section": section, "query": "a"], operation: UUID().uuidString
+                    )
+                } catch is AssistantFailure { denied = true }
+                guard denied else { throw AssistantFailure(message: "Unsupported search section was accepted.") }
+            }
+            report["scopedSearch"] = true
             await assistant.newConversation()
             try await send("Create an event called Pi Integration Dinner tomorrow.", assistant, allowRecoveredToolError: true)
             let clarification = assistant.messages.last(where: { $0.role == "assistant" })?.text ?? ""

@@ -297,6 +297,35 @@ final class MailLocalSearchTests: XCTestCase {
         }
     }
 
+    func testSearchChipsUseTheSameIndexedFlagsForLocalAndReconciledThreads() async throws {
+        let stores = try await makeReader(count: 8).stores
+        try await stores.index.write { db in
+            try db.execute(sql: "UPDATE thread SET flags = (thread_pk % 4) * ?, unread_count = (thread_pk > 4)",
+                           arguments: [MailThreadFlags.hasAttachment.rawValue])
+        }
+        let inputs: [(Set<MailFilter>, [Int64])] = [
+            ([.files], [1, 3, 5, 7]), ([.invites], [2, 3, 6, 7]),
+            ([.files, .invites], [3, 7]), ([.unread, .invites, .files], [7])
+        ]
+        for (filters, expected) in inputs {
+            try await stores.index.read { db in
+                let query = MailLocalSearchQuery(text: "budget", account: nil, filters: filters)
+                let listed = (1...8).map { (account: $0.isMultiple(of: 2) ? "a@example.com" : "b@example.com", thread: "t\($0)") }
+                let merged = try MailIndexReader.threads(listed, filters: filters, before: nil, allowedAccounts: nil, in: db)
+                XCTAssertEqual(merged.map(\.threadPK).sorted(), expected)
+                for threshold in [1, 100] {
+                    let hits = try MailIndexReader.search(query, in: db, newestFirstFrom: threshold)
+                    XCTAssertEqual(hits.map(\.threadPK).sorted(), expected)
+                    let statement = try XCTUnwrap(MailIndexReader.searchStatement(query, in: db, newestFirstFrom: threshold))
+                    let plan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + statement.sql, arguments: statement.arguments)
+                        .map { $0["detail"] as String }.joined(separator: "\n")
+                    XCTAssertTrue(plan.contains("SCAN mail_header_search VIRTUAL TABLE"), plan)
+                    XCTAssertTrue(plan.contains(threshold == 1 ? "thread_by_date" : "SEARCH t USING INTEGER PRIMARY KEY"), plan)
+                }
+            }
+        }
+    }
+
     func testCommonWordsWalkThreadsNewestFirstAndRareWordsStartFromTheirMatches() async throws {
         let reader = try await makeReader()
         let plans = try await reader.stores.index.read { db in

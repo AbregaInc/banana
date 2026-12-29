@@ -243,7 +243,7 @@ enum SettingsSearchCatalog {
         var list: [SettingsSearchEntry] = []
 
         if context.build.hasVoice {
-            list.append(.init(title: "Offline dictation", page: .dictation, keywords: ["voice", "speech", "model", "download"]))
+            list.append(.init(title: "Offline dictation", page: .dictation, keywords: ["voice", "speech", "model", "download", "optimize", "optimise", "speech to text"]))
             list.append(.init(title: "Personal vocabulary", page: .dictation, keywords: ["words", "term", "names"], anchor: "voice.vocabulary"))
             list.append(.init(title: "Spoken shortcuts", page: .dictation, keywords: ["expansion", "phrase"], anchor: "voice.shortcuts"))
             list.append(.init(title: "Corrections", page: .dictation, keywords: ["replace", "heard as", "aliases", "alias"], anchor: "voice.corrections"))

@@ -5,6 +5,13 @@ enum MailRichText {
 
     static let bullet = "\u{2022} "
 
+    #if os(macOS)
+    static let editorStyle = Font.TextStyle.body
+    #else
+    static let editorStyle = Font.TextStyle.callout
+    #endif
+    static let editorFont = Font.system(editorStyle)
+
     static let fonts = EnvironmentValues().fontResolutionContext
 
     struct Mark: Equatable {
@@ -15,15 +22,30 @@ enum MailRichText {
         }
         var kind: Kind
         var length: Int
+        var depth = 0
+
+        var listDepth: Int? {
+            if case .quote = kind { return nil }
+            return depth
+        }
     }
 
     static func mark(of line: String) -> Mark? {
-        let characters = Array(line)
-        guard let first = characters.first else { return nil }
-        if (first == "\u{2022}" || first == "-"), characters.count >= 2, characters[1] == " " {
-            return Mark(kind: .bullet, length: 2)
+        var depth = 0
+        var content = line[...]
+        while depth < MailList.maxDepth {
+            if content.hasPrefix(MailList.indent) { content = content.dropFirst(MailList.indent.count) }
+            else if content.first == "\t" { content = content.dropFirst() }
+            else { break }
+            depth += 1
         }
-        if first == ">" {
+        let indent = line.distance(from: line.startIndex, to: content.startIndex)
+        guard let first = content.first else { return nil }
+        let characters = Array(content)
+        if (first == "\u{2022}" || first == "-"), characters.count >= 2, characters[1] == " " {
+            return Mark(kind: .bullet, length: indent + 2, depth: depth)
+        }
+        if depth == 0, first == ">" {
             var index = 0
             var depth = 0
             while index < characters.count {
@@ -46,9 +68,28 @@ enum MailRichText {
         }
         if digits > 0, characters.count > digits + 1, characters[digits] == ".", characters[digits + 1] == " " {
             let number = Int(String(characters[0..<digits])) ?? 1
-            return Mark(kind: .number(number), length: digits + 2)
+            return Mark(kind: .number(number), length: indent + digits + 2, depth: depth)
         }
         return nil
+    }
+
+    static func hasNoWords(_ text: AttributedString) -> Bool {
+        let characters = text.characters
+        var start = characters.startIndex
+        while start < characters.endIndex {
+            let rest = characters[start...]
+            let prefix = rest.prefix(16).prefix(while: { !$0.isNewline })
+            let skip = mark(of: String(prefix))?.length ?? 0
+            var position = rest.index(start, offsetBy: skip)
+            while position < characters.endIndex {
+                let character = characters[position]
+                if !character.isWhitespace && character != "\u{FFFC}" { return false }
+                position = characters.index(after: position)
+                if character.isNewline { break }
+            }
+            start = position
+        }
+        return true
     }
 
     static func text(_ attributed: AttributedString) -> MailText {
@@ -93,8 +134,8 @@ enum MailRichText {
         }
         let kind: MailTextBlock.Kind
         switch mark.kind {
-        case .bullet: kind = .item(ordered: false, depth: 0, number: nil)
-        case .number(let number): kind = .item(ordered: true, depth: 0, number: number)
+        case .bullet: kind = .item(ordered: false, depth: mark.depth, number: nil)
+        case .number(let number): kind = .item(ordered: true, depth: mark.depth, number: number)
         case .quote(let depth): kind = .quote(depth: depth)
         }
         return MailTextBlock(kind: kind, runs: merged(dropping(mark.length, from: line)))
@@ -131,27 +172,21 @@ enum MailRichText {
 
     static func attributed(_ text: MailText) -> AttributedString {
         var out = AttributedString()
-        var numbered = 0
+        var list = MailList()
         for (index, block) in text.blocks.enumerated() {
             if index > 0 { out.append(AttributedString("\n")) }
             var mark = ""
             switch block.kind {
-            case .item(let ordered, _, let number):
-                if ordered {
-                    numbered = number ?? (numbered + 1)
-                    mark = "\(numbered). "
-                } else {
-                    numbered = 0
-                    mark = bullet
-                }
+            case .item(let ordered, let depth, let number):
+                mark = list.marker(ordered: ordered, depth: depth, number: number, bullet: bullet)
             case .quote(let depth):
-                numbered = 0
+                list = MailList()
                 mark = String(repeating: ">", count: max(depth, 1)) + " "
             case .rule:
-                numbered = 0
+                list = MailList()
                 mark = "---"
             default:
-                numbered = 0
+                list = MailList()
             }
             out.append(AttributedString(mark))
             for run in block.runs {
@@ -165,7 +200,7 @@ enum MailRichText {
         var piece = AttributedString(run.text)
         let isBold = bold || run.style.contains(.bold)
         let isItalic = run.style.contains(.italic)
-        if isBold || isItalic { piece.font = Font.body.bold(isBold).italic(isItalic) }
+        if isBold || isItalic { piece.font = editorFont.bold(isBold).italic(isItalic) }
         if run.style.contains(.underline) { piece.underlineStyle = .single }
         if let link = MailBodyHTML.safeLink(run.link) { piece.link = link }
         return piece

@@ -416,8 +416,8 @@ private struct MailScreen: View {
     #endif
 
     @State private var detailsSheet: MailReaderModel?
+    @State private var invitationDay: MailInvitationDay?
     @State private var composerHost: MailConversationID?
-    @State private var confirmingComposerDiscard = false
     @State private var onScreen = false
     @State private var screenID = UUID()
     @Environment(\.scenePhase) private var scenePhase
@@ -486,8 +486,12 @@ private struct MailScreen: View {
                                                      wantsDetails: navigation.showsDetails && !bottomBarShell && !showsWorkspaceChat,
                                                      controlColumn: sidebar,
                                                      accessibilityText: textSize.isAccessibilitySize)
+            let canInspectDay = arrangement.detailsPlacement(besidePage: !showsWorkspaceChat,
+                                                            readerFullWidth: navigation.open != nil) == .column
             ZStack {
-                MailColumns(session: session, arrangement: arrangement, scope: navigation.scope)
+                MailColumns(session: session, arrangement: arrangement, scope: navigation.scope,
+                            invitationDay: $invitationDay)
+                    .environment(\.mailDayInspector, canInspectDay ? $invitationDay : nil)
                     .accessibilityHidden(navigation.open != nil)
                     .allowsHitTesting(navigation.open == nil)
                 #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -539,9 +543,16 @@ private struct MailScreen: View {
             #endif
             .environment(\.mailSession, session)
             .onChange(of: arrangement.showsPane, initial: true) { _, shows in
-                session.setPaneVisible(shows)
+                session.resizeReadingPane(visible: shows)
+            }
+            .onReceive(session.pane.$reader) { reader in
+                if let invitationDay, invitationDay.conversation != reader?.id { self.invitationDay = nil }
+            }
+            .onChange(of: canInspectDay) { _, available in
+                if !available { invitationDay = nil }
             }
             .onChange(of: navigation.detailsAsks) { _, _ in
+                invitationDay = nil
                 let placement = arrangement.detailsPlacement(besidePage: !bottomBarShell,
                                                              readerFullWidth: navigation.open != nil)
                 switch placement {
@@ -560,9 +571,6 @@ private struct MailScreen: View {
             .sheet(isPresented: sheetBinding(for: arrangement)) {
                 if let composer = navigation.composer {
                     MailComposerSheet(session: session, model: composer)
-                        .modifier(MailComposerDiscardConfirmation(isPresented: $confirmingComposerDiscard) {
-                            session.closeComposer()
-                        })
                 }
             }
         }
@@ -670,14 +678,9 @@ private struct MailScreen: View {
         } else {
             needsSheet = false
         }
+        let current = navigation.composer
         return Binding(get: { needsSheet }, set: { shown in
-            if !shown {
-                if navigation.composer?.needsDiscardConfirmation == true {
-                    confirmingComposerDiscard = true
-                } else {
-                    session.closeComposer()
-                }
-            }
+            if !shown, needsSheet, navigation.composer === current { session.requestCloseComposer() }
         })
     }
 }
@@ -696,6 +699,7 @@ private struct MailColumns: View {
     let session: MailSession
     let arrangement: MailArrangement
     let scope: MailScope
+    @Binding var invitationDay: MailInvitationDay?
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
     @Environment(\.verticalBarShell) private var verticalBarShell
@@ -710,31 +714,35 @@ private struct MailColumns: View {
                 if arrangement.showsControl {
                     MailControlColumn(session: session, places: session.places, navigation: session.navigation)
                         .frame(width: MailArrangement.controlWidth)
-                    MailDivider(axis: .vertical)
+                        .overlay(alignment: .trailing) { MailDivider(axis: .vertical) }
                 }
                 listColumn
+                    .overlay(alignment: .trailing) {
+                        if arrangement.showsPane { MailDivider(axis: .vertical) }
+                    }
                 if arrangement.showsPane {
-                    MailDivider(axis: .vertical)
                     MailReadingPane(session: session, pane: session.pane, navigation: session.navigation,
                                     arrangement: arrangement)
                         .frame(maxWidth: .infinity)
-                    if arrangement.showsDetails {
-                        MailDivider(axis: .vertical)
+                    if let day = invitationDay, arrangement.canShowDetails {
+                        MailInviteAvailability(invitation: day) { invitationDay = nil }
+                            .id(day.id)
+                            .frame(width: MailArrangement.detailsWidth)
+                            .overlay(alignment: .leading) { MailDivider(axis: .vertical) }
+                    } else if arrangement.showsDetails {
                         MailDetailsColumn(pane: session.pane)
                             .frame(width: MailArrangement.detailsWidth)
+                            .overlay(alignment: .leading) { MailDivider(axis: .vertical) }
                     }
                 }
             }
         }
     }
 
-    @ViewBuilder private var listColumn: some View {
-        let column = MailListColumn(session: session, arrangement: arrangement, scope: scope)
-        if arrangement.showsPane {
-            column.frame(width: MailArrangement.listWidth)
-        } else {
-            column.frame(maxWidth: .infinity)
-        }
+    private var listColumn: some View {
+        MailListColumn(session: session, arrangement: arrangement, scope: scope)
+            .frame(maxWidth: arrangement.showsPane ? MailArrangement.listWidth : .infinity)
+            .frame(width: arrangement.showsPane ? MailArrangement.listWidth : nil)
     }
 }
 

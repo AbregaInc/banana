@@ -7,12 +7,11 @@ struct AssistantNutritionView: View {
     let surface: AssistantNutritionSurface
     @ObservedObject private var assistant = AssistantStore.shared
     @ObservedObject private var wellness = WellnessStore.shared
-    private var days: [AssistantNutrition.Day] { AssistantNutrition.days(surface, meals: wellness.meals) }
-    private var selectedMeals: [MealEntry] {
-        days.filter { surface.selectedDay == nil || $0.id == surface.selectedDay }.flatMap(\.meals)
-    }
-
     var body: some View {
+        let review = surface.mealReview(in: wellness.meals)
+        let series = surface.hasMealReview ? [] : AssistantNutrition.timeline(surface, meals: wellness.meals)
+        let days = series.filter(\.isVisible)
+        let selectedMeals = days.filter { surface.selectedDay == nil || $0.id == surface.selectedDay }.flatMap(\.meals)
         VStack(alignment: .leading, spacing: 16) {
             #if PI_DEVELOPMENT
             if wellness.meals.contains(where: PiSampleMeals.contains) {
@@ -21,28 +20,30 @@ struct AssistantNutritionView: View {
                     .accessibilityIdentifier("assistant.samples.badge")
             }
             #endif
-            if let id = surface.draftMealID, let day = surface.draftDate, let raw = surface.draftID, let operation = UUID(uuidString: raw),
-               let meal = wellness.meals.first(where: { $0.id.uuidString == id }) {
-                let saved = wellness.meals.first(where: { $0.id == operation })
+            if surface.hasMealReview {
                 VStack(alignment: .leading, spacing: 14) {
-                    WorkspaceObjectHeader(title: (saved ?? meal).name.isEmpty ? (saved ?? meal).items.map(\.name).joined(separator: ", ") : (saved ?? meal).name,
-                                          status: saved == nil ? .draft : .saved,
-                                          request: "Logging again from \(Self.day(meal.date))",
-                                          dismissID: "assistant.copy.dismiss") {
-                        change(["draftMealID": NSNull(), "draftDate": NSNull()])
-                    }
-                    if let saved {
+                    switch review {
+                    case .saved(let saved):
+                        WorkspaceObjectHeader(title: Self.title(saved), status: .saved, dismissID: "assistant.copy.dismiss", dismiss: closeReview)
                         SavedMealSummary(meal: saved) { AssistantWorkspace.open(.nutrition, itemID: "meal:\(saved.id)") }
-                    } else if let date = try? AssistantNutrition.date(day) {
+                    case .draft(let meal, let date, let operation):
+                        WorkspaceObjectHeader(title: Self.title(meal), status: .draft, request: "Logging again from \(Self.day(meal.date))",
+                                              dismissID: "assistant.copy.dismiss", dismiss: closeReview)
                         FoodTextCaptureView(copying: meal, on: date, operationID: operation, embedded: true)
                             .environmentObject(wellness)
                             .id(operation)
+                    case .unavailable:
+                        Text("This meal is unavailable.")
+                        Button("Close review", action: closeReview)
+                            .accessibilityIdentifier("assistant.copy.dismiss")
+                    case .chart:
+                        EmptyView()
                     }
                 }
                 .padding(.bottom, 12)
                 .id("assistant.copy.top")
             }
-            if surface.draftMealID == nil {
+            if !surface.hasMealReview {
             Group {
             VStack(alignment: .leading, spacing: 2) {
                 Menu {
@@ -57,7 +58,7 @@ struct AssistantNutritionView: View {
                     .foregroundStyle(.primary)
                 }
                 .accessibilityIdentifier("assistant.nutrition.metric")
-                Text(summary).font(.subheadline).foregroundStyle(.secondary)
+                Text(AssistantNutrition.summary(days, surface: surface)).font(.subheadline).foregroundStyle(.secondary)
                     .accessibilityIdentifier("assistant.nutrition.summary")
             }
             HStack {
@@ -76,7 +77,7 @@ struct AssistantNutritionView: View {
                 }.font(.caption)
             }
             Chart {
-                ForEach(days) { day in
+                ForEach(series) { day in
                     if let value = day.value {
                         BarMark(x: .value("Day", day.date, unit: .day), y: .value(surface.metric.unit, value))
                             .foregroundStyle(Color.accentColor.opacity(surface.selectedDay == nil || surface.selectedDay == day.id ? 1 : 0.35))
@@ -84,6 +85,8 @@ struct AssistantNutritionView: View {
                     if surface.compare, let previous = day.previous {
                         PointMark(x: .value("Day", day.date, unit: .day), y: .value(surface.metric.unit, previous))
                             .foregroundStyle(.secondary).symbol(.diamond)
+                            .accessibilityLabel("Previous period, \(Self.day(day.previousDate))")
+                            .accessibilityValue("\(previous.formatted()) \(surface.metric.unit)")
                     }
                 }
             }
@@ -110,8 +113,8 @@ struct AssistantNutritionView: View {
             if surface.compare {
                 Label("Previous period", systemImage: "diamond").font(.caption).foregroundStyle(.secondary)
             }
-            if surface.compare && days.allSatisfy({ $0.previous == nil }) {
-                Text("Nothing logged in the previous period to compare.")
+            if let message = AssistantNutrition.comparisonMessage(series, surface: surface) {
+                Text(message)
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
@@ -169,15 +172,6 @@ struct AssistantNutritionView: View {
         }
     }
 
-    private var summary: String {
-        let logged = days.filter { $0.value != nil }
-        let total = logged.compactMap(\.value).reduce(0, +)
-        let start = (try? AssistantNutrition.date(surface.start)) ?? Date()
-        let end = (try? AssistantNutrition.date(surface.end)) ?? start
-        let range = (start..<max(end, start)).formatted(.interval.month(.abbreviated).day())
-        return "\(total.formatted(.number.precision(.fractionLength(0...1)))) \(surface.metric.unit) · \(logged.count) of \(days.count) days logged · \(range)"
-    }
-
     static func day(_ date: Date) -> String { date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
 
     private var chartDomain: ClosedRange<Date> {
@@ -187,7 +181,12 @@ struct AssistantNutritionView: View {
                       calendar.date(byAdding: .day, value: 6, to: start)!)
         return start...calendar.date(byAdding: .day, value: 1, to: end)!
     }
-    private func change(_ patch: [String: Any]) { Task { await assistant.updateSurface(patch) } }
+    private static func title(_ meal: MealEntry) -> String { meal.name.isEmpty ? meal.items.map(\.name).joined(separator: ", ") : meal.name }
+    private func closeReview() { change(["draftMealID": NSNull(), "draftDate": NSNull()]) }
+    private func change(_ patch: [String: Any]) {
+        let displayed = surface
+        Task { await assistant.updateSurface(patch, from: displayed) }
+    }
 }
 
 #endif

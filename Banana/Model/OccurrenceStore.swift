@@ -34,6 +34,7 @@ final class OccurrenceStore: ObservableObject {
     @Published private(set) var travelBands = TravelBands<Occurrence>()
     private var rangeIndex: TimeRangeIndex<Int>?
     private var occurrencesRevision = 0
+    var availabilityRevision: Int { occurrencesRevision }
     private var cachedPlanAttentionIndex: PlanAttentionIndex?
     var planAttentionIndex: PlanAttentionIndex {
         if let cachedPlanAttentionIndex { return cachedPlanAttentionIndex }
@@ -128,7 +129,7 @@ final class OccurrenceStore: ObservableObject {
 
     let pendingWrites = PendingCalendarWriteStore()
     private var lastPendingSignature = ""
-    private var currentPendingSignature: String {
+    var currentPendingSignature: String {
         pendingWrites.pending
             .map { "\($0.id.uuidString)|\($0.state.rawValue)" }
             .joined(separator: ",") + "|" + pendingEdits.signature

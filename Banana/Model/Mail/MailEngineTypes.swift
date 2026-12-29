@@ -53,6 +53,10 @@ struct MailThreadFlags: OptionSet, Sendable {
     static let hasInvite = Self(rawValue: 8), hasDraft = Self(rawValue: 16), lastIsMine = Self(rawValue: 32)
     static let isList = Self(rawValue: 64), muted = Self(rawValue: 128), keptAfterRemoval = Self(rawValue: 256)
     static let inInbox = Self(rawValue: 512)
+    static let filterFlags: [(MailFilter, Self)] = [
+        (.starred, .starred), (.important, .important), (.noReply, .lastIsMine),
+        (.files, .hasAttachment), (.invites, .hasInvite)
+    ]
 }
 struct MailMessageFlags: OptionSet, Sendable {
     let rawValue: Int

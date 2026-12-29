@@ -247,6 +247,7 @@ struct BananaApp: App {
                 JoinMeetingHotKey.shared.register()
                 MenuBarAgendaItem.shared.start(smart: SmartScheduleStore.shared)
                 #if BANANA_FEATURE_VOICE
+                DictationPreparation.shared.observe()
                 SystemDictationController.shared.startIfEnabled()
                 #if BANANA_MODULE_NOTES
                 MacMeetingMonitor.shared.start(smart: SmartScheduleStore.shared)

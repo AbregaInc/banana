@@ -485,6 +485,29 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertEqual(field.value as? String, "zxqv987654", "the wider search keeps the words")
     }
 
+    func testApplyingAndClearingAMailFilterKeepsTheWordsAndReturnsAllResults() throws {
+        let app = try launch(["--tab", "mail", "--mail-fresh"])
+        let field = app.textFields["shell.field"]
+        field.tap()
+        field.typeText("the")
+        let unread = any(app, "mail.search.filter.unread")
+        XCTAssertTrue(unread.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertGreaterThanOrEqual(min(unread.frame.width, unread.frame.height), 43.5)
+        unread.tap()
+        XCTAssertTrue(any(app, "mail.search.close").waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "the")
+        XCTAssertTrue(unread.waitForExistence(timeout: 5))
+        XCTAssertTrue(unread.isHittable)
+        XCTAssertFalse(any(app, "mail.search.filter.starred").exists)
+        unread.tap()
+        XCTAssertTrue(unread.waitForNonExistence(timeout: 5))
+        let count = any(app, MailID.listCount)
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            count.exists && (count.label.split(separator: " ").compactMap { Int($0) }.first ?? 0) > 5
+        })
+        XCTAssertEqual(field.value as? String, "the")
+    }
+
     func testResultsFromMailListMailFirstAndShowAllOpensMailsSearch() throws {
         let app = try launch(["--tab", "mail", "--mail-fresh"])
         let field = app.textFields["shell.field"]
@@ -500,7 +523,8 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertTrue(any(app, "mail.search.close").waitForExistence(timeout: 5), app.debugDescription)
         let count = any(app, "mail.list.count")
         XCTAssertTrue(count.waitForExistence(timeout: 5))
-        XCTAssertGreaterThan(Int(count.label) ?? 0, 5, count.label)
+        XCTAssertTrue(count.label.contains("results"), count.label)
+        XCTAssertGreaterThan(count.label.split(separator: " ").compactMap { Int($0) }.first ?? 0, 5, count.label)
         let place = any(app, "mail.list.placeMenu")
         XCTAssertTrue(place.label.contains("“the”"), place.label)
         XCTAssertLessThanOrEqual(place.frame.maxX, count.frame.minX + 1)

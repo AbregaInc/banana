@@ -1,4 +1,5 @@
 import type { NativeMessage, NativeToolCallPart, NativeToolResultMessage } from './types.ts';
+import { mayReturnMealRecords } from './nutrition-presentation.ts';
 
 export type ToolResultSummarizer = (
   toolName: string,
@@ -80,6 +81,7 @@ function archiveAtIndex(state: ContextPruneState, index: number, digest: string)
 }
 
 export function summarizeToolPayload(toolName: string, rawText: string, isError = false): string {
+  if (mayReturnMealRecords(toolName)) return toolName + (isError ? ' failed' : ' completed');
   const cleanPreview = rawText.replace(/\s+/g, ' ').trim();
   if (isError) {
     return `${toolName} failed: ${cleanPreview.slice(0, 120)}`;

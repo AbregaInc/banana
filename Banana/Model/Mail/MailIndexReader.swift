@@ -150,7 +150,7 @@ struct MailIndexReader: Sendable {
     private static func filters(_ request: PageRequest, predicates: inout [String],
                                 arguments: inout [(any DatabaseValueConvertible)?]) {
         if request.filters.contains(.unread) { predicates.append("v.unread = 1") }
-        for (filter, flag) in [(MailFilter.starred, MailThreadFlags.starred), (.important, .important), (.noReply, .lastIsMine)] {
+        for (filter, flag) in MailThreadFlags.filterFlags {
             if request.filters.contains(filter) {
                 predicates.append("(t.flags & ?) != 0"); arguments.append(flag.rawValue)
             }

@@ -13,10 +13,20 @@ enum CalendarLanePlan {
         var laneSpan: Int = 1
     }
 
+    private static let gap: CGFloat = 2
+    private static let desktopTileWidth: CGFloat = 58
+    static let desktopInset: CGFloat = 4
+    static let mobileInset: CGFloat = 3
     static let mobileTileWidth: CGFloat = 48
+
+    private static func capacity(width: CGFloat, inset: CGFloat, minimum: CGFloat) -> Int {
+        guard width.isFinite else { return 1 }
+        let count = (max(0, width - 2 * inset) + gap) / (minimum + gap)
+        return max(1, Int(exactly: count.rounded(.down)) ?? 1)
+    }
+
     static func visibleMobileLanes(width: CGFloat, minimumTileWidth: CGFloat = mobileTileWidth) -> Int {
-        let minimum = max(mobileTileWidth, minimumTileWidth)
-        return max(1, Int((max(0, width - 6) + 2) / (minimum + 2)))
+        capacity(width: width, inset: mobileInset, minimum: max(mobileTileWidth, minimumTileWidth))
     }
 
     struct MobileItem: Equatable {
@@ -32,6 +42,41 @@ enum CalendarLanePlan {
         let lane: Int
         let count: Int
         let span: Int
+    }
+
+    static func desktopCapacity(width: CGFloat) -> Int {
+        min(3, capacity(width: width, inset: desktopInset, minimum: desktopTileWidth))
+    }
+
+    static func hasRoomForBadge(width: CGFloat, badge: CGFloat) -> Bool {
+        let remaining = width - badge
+        return remaining >= desktopTileWidth + 2 * desktopInset && desktopCapacity(width: remaining) == desktopCapacity(width: width)
+    }
+
+    static func slots(_ items: [MobileItem], capacity: Int) -> [MobileSlot?] {
+        items.map { item in
+            guard item.lane < capacity else { return nil }
+            return MobileSlot(lane: item.lane, count: min(item.laneCount, capacity),
+                              span: min(item.laneSpan, capacity - item.lane))
+        }
+    }
+
+    static func revealing(_ selected: Int?, in items: [MobileItem], slots: [MobileSlot?],
+                          capacity: Int) -> [MobileSlot?] {
+        guard let selected, items.indices.contains(selected), slots.count == items.count,
+              slots[selected] == nil, capacity > 0 else { return slots }
+        let focus = items[selected]
+        let lane = min(focus.laneCount, capacity) - 1
+        guard lane >= 0 else { return slots }
+        var result = slots
+        for index in items.indices {
+            guard let slot = slots[index], slot.lane <= lane, slot.lane + slot.span > lane,
+                  items[index].start < focus.end, focus.start < items[index].end else { continue }
+            result[index] = slot.lane == lane ? nil : MobileSlot(lane: slot.lane, count: slot.count,
+                                                                 span: lane - slot.lane)
+        }
+        result[selected] = MobileSlot(lane: lane, count: lane + 1, span: 1)
+        return result
     }
 
     final class MobileHistory {
@@ -53,11 +98,7 @@ enum CalendarLanePlan {
                 days[day] = (previous, history?.current)
                 return previous.slots
             }
-            var slots = items.map { item -> MobileSlot? in
-                guard item.lane < capacity else { return nil }
-                return MobileSlot(lane: item.lane, count: min(item.laneCount, capacity),
-                                  span: min(item.laneSpan, capacity - item.lane))
-            }
+            var slots = CalendarLanePlan.slots(items, capacity: capacity)
             if let current = history?.current, current.capacity == capacity,
                items.contains(where: { $0.laneCount > capacity }) {
                 var held: [String: (item: MobileItem, lane: Int)] = [:]
@@ -126,7 +167,7 @@ enum CalendarLanePlan {
     static func horizontalSpan(width: CGFloat, inset: CGFloat, lane: Int, lanes: Int, span: Int) -> Range<CGFloat> {
         let edge = min(inset, max(0, width) / 2)
         let available = max(0, width - 2 * edge)
-        let gap = min(2, available / (2 * CGFloat(lanes)))
+        let gap = min(Self.gap, available / (2 * CGFloat(lanes)))
         let stride = (available + gap) / CGFloat(lanes)
         let start = edge + CGFloat(lane) * stride
         let end = min(edge + available, start + CGFloat(span) * stride - gap)

@@ -1,6 +1,84 @@
 import XCTest
 
 final class ShellRulesTests: XCTestCase {
+    func testAgendaYieldsToEveryWorkspacePanelAndReturnsOnlyWhenRequested() {
+        var agenda = PlanDayAgenda()
+        for width in [799.0, 800, 1024, 1440] {
+            for day in [true, false] {
+                for occupied in [true, false] {
+                    for large in [true, false] {
+                        agenda.hasRoom = PlanDayAgenda.fits(width: width, day: day, occupied: occupied, accessibilityText: large)
+                        agenda.requested = false
+                        XCTAssertFalse(agenda.visible)
+                        agenda.requested = true
+                        XCTAssertEqual(agenda.visible, day && width >= 800 && !occupied && !large)
+                    }
+                }
+            }
+        }
+    }
+
+    func testWeekDetailsProtectTheReadingWidthWithoutWritingTheSidebarPreference() {
+        for rail in [ShellLayout.railColumn, ShellLayout.macRailColumn] {
+            for inspector in [ShellLayout.inspectorBounds.lowerBound, ShellLayout.inspectorColumn,
+                              ShellLayout.macDetailsColumn + 1, ShellLayout.inspectorBounds.upperBound] {
+                for gutter in [40.0, 58, 102, 118] {
+                    func fit(_ width: Double, pinned: Bool = false, navigation: Bool = true,
+                             days: Int = 7, accessibility: Bool = false) -> PlanPanelLayout {
+                        PlanPanelLayout.choose(width: width, days: days, rail: navigation ? rail : 0,
+                                               inspector: inspector, gutter: gutter, pinned: pinned,
+                                               accessibilityText: accessibility)
+                    }
+                    let threshold = rail + inspector + gutter + 7 * 144
+                    XCTAssertEqual(fit(threshold), .inline)
+                    XCTAssertEqual(fit(threshold - 1), .tucked)
+                    XCTAssertEqual(fit(threshold - 1, pinned: true), .sheet)
+                    XCTAssertEqual(fit(threshold - 1, pinned: true, navigation: false), .inline)
+                    XCTAssertEqual(fit(inspector + 699), .sheet)
+                    XCTAssertEqual(fit(inspector + 700), .tucked)
+                    XCTAssertEqual(fit(inspector + 700, navigation: false), .inline)
+                    XCTAssertEqual(fit(threshold, accessibility: true), .sheet)
+                    XCTAssertEqual(fit(inspector + rail + 425, days: 1), .inline)
+                    XCTAssertEqual(fit(inspector + rail + 424, days: 1), .sheet)
+                    XCTAssertEqual(fit(1250, days: 3), .inline)
+                }
+            }
+        }
+    }
+
+    func testVisibleDaysAndSelectionFollowTheGridAcrossRotationAndWeekends() {
+        for (width, days) in [(519.0, 3), (520, 5), (699, 5), (700, 7)] {
+            XCTAssertEqual(PlanPaging.visibleDays(in: width, dayMode: false), days)
+            XCTAssertEqual(PlanPaging.visibleDays(in: width, dayMode: true), 1)
+            for selected in 0...6 {
+                for prior in [nil, 0, 1, 2, 4, 6] {
+                    let first = PlanPaging.visibleStart(first: prior, selected: selected, days: days, revealingSelection: true)
+                    XCTAssertTrue((first..<(first + days)).contains(selected))
+                    XCTAssertGreaterThanOrEqual(first, 0)
+                    XCTAssertLessThanOrEqual(first + days, 7)
+                    let scrolled = PlanPaging.visibleStart(first: prior, selected: selected, days: days, revealingSelection: false)
+                    XCTAssertEqual(scrolled, min(7 - days, prior ?? selected))
+                }
+            }
+        }
+        XCTAssertEqual(PlanTopRow.stepLabels(days: 7).next, "Next week")
+    }
+
+    func testVisibleRangeAdvancesByCalendarDaysAcrossDSTAndTheNewYear() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let locale = Locale(identifier: "en_US")
+        for (month, day) in [(3, 7), (10, 31), (12, 27)] {
+            let start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: day)))
+            for days in [3, 5, 7] {
+                let first = 7 - days
+                let visible = try XCTUnwrap(calendar.date(byAdding: .day, value: first, to: start))
+                XCTAssertEqual(PlanPaging.dates(week: start, first: 6, days: days, calendar: calendar, locale: locale),
+                               PlanPaging.dates(start: visible, days: days, calendar: calendar, locale: locale))
+            }
+        }
+    }
+
     func testMacSidebarStartsHiddenOnlyWhenPlanHasNoOtherDestinations() {
         for pages: [ShellPage] in [[.plan], [.plan, .mail], [.plan, .body]] {
             for calendars in [false, true] {

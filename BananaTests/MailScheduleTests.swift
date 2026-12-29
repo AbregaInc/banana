@@ -350,6 +350,34 @@ final class MailScheduleTests: XCTestCase {
         XCTAssertEqual(got6, 4)
     }
 
+    func testBlockedScheduleEditDoesNotCancelTheSendOrReplaceTheComposer() async throws {
+        let h = MailWriteHarness()
+        let (draft, _) = try await schedule(h)
+        let editor = await h.newMessage()
+        editor.ccText = "partial@"
+        h.session.editScheduled(draft)
+        await h.session.settle()
+        XCTAssertEqual(h.count(.outbox), 1)
+        XCTAssertTrue(h.composer === editor)
+        XCTAssertEqual(editor.ccText, "partial@")
+    }
+
+    func testUndoOfTheScheduleReturnsToDraftsWithoutReplacingANewerComposer() async throws {
+        let h = MailWriteHarness()
+        let (draft, _) = try await schedule(h)
+        h.session.undoTop()
+        h.session.begin(.new)
+        let current = try XCTUnwrap(h.composer)
+        current.subject = "Next message"
+        await h.session.settle()
+        await current.waitForDraft()
+        XCTAssertTrue(h.composer === current)
+        XCTAssertEqual(current.subject, "Next message")
+        XCTAssertEqual(h.count(.outbox), 0)
+        let restored = await h.source.draft(draft)
+        XCTAssertEqual(MailPlainText.string(try XCTUnwrap(restored).body), "Will look tonight.")
+    }
+
     func testEditOpensTheComposerOnItWithTheTimeStillChosen() async throws {
         let h = MailWriteHarness()
         let (draft, at) = try await schedule(h, body: "Will look tonight.")

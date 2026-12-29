@@ -7,19 +7,28 @@ struct MailListColumn: View {
     let scope: MailScope
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    @FocusState private var editingLocalField: Bool
+
+    private func searchMoreChats() { session.send(.searchMoreChats) }
+
     var body: some View {
         VStack(spacing: 0) {
             if !bottomBarShell && !wideShell {
-                MailSearchField(session: session, scope: scope)
+                MailSearchField(session: session, scope: scope).focused($editingLocalField)
             }
             MailListHeader(session: session, arrangement: arrangement, scope: scope)
+            if scope.isSearching {
+                MailSearchTools(session: session, scope: scope, localFocus: editingLocalField)
+                MailSearchNotice(feed: session.feed, retry: session.retrySearch, moreChats: searchMoreChats)
+            }
             MailListHost(session: session, style: MailRowStyle(arrangement),
                          opensOnTap: arrangement.tapOpens)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .id(scope)
                 .accessibilityIdentifier(MailID.list)
                 .overlay {
-                    MailEmptyState(feed: session.feed, source: session.source, scope: scope, isSample: session.isSample) {
+                    MailEmptyState(feed: session.feed, source: session.source, scope: scope, isSample: session.isSample,
+                                   moreChats: searchMoreChats) {
                         if case .search = scope.place { session.retrySearch() }
                         else { session.source.checkNow() }
                     }.id(scope)
@@ -490,6 +499,159 @@ struct MacMailSourceMenu: View {
 }
 #endif
 
+struct MailSearchFilters: View {
+    var scope: MailScope? = nil
+    var editing: Bool
+    var chatsOnly = false
+    var toggle: (MailFilter) -> Void
+
+    private struct Choice {
+        let filter: MailFilter
+        let title: String
+    }
+
+    private static let choices = [
+        Choice(filter: .unread, title: "Unread"), Choice(filter: .starred, title: "Starred"),
+        Choice(filter: .files, title: "Files"), Choice(filter: .invites, title: "Invites")
+    ]
+
+    var body: some View {
+        let visible = Self.choices.filter { item in
+            scope?.filters.contains(item.filter) == true || (editing && (!chatsOnly || item.filter.supportsChats))
+        }
+        if !visible.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: DS.Space.s) {
+                    if scope?.requiresDownloadedDetails == true {
+                        Text("On device")
+                            .font(.footnote)
+                            .foregroundStyle(DS.Palette.quietText)
+                            .accessibilityLabel("Searching mail with downloaded file or invitation details")
+                            .accessibilityIdentifier("mail.search.onDevice")
+                    }
+                    ForEach(visible, id: \.filter) { item in
+                        filterChoice(item)
+                            .fixedSize()
+                            .frame(minWidth: DS.Mail.controlTarget, minHeight: DS.Mail.controlTarget)
+                            .contentShape(Rectangle())
+                            .accessibilityLabel(item.title)
+                            .accessibilityIdentifier("mail.search.filter." + item.filter.rawValue)
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        }
+    }
+
+    @ViewBuilder private func filterChoice(_ item: Choice) -> some View {
+        if let scope {
+            let selected = scope.filters.contains(item.filter)
+            ChoiceChip(isOn: Binding(get: { selected }, set: { value in
+                if value != selected { toggle(item.filter) }
+            }), size: DS.Mail.choiceSize, neutralSelection: true) {
+                HStack(spacing: DS.Space.xs) {
+                    Text(item.title)
+                    if selected { Image(systemName: "xmark").imageScale(.small).accessibilityHidden(true) }
+                }
+            }
+            .accessibilityHint(selected ? "Remove filter" : "Filter mail results")
+        } else {
+            Button(item.title) { toggle(item.filter) }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(DS.Mail.choiceSize)
+                .accessibilityHint("Show filtered mail results")
+        }
+    }
+}
+
+private struct MailSearchTools: View {
+    let session: MailSession
+    let scope: MailScope
+    let localFocus: Bool
+    @ObservedObject private var field = ShellSearch.shared.fieldMode
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var inboxController = MessagesInboxController.shared
+    @ObservedObject private var access = FeatureAccessStore.shared
+    #endif
+
+    private var chatsOnly: Bool {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        access.whatsAppAvailable && inboxController.accountScope == .whatsApp && scope.localSearchOnly != true
+        #else
+        false
+        #endif
+    }
+
+    var body: some View {
+        MailSearchFilters(scope: scope, editing: field.mode == .page || localFocus, chatsOnly: chatsOnly) { filter in
+            let search = ShellSearch.shared
+            let basis = field.mode == .page ? search.editedMailScope(scope, words: search.text) : scope
+            let target = MailListModel.scope(toggling: filter, in: basis)
+            session.search(target, emailOnly: false)
+        }
+        .padding(.horizontal, DS.Space.l)
+    }
+}
+
+private struct MailChatSearchControl: View {
+    let phase: MailChatSearch?
+    let more: () -> Void
+
+    var body: some View {
+        switch phase {
+        case .more?:
+            Button(action: more) {
+                Text("Search more chats")
+                    .frame(minHeight: DS.Mail.controlTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("mail.search.moreChats")
+        case .limited?:
+            Text("Narrow your search to check more chats.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        default:
+            EmptyView()
+        }
+    }
+}
+
+private struct MailSearchNotice: View {
+    @ObservedObject var feed: MailListFeed
+    var retry: () -> Void
+    var moreChats: () -> Void
+
+    var body: some View {
+        let shown = feed.shown
+        if !shown.rows.isEmpty {
+            MailChatSearchControl(phase: shown.chatSearch, more: moreChats)
+                .padding(.horizontal, DS.Space.l)
+        }
+        if !shown.rows.isEmpty && shown.searchUnavailable {
+            HStack(spacing: DS.Space.s) {
+                Text(shown.remote == .offline ? "Gmail offline" : "Search incomplete")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button(action: retry) {
+                    Text("Retry")
+                        .frame(minWidth: DS.Mail.controlTarget, minHeight: DS.Mail.controlTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier(MailID.listRetry)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, DS.Space.l)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(MailID.searchOffline)
+        }
+    }
+}
+
 struct MailSearchHeading<Title: View>: View {
     let feed: MailListFeed
     var titleFont: Font = .title3.weight(.bold)
@@ -519,7 +681,7 @@ struct MailSearchResultCount: View {
     var reservesLine = false
 
     var body: some View {
-        if feed.shown.hasDelivered {
+        if feed.shown.searchCount != nil {
             if let titleFont {
                 label.hidden()
                     .overlay {
@@ -537,8 +699,10 @@ struct MailSearchResultCount: View {
     }
 
     private var label: some View {
-        Text(MailToastText.number(feed.shown.total.value) + (feed.shown.total.isAtLeast ? "+" : ""))
+        let count = feed.shown.searchCount ?? feed.shown.total
+        return Text(MailToastText.number(count.value) + (count.isAtLeast ? "+" : ""))
             .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            .accessibilityLabel(feed.shown.searchCountLabel ?? "")
             .accessibilityIdentifier(MailID.listCount)
     }
 }
@@ -548,6 +712,7 @@ private struct MailEmptyState: View {
     let source: any MailSource
     let scope: MailScope
     let isSample: Bool
+    let moreChats: () -> Void
     var retry: () -> Void
     @State private var accounts: [MailAccount]?
     @State private var observation: MailObservation?
@@ -585,23 +750,36 @@ private struct MailEmptyState: View {
 
     @ViewBuilder private var emptyBody: some View {
         if case .search = scope.place {
-            if !feed.shown.hasDelivered {
+            let shown = feed.shown
+            if !shown.hasDelivered || (shown.rows.isEmpty && shown.chatSearch == .checking) {
                 ProgressView("Searching…")
-            } else if feed.shown.remote == .failed {
-                VStack { Text("Mail search couldn’t finish."); Button("Retry", action: retry) }
-            } else if feed.shown.rows.isEmpty {
-                switch feed.shown.remote {
-                case .pending?:
-                    ProgressView("Searching Gmail…")
-                case .offline?:
-                    VStack(spacing: DS.Space.xs) {
-                        Text("No matches on this device")
-                        Text("Gmail couldn’t be reached").font(.subheadline).foregroundStyle(.secondary)
+            } else if shown.rows.isEmpty {
+                VStack(spacing: DS.Space.xs) {
+                    switch shown.remote {
+                    case .failed?:
+                        Text("Mail search couldn’t finish.")
                         Button("Retry", action: retry)
+                    case .pending?:
+                        ProgressView("Searching Gmail…")
+                    case .done(_, more: true)?:
+                        Text("No matches yet")
+                        Button("Search more mail", action: retry)
+                    case .offline?:
+                        VStack(spacing: DS.Space.xs) {
+                            Text("No matches on this device")
+                            Text("Gmail couldn’t be reached").font(.subheadline).foregroundStyle(.secondary)
+                            Button("Retry", action: retry)
+                        }
+                        .accessibilityIdentifier(MailID.searchOffline)
+                    default:
+                        if shown.chatSearch != nil {
+                            Text("No matches yet")
+                        } else {
+                            ContentUnavailableView(scope.requiresDownloadedDetails ? "No matches in downloaded mail" : "No matches",
+                                                   systemImage: "magnifyingglass")
+                        }
                     }
-                    .accessibilityIdentifier(MailID.searchOffline)
-                default:
-                    ContentUnavailableView("No matches", systemImage: "magnifyingglass")
+                    MailChatSearchControl(phase: shown.chatSearch, more: moreChats)
                 }
             }
         } else if feed.shown.hasDelivered, feed.shown.rows.isEmpty {
@@ -720,7 +898,7 @@ private struct MailSearchField: View {
                 if value.isEmpty {
                     session.leaveSearch()
                 } else {
-                    session.switchTo(MailScope(place: .search(value.searchExpression), filters: scope.filters, account: scope.account))
+                    session.switchTo(scope.editingSearch(value.searchExpression))
                 }
             }
             .onChange(of: scope, initial: true) { _, value in

@@ -15,9 +15,18 @@ import { createProvider } from '@earendil-works/pi-ai/models';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 import { getCurrentSystemPrompt, getCurrentTools, type TranscriptMessages } from '@earendil-works/pi-ai/utils/transcript';
 import { routeGeneration } from './capability-routing.ts';
+import { omitPriorFoodRecords } from './nutrition-presentation.ts';
 import { priorDayPlanModelOutput } from './day-plan.ts';
 import { stripHostOnlyToolParams } from './guardrails.ts';
-import type { NativeGenerateFn, NativeMessage, NativeModelRequest, NativeModelResult, NativeToolDefinition } from './types.ts';
+import type { NativeGenerateFn, NativeMessage, NativeModelRequest, NativeModelResult, NativePreviewOrigin, NativeToolDefinition } from './types.ts';
+
+export const previewOriginRequest = Symbol('preview-origin');
+
+export function previewOrigin(value: unknown): NativePreviewOrigin | undefined {
+  if (!value || typeof value !== 'object' || !('conversation' in value) || !('input' in value)) return;
+  const { conversation, input } = value;
+  if (typeof conversation === 'string' && conversation && typeof input === 'string' && input) return { conversation, input };
+}
 
 interface CodedError extends Error {
   code?: string;
@@ -34,7 +43,9 @@ type RequestPart = TextContent | ThinkingContent | ImageContent | ToolCall;
 
 export type NativeRequestContext = TranscriptContext | { readonly messages: ReadonlyArray<{ role: string; [key: string]: unknown }> };
 
-export function requestNativeGeneration(request: NativeModelRequest | Record<string, unknown>, signal?: AbortSignal): Promise<NativeModelResult> {
+export function requestNativeGeneration(
+  request: NativeModelRequest | Record<string, unknown>, signal?: AbortSignal, origin?: NativePreviewOrigin,
+): Promise<NativeModelResult> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(signal.reason);
@@ -67,7 +78,7 @@ export function requestNativeGeneration(request: NativeModelRequest | Record<str
         } catch (error) {
           finish(error, undefined, true);
         }
-      });
+      }, origin ? JSON.stringify(origin) : '');
     } catch (error) {
       finish(error, undefined, true);
     }
@@ -107,7 +118,7 @@ export function nativeRequest(
   return {
     instructions: getCurrentSystemPrompt(transcript),
     tools: options.toolChoice === 'none' ? [] : stripHostOnlyToolParams(getCurrentTools(transcript) as unknown as NativeToolDefinition[]),
-    messages: context.messages
+    messages: omitPriorFoodRecords(context.messages
       .filter((message) => message.role !== 'system')
       .map((message): NativeMessage => {
         if (message.role === 'assistant') {
@@ -133,7 +144,7 @@ export function nativeRequest(
           text: toolMsg.toolName === 'day_plan' && !toolMsg.isError ? priorDayPlanModelOutput(text) : text,
           isError: toolMsg.isError,
         };
-      }),
+      })),
     ...(allowReasoning ? { reasoning: options.reasoning ?? 'off' } : {}),
     ...(options.toolChoice === 'required' ? { toolChoice: 'required' as const } : {}),
     ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
@@ -174,7 +185,10 @@ export function bananaFoundationProvider({
   generate?: NativeGenerateFn;
   contextWindow?: number;
 } = {}) {
-  return appleFoundationProvider({ ...options, generate: (request, signal) => routeGeneration(request, generate, signal) });
+  return appleFoundationProvider({
+    ...options,
+    generate: (request, signal, origin) => routeGeneration(request, (step, abort) => generate(step, abort, origin), signal),
+  });
 }
 
 export function nativeModelProvider({
@@ -217,7 +231,9 @@ export function nativeModelProvider({
         const built = buildRequest(context, options);
         const request = built.contextWindow === undefined ? { ...built, contextWindow: selected.contextWindow } : built;
         request.maxTokens = Math.min(request.maxTokens ?? selected.maxTokens, selected.maxTokens);
-        const result = await generate(request, options.signal);
+        const origin = previewOrigin(await options.onPayload?.(previewOriginRequest, selected));
+        options.signal?.throwIfAborted();
+        const result = await generate(request, options.signal, origin);
         options.signal?.throwIfAborted();
         if (!result || !Array.isArray(result.content) || result.content.length === 0) throw new Error('Empty Apple model response');
         const tools = new Map(request.tools.map((tool) => [tool.name, tool]));

@@ -1,7 +1,8 @@
 import { relativeDay, requestClock } from './clock-context.ts';
 import { priorProposalContext, turnAccess, writePermissions } from './policy.ts';
 import { compactPriorToolResults } from './context-archive.ts';
-import { availabilityCommand, availabilityPeriod, explicitTimedEvent, nutritionCommand, requestsUnsupportedAction } from './command-contracts.ts';
+import { availabilityCommand, availabilityPeriod, directAgendaCommand, explicitTimedEvent, nutritionCommand, requestsUnsupportedAction } from './command-contracts.ts';
+import { loggedMealLookup, needsMealScope, nutrientMetrics, permitsFoodRead } from './nutrition-presentation.ts';
 import { currentInterval, intervalCandidate, suppliedInterval, timeQuestion } from './mail-interval.ts';
 import {
   type MailWorkflowGoal,
@@ -275,18 +276,6 @@ Supported operations:
 - Multi-domain reads (e.g. schedule + tasks): put primary read in operation and up to 2 distinct reads in secondaryOperations.`;
 
 const nutritionDataLimit = 'That nutrition request does not match the requested nutrient. Recorded calories, protein, carbohydrates and fat use nutrition_view; other supported nutrients require USDA-based read_nutrients estimates, with coverage reported explicitly.';
-const nutrientMetrics = new Map<string, string>([
-  ['protein', 'protein'],
-  ['calorie', 'calories'],
-  ['calories', 'calories'],
-  ['kcal', 'calories'],
-  ['carb', 'carbs'],
-  ['carbs', 'carbs'],
-  ['carbohydrate', 'carbs'],
-  ['carbohydrates', 'carbs'],
-  ['fat', 'fat'],
-  ['fats', 'fat'],
-]);
 const questions: Record<string, string> = {
   intent: 'What would you like me to do?',
   time: 'What time should it start?',
@@ -314,6 +303,19 @@ const call = (name: string, args: Record<string, any>, id: string): NativeModelR
 const isUser = (m: NativeMessage): m is NativeUserMessage => m.role === 'user';
 const isAssistant = (m: NativeMessage): m is NativeAssistantMessage => m.role === 'assistant';
 const isToolResult = (m: NativeMessage): m is NativeToolResultMessage => m.role === 'toolResult';
+
+function chartContext(request: NativeModelRequest): { active: boolean; copy: boolean } {
+  const raw = request.instructions.match(/Current native nutrition view: ([^\n]*?)\. nutrition_view/)?.[1];
+  if (raw) {
+    try {
+      const chart = JSON.parse(raw);
+      if (chart?.surface?.active === true && !chart.surface.hasDraft && !chart.surface.draftID) {
+        return { active: true, copy: chart.meals?.length === 1 };
+      }
+    } catch {}
+  }
+  return { active: false, copy: false };
+}
 
 function appContext(request: NativeModelRequest): string {
   const workspace = request.instructions.match(/Current workspace: ([^\n]*)/)?.[1] ?? 'null';
@@ -2130,7 +2132,11 @@ export async function routeGeneration(
   if (scope.stopped) return text('I’ll stop here.');
   if (scope.mailRefusal) return text('I can’t read mail without your permission. I’ll leave it closed.');
   if (scope.mail === 'clarify') return text('What should I check, and where?');
-  request = { ...request, tools: request.tools.filter(tool => !scope.prohibits(tool.name)) };
+  const visibleChart = chartContext(request);
+  request = { ...request, tools: request.tools.filter(tool => !scope.prohibits(tool.name)
+    && (tool.name !== 'filter_nutrition' || visibleChart.active)
+    && (tool.name !== 'prepare_meal_copy' || visibleChart.copy)) };
+  const freshQuestion = request.messages.length === 1 && !/(?:Workspace:\s*[\[{]|"draftID"\s*:\s*"|"hasDraft"\s*:\s*true)/i.test(request.instructions);
   request = { ...request, messages: currentSubjectMessages(request.messages) };
   const generate: NativeGenerateFn = async (next, abort) => {
     const result = await rawGenerate(next, abort);
@@ -2466,9 +2472,28 @@ export async function routeGeneration(
       return call('read_note', { id: selectedNoteMatch[1] }, 'selected-note-' + Date.now() + '-' + (++navigationSequence));
     }
   }
+  if (freshQuestion && !visibleChart.active && request.toolChoice !== 'none'
+    && request.tools.some((tool) => tool.name === 'nutrition_view') && needsMealScope(latest)) {
+    return text('Do you want meal ideas or matches from your food log?');
+  }
+  const lookup = request.toolChoice !== 'none' && (
+    (freshQuestion && directAgendaCommand(latest))
+    || ((freshQuestion || visibleChart.active) && loggedMealLookup(latest, visibleChart.active))
+  );
+  if (lookup) {
+    const schema = request.tools.find((tool) => tool.name === lookup.name)?.parameters;
+    if (schema && !schema.required?.some((field) => !Object.hasOwn(lookup.arguments, field)) &&
+        Object.entries(lookup.arguments).every(([field, value]) => {
+          const property = schema.properties?.[field];
+          return property?.type === 'string' && (property.const === undefined || property.const === value) &&
+            (property.enum === undefined || (Array.isArray(property.enum) && property.enum.includes(value)));
+        })) {
+      return call(lookup.name, lookup.arguments, 'lookup-' + Date.now() + '-' + (++navigationSequence));
+    }
+  }
   const chart = nutritionCommand(
     latest,
-    /Current native nutrition view:\s*\{/.test(request.instructions),
+    visibleChart.active,
     requestClock(request).match(/"date":\s*"(\d{4}-\d{2}-\d{2})"/)?.[1],
   );
   if (chart && request.tools.some((t) => t.name === chart.name)) {
@@ -2981,6 +3006,9 @@ export async function routeGeneration(
       const evidence = action.arguments.metricEvidence;
       delete action.arguments.metricEvidence;
       const foodSearch = typeof action.arguments.foodName === 'string' && action.arguments.foodName.trim();
+      if (foodSearch && !permitsFoodRead('nutrition_view', action.arguments, latest, visibleChart.active)) {
+        return text('Which food should I look for in your logged meals?');
+      }
       const word = typeof evidence === 'string' ? evidence.trim().toLowerCase() : '';
       if (!(foodSearch && word === '') && (!word || !nutrientMetrics.has(word) || !new RegExp('\\b' + word + '\\b', 'i').test(hideQuotedData(latest)) || nutrientMetrics.get(word) !== action.arguments.metric)) {
         return text(nutritionDataLimit);

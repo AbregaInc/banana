@@ -106,8 +106,28 @@ final class MailBodyRulesTests: XCTestCase {
         XCTAssertEqual(sources.count, composer.count)
         for (name, text) in sources {
             let body = code(text)
-            XCTAssertFalse(body.contains("UIViewRepresentable") || body.contains("NSViewRepresentable")
-                           || body.contains("UITextView") || body.contains("NSTextView"), name)
+            let platformLines = body.components(separatedBy: .newlines).filter { line in
+                ["UIViewRepresentable", "NSViewRepresentable", "UITextView", "NSTextView"].contains { line.contains($0) }
+            }
+            if name == "MailBodyFormatting.swift" {
+                XCTAssertEqual(platformLines, [
+                    "private typealias MailListEditorView = UITextView",
+                    "private typealias MailListEditorView = NSTextView",
+                    "extension MailListLayout: UIViewRepresentable {",
+                    "extension MailListLayout: NSViewRepresentable {"
+                ])
+                XCTAssertTrue(body.contains("final class Anchor: MailLayoutView"))
+                XCTAssertTrue(body.contains("func makeUIView(context: Context) -> Anchor { Anchor() }"))
+                XCTAssertTrue(body.contains("func makeNSView(context: Context) -> Anchor { Anchor() }"))
+                XCTAssertTrue(body.contains("container.exclusionPaths ="))
+                for forbidden in [".delegate =", ".text =", ".string =", ".attributedText =", ".textStorage =",
+                                  ".replaceCharacters(", ".selectedRange =", ".setAttributedString("] {
+                    XCTAssertFalse(body.contains(forbidden), forbidden)
+                }
+            } else {
+                XCTAssertTrue(platformLines.isEmpty, name)
+            }
+            XCTAssertNil(body.firstMatch(of: #/MailListEditorView\s*(?:\(|\.init|\.self)/#), name)
         }
     }
 }

@@ -158,6 +158,67 @@ final class VoicePipelineTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: audio.path))
     }
 
+    func testDictationPanelClearsTheCaretAndKeepsControlsOnScreen() throws {
+        let desktop = CGRect(x: -1280, y: 0, width: 1280, height: 900)
+        let editor = try XCTUnwrap(DictationHUDPlacement.caret(
+            CGRect(x: -640, y: 833, width: 0, height: 20), primaryTop: 900
+        ))
+        XCTAssertEqual(editor.minY, 47)
+        let panel = DictationHUDPlacement.frame(visible: desktop, height: 44, caret: editor)
+        XCTAssertTrue(desktop.contains(panel))
+        XCTAssertFalse(panel.intersects(editor))
+        XCTAssertEqual(panel.width, DictationHUDPlacement.width)
+        XCTAssertEqual(panel.midX, desktop.midX)
+        XCTAssertEqual(panel, DictationHUDPlacement.frame(visible: desktop, height: 28, caret: nil))
+        let title = try XCTUnwrap(DictationHUDPlacement.caret(
+            CGRect(x: -640, y: 30, width: 0, height: 20), primaryTop: 900
+        ))
+        XCTAssertTrue(panel.intersects(title))
+        let alternate = DictationHUDPlacement.frame(visible: desktop, height: 44, caret: title)
+        XCTAssertFalse(alternate.intersects(title))
+        XCTAssertTrue(desktop.contains(alternate))
+        let small = CGRect(x: 20, y: 30, width: 320, height: 180)
+        XCTAssertTrue(small.contains(DictationHUDPlacement.frame(visible: small, height: 44, caret: nil)))
+        XCTAssertNil(DictationHUDPlacement.caret(.zero, primaryTop: 900))
+    }
+
+    @MainActor
+    func testShortcutSetupRetriesVerifiedFilesLocallyAndWaitsForANewShortcut() async throws {
+        let lifecycle = DictationHUDLifecycle()
+        var verified = false
+        var steps: [String] = []
+        var release: CheckedContinuation<Void, Never>?
+        let environment = VoiceEnvironment(
+            status: { verified ? .ready : .missing(100) },
+            install: { report in
+                steps.append("download")
+                verified = true
+                report(100)
+            },
+            prepare: { _ in XCTFail() },
+            requestPermission: { XCTFail(); return false },
+            canRecord: { XCTFail(); return false },
+            record: { _ in XCTFail(); return "" },
+            optimize: {
+                steps.append("optimize")
+                if steps.count == 2 { throw CancellationError() }
+                await withCheckedContinuation { release = $0 }
+            }
+        )
+        lifecycle.prepareOfflineModel(bytes: 100, using: environment)
+        try await waitUntil {
+            lifecycle.phase == .failed("Dictation setup was interrupted. Try again.", retry: .downloadModel(100))
+        }
+        lifecycle.prepareOfflineModel(bytes: 100, using: environment)
+        try await waitUntil { release != nil && lifecycle.phase == .downloading(100, 100) }
+        XCTAssertFalse(lifecycle.beginCaptureWarmUp())
+        release?.resume()
+        try await waitUntil { lifecycle.phase == .ready }
+        XCTAssertEqual(steps, ["download", "optimize", "optimize"])
+        XCTAssertFalse(lifecycle.isDownloadingModel)
+        lifecycle.dismiss()
+    }
+
     @MainActor
     func testDictationHUDLifecycleDownloadCancellationResurfaceWarmUpReadyAndPersistentFailures() async throws {
         let lifecycle = DictationHUDLifecycle()

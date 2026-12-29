@@ -108,6 +108,14 @@ struct Occurrence: Identifiable {
 
     var showsAsFree: Bool { meeting?.showsAsFree == true }
 
+    var planBusyInterval: DateInterval? {
+        if blocksWholeDay, let end, end > start { return DateInterval(start: start, end: end) }
+        guard hasScheduledTime, !skipped, resolvedEnd > start else { return nil }
+        let isMeeting = source == .external && behavior == .event && !showsAsFree && meeting?.calendarBlocksTime != false
+        guard isMeeting || (isWritable && writePolicy == .busy) else { return nil }
+        return DateInterval(start: start, end: resolvedEnd)
+    }
+
     var blocksWholeDay: Bool { behavior == .allDay && !showsAsFree && meeting?.calendarBlocksTime != false && !skipped }
 
     static func planningOrder(_ first: Self, _ second: Self) -> Bool {

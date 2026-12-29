@@ -19,9 +19,9 @@ enum MailIncoming {
             types.contains { provider.hasItemConformingToTypeIdentifier($0.identifier) }
         }
         for provider in wanted {
+            let chip = files.beginImport(named: provider.suggestedName ?? "Attachment")
             load(provider) { kept in
-                guard let kept else { return }
-                Task { @MainActor in files.add([kept]) }
+                Task { @MainActor in files.finishImport(chip, url: kept) }
             }
         }
         return !wanted.isEmpty
@@ -79,8 +79,10 @@ extension MailIncoming {
             return
         }
         let name = png == nil ? "Pasted picture.tiff" : "Pasted picture.png"
+        let chip = files.beginImport(named: name)
         Task {
-            if let url = await MailIntake.keep(data, named: name) { files.add([url]) }
+            let url = await MailIntake.keep(data, named: name)
+            files.finishImport(chip, url: url)
         }
     }
 }

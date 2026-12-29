@@ -21,6 +21,14 @@ struct MailRowDisplay: Equatable, Sendable {
     var isLate: Bool
     var isKeptAfterRemoval: Bool
 
+    func listPortrait(accessibilityText: Bool, isChat: Bool) -> MailFace? {
+        accessibilityText && !isChat ? nil : face
+    }
+
+    var statusCount: Int {
+        (hasAttachment ? 1 : 0) + (isInvitation ? 1 : 0) + (isStarred ? 1 : 0)
+    }
+
     init(_ row: MailRow, now: Date, calendar: Calendar = .current, locale: Locale = .current) {
         self.init(row, dates: MailDateText.Rows(now: now, calendar: calendar, locale: locale))
     }

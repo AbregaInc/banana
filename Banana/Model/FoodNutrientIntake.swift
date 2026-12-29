@@ -59,10 +59,20 @@ enum FoodNutrientIntake {
     }
 
     static func report(nutrient: String, start: Date, end: Date, meals: [MealEntry], calendar: Calendar = .current,
+                       isSample: (MealEntry) -> Bool = { _ in false },
                        lookup: (String, Set<String>) -> Catalog? = { FoodDatabase.nutrientCatalog($0, foodIDs: $1) }) throws -> Report {
         let start = calendar.startOfDay(for: start), end = calendar.startOfDay(for: end)
-        let count = calendar.dateComponents([.day], from: start, to: end).day ?? -1
-        guard (0..<93).contains(count), let afterEnd = calendar.date(byAdding: .day, value: 1, to: end), nutrient.count <= 80 else { throw Failure.invalidRange }
+        guard start <= end, nutrient.count <= 80 else { throw Failure.invalidRange }
+        var starts = [Date]()
+        var afterEnd = start
+        while afterEnd <= end {
+            guard starts.count < 93, let next = calendar.dateInterval(of: .day, for: afterEnd)?.end, next > afterEnd else {
+                throw Failure.invalidRange
+            }
+            starts.append(afterEnd)
+            afterEnd = next
+        }
+        let indices = Dictionary(uniqueKeysWithValues: starts.enumerated().map { ($0.element, $0.offset) })
         let selected = meals.filter { $0.date >= start && $0.date < afterEnd }
         let ids = Set(selected.flatMap(\.items).compactMap { $0.reference?.id })
         guard let catalog = lookup(nutrient, ids) else { throw Failure.unavailableNutrient }
@@ -70,11 +80,11 @@ enum FoodNutrientIntake {
             let parts = calendar.dateComponents([.year, .month, .day], from: date)
             return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
         }
-        var days = (0...count).map { Day(date: key(calendar.date(byAdding: .day, value: $0, to: start)!)) }
+        var days = starts.map { Day(date: key($0)) }
         var contributors: [String: Contributor] = [:], missing: [Missing] = []
         var logged = Set<Int>(), quantified = 0, unknown = 0
         for meal in selected {
-            let day = calendar.dateComponents([.day], from: start, to: calendar.startOfDay(for: meal.date)).day!
+            guard let day = indices[calendar.startOfDay(for: meal.date)] else { throw Failure.invalidRange }
             logged.insert(day)
             for item in meal.items {
                 let id = item.reference?.id
@@ -113,7 +123,7 @@ enum FoodNutrientIntake {
         return Report(nutrient: catalog.definition, start: key(start), end: key(end), timeZone: calendar.timeZone.identifier, estimateFromLoggedFoods: total,
                       averagePerDayWithData: total.map { $0 / Double(measuredDays.count) }, days: days, loggedDays: logged.count,
                       quantifiedItems: quantified, unknownItems: unknown, contributors: Array(ranked.prefix(12)), missingExamples: missing,
-                      moreContributors: ranked.count > 12)
+                      moreContributors: ranked.count > 12, sampleData: selected.contains(where: isSample))
     }
 }
 #endif

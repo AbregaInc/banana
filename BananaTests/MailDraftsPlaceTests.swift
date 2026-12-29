@@ -118,6 +118,57 @@ final class MailDraftsPlaceTests: XCTestCase {
         XCTAssertEqual(composer.body, "Are you free on Thursday?\nLet me know.")
     }
 
+    func testOnlyTheLatestDraftOpensEvenWhenAnEarlierRequestIsPending() async throws {
+        let h = MailWriteHarness()
+        _ = await threeDrafts(h)
+        h.session.show(.drafts)
+        let rows = h.rows(.drafts)
+        let first = try XCTUnwrap(rows.first { $0.subject == "Lunch" })
+        let second = try XCTUnwrap(rows.first { $0.subject == "No one yet" })
+        h.session.open(first.id)
+        let earlier = h.session.cancelling
+        h.session.select(second.id)
+        await earlier?.value
+        await h.session.settle()
+        let current = try XCTUnwrap(h.composer)
+        await current.waitForDraft()
+        XCTAssertEqual(current.subject, "No one yet")
+        h.session.select(second.id)
+        await h.session.settle()
+        XCTAssertTrue(h.composer === current)
+    }
+
+    func testLeavingDraftsCancelsAQueuedOpenWithoutDroppingTheDraft() async throws {
+        let h = MailWriteHarness()
+        _ = await threeDrafts(h)
+        h.session.show(.drafts)
+        let row = try XCTUnwrap(h.rows(.drafts).first)
+        h.session.open(row.id)
+        h.session.show(.inbox)
+        await h.session.settle()
+        XCTAssertNil(h.composer)
+        XCTAssertEqual(h.count(.drafts), 3)
+    }
+
+    func testOpeningADraftCannotReplaceANewerEditorOrUnfinishedAddress() async throws {
+        let h = MailWriteHarness()
+        _ = await threeDrafts(h)
+        h.session.show(.drafts)
+        let row = try XCTUnwrap(h.rows(.drafts).first)
+        h.session.open(row.id)
+        h.session.begin(.new)
+        let active = try XCTUnwrap(h.composer)
+        await h.session.settle()
+        await active.waitForDraft()
+        XCTAssertTrue(h.composer === active)
+        active.bccText = "unfinished@"
+        h.session.openDraft(row.id)
+        await h.session.settle()
+        XCTAssertTrue(h.composer === active)
+        XCTAssertEqual(active.bccText, "unfinished@")
+        XCTAssertEqual(active.focusRequest?.field, .bcc)
+    }
+
     func testReturnOnTheCursorOpensTheDraftToo() async throws {
         let h = MailWriteHarness()
         _ = await threeDrafts(h)

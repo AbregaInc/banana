@@ -14,13 +14,20 @@ extension MailSession {
     }
 
     func editScheduled(_ draft: MailDraftID) {
+        guard prepareToLeaveComposer() else { return }
+        let request = navigation.advanceDraftRequest()
         cancelling = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.navigation.draftRequest == request else { return }
             guard await self.source.cancelSend(draft) else {
                 self.showToast(MailScheduleCopy.alreadyGone)
                 return
             }
-            self.closeComposer()
+            guard self.navigation.draftRequest == request else {
+                self.showToast(MailScheduleCopy.keptAsDraft)
+                return
+            }
+            self.requestCloseComposer()
+            guard self.composer == nil else { return }
             self.begin(.continuing(draft))
         }
     }
@@ -103,13 +110,21 @@ extension MailSession {
     }
 
     func openDraft(_ conversation: MailConversationID) {
+        guard prepareToLeaveComposer() else { return }
+        let request = navigation.advanceDraftRequest()
         cancelling = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.navigation.draftRequest == request else { return }
             let selected: MailDraftID?
             if let id = MailDraftID.fromRowThread(conversation.thread) { selected = id }
             else { selected = await self.source.conversation(conversation)?.draft }
-            guard let id = selected, let draft = await self.source.draft(id), draft.account == conversation.account else { return }
-            self.closeComposer()
+            guard let id = selected, let draft = await self.source.draft(id), draft.account == conversation.account,
+                  self.navigation.draftRequest == request, !self.discardPending(id) else { return }
+            if self.composer?.draftID == id {
+                self.focusComposer()
+                return
+            }
+            self.requestCloseComposer()
+            guard self.composer == nil else { return }
             if !draft.isReply && !draft.isForward {
                 self.send(.place(conversation))
             } else if conversation != draft.conversation {

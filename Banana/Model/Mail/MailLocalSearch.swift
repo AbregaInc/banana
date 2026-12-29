@@ -169,7 +169,7 @@ extension MailIndexReader {
         constrainAccounts(query.allowedAccounts, predicates: &predicates, arguments: &arguments)
         if let account = query.account { predicates.append("a.email=?"); arguments.append(account.lowercased()) }
         if query.filters.contains(.unread) { predicates.append("t.unread_count > 0") }
-        for (filter, flag) in [(MailFilter.starred, MailThreadFlags.starred), (.important, .important), (.noReply, .lastIsMine)] where query.filters.contains(filter) {
+        for (filter, flag) in MailThreadFlags.filterFlags where query.filters.contains(filter) {
             predicates.append("(t.flags & ?) != 0"); arguments.append(flag.rawValue)
         }
     }

@@ -116,8 +116,10 @@ enum DictationResidency {
     }
 
     static func canPrewarm(active: Bool, authorized: Bool, lowPower: Bool, thermal: ProcessInfo.ThermalState,
-                           availableMB: Double?, lastPressure: ContinuousClock.Instant?, now: ContinuousClock.Instant = .now) -> Bool {
-        guard active, authorized, canPrepare(lowPower: lowPower, thermal: thermal, availableMB: availableMB) else { return false }
+                           availableMB: Double?, lastPressure: ContinuousClock.Instant?, lastAttempt: ContinuousClock.Instant? = nil,
+                           busy: Bool = false, now: ContinuousClock.Instant = .now) -> Bool {
+        guard active, authorized, !busy, canPrepare(lowPower: lowPower, thermal: thermal, availableMB: availableMB) else { return false }
+        if let lastAttempt, lastAttempt.duration(to: now) < .seconds(60) { return false }
         return lastPressure.map { $0.duration(to: now) >= idleUnload } ?? true
     }
 }
@@ -323,15 +325,27 @@ actor DictationModel {
     }
 
     func prepareUpgradeIfNeeded() async throws {
-        guard recognizer == nil, let expected = DictationResidency.installedSpecialization,
-              UserDefaults.standard.string(forKey: DictationResidency.optimizedModelKey) != expected else { return }
-        try await prewarmIfInstalled()
+        guard recognizer == nil else { return }
+        try await prepareUpgradeIfNeeded(
+            expected: DictationResidency.installedSpecialization,
+            completed: UserDefaults.standard.string(forKey: DictationResidency.optimizedModelKey),
+            installed: { try Self.hasVerifiedFiles() }
+        )
     }
 
-    func prewarmIfInstalled(installed: @Sendable () throws -> Bool = {
+    func prepareUpgradeIfNeeded(
+        expected: String?, completed: String?, installed: @Sendable () throws -> Bool
+    ) async throws {
+        guard let expected, expected != completed else { return }
+        try await prewarmIfInstalled(installed: installed)
+    }
+
+    nonisolated static func hasVerifiedFiles() throws -> Bool {
         let assets = try DictationAssets.load()
         return PinnedModelFiles.isChecked(assets, in: PinnedModelFiles.folder(for: assets))
-    }) async throws {
+    }
+
+    func prewarmIfInstalled(installed: @Sendable () throws -> Bool = { try DictationModel.hasVerifiedFiles() }) async throws {
         guard recognizer == nil, !Task.isCancelled, try installed() else { return }
         let generation = residencyGeneration
         try await slot.perform { try await self.prewarmOnce(generation: generation) }
@@ -343,11 +357,15 @@ actor DictationModel {
         _ = try await loadedRecognizer(source: .prewarm, requestedGeneration: generation)
     }
 
-    func prepare(hints: [String] = []) async throws {
+    func prepareInstalledRecognizer() async throws {
         let generation = residencyGeneration
+        try await slot.perform { _ = try await self.loadedRecognizer(source: .prepare, requestedGeneration: generation) }
+    }
+
+    func prepare(hints: [String] = []) async throws {
         let companions = prepareCompanions
         async let prepared: Void = companions(hints)
-        try await slot.perform { _ = try await self.loadedRecognizer(source: .prepare, requestedGeneration: generation) }
+        try await prepareInstalledRecognizer()
         await prepared
     }
 
@@ -388,9 +406,9 @@ actor DictationModel {
             outcome = "cancelled"
             throw CancellationError()
         }
-        if source == .prewarm { try Task.checkCancellation() }
+        if source != .demand { try Task.checkCancellation() }
         _ = try await loaded.recognize(Self.warmUpSamples, false)
-        if source == .prewarm { try Task.checkCancellation() }
+        if source != .demand { try Task.checkCancellation() }
         if source != .demand && generation != residencyGeneration {
             outcome = "cancelled"
             throw CancellationError()

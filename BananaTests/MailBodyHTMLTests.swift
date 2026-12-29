@@ -157,6 +157,20 @@ final class MailBodyHTMLTests: XCTestCase {
         XCTAssertEqual(html(line(run("a\nb"))), "<p>a<br>b</p>")
     }
 
+    func testNestedListsCloseInsideTheirParentAndResumeOuterNumbering() {
+        let body = MailRichText.text(AttributedString("1. A\n  - B\n    1. C & D\n  - E\n  1. F\n2. G\nEnd"))
+        let sent = MailBodyHTML.message(body: body, signature: nil, quote: nil)
+        XCTAssertEqual(sent.html, "<ol><li>A<ul><li>B<ol><li>C &amp; D</li></ol></li><li>E</li></ul><ol><li>F</li></ol></li><li>G</li></ol><p>End</p>")
+        XCTAssertEqual(sent.plain, "1. A\n  - B\n    1. C & D\n  - E\n  1. F\n2. G\nEnd")
+        XCTAssertEqual(MailPlainText.string(body), sent.plain)
+    }
+
+    func testUnexpectedListDepthCannotProduceDanglingContainers() {
+        let item = MailTextBlock(kind: .item(ordered: false, depth: Int.max, number: nil), runs: [run("x")])
+        XCTAssertEqual(html(item, item, line("end")), "<ul style=\"margin-inline-start:6em\"><li>x</li><li>x</li></ul><p>end</p>")
+        XCTAssertEqual(plain(item, item), "      - x\n      - x")
+    }
+
     func testBulletsAndNumbersAreListsAndItemsAreEscaped() {
         XCTAssertEqual(html(bullet("one"), bullet("two & three")), "<ul><li>one</li><li>two &amp; three</li></ul>")
         XCTAssertEqual(html(number("first", 1), number("second", 2)), "<ol><li>first</li><li>second</li></ol>")

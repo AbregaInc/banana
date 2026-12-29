@@ -1,7 +1,31 @@
 import XCTest
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 final class MailRichTextTests: XCTestCase {
+
+    #if os(iOS)
+    func testPreformattedReadingTextScalesOnceAtEverySize() {
+        for size in [UIContentSizeCategory.small, .large, .extraExtraLarge, .accessibilityExtraExtraExtraLarge] {
+            let traits = UITraitCollection(preferredContentSizeCategory: size)
+            let font = DS.Mail.preformattedFont(compatibleWith: traits)
+            XCTAssertEqual(font.pointSize, UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits).pointSize)
+            XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
+        }
+    }
+    #endif
+
+    func testEditorSizeStaysLocalWhenRestoringAndSendingEmphasis() {
+        var words = AttributedString("Today")
+        words.font = .largeTitle.bold().italic()
+        let restored = MailRichText.attributed(MailRichText.text(words))
+        XCTAssertEqual(restored.font, MailRichText.editorFont.bold(true).italic(true))
+        let sent = MailBodyHTML.message(body: MailRichText.text(restored), signature: nil, quote: nil)
+        XCTAssertEqual(sent.html, "<p><b><i>Today</i></b></p>")
+        XCTAssertEqual(sent.plain, "Today")
+    }
 
     private func bold(_ text: String) -> AttributedString {
         var piece = AttributedString(text)
@@ -245,6 +269,21 @@ final class MailRichTextTests: XCTestCase {
         XCTAssertEqual(MailBodyHTML.html(from: text), "<p>Hello 👋 <a href=\"https://schedule.example/noor\">https://schedule.example/noor</a> tomorrow</p>")
     }
 
+    func testOfferInsertsOnlyPreviewedLinesWithoutReplacingSelectedTextOrLinkingIt() throws {
+        var text = AttributedString("Yes 👋 thanks")
+        let link = try XCTUnwrap(URL(string: "https://plan.example"))
+        text.link = link
+        var selection = range(text, 0, 5)
+        let times = "• Monday 10 – 10:30 (UTC)\n• Tuesday 11 – 11:30 (UTC)"
+        MailFormatting.insertTimes(times, in: &text, selection: &selection)
+        XCTAssertEqual(String(text.characters), "Yes 👋\n\(times)\n thanks")
+        let linked = text.runs.filter { $0.link == link }.map { String(text[$0.range].characters) }.joined()
+        XCTAssertEqual(linked, "Yes 👋 thanks")
+        let inserted = text
+        MailFormatting.insertTimes("", in: &text, selection: &selection)
+        XCTAssertEqual(inserted, text)
+    }
+
     func testSchedulingLinkCanBeInsertedWithoutAnExistingBodyCaret() throws {
         let url = try XCTUnwrap(URL(string: "https://schedule.example/noor"))
         var text = AttributedString("Hello")
@@ -285,6 +324,62 @@ final class MailRichTextTests: XCTestCase {
         XCTAssertEqual(format.linkInsertion?.url, url)
     }
 
+    func testCaretLinkSupportsDisplayTextAndEditingAcrossStyleRuns() throws {
+        let url = try XCTUnwrap(MailFormatting.link(from: "plan.example"))
+        var text = AttributedString("See 🗓 today")
+        var selection = caret(text, 5)
+        MailFormatting.applyLink(url, label: "the plan", in: &text, selection: &selection)
+        XCTAssertEqual(String(text.characters), "See 🗓the plan today")
+        XCTAssertEqual(offset(of: selection, in: text), 13)
+        XCTAssertNil(selection.typingAttributes(in: text).link)
+        selection = range(text, 6, 9)
+        MailFormatting.toggle(.bold, in: &text, selection: &selection)
+        XCTAssertTrue(MailFormatting.state(of: text, in: selection).bold, String(describing: text))
+        selection = MailFormatting.linkTarget(in: text, selection: caret(text, 8))
+        XCTAssertEqual(MailFormatting.selectedText(text, selection), "the plan")
+        MailFormatting.applyLink(nil, label: "", in: &text, selection: &selection)
+        XCTAssertTrue(text.runs.allSatisfy { $0.link == nil })
+        XCTAssertTrue(MailFormatting.state(of: text, in: range(text, 6, 9)).bold, String(describing: text))
+        var empty = AttributedString()
+        var cursor = caret(empty, 0)
+        MailFormatting.applyLink(url, label: " ", in: &empty, selection: &cursor)
+        XCTAssertEqual(String(empty.characters), url.absoluteString)
+        XCTAssertEqual(empty.link, url)
+    }
+
+    func testClearingFormattingPreservesLinksAndPlainPasteDoesNotInheritThem() throws {
+        var text = AttributedString("one two")
+        text.font = .body.bold().italic()
+        text.underlineStyle = .single
+        text.link = try XCTUnwrap(MailFormatting.link(from: "plan.example"))
+        var selection = range(text, 4, 7)
+        MailFormatting.clearFormatting(in: &text, selection: &selection)
+        let state = MailFormatting.state(of: text, in: selection)
+        XCTAssertFalse(state.bold || state.italic || state.underline)
+        XCTAssertNotNil(state.link)
+        XCTAssertTrue(MailFormatting.state(of: text, in: range(text, 0, 3)).bold)
+        MailFormatting.pastePlain("new", in: &text, selection: &selection)
+        XCTAssertEqual(String(text.characters), "one new")
+        let end = MailFormatting.state(of: text, in: range(text, 4, 7))
+        XCTAssertNil(end.link)
+        XCTAssertFalse(end.bold || end.italic || end.underline)
+    }
+
+    func testClearFormattingPreservesSeparateDestinationsAndUnlinkedWords() throws {
+        var text = AttributedString("here and there")
+        text.font = .body.bold()
+        var selection = range(text, 0, 4)
+        let one = try XCTUnwrap(MailFormatting.link(from: "plan.example/one"))
+        let two = try XCTUnwrap(MailFormatting.link(from: "plan.example/two"))
+        MailFormatting.setLink(one, in: &text, selection: &selection)
+        selection = range(text, 9, 14)
+        MailFormatting.setLink(two, in: &text, selection: &selection)
+        selection = range(text, 0, 14)
+        MailFormatting.clearFormatting(in: &text, selection: &selection)
+        XCTAssertEqual(blocks(text)[0].runs.map(\.link), [one, nil, two])
+        XCTAssertTrue(blocks(text)[0].runs.allSatisfy { $0.style.isEmpty })
+    }
+
     func testALinkIsMadeOfSelectedWordsAndTakenOffAgain() throws {
         var text = AttributedString("see the report")
         var selection = range(text, 8, 14)
@@ -321,6 +416,51 @@ final class MailRichTextTests: XCTestCase {
         XCTAssertNotEqual(MailFormatting.link(from: "javascript:alert(1)")?.scheme, "javascript")
         XCTAssertNil(MailFormatting.link(from: "file:///etc/passwd"))
         XCTAssertNil(MailFormatting.link(from: "ftp://example.com"))
+    }
+
+    func testLinkEntryRequiresACompleteDestination() {
+        for invalid in ["report", "https://", "http:/missing.example", "mailto:person", "name@",
+                        "example..com", "https://-bad.example", "https://example.com:65536",
+                        "https://person@example.com", "ftp://example.com", "https://example.com/a b"] {
+            XCTAssertNil(MailFormatting.link(from: invalid), invalid)
+        }
+        for web in ["example.com/?name=a@b.example", "example.com?next=https://other.example"] {
+            XCTAssertEqual(MailFormatting.link(from: web)?.absoluteString, "https://" + web)
+        }
+        for valid in ["https://example.com/path?view=1#details", "http://intranet/page", "https://[::1]/",
+                      "example.com:8080/brief", "https://bücher.example/",
+                      "mailto:noor@plan.example?subject=Meeting", "noor+notes@plan.example"] {
+            XCTAssertNotNil(MailFormatting.link(from: valid), valid)
+        }
+    }
+
+    func testOnlyWebLinksHaveAnExplicitCookieFreeCheck() throws {
+        for address in ["mailto:noor@plan.example", "file:///tmp/example", "https://person@example.com"] {
+            let url = try XCTUnwrap(URL(string: address))
+            XCTAssertNil(MailFormatting.linkCheckRequest(for: url))
+        }
+        let url = try XCTUnwrap(MailFormatting.link(from: "plan.example/brief?day=4"))
+        let request = try XCTUnwrap(MailFormatting.linkCheckRequest(for: url))
+        XCTAssertEqual(request.url, url)
+        XCTAssertEqual(request.httpMethod, "HEAD")
+        XCTAssertFalse(request.httpShouldHandleCookies)
+        XCTAssertNil(request.httpBody)
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(request.cachePolicy, .reloadIgnoringLocalCacheData)
+    }
+
+    func testOnlyMissingAndGoneAreMissingLinkWarnings() {
+        for code in 100...599 {
+            XCTAssertEqual(MailLinkStatus(code: code) == .missing, code == 404 || code == 410)
+        }
+        XCTAssertEqual(MailLinkStatus(code: 200), .responded)
+        XCTAssertEqual(MailLinkStatus(code: 301), .redirected)
+        XCTAssertEqual(MailLinkStatus(code: 307), .redirected)
+        XCTAssertEqual(MailLinkStatus(code: 401), .restricted)
+        XCTAssertEqual(MailLinkStatus(code: 403), .restricted)
+        for code in [405, 408, 429, 500, 503] {
+            XCTAssertEqual(MailLinkStatus(code: code), .unknown)
+        }
     }
 
     func testSelectedWordsThatAreAnAddressNeedNoQuestion() {
@@ -394,6 +534,116 @@ final class MailRichTextTests: XCTestCase {
         let before = text
         text.replaceSelection(&selection, withCharacters: "\n")
         return MailFormatting.continueAfterReturn(from: before, text: &text, selection: &selection)
+    }
+
+    func testMovingAListBranchPreservesTheCaretAndItsStyledChildren() throws {
+        var text = AttributedString("1. Parent\n2. Next\n  • café 👋\n3. End")
+        let child = try XCTUnwrap(text.range(of: "café 👋"))
+        text[child].link = URL(string: "https://plan.example/details")
+        text[child].font = MailRichText.editorFont.bold()
+        let original = text
+        var selection = caret(text, 15)
+        MailFormatting.moveList(.indent, in: &text, selection: &selection)
+        XCTAssertEqual(String(text.characters), "1. Parent\n  1. Next\n    • café 👋\n2. End")
+        XCTAssertEqual(offset(of: selection, in: text), 17)
+        let result = MailRichText.text(text)
+        XCTAssertEqual(result.blocks[2].kind, .item(ordered: false, depth: 2, number: nil))
+        XCTAssertTrue(result.blocks[2].runs.first?.style.contains(.bold) == true)
+        XCTAssertEqual(result.blocks[2].runs.first?.link?.absoluteString, "https://plan.example/details")
+        XCTAssertEqual(MailRichText.text(MailRichText.attributed(result)), result)
+        MailFormatting.moveList(.outdent, in: &text, selection: &selection)
+        XCTAssertEqual(text, original)
+        XCTAssertEqual(offset(of: selection, in: text), 15)
+    }
+
+    func testIndentingSelectedItemsStopsAtTheNextUnselectedLine() {
+        var text = AttributedString("- a\n- b\n- c\n- d")
+        var selection = range(text, 4, 12)
+        MailFormatting.moveList(.indent, in: &text, selection: &selection)
+        XCTAssertEqual(String(text.characters), "- a\n  - b\n  - c\n- d")
+        MailFormatting.moveList(.outdent, in: &text, selection: &selection)
+        XCTAssertEqual(String(text.characters), "- a\n- b\n- c\n- d")
+    }
+
+    func testListDepthIsBoundedAndLeavesProseAlone() {
+        for value in ["  - first\n    - second\n      - third", "> quote", "  prose", "- a\n  - b\n    - c\n      - d"] {
+            var text = AttributedString(value)
+            var selection = caret(text, value.count)
+            XCTAssertFalse(MailFormatting.state(of: text, in: selection).canIndent)
+            MailFormatting.moveList(.indent, in: &text, selection: &selection)
+            XCTAssertEqual(String(text.characters), value)
+        }
+        var text = AttributedString("- a\n- b\nparagraph")
+        var selection = range(text, 4, text.characters.count)
+        MailFormatting.moveList(.indent, in: &text, selection: &selection)
+        XCTAssertEqual(String(text.characters), "- a\n- b\nparagraph")
+    }
+
+    func testNestedReturnContinuesAndThenPromotesAnEmptyItem() {
+        var text = AttributedString("1. one\n  1. child")
+        var selection = caret(text, text.characters.count)
+        XCTAssertTrue(pressReturn(&text, selection: &selection))
+        XCTAssertEqual(String(text.characters), "1. one\n  1. child\n  2. ")
+        XCTAssertTrue(pressReturn(&text, selection: &selection))
+        XCTAssertEqual(String(text.characters), "1. one\n  1. child\n2. ")
+        XCTAssertEqual(offset(of: selection, in: text), text.characters.count)
+        XCTAssertTrue(pressReturn(&text, selection: &selection))
+        XCTAssertEqual(String(text.characters), "1. one\n  1. child\n")
+    }
+
+    func testReturnInANumberedListRenumbersFollowingSiblings() {
+        var text = AttributedString("1. one\n2. two")
+        var selection = caret(text, 6)
+        XCTAssertTrue(pressReturn(&text, selection: &selection))
+        XCTAssertEqual(String(text.characters), "1. one\n2. \n3. two")
+        XCTAssertEqual(offset(of: selection, in: text), 10)
+    }
+
+    func testEmptyChildReturnsToItsParentListStyle() {
+        var text = AttributedString("1. first\n  • child\n  • ")
+        var selection = caret(text, text.characters.count)
+        XCTAssertTrue(pressReturn(&text, selection: &selection))
+        XCTAssertEqual(String(text.characters), "1. first\n  • child\n2. ")
+    }
+
+    func testFirstItemCanMoveWithoutAParentAndSurviveReopening() {
+        for start in ["", "Intro\n"] {
+            for mark in ["• ", "1. "] {
+                let original = start + mark + "First"
+                var text = AttributedString(original)
+                var selection = caret(text, original.count)
+                for level in 1...MailList.maxDepth {
+                    XCTAssertTrue(MailFormatting.state(of: text, in: selection).canIndent)
+                    MailFormatting.moveList(.indent, in: &text, selection: &selection)
+                    XCTAssertEqual(String(text.characters), start + MailList.prefix(level) + mark + "First")
+                    let body = MailRichText.text(text)
+                    XCTAssertEqual(String(MailRichText.attributed(body).characters), String(text.characters))
+                    let sent = MailBodyHTML.message(body: body, signature: nil, quote: nil)
+                    XCTAssertTrue(sent.html.contains("margin-inline-start:\(2 * level)em"))
+                    XCTAssertEqual(sent.plain, start + MailList.prefix(level) + (mark == "• " ? "- " : mark) + "First")
+                }
+                XCTAssertFalse(MailFormatting.state(of: text, in: selection).canIndent)
+                for _ in 1...MailList.maxDepth {
+                    MailFormatting.moveList(.outdent, in: &text, selection: &selection)
+                }
+                XCTAssertEqual(String(text.characters), original)
+                XCTAssertFalse(MailFormatting.state(of: text, in: selection).canOutdent)
+            }
+        }
+    }
+
+    func testSwipeRequiresDefiniteHorizontalTravel() {
+        XCTAssertEqual(MailFormatting.ListMove.swipe(CGSize(width: 38, height: 7)), .indent)
+        XCTAssertEqual(MailFormatting.ListMove.swipe(CGSize(width: -48, height: 1)), .outdent)
+        XCTAssertNil(MailFormatting.ListMove.swipe(CGSize(width: 3, height: 0)))
+        XCTAssertNil(MailFormatting.ListMove.swipe(CGSize(width: 35, height: 40)))
+    }
+
+    func testReturnOnIndentedFirstEmptyItemStepsOutOnce() {
+        var text = AttributedString("    • ")
+        var selection = caret(text, text.characters.count)
+        XCTAssertTrue(pressReturn(&text, selection: &selection))
+        XCTAssertEqual(String(text.characters), "  • ")
     }
 
     func testReturnAtTheEndOfABulletBeginsTheNextBullet() {

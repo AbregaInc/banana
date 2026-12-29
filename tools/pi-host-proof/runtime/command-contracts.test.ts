@@ -56,3 +56,9 @@ test('automatic, silent, or unconfirmed bypass requests fail closed while confir
     false,
   );
 });
+test('literal chart commands cannot drop quote wrappers or unrecognized words', () => {
+ for (const input of ['«Show my protein»', '‘Show my calories.’', '不要 show my calories', 'Show protein しないで', 'Only 食事 weekdays', 'Please. Compare it to the previous period']) {
+  assert.equal(nutritionCommand(input, true), null, input);
+ }
+ assert.deepEqual(nutritionCommand('Show my protein last-month', false), { name: 'nutrition_view', arguments: { metric: 'protein', period: 'last_month' } });
+});

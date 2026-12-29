@@ -127,40 +127,90 @@ on the sender’s contact card. Builds without contact cards open Details direct
 What the field finds hangs under the toolbar's middle (`ShellWideResults`), a solid panel; a
 click beside it puts it away, and Esc does on the Mac.
 
-## Mail's composer (direction A, 7 Nov 2026)
+## Mail composer
 
-The owner chose direction A: the bottom field grows into the composer. `MailComposerBox`
-(`Banana/Views/Mail/MailComposerBox.swift`) is the one box; `MailComposerDock` (pure,
-`Banana/Model/MailUI/Pure`) says where it is, and `MailNavigation.dock` holds it.
+The bottom field grows into `MailComposerBox`. The session keeps its size in
+`MailNavigation.dock` and its draft in `MailComposerModel`.
 
-- **Reply** ("Reply or ask", or "…" › Reply): a solid box docked over the keyboard, To and the text
-  growing to four lines, then the tools (paperclip, photo, Aa, sparkle) and Send. The text starts
-  right under the To line: the typing field shares the chips' line. The thread scrolls on its own
-  above it, inset by the box and the keyboard; when the box opens or grows the message answered
-  (the newest, at the top) is brought up under the top row, its top first, so its text reads above
-  the box. Once he moves the thread himself it stays where he put it until the box folds. On a phone the switcher and
-  the Banana logo step away; on an upright iPad the switcher stays and the box takes the field's place
-  beside it, growing upward.
-- **Reply all is the default.** A small "Reply all ⌄" at the start of To switches to Reply or
-  Forward (the source makes the draft again by `MailReplyRules`; the text and anyone added by hand
-  stay). With one other person on the thread it reads "Reply" and offers Reply and Forward. `R`
-  stays Reply and Return Reply all, as `MailKeymap` had them.
-- **Expand**: the grab handle up, or ⤢: the box at full height over the thread; ⤡ or a pull down
-  brings it back. A new message opens at full height, To first, with a Subject row.
-- **Folded while reading**: pulling the thread down, or putting the keyboard away, folds the box into
-  the bottom field: the switcher back at its left, the draft on one line and Send in the field. A tap
-  resumes. Pulled all the way down the box goes away and the draft is kept (the conversation's mark).
-  No Cancel, no "Delete draft?": discard is "…" › Discard draft.
-- **Recipients**: To only, with one "Cc" at its end that brings Cc and Bcc. From, with several
-  addresses, is in the To line's menu.
-- **Send** is one split button: the word sends (⌘↩), the chevron opens send later (⇧⌘L).
-- **The sparkle** (only where the assistant is, `ShellAssistant.isAvailable`) turns the tools row
-  into one line ("say yes, Friday instead"); the draft is written into the body with one Undo,
-  through the on-device model the assistant runs on (`MailDraftAssistant`).
-- **Wide** (an iPad on its side, the Mac): the same box docked at the foot of the reader, or filling
-  it at full height; the same keys.
-- The standalone `--mail` route keeps the card and the sheet (`MailComposerView`), without the
-  colour stripe it had.
+- **Reading while writing.** Reply opens above the keyboard. The reader brings the message being
+  answered into view. Once the reader moves by hand or with the message arrows, growing the
+  reply leaves the reading position alone. Scroll in either direction to read. Hiding the keyboard
+  or opening a picker keeps the draft open at the same size.
+- **Resize.** Drag the grip up or use Expand to fill the reader. Tap the grip or pull it down
+  one step to return to a docked reply, then again to minimize. VoiceOver can adjust the grip.
+  The gesture uses actual vertical travel. A short flick or a sideways movement has no effect.
+  A long pull on the grip puts the draft away. An unfinished address stays open for correction.
+- **Minimized.** Tap the draft preview to resume in the last field. Drag up on the preview to
+  resume or down to put it away. Send and its menu have separate targets. Discard is available
+  from the toolbar and the draft menu. Failed drafts with unsaved edits require confirmation.
+- **Layout.** Docked text grows from two to four lines on iOS. Long content scrolls between
+  the grip and the actions. On short screens, first the grip and then the actions join the
+  scrolling content to leave room for typing. When there is enough height, a docked reply
+  keeps part of the thread visible. Expand uses all of the available height.
+- **Audience.** Reply All is the default. The menu at the start of To also offers Reply and
+  Forward. If both replies have the same audience, the menu shows only Reply and Forward.
+  R replies and Return replies to all. Changing the audience preserves manually added recipients,
+  including blind copies. Switching between a reply and a forward creates a different draft.
+  A switch that would lose an added file keeps the original draft open.
+- **Addresses.** While writing in a docked iOS reply, show the first recipient and counts for
+  any others. Tap the summary to edit. Keep unfinished input, suggestions and focused fields
+  open. The copy control names the fields still hidden. To, Cc and Bcc share a column. When
+  an address needs more width, wrap it in the shared column while edit, remove and typing
+  targets fit. Otherwise stack the labels. Put the add button for a missing copy field on
+  the preceding visible row. Suggestions align with the active field. When there are multiple
+  senders, keep From in the header through expansion, collapse and focus changes.
+  In a new message or forward, entering the body with familiar, settled recipients folds
+  the addresses into an editable summary. Keep the subject editable and omit its label
+  only when populated. Keep fields open for unfamiliar addresses, sender warnings or pending
+  edits. Sheets, cards, accessibility sizes and an open inline chooser put From first in
+  the form above all recipient fields. At accessibility sizes the save
+  status gets the width of the form, the sender's address sits under the name and the typing
+  field wraps when the last address needs the space. Opening From within the form keeps the
+  selected sender on the button and lists the alternatives below it. Tap the button again to
+  keep the current sender. New messages and forwards show Subject and start in To.
+  Group To, Cc, Bcc, From and Subject with a shared system text style and contiguous
+  control targets. Stacked fields keep a small gap between groups. Suggestions start at
+  the typed text. Compact layouts put the full address below the name. Return accepts
+  the highlighted suggestion. Show its Return symbol after arrow navigation. Emphasize
+  the matching letters and omit decorative initials at larger text sizes. The address
+  becomes a recipient only after acceptance.
+- **Signature.** Keep the full signature selectable. Its menu removes it from this draft.
+  Add signature restores it. Keep the signature control in the same header position in
+  both box heights. Expansion reveals the text below the body with no second menu.
+  Failed sender changes restore the confirmed address and show a warning under From.
+  A failed signature restore keeps Add signature available and identifies the signature.
+- **Writing space.** Compare full composers at equal available heights, measuring the
+  editable body. Let the body use spare height. Docked replies leave room for the thread.
+  Sender, signature, reply style, recipient names, counts, labels and subject share one
+  Dynamic Type style. Use color to distinguish secondary labels. Keep address edit and
+  remove targets at full height even when the visible space between rows is smaller.
+- **Writing tools.** Use the Banana logo for Write with Banana wherever the assistant is
+  available. Keep the header, formatting and footer actions on their physical sides
+  across interface and writing directions. Send stays on the right. Localize field
+  order and reading direction within the draft.
+- **Writing direction.** Automatic follows paragraph content. The direction control in
+  formatting overrides only the current message editor. It leaves surrounding controls,
+  drafts and outgoing text unchanged. Automatic restores content-based direction.
+- **Controls.** Use a plain disclosure for the reply mode. Keep the full touch area around
+  the label and around each tool. Address and file tokens have distinct edit or preview and
+  remove targets. Show a single file's size once. Keep totals for multiple files and always
+  show a size warning for an oversized attachment.
+- **Send.** The main action sends with the choice shown on it. An archive symbol inside the
+  action means Send and Archive. The chevron changes that choice and offers Send Later where
+  supported. Keep the options available when the message is empty. Send needs a recipient
+  in To, Cc or Bcc. A typed address still goes through validation. An empty reply needs text or
+  an attachment. Pending imports, sender changes, audience switches and unfinished link or time
+  selection keep Send unavailable. Finishing work never automatically sends a draft.
+- **Scheduling.** When any preset and its time cannot fit side by side, put the time below
+  the label for every choice. Keep the sending device and delivery conditions visible.
+- **Tools.** The attachment menu includes Photos when space is tight. Compact controls keep
+  formatting and scheduling available under Add. Where available, the assistant replaces
+  the actions with its instruction field and offers Undo for its draft.
+- **Other layouts.** On a phone the switcher steps away while writing. On an upright iPad
+  the composer grows beside the switcher. A wide iPad or Mac uses the reader pane. The
+  standalone `--mail` route keeps the card and sheet in `MailComposerView`. The sheet has
+  a native Close button. Close, Back and changing threads check unfinished edits before
+  leaving. Choosing files from a minimized draft reopens that draft.
 
 ## Search or ask
 

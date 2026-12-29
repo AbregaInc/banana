@@ -11,6 +11,29 @@ enum MacVoiceCapabilities {
     }
 }
 
+enum DictationHUDPlacement {
+    static let width: CGFloat = 400
+    static let inset: CGFloat = 16
+
+    static func caret(_ bounds: CGRect, primaryTop: CGFloat) -> CGRect? {
+        guard bounds.minX.isFinite, bounds.maxY.isFinite, bounds.height > 0,
+              bounds.width.isFinite, bounds.height.isFinite else { return nil }
+        return CGRect(x: bounds.minX, y: primaryTop - bounds.maxY, width: max(1, bounds.width), height: bounds.height)
+    }
+
+    static func frame(visible: CGRect, height: CGFloat, caret: CGRect?) -> CGRect {
+        let margin = min(inset, visible.width / 4, visible.height / 4)
+        let size = CGSize(width: min(width, visible.width - 2 * margin),
+                          height: min(max(44, height), visible.height - 2 * margin))
+        let origin = CGPoint(x: visible.midX - size.width / 2, y: visible.maxY - margin - size.height)
+        var frame = CGRect(origin: origin, size: size)
+        if let caret, frame.insetBy(dx: -margin, dy: -margin).intersects(caret) {
+            frame.origin.y = visible.minY + margin
+        }
+        return frame
+    }
+}
+
 #if os(macOS)
 import AppKit
 import SwiftUI
@@ -18,10 +41,15 @@ import SwiftUI
 @MainActor
 final class MacDictationHUD {
     private var panel: DictationHUDPanel?
+    private var placement: Task<Void, Never>?
 
     func show(controller: SystemDictationController) {
         if panel == nil {
             panel = DictationHUDPanel(controller: controller)
+        }
+        if controller.hudPhase == .preparing {
+            placement?.cancel()
+            panel?.caret = nil
         }
         panel?.reposition()
         panel?.orderFrontRegardless()
@@ -31,7 +59,33 @@ final class MacDictationHUD {
         panel?.reposition()
     }
 
+    func avoidCaret(in target: MacPasteTransactionController.FocusedTargetProbe) {
+        guard let panel, case .editable = target.assessment, let top = NSScreen.screens.first?.frame.maxY else { return }
+        placement?.cancel()
+        placement = Task { [weak panel] in
+            let bounds = await Task.detached(priority: .utility) { Self.caretBounds(in: target) }.value
+            guard !Task.isCancelled, let bounds, let panel else { return }
+            panel.caret = DictationHUDPlacement.caret(bounds, primaryTop: top)
+            panel.reposition()
+        }
+    }
+
+    nonisolated private static func caretBounds(in target: MacPasteTransactionController.FocusedTargetProbe) -> CGRect? {
+        guard let element = target.element, let start = target.verificationBefore?.caretLocation, start >= 0 else { return nil }
+        var range = CFRange(location: start, length: 0)
+        var result: CFTypeRef?
+        var bounds = CGRect.zero
+        guard let value = AXValueCreate(.cfRange, &range),
+              AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString,
+                                                       value, &result) == .success,
+              let result, CFGetTypeID(result) == AXValueGetTypeID(),
+              AXValueGetValue(unsafeBitCast(result, to: AXValue.self), .cgRect, &bounds) else { return nil }
+        return bounds
+    }
+
     func hide() {
+        placement?.cancel()
+        placement = nil
         panel?.orderOut(nil)
         panel = nil
     }
@@ -39,9 +93,11 @@ final class MacDictationHUD {
 
 @MainActor
 private final class DictationHUDPanel: NSPanel {
+    var caret: CGRect?
+
     init(controller: SystemDictationController) {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 52),
+            contentRect: NSRect(x: 0, y: 0, width: DictationHUDPlacement.width, height: DS.Row.minHeight),
             styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered,
             defer: false
@@ -60,16 +116,13 @@ private final class DictationHUDPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     func reposition() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let frame = screen.visibleFrame
-        let fitting = contentView?.fittingSize ?? NSSize(width: 340, height: 52)
-        let width = max(240, min(fitting.width, 440))
-        let height = max(44, fitting.height)
-        let origin = NSPoint(
-            x: frame.midX - width / 2,
-            y: frame.minY + 18
-        )
-        setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: true)
+        let target = caret.flatMap { bounds in
+            NSScreen.screens.first { $0.frame.contains(CGPoint(x: bounds.midX, y: bounds.midY)) }
+        }
+        guard let screen = target ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let next = DictationHUDPlacement.frame(visible: screen.visibleFrame,
+                                                height: contentView?.fittingSize.height ?? DS.Row.minHeight, caret: caret)
+        if frame != next { setFrame(next, display: true) }
     }
 }
 
@@ -77,63 +130,22 @@ private struct MacDictationHUDView: View {
     @ObservedObject var controller: SystemDictationController
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: DS.Space.s) {
             switch controller.hudPhase {
             case .hidden:
                 EmptyView()
 
             case .preparing:
-                ProgressView()
-                    .controlSize(.small)
-                Text("Preparing…")
-                    .font(.callout)
-                Button {
-                    controller.cancelFromHUD()
-                } label: {
-                    Image(systemName: "xmark")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Cancel dictation")
+                VoiceActionButton(title: "Cancel dictation", symbol: "xmark", identifier: "voice.cancel",
+                                  action: controller.cancelFromHUD)
+                ProgressView().controlSize(.small)
+                Text("Preparing…").font(.callout)
+                Spacer(minLength: 0)
 
             case .listening(let seconds, let handsFree):
-                Image(systemName: "waveform")
-                    .foregroundStyle(.red)
-                if let warning = controller.healthWarning {
-                    Text(warning)
-                        .font(.callout)
-                        .lineLimit(1)
-                } else if !controller.partialTranscript.isEmpty {
-                    Text(controller.partialTranscript)
-                        .font(.callout)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                } else {
-                    Text(handsFree ? "Listening" : "Speak")
-                        .font(.callout.weight(.medium))
-                }
-                Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
-                    .font(.callout)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                Button {
-                    controller.stopAndCommitFromHUD()
-                } label: {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Finish dictation")
-                Button {
-                    controller.cancelFromHUD()
-                } label: {
-                    Image(systemName: "xmark")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Cancel dictation")
+                VoiceListeningBar(seconds: seconds, transcript: controller.partialTranscript, warning: controller.healthWarning,
+                                  prompt: handsFree ? "Listening" : "Speak", finishTitle: "Finish dictation",
+                                  cancel: controller.cancelFromHUD, finish: controller.stopAndCommitFromHUD)
 
             case .transcribing:
                 ProgressView()
@@ -142,17 +154,18 @@ private struct MacDictationHUDView: View {
                     .font(.callout)
 
             case .offerModel(let bytes):
-                Text("Download dictation \u{00B7} \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
+                dismissButton
+                Text("Offline dictation \u{00B7} \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
                     .font(.callout)
                     .lineLimit(1)
-                Button("Download") {
+                Spacer(minLength: 0)
+                actionButton("Download") {
                     controller.downloadModelFromHUD(bytes: bytes)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                dismissButton
 
             case .downloading(let done, let total):
+                VoiceActionButton(title: "Cancel download", symbol: "xmark", identifier: "voice.cancel",
+                                  action: controller.cancelModelDownloadFromHUD)
                 if done >= total {
                     ProgressView().controlSize(.small)
                     Text("Optimizing dictation…").font(.callout)
@@ -163,46 +176,39 @@ private struct MacDictationHUDView: View {
                         .font(.footnote)
                         .monospacedDigit()
                 }
-                Button {
-                    controller.cancelModelDownloadFromHUD()
-                } label: {
-                    Image(systemName: "xmark")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Cancel download")
+                Spacer(minLength: 0)
 
             case .ready:
+                dismissButton
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                 Text("Dictation ready")
                     .font(.callout.weight(.medium))
-                dismissButton
+                Spacer(minLength: 0)
 
             case .needsMicrophone:
+                dismissButton
                 Text("Microphone off")
                     .font(.callout)
-                Button("Open Settings") {
+                Spacer(minLength: 0)
+                actionButton("Open Settings") {
                     NSWorkspace.shared.open(SystemSettingsLink.microphone.url)
                     controller.dismissHUD()
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                dismissButton
 
             case .needsAccessibility(let copiedToClipboard):
+                dismissButton
                 Text(copiedToClipboard ? "Copied \u{00B7} Allow Accessibility to paste" : "Allow Accessibility to dictate")
                     .font(.callout)
                     .lineLimit(1)
-                Button("Open Settings") {
+                Spacer(minLength: 0)
+                actionButton("Open Settings") {
                     NSWorkspace.shared.open(SystemSettingsLink.accessibility.url)
                     controller.dismissHUD()
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                dismissButton
 
             case .failed(let message, let retry):
+                dismissButton
                 VStack(alignment: .leading, spacing: 2) {
                     Text(message)
                         .font(.callout)
@@ -210,12 +216,13 @@ private struct MacDictationHUDView: View {
                     if let subtitle = retry?.subtitle {
                         Text(subtitle)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(DS.Palette.quietText)
                             .lineLimit(1)
                     }
                 }
+                Spacer(minLength: 0)
                 if let retry {
-                    Button("Retry") {
+                    actionButton("Retry") {
                         switch retry {
                         case .recovery(let recoveryID):
                             controller.retryRecoveryFromHUD(recoveryID)
@@ -223,40 +230,40 @@ private struct MacDictationHUDView: View {
                             controller.downloadModelFromHUD(bytes: bytes)
                         }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
-                dismissButton
 
             case .vocabularySuggestion(let suggestion):
+                dismissButton
                 Text("Add \u{201C}\(suggestion.target)\u{201D}?")
                     .font(.callout)
                     .lineLimit(1)
-                Button("Add") {
+                Spacer(minLength: 0)
+                actionButton("Add") {
                     controller.acceptVocabularySuggestion(suggestion)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                dismissButton
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, DS.Space.m)
+        .padding(.vertical, DS.Space.xs)
+        .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight)
         .background(.regularMaterial, in: Capsule())
         .overlay {
             Capsule().strokeBorder(.separator.opacity(0.45), lineWidth: 1)
         }
     }
 
-    private var dismissButton: some View {
-        Button {
-            controller.dismissHUD()
-        } label: {
-            Image(systemName: "xmark")
-                .foregroundStyle(.secondary)
+    private func actionButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).foregroundStyle(DS.FilledControl.action.foreground)
         }
-        .buttonStyle(.borderless)
-        .accessibilityLabel("Dismiss")
+        .buttonStyle(.borderedProminent)
+        .tint(DS.FilledControl.action.background)
+        .controlSize(.small)
+        .fixedSize()
+    }
+
+    private var dismissButton: some View {
+        VoiceActionButton(title: "Dismiss", symbol: "xmark", identifier: "voice.hud.dismiss", action: controller.dismissHUD)
     }
 }
 #endif

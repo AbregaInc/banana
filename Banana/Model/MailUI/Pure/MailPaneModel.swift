@@ -37,12 +37,13 @@ final class MailPaneModel: ObservableObject {
         if isActive { showCursor() }
     }
 
-    func setActive(_ on: Bool) {
+    func setActive(_ on: Bool, retaining current: MailReaderModel? = nil) {
         guard on != isActive else { return }
         isActive = on
         cancelRest?()
         cancelRest = nil
         if on {
+            if let current, current.id == model?.cursorConversation { reader = current }
             showCursor()
         } else {
             cancelDwell?()

@@ -1,11 +1,12 @@
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
-import { Harness, createRegistry, type ConversationId } from '@earendil-works/pi-durable';
+import { Harness, createRegistry, type ConversationId, type ToolExecutionApi } from '@earendil-works/pi-durable';
 import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite';
 import { bananaFoundationProvider } from './apple-provider.ts';
 import { NativeDatabase } from './database.ts';
 import { NutritionDoc, nutritionExtension, updateNutrition } from './nutrition.ts';
+import { workspaceRequestText } from './workspace.ts';
 import type { NativeToolInvoker } from './types.ts';
 
 export async function runNutritionConformance() {
@@ -21,8 +22,12 @@ export async function runNutritionConformance() {
   try {
     const conversation = await harness.root(ctx);
     const id = conversation.id;
-    const native: NativeToolInvoker = async ({ arguments: surface }) => ({ surface, summary: { loggedDays: 2 } });
-    const extension = nutritionExtension(native, () => 'schema-check');
+    let nativeCalls = 0;
+    const native: NativeToolInvoker = async ({ arguments: surface }) => {
+      nativeCalls++;
+      return { surface, summary: { loggedDays: 2 } };
+    };
+    const extension = nutritionExtension(native, () => 'schema-check', (api, context) => workspaceRequestText(harness, api, context));
     check(
       (extension.tools ?? []).every((tool) => (JSON.parse(nativeModelValidateSchema(JSON.stringify(tool.parameters))) as { ok: boolean }).ok),
       'Actual extension schema translates to Apple guided generation',
@@ -67,11 +72,25 @@ export async function runNutritionConformance() {
     await updateNutrition(harness, id, { revision: 3, compare: true }, 'touch', native, ctx);
     release?.();
     check(await pending, 'Late inference loses compare-and-swap race');
+    let current = true;
+    const staleInput = await updateNutrition(harness, id, { revision: 4, selectedDay: '2026-10-22' }, 'stale-touch', async (request) => {
+      current = false;
+      return native(request);
+    }, ctx, {
+      inputId: 'newer',
+      checkCurrent: () => {
+        if (!current) throw new Error('Selection changed');
+      },
+    }).then(() => false, (error: unknown) => error instanceof Error && error.message === 'Selection changed');
+    check(staleInput, 'A new input invalidates a pending touch even when the chart revision did not change');
     await updateNutrition(harness, id, { revision: 3, compare: true }, 'touch', native, ctx);
     doc = await harness.snapshot(NutritionDoc, id, ctx);
     check(doc?.revision === 4 && doc.surface?.metric === 'protein', 'Acknowledgement retry does not apply twice');
+    const beforeSection = nativeCalls;
     const prompt = await extension.sections![0].render({ read: harness, conversationId: id } as unknown as Parameters<NonNullable<typeof extension.sections>[0]['render']>[0], ctx);
-    check(typeof prompt === 'string' && prompt.includes('loggedDays') && prompt.includes('"revision":4'), 'Prompt section includes current native data with view revision');
+    const metadata = JSON.stringify({ surface: { revision: 4, hasDraft: false, active: false } });
+    check(typeof prompt === 'string' && prompt.startsWith(`Revision 4\nCurrent native nutrition view: ${metadata}.`) && !prompt.includes('loggedDays'), 'An inactive chart exposes only the revision and display flags');
+    check(nativeCalls === beforeSection, 'Rendering an inactive chart never reads food records');
     await harness.close(ctx);
     harness = await open();
     doc = await harness.snapshot(NutritionDoc, id, ctx);
@@ -193,7 +212,7 @@ export async function runNutritionConformance() {
       check(request.name === 'read_nutrients' && request.arguments.nutrient === 'choline', 'Nutrient tool passes the requested nutrient to the native bridge');
       nutrientCalls++;
       return { nutrient: { key: 'choline', unit: 'mg' }, estimateFromLoggedFoods: 125, quantifiedItems: 2, unknownItems: 1, fullDietCoverageKnown: false };
-    }, () => 'nutrient-check');
+    }, () => 'nutrient-check', (api, context) => workspaceRequestText(harness, api, context));
     registry.install(nutrientExtension);
     models.setProvider(faux.provider);
     await restored!.configure({ model: { provider: 'faux', modelId: 'faux-1' } }, ctx);
@@ -211,6 +230,40 @@ export async function runNutritionConformance() {
     await (await restored!.submit({ type: 'input', content: 'How much choline did I log?', requestId: 'nutrient-read' }, ctx)).wait(ctx);
     check(nutrientCalls === 1 && modelCalls === 2, 'Nutrient facts continue to a written answer after one native read');
     check(JSON.stringify(await harness.snapshot(NutritionDoc, id, ctx)) === beforeQuestion, 'Nutrient reading preserves the saved chart and revision');
+    const replayId = other.id as ConversationId;
+    const range = { start: '2026-12-21', end: '2026-12-27' };
+    await updateNutrition(harness, replayId, { revision: 0, ...range, weekdaysOnly: true, compare: true, metric: 'calories' }, 'chart', native, ctx);
+    let replayOwner = 'food-query';
+    const lookup = nutritionExtension(
+      async ({ arguments: surface }) => ({
+        surface, summary: { meals: [], loggedTotal: 0, loggedDays: 0, fictionalSampleMealsInResults: 0, hasMoreMeals: false },
+      }),
+      () => 'search', async () => 'Find my logged meals containing oats from 2026-12-21 to 2026-12-27',
+      async () => {}, async () => replayOwner, undefined, async () => ({ active: true }),
+    ).tools!.find((tool) => tool.name === 'nutrition_view')!;
+    const api = {
+      conversationId: replayId,
+      snapshot: harness.snapshot.bind(harness),
+      commit: harness.commit.bind(harness),
+      memo: async () => 'search',
+    } as unknown as ToolExecutionApi;
+    const search = () => lookup.execute!({ revision: 1, foodName: 'oats', responseMode: 'answer' }, api, ctx);
+    const once = await search();
+    const committed = await harness.snapshot(NutritionDoc, replayId, ctx);
+    check(committed?.surface?.metric === 'calories' && committed.surface.weekdaysOnly && committed.surface.compare &&
+      committed.surface.search === 'oats' && committed.surface.start === range.start && committed.surface.end === range.end,
+    'Repeating a date range on a search preserves the active chart filters');
+    const again = await search();
+    check(JSON.stringify(once) === JSON.stringify(again) && JSON.stringify(await harness.snapshot(NutritionDoc, replayId, ctx)) === JSON.stringify(committed),
+      'Replaying a committed lookup verifies the answer without writing the chart twice');
+    replayOwner = 'next-input';
+    let refused = false;
+    try {
+      await search();
+    } catch {
+      refused = true;
+    }
+    check(refused, 'A replay cannot attach the old answer to a later input');
     return { passed: true, results };
   } finally {
     await harness.close(ctx);

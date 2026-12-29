@@ -5,7 +5,7 @@ import Combine
 @MainActor
 final class MailComposerFiles: ObservableObject {
 
-    struct Pending: Identifiable, Equatable {
+    struct Pending: Identifiable, Equatable, Sendable {
         let id = UUID()
         var name: String
     }
@@ -19,7 +19,11 @@ final class MailComposerFiles: ObservableObject {
         didSet { shown = items.filter { $0.contentID == nil }.map(MailDraftAttachmentDisplay.init) }
     }
     @Published private(set) var shown: [MailDraftAttachmentDisplay] = []
-    @Published private(set) var pending: [Pending] = []
+    @Published private(set) var pending: [Pending] = [] {
+        didSet {
+            if pending.isEmpty, notice == MailAttachmentText.attaching.text { notice = nil }
+        }
+    }
     @Published private(set) var notice: String?
     @Published var preview: URL?
     @Published var isTargeted = false
@@ -44,8 +48,9 @@ final class MailComposerFiles: ObservableObject {
 
     var summary: String? {
         guard !shown.isEmpty else { return nil }
-        return isOver ? MailAttachmentText.overTheLimit(bytes: bytes)
-            : MailAttachmentText.summary(count: shown.count, bytes: bytes)
+        if isOver { return MailAttachmentText.overTheLimit(bytes: bytes) }
+        guard items.count > 1 else { return nil }
+        return MailAttachmentText.summary(count: shown.count, bytes: bytes)
     }
 
     var isChanged: Bool { touched }
@@ -58,13 +63,40 @@ final class MailComposerFiles: ObservableObject {
     func add(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         let waiting = urls.map { Pending(name: MailFileName.safe($0.lastPathComponent)) }
+        if pending.isEmpty { notice = nil }
         pending.append(contentsOf: waiting)
+        enqueue(Array(zip(urls, waiting)))
+    }
+
+    func beginImport(named name: String) -> Pending {
+        if pending.isEmpty { notice = nil }
+        let chip = Pending(name: MailFileName.safe(name))
+        pending.append(chip)
+        return chip
+    }
+
+    func finishImport(_ chip: Pending, url: URL?) {
+        guard let index = pending.firstIndex(where: { $0.id == chip.id }) else {
+            if let url { Task { await MailIntake.discard(url) } }
+            return
+        }
+        guard let url else {
+            notice = MailAttachmentText.couldNotAttach(chip.name)
+            pending.remove(at: index)
+            return
+        }
+        pending[index].name = MailFileName.safe(url.lastPathComponent)
+        enqueue([(url, pending[index])])
+    }
+
+    private func enqueue(_ imports: [(URL, Pending)]) {
         let before = queue
         queue = Task { @MainActor [weak self] in
             await before?.value
             await self?.whenReady()
-            for (url, chip) in zip(urls, waiting) {
-                await self?.addOne(url, chip: chip)
+            for (url, chip) in imports {
+                if let self { await self.addOne(url, chip: chip) }
+                else { await MailIntake.discard(url) }
             }
         }
     }
@@ -88,13 +120,13 @@ final class MailComposerFiles: ObservableObject {
             notice = MailAttachmentText.notAdded(chip.name, bytes: size)
             return
         }
-        guard let added = await source.addAttachment(url, to: draft, basedOn: editToken()) else {
+        guard draftID() == draft, let added = await source.addAttachment(url, to: draft, basedOn: editToken()),
+              draftID() == draft else {
             notice = MailAttachmentText.couldNotAttach(chip.name)
             return
         }
         items.append(added)
         touched = true
-        notice = nil
         changed()
     }
 
@@ -114,12 +146,28 @@ final class MailComposerFiles: ObservableObject {
     }
 
     func restore(_ removed: Removed) {
-        guard let file = removed.attachment.file, let draft = draftID() else { return }
-        Task { @MainActor [weak self] in
-            guard let self, let back = await self.source.addAttachment(file, to: draft, basedOn: self.editToken()) else { return }
+        guard let draft = draftID() else { return }
+        guard let file = removed.attachment.file else {
+            guard !items.contains(where: { $0.id == removed.attachment.id }) else { return }
+            items.insert(removed.attachment, at: min(removed.index, items.count))
+            touched = true
+            changed()
+            return
+        }
+        let chip = beginImport(named: removed.attachment.name)
+        let before = queue
+        queue = Task { @MainActor [weak self] in
+            await before?.value
+            guard let self else { return }
+            defer { self.pending.removeAll { $0.id == chip.id } }
+            guard self.draftID() == draft,
+                  let back = await self.source.addAttachment(file, to: draft, basedOn: self.editToken()),
+                  self.draftID() == draft else {
+                self.notice = MailAttachmentText.couldNotAttach(chip.name)
+                return
+            }
             self.items.insert(back, at: min(removed.index, self.items.count))
             self.touched = true
-            self.notice = nil
             self.changed()
         }
     }

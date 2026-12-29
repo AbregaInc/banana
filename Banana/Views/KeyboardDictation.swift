@@ -1,9 +1,91 @@
 #if BANANA_FEATURE_VOICE
-#if os(iOS)
 import SwiftUI
-import UIKit
 import AVFAudio
+#if os(macOS)
+import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
 
+@MainActor
+final class DictationPreparation: NSObject {
+    static let shared = DictationPreparation()
+    private var observing = false
+    private var preparation: Task<Void, Never>?
+    private var lastPressure: ContinuousClock.Instant?
+    private var lastAttempt: ContinuousClock.Instant?
+    #if os(macOS)
+    private var pressure: DispatchSourceMemoryPressure?
+    #endif
+
+    func observe() {
+        #if !targetEnvironment(simulator) && !STRESS_DEVICE_AUDIT
+        guard !observing else { return }
+        observing = true
+        let center = NotificationCenter.default
+        #if os(macOS)
+        center.addObserver(self, selector: #selector(schedule), name: NSApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(cancel), name: NSApplication.didResignActiveNotification, object: nil)
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in self?.unload() }
+        source.activate()
+        pressure = source
+        #else
+        center.addObserver(self, selector: #selector(schedule), name: UIApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(cancel), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(unload), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #endif
+        if active { schedule() }
+        #endif
+    }
+
+    private var active: Bool {
+        #if os(macOS)
+        NSApp.isActive
+        #else
+        UIApplication.shared.applicationState == .active
+        #endif
+    }
+
+    private var availableMB: Double? {
+        #if os(macOS)
+        guard let memory = MacInferenceMemory.current(), memory.isNormalPressure, memory.headroom > memory.reserve else { return nil }
+        return Double(memory.headroom - memory.reserve) / 1_048_576
+        #else
+        MemoryLog.availableMB()
+        #endif
+    }
+
+    @objc func schedule() {
+        guard observing, preparation == nil, !VoiceSession.inUse else { return }
+        preparation = Task(priority: .utility) {
+            defer { preparation = nil }
+            do {
+                try await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, DictationResidency.canPrewarm(
+                        active: active, authorized: AVAudioApplication.shared.recordPermission == .granted,
+                        lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                        thermal: ProcessInfo.processInfo.thermalState,
+                        availableMB: availableMB, lastPressure: lastPressure, lastAttempt: lastAttempt,
+                        busy: VoiceSession.inUse) else { return }
+                lastAttempt = .now
+                try await DictationModel.shared.prepareUpgradeIfNeeded()
+            } catch {}
+        }
+    }
+
+    @objc private func cancel() {
+        preparation?.cancel()
+    }
+
+    @objc private func unload() {
+        lastPressure = .now
+        cancel()
+        Task { await DictationModel.shared.unload() }
+    }
+}
+
+#if os(iOS)
 @MainActor
 final class KeyboardDictation: NSObject {
     static let shared = KeyboardDictation()
@@ -13,9 +95,6 @@ final class KeyboardDictation: NSObject {
     private let voice = VoiceSession()
     private let correctionTracker = InAppDictationCorrectionTracker()
     private var observing = false
-    private var prewarm: Task<Void, Never>?
-    private var lastPressure: ContinuousClock.Instant?
-    private var lastAttempt: ContinuousClock.Instant?
 
     func observe() {
         guard !observing else { return }
@@ -31,41 +110,14 @@ final class KeyboardDictation: NSObject {
             center.addObserver(self, selector: #selector(changed), name: event, object: nil)
         }
         center.addObserver(self, selector: #selector(refresh), name: UIResponder.keyboardDidShowNotification, object: nil)
-        center.addObserver(self, selector: #selector(cancelPrewarm), name: UIApplication.didEnterBackgroundNotification, object: nil)
-        center.addObserver(self, selector: #selector(unload), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        center.addObserver(self, selector: #selector(refresh), name: UIContentSizeCategory.didChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(cancelTracking), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(cancelTracking), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        DictationPreparation.shared.observe()
     }
 
-    private func prepareDictationUpgrade() {
-        #if !targetEnvironment(simulator) && !STRESS_DEVICE_AUDIT
-        guard prewarm == nil, !VoiceSession.inUse,
-              lastAttempt.map({ $0.duration(to: .now) >= .seconds(60) }) ?? true else { return }
-        prewarm = Task(priority: .utility) {
-            defer { prewarm = nil }
-            do {
-                try await Task.sleep(for: .seconds(1))
-                guard field?.isFirstResponder == true, !VoiceSession.inUse, !Task.isCancelled,
-                      DictationResidency.canPrewarm(
-                        active: UIApplication.shared.applicationState == .active,
-                        authorized: AVAudioApplication.shared.recordPermission == .granted,
-                        lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                        thermal: ProcessInfo.processInfo.thermalState,
-                        availableMB: MemoryLog.availableMB(), lastPressure: lastPressure) else { return }
-                lastAttempt = .now
-                try await DictationModel.shared.prepareUpgradeIfNeeded()
-            } catch {}
-        }
-        #endif
-    }
-
-    @objc private func cancelPrewarm() {
-        prewarm?.cancel()
+    @objc private func cancelTracking() {
         correctionTracker.cancel()
-    }
-
-    @objc private func unload() {
-        lastPressure = .now
-        cancelPrewarm()
-        Task { await DictationModel.shared.unload() }
     }
 
     @objc private func began(_ notification: Notification) {
@@ -77,24 +129,36 @@ final class KeyboardDictation: NSObject {
             originalAccessory = accessory
         }
         field = input
-        prepareDictationUpgrade()
+        DictationPreparation.shared.schedule()
         let bar = UIHostingConfiguration {
             VoiceControls(voice: self.voice, start: self.dictate, dismissKeyboard: {
                 self.field?.resignFirstResponder()
             })
-            .padding(.horizontal, 12)
-            .background(.regularMaterial)
+            .padding(.horizontal, DS.Space.s)
+            .background(.bar)
         }.margins(.all, 0).makeContentView()
-        bar.frame = CGRect(x: 0, y: 0, width: input.window?.bounds.width ?? 320, height: 48)
+        bar.frame = CGRect(x: 0, y: 0, width: input.window?.bounds.width ?? 320, height: accessoryHeight(for: input))
         bar.autoresizingMask = [.flexibleWidth]
         controls = bar
         setAccessory(bar, for: input)
         input.reloadInputViews()
     }
 
+    private func accessoryHeight(for input: UIView) -> CGFloat {
+        let line = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: input.traitCollection).lineHeight
+        return max(DS.Row.controlTarget + DS.Space.xs, ceil(line) + DS.Space.m)
+    }
+
     @objc private func refresh() {
-        guard let field, field.isFirstResponder, let controls, controls.window == nil,
-              field.inputAccessoryView !== controls, (field.inputAccessoryView?.bounds.height ?? 0) == 0 else { return }
+        guard let field, field.isFirstResponder, let controls else { return }
+        let height = accessoryHeight(for: field)
+        if field.inputAccessoryView === controls {
+            guard controls.frame.height != height else { return }
+            controls.frame.size.height = height
+            field.reloadInputViews()
+            return
+        }
+        guard controls.window == nil, (field.inputAccessoryView?.bounds.height ?? 0) == 0 else { return }
         setAccessory(controls, for: field)
         field.reloadInputViews()
     }

@@ -7,6 +7,40 @@ final class MailReplyKeysTests: MacMailTestCase {
         XCTAssertNil(toast(containing: "Done"), "A Done toast came up \(context)")
     }
 
+    func testReplyShowsOneSendChoiceAndContextualShortcutHintsWithoutSending() {
+        launchMail()
+        press("r")
+        XCTAssertTrue(el(MailID.composer).waitForExistence(timeout: 8))
+        let send = el(MailID.send)
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(["Send", "Send and archive"].contains(send.label))
+        XCTAssertFalse(has(MailID.archiveOnSend))
+        XCTAssertTrue(el(MailID.send + ".options").waitForExistence(timeout: 5))
+        XCTAssertTrue(el(MailID.composerShortcuts).exists)
+        shot("Reply send options")
+        el(MailID.composerShortcuts).click()
+        let shortcut = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "⌘Return")).firstMatch
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 3))
+        shot("Reply keyboard shortcuts")
+        expectNothingWasDone("by checking keyboard shortcuts")
+    }
+
+    func testFirstReplyBulletMovesInBothDirectionsWithoutLosingTheCaret() {
+        launchMail()
+        press("r")
+        eventually("the reply body to have focus") { self.hasFocus(MailID.composerBody) }
+        type("Plan")
+        press("8", [.command, .shift])
+        eventually("the first bullet") { self.bodyText() == "• Plan" }
+        press("]", .command)
+        eventually("a nested bullet") { self.bodyText() == "  • Plan" }
+        press("[", .command)
+        eventually("the original bullet") { self.bodyText() == "• Plan" }
+        type(" today")
+        eventually("typing to continue at the original caret") { self.bodyText() == "• Plan today" }
+        expectNothingWasDone("by moving a list item")
+    }
+
     func testRThenEachTypedAtOnceLandsInTheReplyAndMarksNothingDone() {
         launchMail()
         type("rEach")
