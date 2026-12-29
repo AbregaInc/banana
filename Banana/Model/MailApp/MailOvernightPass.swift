@@ -179,12 +179,58 @@ struct MailOvernightPass {
                 try source.checkComposerEvidenceAccess(for: conversation.id)
                 return result
             })
-        guard case .candidate(let anchor) = decision, anchor == latest.id else {
+        let anchor = latest.id
+        let recipients = MailOvernightDrafts.replyRecipients(to: latest, myAddresses: addresses)
+        let ownerQuestion: String?
+        let run: MailAIRun
+        switch decision {
+        case .askOwner(let id, let text) where id == anchor:
+            guard !recipients.to.isEmpty else { return .noRecipient }
+            ownerQuestion = text
+            let question = MailReplyPicker.Question(question: text, control: .text, options: [], quote: text)
+            run = MailAIRun(outcome: .questions(.init(reply: .needed, questions: [question])), model: nil, thinking: .off)
+        case .candidate(let id) where id == anchor:
+            guard !recipients.to.isEmpty else { return .noRecipient }
+            ownerQuestion = nil
+            guard let result = try await write(conversation, latest: latest, identity: identity, account: account,
+                recipients: recipients, body: body, source: source, writer: writer, enabled: enabled, isEditing: isEditing,
+                reply: reply, onVoiceFeedback: onVoiceFeedback) else { return .abstained }
+            run = result
+        default:
             if classified { return decision == .skip ? .skipped : .abstained }
             return decision == .skip ? .ruleSkipped : .ruleAbstained
         }
-        let recipients = MailOvernightDrafts.replyRecipients(to: latest, myAddresses: addresses)
-        guard !recipients.to.isEmpty else { return .noRecipient }
+        guard enabled(), !isEditing(conversation.id) else { return .unchanged }
+        guard let current = try await source.overnightConversation(conversation.id),
+              let last = current.messages.last,
+              last == latest, current.subject == conversation.subject else { return .unchanged }
+        let freshBody = await source.body(anchor)
+        guard enabled(), !isEditing(conversation.id), freshBody == body,
+              MailAutomaticReplyEligibility.canRevalidate(current, ownerAddresses: addresses, body: freshBody, for: anchor,
+                                                           ownerQuestion: ownerQuestion) else { return .unchanged }
+        let permit = OSAllocatedUnfairLock(initialState: true)
+        let observation = invalidations.sink { permit.withLock { $0 = false } }
+        defer { observation.cancel() }
+        let isEnabled: @Sendable () -> Bool = {
+            let settings = suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+            return permit.withLock { $0 } && !Task.isCancelled && clock() < nightEnd &&
+                MailOvernightDraftPreferences.read(from: settings).isEnabled(for: account)
+        }
+        let stored = MailAIStoredOutcome(run, anchor: anchor.message).data
+        if case .draft(let text) = run.outcome {
+            guard try await source.saveOvernightDraft(body: text, for: conversation.id, anchor: anchor, isEnabled: isEnabled) else { return .retry }
+            if let stored { try? await source.recordOvernightOutcome(stored, for: conversation.id, anchor: anchor) }
+            return .drafted
+        }
+        guard let stored, try await source.saveOvernightOutcome(stored, for: conversation.id, anchor: anchor, isEnabled: isEnabled) else { return .retry }
+        if case .noReply = run.outcome { return .skipped }
+        return .needsOwner
+    }
+
+    private func write(_ conversation: MailConversation, latest: MailMessage, identity: MailIdentity, account: String,
+                       recipients: MailReplyRules.Recipients, body: MailBody, source: MailLiveSource, writer: MailAIModel,
+                       enabled: () -> Bool, isEditing: (MailConversationID) -> Bool, reply: Reply,
+                       onVoiceFeedback: (@Sendable (MailVoiceDraftEvent) -> Void)?) async throws -> MailAIRun? {
         let context = Self.context(conversation, latest: latest, identity: identity, recipients: recipients, body: body)
         let quotedText = context.quote.flatMap(\.text).map { MailPlainText.string($0) } ?? ""
         let voiceProfile: MailVoiceProfile?
@@ -196,9 +242,8 @@ struct MailOvernightPass {
         } catch {
             voiceProfile = nil
         }
-        let run: MailAIRun
         do {
-            run = try await MailVoiceCandidateSelector.choose(
+            return try await MailVoiceCandidateSelector.choose(
                 maxCandidates: MailVoiceCandidateSelector.defaultMaxCandidates,
                 inboundText: quotedText,
                 profile: voiceProfile,
@@ -219,34 +264,10 @@ struct MailOvernightPass {
                 generate: { _, retryHint in try await reply(context, writer, voiceProfile, retryHint) }
             )
         } catch is MailDraftWorkflow.NeedsInput {
-            return .abstained
+            return nil
         } catch is MailDraftPrompt.UnverifiedLink {
-            return .abstained
+            return nil
         }
-        guard enabled(), !isEditing(conversation.id) else { return .unchanged }
-        guard let current = try await source.overnightConversation(conversation.id),
-              let last = current.messages.last,
-              last == latest, current.subject == conversation.subject else { return .unchanged }
-        let freshBody = await source.body(anchor)
-        guard enabled(), !isEditing(conversation.id), freshBody == body,
-              MailAutomaticReplyEligibility.canRevalidate(current, ownerAddresses: addresses, body: freshBody, for: anchor) else { return .unchanged }
-        let permit = OSAllocatedUnfairLock(initialState: true)
-        let observation = invalidations.sink { permit.withLock { $0 = false } }
-        defer { observation.cancel() }
-        let isEnabled: @Sendable () -> Bool = {
-            let settings = suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
-            return permit.withLock { $0 } && !Task.isCancelled && clock() < nightEnd &&
-                MailOvernightDraftPreferences.read(from: settings).isEnabled(for: account)
-        }
-        let stored = MailAIStoredOutcome(run, anchor: anchor.message).data
-        if case .draft(let text) = run.outcome {
-            guard try await source.saveOvernightDraft(body: text, for: conversation.id, anchor: anchor, isEnabled: isEnabled) else { return .retry }
-            if let stored { try? await source.recordOvernightOutcome(stored, for: conversation.id, anchor: anchor) }
-            return .drafted
-        }
-        guard let stored, try await source.saveOvernightOutcome(stored, for: conversation.id, anchor: anchor, isEnabled: isEnabled) else { return .retry }
-        if case .noReply = run.outcome { return .skipped }
-        return .needsOwner
     }
 
     private static func context(_ conversation: MailConversation, latest: MailMessage, identity: MailIdentity,

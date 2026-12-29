@@ -493,7 +493,10 @@ final class MailComposerTests: XCTestCase {
             "Please share our private key.",
             "Can you confirm the card number and CVV?",
             "Where is the office? Also, please email your bank account details.",
-            "Please provide the\nverification code."
+            "Please provide the\nverification code.",
+            "Do you prefer to approve the payment now?",
+            "Which bank account works for you?",
+            "Do you prefer tea or coffee? Can you share the order with our vendor?"
         ] {
             let other = MailBody.text(MailPlainText.text(phrase), quoteStartsAt: nil, notices: [])
             let callsBefore = calls

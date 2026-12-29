@@ -67,6 +67,10 @@ enum LocalInferenceTransport {
         return []
     }
 
+    static func permitsLivePreview(_ input: [String: Any]) -> Bool {
+        input["withholdPreview"] as? Bool != true
+    }
+
     static func pairedPayload(_ raw: String, recipient: String) throws -> String {
         guard var input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
               let granted = input.removeValue(forKey: "pairedRecipient") as? String,

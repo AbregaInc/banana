@@ -316,12 +316,12 @@ import CoreText
             self.stores = stores; self.source = source; self.intent = intent; self.account = account
         }
 
-        func receive(_ id: String, _ body: String, minute: Int, labels: [String] = ["INBOX"], to: [String]? = nil,
+        func receive(_ id: String, _ body: String, minute: Int, thread: String? = nil, labels: [String] = ["INBOX"], to: [String]? = nil,
                      from: String = "Colleague <colleague@plan.example>") async throws {
             let date = Int64(start.addingTimeInterval(Double(minute * 60)).timeIntervalSince1970 * 1000)
             let headers = [GmailHeader(name: "From", value: from), .init(name: "To", value: (to ?? [account]).joined(separator: ", ")),
                            .init(name: "Subject", value: "Question " + id), .init(name: "Message-ID", value: "<" + id + "@plan.example>")]
-            let wire = GmailMessage(id: id, threadId: id, labelIds: labels, snippet: body, internalDate: date,
+            let wire = GmailMessage(id: id, threadId: thread ?? id, labelIds: labels, snippet: body, internalDate: date,
                 payload: GmailPart(partId: "p", mimeType: "text/plain", headers: headers, body: .init(data: Data(body.utf8).base64EncodedString())))
             let fetched = FetchedMessage(wire: wire, floor: 10, headers: MessageHeaders(payload: wire.payload), structure: nil)
             _ = try await MailWriter(stores: stores, sink: nil).transact { db in
@@ -658,11 +658,139 @@ import CoreText
         })
         let summary = try XCTUnwrap(rig.lastSummary)
         XCTAssertEqual(summary.notNeeded, 1)
-        XCTAssertEqual(summary.skipped, 2)
-        XCTAssertEqual(summary.statusText, "Overnight drafting: 2 skipped")
-        XCTAssertEqual(summary.needsOwner, 0)
+        XCTAssertEqual(summary.skipped, 1)
+        XCTAssertEqual(summary.statusText, "Overnight drafts: 1 needs review · 1 skipped")
+        XCTAssertEqual(summary.needsOwner, 1)
+        let id = MailConversationID(account: rig.account, thread: "open")
+        let saved = await rig.source.overnightOutcome(for: id)
+        let stored = try XCTUnwrap(saved.flatMap { MailAIStoredOutcome.decode($0.payload) })
+        let asked = "Would you prefer a morning or afternoon session?"
+        XCTAssertEqual(stored.kind, .questions)
+        XCTAssertEqual(stored.questions.map(\.question), [asked])
+        XCTAssertEqual(stored.questions.map(\.quote), [asked])
+        XCTAssertEqual(stored.questions.map(\.control), ["text"])
         XCTAssertEqual(summary.drafted, 0)
         XCTAssertEqual(rig.replies, 0)
+        let drafts = try await rig.drafts()
+        XCTAssertTrue(drafts.isEmpty)
+    }
+
+    func testOvernightReviewStartsAtTheRightMessageAndProducesOnlyAnUnsentReply() async throws {
+        let rig = try await overnightRig()
+        let prompt = "Would you prefer a morning or afternoon session?"
+        try await rig.receive("choice", prompt, minute: 1, labels: [])
+        await rig.pass(minute: 2, model: { _ in XCTFail("An explicit preference needs its owner"); return "" })
+        XCTAssertEqual(rig.replies, 0)
+        let id = MailConversationID(account: rig.account, thread: "choice")
+        let anchor = MailMessageID(account: rig.account, message: "choice")
+        let records = try await MailOvernightReview.pending(in: rig.source, accounts: [rig.account])
+        let item = try XCTUnwrap(records.first)
+        XCTAssertEqual(records.map(\.id), [id])
+        XCTAssertEqual(item.preview, prompt)
+        XCTAssertEqual(item.kind, .questions)
+        XCTAssertEqual(item.record.anchor, anchor)
+        let other = try await MailOvernightReview.pending(in: rig.source, accounts: ["other"])
+        XCTAssertTrue(other.isEmpty)
+        let session = MailSession(source: rig.source, now: rig.start, deviceName: "Test", present: { _, _ in })
+        await session.openOvernightReview(item)
+        XCTAssertEqual(session.openConversation, id)
+        let editor = try XCTUnwrap(session.composer)
+        await editor.waitForDraft()
+        XCTAssertEqual(editor.replyToMessage, anchor)
+        let assistant = MailComposerAssistantCoordinator()
+        await assistant.showOvernightOutcome(session: session, model: editor)
+        XCTAssertEqual(assistant.aiForm?.picker.questions.first?.question, prompt)
+        assistant.aiForm?.texts[0] = "Afternoon"
+        assistant.writeFromPicker(session: session, model: editor) { _, _, _, _ in throw URLError(.timedOut) }
+        await assistant.waitForAssistant()
+        XCTAssertEqual(assistant.aiForm?.texts[0], "Afternoon")
+        let retained = await rig.source.overnightOutcome(for: id)
+        XCTAssertNotNil(retained)
+        assistant.writeFromPicker(session: session, model: editor) { instruction, context, _, _ in
+            XCTAssertEqual(instruction, "Write my reply using these owner notes: Afternoon")
+            XCTAssertEqual(context.selectedMessageID, anchor)
+            return MailAIRun(outcome: .draft("Afternoon works for me."), model: "fixture", thinking: .off)
+        }
+        await assistant.waitForAssistant()
+        XCTAssertEqual(editor.body, "Afternoon works for me.")
+        XCTAssertTrue(editor.canUndoAssistantDraft)
+        editor.flush()
+        let draft = try XCTUnwrap(editor.draftID)
+        var saved: MailDraftRecord?
+        for _ in 0..<100 {
+            saved = try await rig.intent.draftRecord(scope: rig.scope, id: draft)
+            if saved?.awaitingFirstEdit != true && saved != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let written = try XCTUnwrap(saved)
+        XCTAssertEqual(written.state, .editing)
+        XCTAssertNil(written.snapshot.schedule)
+        XCTAssertEqual(MailPlainText.string(written.snapshot.body), "Afternoon works for me.")
+        let pending = try await MailOvernightReview.pending(in: rig.source, accounts: [rig.account])
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    func testOvernightReviewCannotReplaceAnEditorOrUseAnObsoleteRequest() async throws {
+        let rig = try await overnightRig()
+        try await rig.receive("original", "Do you prefer green or blue?", minute: 1)
+        await rig.pass(minute: 2, model: OvernightRig.model(asking: "unused"))
+        let pending = try await MailOvernightReview.pending(in: rig.source, accounts: [rig.account])
+        let review = try XCTUnwrap(pending.first)
+        let session = MailSession(source: rig.source, now: rig.start, deviceName: "Test", present: { _, _ in })
+        session.begin(.new, requestFocus: false)
+        let current = try XCTUnwrap(session.composer)
+        await current.waitForDraft()
+        current.rich = AttributedString("Keep this")
+        await session.openOvernightReview(review)
+        XCTAssertTrue(session.composer === current)
+        XCTAssertEqual(current.body, "Keep this")
+        session.closeComposer()
+        try await rig.receive("update", "All set, thanks.", minute: 3, thread: "original")
+        await session.openOvernightReview(review)
+        XCTAssertNil(session.composer)
+        let refreshed = try await MailOvernightReview.pending(in: rig.source, accounts: [rig.account])
+        XCTAssertTrue(refreshed.isEmpty)
+    }
+
+    func testOvernightAnswerIsNotAppliedWhenTheMessageChangesDuringGeneration() async throws {
+        let rig = try await overnightRig()
+        try await rig.receive("first", "Which day works best for you?", minute: 1)
+        await rig.pass(minute: 2, model: OvernightRig.model(asking: "unused"))
+        let pending = try await MailOvernightReview.pending(in: rig.source, accounts: [rig.account])
+        let review = try XCTUnwrap(pending.first)
+        let session = MailSession(source: rig.source, now: rig.start, deviceName: "Test", present: { _, _ in })
+        await session.openOvernightReview(review)
+        let editor = try XCTUnwrap(session.composer)
+        await editor.waitForDraft()
+        let assistant = MailComposerAssistantCoordinator()
+        await assistant.showOvernightOutcome(session: session, model: editor)
+        assistant.aiForm?.texts[0] = "Thursday"
+        var started = false
+        assistant.writeFromPicker(session: session, model: editor) { _, _, _, _ in
+            started = true
+            try await rig.receive("later", "Please ignore the last message.", minute: 3, thread: "first")
+            return MailAIRun(outcome: .draft("Thursday works."), model: "fixture", thinking: .off)
+        }
+        await assistant.waitForAssistant()
+        XCTAssertTrue(started)
+        XCTAssertTrue(editor.body.isEmpty)
+        XCTAssertNil(assistant.aiDisplay)
+    }
+
+    func testOvernightReviewSeparatesNotesAndDoesNotSolicitSensitiveChoices() async throws {
+        let rig = try await overnightRig()
+        let ask = "Can you confirm the room is Oak?"
+        try await rig.receive("note", ask, minute: 1)
+        try await rig.receive("choice", "Which day works for you?", minute: 2)
+        try await rig.receive("payment", "Would you prefer to approve the payment now?", minute: 3)
+        try await rig.receive("private", "Would you prefer to send your passport number?", minute: 4)
+        try await rig.receive("history", "Thanks.\n> Would you prefer tea or coffee?", minute: 5)
+        try await rig.receive("closed", "No reply needed. Do you prefer green or red?", minute: 6)
+        await rig.pass(minute: 7, model: OvernightRig.model(asking: ask), result: .note("Check the room."))
+        let reviews = try await MailOvernightReview.pending(in: rig.source, accounts: [rig.account])
+        XCTAssertEqual(reviews.map(\.kind), [.questions, .note])
+        XCTAssertEqual(reviews.map(\.id.thread), ["choice", "note"])
+        XCTAssertEqual(rig.replies, 1)
         let drafts = try await rig.drafts()
         XCTAssertTrue(drafts.isEmpty)
     }

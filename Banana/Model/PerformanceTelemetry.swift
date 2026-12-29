@@ -148,6 +148,7 @@ final class PerformanceTelemetry {
             if operation == .mailComposer {
                 guard ["applied", "suggested", "dismissed", "overnightDismissed",
                        "overnightDraftShown", "overnightQuestionsShown", "overnightNoteShown", "overnightNoReplyShown",
+                       "overnightReviewOpened", "overnightAnswered",
                        "manualDraftShown", "manualQuestionsShown", "manualNoteShown", "manualNoReplyShown"].contains(outcome),
                       durationMs == nil else { return nil }
             } else if operation == .overnightDraft {

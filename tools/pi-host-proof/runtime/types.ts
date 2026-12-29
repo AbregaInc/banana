@@ -56,6 +56,7 @@ export interface NativeToolDefinition {
 }
 
 export interface NativeModelRequest {
+  withholdPreview?: boolean;
   instructions: string;
   tools: NativeToolDefinition[];
   messages: NativeMessage[];

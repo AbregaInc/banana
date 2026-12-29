@@ -10,6 +10,13 @@ final class MailOvernightSavePermit: @unchecked Sendable {
     func invalidate() { lock.withLock { active = false } }
 }
 
+struct MailOvernightRecord: Sendable, Equatable {
+    let scope: String
+    let conversation: MailConversationID
+    let anchor: MailMessageID
+    let payload: Data
+}
+
 enum MailOvernightDrafts {
     static let draftIDPrefix = "overnight-"
 
@@ -26,7 +33,8 @@ enum MailOvernightDrafts {
     static let notForReplies = ["SENT", "DRAFT", "TRASH", "SPAM", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"]
 
     static let latestInboundSQL = """
-        SELECT m.gmail_id FROM account a JOIN thread t USING(account_pk)
+        SELECT m.gmail_id, substr(t.subject,1,160) AS subject, m.internal_date
+        FROM account a JOIN thread t USING(account_pk)
         JOIN message m ON m.msg_pk=(SELECT msg_pk FROM message
             WHERE thread_pk=t.thread_pk ORDER BY internal_date DESC,gmail_id DESC LIMIT 1)
         WHERE a.email=? AND t.gmail_id=? AND (t.flags & ?)=0
@@ -39,9 +47,15 @@ enum MailOvernightDrafts {
         """
 
     static func latestInbound(_ id: MailConversationID, rfcID: String? = nil, in db: Database) throws -> String? {
+        try latestInboundHeader(id, rfcID: rfcID, in: db)?.message
+    }
+
+    static func latestInboundHeader(_ id: MailConversationID, rfcID: String? = nil, in db: Database) throws
+        -> (message: String, subject: String, date: Int64)? {
         let blocked: MailThreadFlags = [.hasDraft, .lastIsMine, .muted, .isList, .keptAfterRemoval]
-        return try String.fetchOne(db, sql: latestInboundSQL, arguments: [id.account, id.thread, blocked.rawValue,
+        return try Row.fetchOne(db, sql: latestInboundSQL, arguments: [id.account, id.thread, blocked.rawValue,
             MailMessageFlags([.fromMe, .unverifiedSender]).rawValue, MailMessageFlags.labelsKnown.rawValue, rfcID, rfcID])
+            .map { ($0["gmail_id"], $0["subject"] ?? "", $0["internal_date"]) }
     }
 
     static func replyRecipients(to message: MailMessage, myAddresses: Set<String>) -> MailReplyRules.Recipients {

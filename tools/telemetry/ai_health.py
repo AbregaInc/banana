@@ -19,7 +19,7 @@ OUTCOMES = """
 success failure cancelled empty drafted ruleSkipped ruleAbstained skipped abstained noRecipient
 needsOwner unchanged retry memoryDeferred failed unavailable interrupted noActivity partial accepted
 blocked reviewRequired denied noReply note questions applied suggested overnightPresented manualPresented dismissed
-overnightDismissed overnightDraftShown overnightQuestionsShown overnightNoteShown overnightNoReplyShown
+overnightDismissed overnightReviewOpened overnightAnswered overnightDraftShown overnightQuestionsShown overnightNoteShown overnightNoReplyShown
 manualDraftShown manualQuestionsShown manualNoteShown manualNoReplyShown
 """.split()
 SOURCES = """

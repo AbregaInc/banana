@@ -691,6 +691,13 @@ final class MailComposerModel: ObservableObject {
                         signature: signature, schedule: schedule)
     }
 
+    var canShowOvernightQuestion: Bool {
+        guard let draft, draft.isReply, !draft.isForward, !isClosed, !isEditingDisabled, !isResolving,
+              isReady, !hasContent, files.isEmpty, buffer.isEmpty, rich.characters.isEmpty,
+              replyStyle == .reply || replyStyle == .replyAll else { return false }
+        return true
+    }
+
     func matchesOvernightReply(_ text: String) -> Bool {
         guard let draft, draft.isReply, !draft.isForward, draft.editToken == "local", draft.receivedOvernight == nil,
               !isEditingDisabled, !isResolving, isReady, !isClosed, buffer.isEmpty, files.isEmpty,

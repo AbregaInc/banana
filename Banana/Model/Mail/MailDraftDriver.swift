@@ -54,8 +54,15 @@ actor MailDraftDriver {
     func overnightOutcome(conversation: MailConversationID) async throws -> (anchor: String, payload: Data)? {
         try await store.overnightOutcome(scope: scope, conversation: conversation)
     }
-    func clearOvernightOutcome(conversation: MailConversationID) async throws {
-        try await store.clearOvernightOutcome(scope: scope, conversation: conversation)
+    func overnightReviewPage(account: String, after: String, limit: Int) async throws -> [MailOvernightRecord] {
+        try await store.overnightReviewPage(scope: scope, account: account, after: after, limit: limit)
+    }
+    func isCurrentOvernightReview(_ record: MailOvernightRecord) async throws -> Bool {
+        guard record.scope == scope else { return false }
+        return try await store.isCurrentOvernightReview(record)
+    }
+    func clearOvernightOutcome(matching record: MailOvernightRecord) async throws -> Bool {
+        try await store.clearOvernightOutcome(scope: scope, matching: record)
     }
     @discardableResult private func mutate(_ id: MailDraftID, _ update: (inout MailDraftRecord) throws -> Void) async throws -> MailDraftRecord {
         for _ in 0..<20 {

@@ -36,6 +36,20 @@ export const WRITE_DRAFT_TOOLS = new Set([
   'prepare_task',
 ]);
 
+export function failedDraftOnly(messages: readonly NativeMessage[]) {
+  const user = messages.findLastIndex((entry) => entry.role === 'user');
+  if (user < 0 || messages.at(-1)?.role !== 'toolResult') return false;
+  let rejected = false;
+  for (const entry of messages.slice(user + 1)) {
+    if (entry.role !== 'toolResult' || !WRITE_DRAFT_TOOLS.has(entry.toolName)) continue;
+    if (entry.isError !== true) return false;
+    rejected = true;
+  }
+  return rejected;
+}
+
+export const draftFailureReply = 'I couldn’t prepare that for review.';
+
 export const MAIL_FOLDER_TOOLS = new Set(['search_mail', 'read_mail_inbox', 'read_mail_thread']);
 
 export const UNSUPPORTED_MAIL_FOLDERS = new Set(['spam', 'junk', 'trash', 'bin', 'deleted']);

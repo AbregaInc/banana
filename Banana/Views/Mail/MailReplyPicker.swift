@@ -127,6 +127,9 @@ enum MailReplyPicker {
 
     static func instruction(_ answers: [(Question, String)]) -> String {
         guard !answers.isEmpty else { return "Write my reply." }
+        if answers.count == 1, let (item, answer) = answers.first, item.control == .text, item.question == item.quote {
+            return "Write my reply using these owner notes: " + answer
+        }
         return "Write my reply. My answers: " + answers.map { "\($0.0.question) → \($0.1)" }.joined(separator: "; ")
     }
 

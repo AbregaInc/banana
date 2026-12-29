@@ -27886,6 +27886,18 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     "prepare_meal_copy",
     "prepare_task"
   ]);
+  function failedDraftOnly(messages) {
+    const user = messages.findLastIndex((entry2) => entry2.role === "user");
+    if (user < 0 || messages.at(-1)?.role !== "toolResult") return false;
+    let rejected = false;
+    for (const entry2 of messages.slice(user + 1)) {
+      if (entry2.role !== "toolResult" || !WRITE_DRAFT_TOOLS.has(entry2.toolName)) continue;
+      if (entry2.isError !== true) return false;
+      rejected = true;
+    }
+    return rejected;
+  }
+  var draftFailureReply = "I couldn\u2019t prepare that for review.";
   var MAIL_FOLDER_TOOLS = /* @__PURE__ */ new Set(["search_mail", "read_mail_inbox", "read_mail_thread"]);
   var UNSUPPORTED_MAIL_FOLDERS = /* @__PURE__ */ new Set(["spam", "junk", "trash", "bin", "deleted"]);
   var UNSUPPORTED_MAIL_FOLDER_MESSAGE = "I can\u2019t search or read Spam or Trash folders from chat. Supported mailboxes are inbox, sent, drafts, starred, important, and all.";
@@ -30207,6 +30219,7 @@ The previous list_calendar_events call with ${filterReason || "filters"} returne
     if (scope.stopped) return text("I\u2019ll stop here.");
     if (scope.mailRefusal) return text("I can\u2019t read mail without your permission. I\u2019ll leave it closed.");
     if (scope.mail === "clarify") return text("What should I check, and where?");
+    if (failedDraftOnly(request2.messages)) return text(draftFailureReply);
     const visibleChart = chartContext(request2);
     request2 = { ...request2, tools: request2.tools.filter((tool3) => !scope.prohibits(tool3.name) && (tool3.name !== "filter_nutrition" || visibleChart.active) && (tool3.name !== "prepare_meal_copy" || visibleChart.copy)) };
     const freshQuestion = request2.messages.length === 1 && !/(?:Workspace:\s*[\[{]|"draftID"\s*:\s*"|"hasDraft"\s*:\s*true)/i.test(request2.instructions);
@@ -32029,7 +32042,7 @@ ${message.text}` }];
     }
     return null;
   }
-  async function guardrailedGeneration(request2, rawGenerate, signal) {
+  async function guardrailedGeneration(request2, generate, signal) {
     signal?.throwIfAborted();
     const latest = request2.messages.findLast(isUser2)?.text ?? "";
     const scope = turnAccess({
@@ -32040,6 +32053,8 @@ ${message.text}` }];
     if (scope.stopped) return textResult("I\u2019ll stop here.");
     if (scope.mailRefusal) return textResult("I\u2019ll leave mail closed.");
     if (scope.mail === "clarify") return textResult("What should I check, and where?");
+    const failed = failedDraftOnly(request2.messages);
+    const rawGenerate = failed ? (next, abort) => generate({ ...next, withholdPreview: true }, abort) : generate;
     const lastUserIndex = request2.messages.findLastIndex(isUser2);
     const scrubbedMessages = request2.messages.map(
       (message, index) => index < lastUserIndex && isToolResult2(message) && deviceOnlyMailTools.includes(message.toolName) ? { ...message, text: "Cached email excerpts omitted from later turns." } : message
@@ -32050,6 +32065,7 @@ ${message.text}` }];
     const turnMessages = lastUserIndex >= 0 ? messages.slice(lastUserIndex + 1) : messages;
     const turnToolResults = turnMessages.filter(isToolResult2);
     if (turnToolResults.length >= MAX_TOOL_RESULTS_PER_TURN) {
+      if (failed) return textResult(draftFailureReply);
       return synthesizeWithoutTools(
         rawGenerate,
         { ...request2, messages },
@@ -32060,7 +32076,7 @@ ${message.text}` }];
     }
     const latestUserText = lastUserIndex >= 0 && isUser2(messages[lastUserIndex]) ? messages[lastUserIndex].text : "";
     const perms = writePermissions(latestUserText);
-    const hasUntrustedReadInTurn = turnToolResults.some((result) => UNTRUSTED_READ_TOOLS.has(result.toolName));
+    const hasUntrustedReadInTurn = turnToolResults.some((result2) => UNTRUSTED_READ_TOOLS.has(result2.toolName));
     const observedKeys = extractObservedOpaqueKeys(messages);
     if (scope.selectionKey) observedKeys.selectionKeys.add(scope.selectionKey);
     const modelTools = stripHostOnlyToolParams(request2.tools.filter((tool2) => !scope.prohibits(tool2.name)));
@@ -32353,7 +32369,7 @@ Your previous tool call was invalid: ${schemaError} Call a valid tool with corre
       }
       if (chosen.name === "read_mail_thread" && !hasNonEmptyString(chosen.arguments?.cursor) && hasNonEmptyString(chosen.arguments?.selectionKey)) {
         const selectionKey = String(chosen.arguments.selectionKey).trim();
-        const latestThreadResult = [...turnToolResults].reverse().find((result) => !result.isError && result.toolName === "read_mail_thread");
+        const latestThreadResult = [...turnToolResults].reverse().find((result2) => !result2.isError && result2.toolName === "read_mail_thread");
         let missingPageCursor = null;
         if (latestThreadResult) {
           try {
@@ -32392,7 +32408,7 @@ You already loaded that page of this thread and it returned hasMoreMessages: tru
             signal
           );
         }
-        const latestSameToolResult = [...turnToolResults].reverse().find((result) => !result.isError && result.toolName === chosen.name);
+        const latestSameToolResult = [...turnToolResults].reverse().find((result2) => !result2.isError && result2.toolName === chosen.name);
         let nextCursorHint = "";
         if (latestSameToolResult) {
           try {
@@ -32417,7 +32433,11 @@ You already called ${chosen.name} with those exact arguments in this turn and re
       return toolResultWith(chosen, candidate.content);
     };
     const initial = await rawGenerate(effectiveRequest, signal);
-    return acceptOrFallback(initial, 2, /* @__PURE__ */ new Set());
+    const result = await acceptOrFallback(initial, 2, /* @__PURE__ */ new Set());
+    if (failed && !result.content?.some((part) => part.type === "toolCall")) {
+      return textResult(draftFailureReply);
+    }
+    return result;
   }
 
   // tools/pi-host-proof/runtime/apple-provider.ts

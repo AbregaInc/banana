@@ -5,6 +5,8 @@ import {
   UNSUPPORTED_MAIL_FOLDER_MESSAGE,
   UNTRUSTED_READ_TOOLS,
   WRITE_DRAFT_TOOLS,
+  failedDraftOnly,
+  draftFailureReply,
   isUnsupportedFolderRequest,
   canonicalToolKey,
   priorProposalContext,
@@ -985,7 +987,7 @@ export function incompletePaginationTarget(
 
 export async function guardrailedGeneration(
   request: NativeModelRequest,
-  rawGenerate: NativeGenerateFn,
+  generate: NativeGenerateFn,
   signal?: AbortSignal,
 ): Promise<NativeModelResult> {
   signal?.throwIfAborted();
@@ -999,6 +1001,10 @@ export async function guardrailedGeneration(
   if (scope.stopped) return textResult('I’ll stop here.');
   if (scope.mailRefusal) return textResult('I’ll leave mail closed.');
   if (scope.mail === 'clarify') return textResult('What should I check, and where?');
+  const failed = failedDraftOnly(request.messages);
+  const rawGenerate: NativeGenerateFn = failed
+    ? (next, abort) => generate({ ...next, withholdPreview: true }, abort)
+    : generate;
   const lastUserIndex = request.messages.findLastIndex(isUser);
   const scrubbedMessages = request.messages.map((message, index) =>
     index < lastUserIndex && isToolResult(message) && deviceOnlyMailTools.includes(message.toolName)
@@ -1013,6 +1019,7 @@ export async function guardrailedGeneration(
   const turnToolResults = turnMessages.filter(isToolResult);
 
   if (turnToolResults.length >= MAX_TOOL_RESULTS_PER_TURN) {
+    if (failed) return textResult(draftFailureReply);
     return synthesizeWithoutTools(
       rawGenerate,
       { ...request, messages },
@@ -1453,5 +1460,9 @@ export async function guardrailedGeneration(
   };
 
   const initial = await rawGenerate(effectiveRequest, signal);
-  return acceptOrFallback(initial, 2, new Set());
+  const result = await acceptOrFallback(initial, 2, new Set());
+  if (failed && !result.content?.some((part) => part.type === 'toolCall')) {
+    return textResult(draftFailureReply);
+  }
+  return result;
 }

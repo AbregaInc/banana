@@ -27,6 +27,55 @@ final class MailIntentStoreTests: XCTestCase {
         }
     }
 
+    func testOvernightReviewUsesBoundedAccountAndDraftLookups() async throws {
+        let (_, store) = try await setup()
+        let plans = try await store.explainOvernightReview()
+        XCTAssertEqual(plans.count, 3)
+        let listing = try XCTUnwrap(plans.first)
+        XCTAssertTrue(listing.contains("SEARCH o USING PRIMARY KEY (scope=? AND account=? AND conversation>?)"), listing)
+        XCTAssertTrue(listing.contains("SEARCH d USING INDEX draft_outbox_conversation"), listing)
+        XCTAssertFalse(listing.contains("SCAN"), listing)
+        XCTAssertFalse(listing.contains("TEMP B-TREE"), listing)
+        let current = try XCTUnwrap(plans.dropFirst().first)
+        XCTAssertTrue(current.contains("SEARCH o USING PRIMARY KEY (scope=? AND account=? AND conversation=?)"), current)
+        XCTAssertTrue(current.contains("SEARCH d USING INDEX draft_outbox_conversation"), current)
+        XCTAssertFalse(current.contains("SCAN"), current)
+        let removal = try XCTUnwrap(plans.last)
+        XCTAssertTrue(removal.contains("SEARCH overnight_outcome USING PRIMARY KEY"), removal)
+    }
+
+    func testOvernightReviewPaginatesPerScopeAndAccountAndOnlyClearsAnExactMatch() async throws {
+        let (directories, store) = try await setup()
+        let account = "noor@plan.example"
+        let data = Data(#"{"kind":"questions"}"#.utf8)
+        let other = Data(#"{"kind":"note"}"#.utf8)
+        for (thread, payload) in [("a", data), ("b", Data("invalid".utf8)), ("c", Data(#"{"kind":"draft"}"#.utf8)),
+                                  ("d", Data(#"{"kind":"noReply"}"#.utf8)), ("e", other)] {
+            try await store.recordOvernightOutcome(payload, scope: "local",
+                conversation: .init(account: account, thread: thread), anchor: "m")
+        }
+        let reopened = try await Task.detached { try MailIntentStore(directories: directories) }.value
+        let first = try await reopened.overnightReviewPage(scope: "local", account: account, after: "", limit: 1)
+        let record = try XCTUnwrap(first.first)
+        XCTAssertEqual(first.map(\.conversation.thread), ["a"])
+        let rest = try await reopened.overnightReviewPage(scope: "local", account: account, after: "a", limit: 64)
+        XCTAssertEqual(rest.map(\.conversation.thread), ["e"])
+        let hidden = try await reopened.overnightReviewPage(scope: "other", account: account, after: "", limit: 10)
+        let disconnected = try await reopened.overnightReviewPage(scope: "local", account: "other", after: "", limit: 10)
+        XCTAssertTrue(hidden.isEmpty && disconnected.isEmpty)
+        try await store.recordOvernightOutcome(data, scope: "local", conversation: record.conversation, anchor: "new")
+        let staleAnchor = try await reopened.clearOvernightOutcome(scope: "local", matching: record)
+        XCTAssertFalse(staleAnchor)
+        try await store.recordOvernightOutcome(other, scope: "local", conversation: record.conversation, anchor: "m")
+        let stalePayload = try await reopened.clearOvernightOutcome(scope: "local", matching: record)
+        XCTAssertFalse(stalePayload)
+        let newer = try await reopened.overnightReviewPage(scope: "local", account: account, after: "", limit: 1)
+        let removed = try await reopened.clearOvernightOutcome(scope: "local", matching: XCTUnwrap(newer.first))
+        XCTAssertTrue(removed)
+        let remaining = try await store.overnightReviewPage(scope: "local", account: account, after: "", limit: 10)
+        XCTAssertEqual(remaining, rest)
+    }
+
     func testVerifiedRemovalClearsOnlyItsMessagesAndSurvivesRestart() async throws {
         let (directories, store) = try await setup()
         _ = try await store.record(.star(true), assertions: [assertion("gone"), assertion("stay"),
