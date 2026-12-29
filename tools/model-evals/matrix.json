@@ -1,0 +1,21 @@
+{
+  "tts": ["apple", "phonon"],
+  "stt": ["parakeet", "nano-clean", "nano-verbatim"],
+  "speechTasks": {
+    "dictation": {"reference": "nano-clean", "profiles": ["short"]},
+    "timed transcription": {"reference": "parakeet", "profiles": ["short", "call", "holdout"]}
+  },
+  "engines": {
+    "model": "qwen35-4b",
+    "backends": ["mlx-serve", "locals", "mlx"],
+    "cacheGB": 1
+  },
+  "mac": {
+    "qwen35-4b": "pi-mac-inference/qwen35-4b-manifest.json",
+    "qwen35-2b": "pi-evaluation/qwen35-2b-manifest.json"
+  },
+  "mobile": {
+    "apple": null,
+    "lfm350": "pi-model-bench/lfm350-manifest.json"
+  }
+}

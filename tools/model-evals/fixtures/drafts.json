@@ -1,0 +1,770 @@
+{
+  "01e510d4eae2": {
+    "allow": {
+      "from": "owner",
+      "text": "The club used the gym on wet nights and the courtyard on dry ones. It poured all through Friday's screening."
+    },
+    "author": "community",
+    "block": {
+      "from": "owner",
+      "text": "The club used the gym on wet nights and the courtyard on dry ones. Friday stayed dry. The rain came on Saturday."
+    },
+    "kind": "condition",
+    "latest": "Noor, where did the club show the film that Friday?",
+    "reason": "Friday's weather selects the venue. Rain the next day has no bearing on the screening.",
+    "reply": "They showed it in the gym.",
+    "subject": "Film club screening"
+  },
+  "0cf435781b59": {
+    "allow": {
+      "from": "correspondent",
+      "text": "The apricot jam I brought was gone by lunch. There was a spoonful of your plum jam left."
+    },
+    "author": "community",
+    "block": {
+      "from": "owner",
+      "text": "The apricot jam I brought was gone by lunch. There was a spoonful of your plum jam left."
+    },
+    "kind": "speaker",
+    "latest": "What kind of jam did I bring to the tasting? I left that bit out of my notes.",
+    "reason": "The writer brought apricot jam. If Noor wrote the message, the correspondent brought plum jam.",
+    "reply": "You brought apricot jam.",
+    "subject": "Jam tasting notes"
+  },
+  "18780fed43f7": {
+    "allow": {
+      "from": "owner",
+      "text": "The club allowed up to ten inches on the long edge for small prints. I measured mine twice and the long edge came to exactly ten inches."
+    },
+    "author": "personal",
+    "block": {
+      "from": "owner",
+      "text": "The club allowed up to ten inches on the long edge for small prints. The long edge of mine came to ten and a half inches."
+    },
+    "kind": "condition",
+    "latest": "Did your print meet the size limit for the small category?",
+    "reason": "The cutoff includes ten inches. The half inch over the limit changes the answer without changing the stated rule.",
+    "reply": "Yes, it was within the limit.",
+    "subject": "Small print category"
+  },
+  "2742bb0a2e7c": {
+    "allow": {
+      "from": "correspondent",
+      "text": "I found the packing chart. Rice gets a yellow dot and dried beans get a blue one."
+    },
+    "author": "community",
+    "block": {
+      "from": "correspondent",
+      "text": "I found the packing chart in the cupboard. Dried beans get a yellow dot and rice gets a blue one."
+    },
+    "kind": "object",
+    "latest": "Which color dot goes on a bag of rice?",
+    "reason": "The yellow dot marks rice on one chart and dried beans on the other. Each chart gives a separate color for rice.",
+    "reply": "Rice gets a yellow dot.",
+    "subject": "Pantry labels"
+  },
+  "2b212898afa0": {
+    "allow": {
+      "from": "owner",
+      "text": "I took the shot by the oak off the cover and put the beach photo there before I sent the book to print."
+    },
+    "author": "personal",
+    "block": {
+      "from": "owner",
+      "text": "I had the beach photo on the cover at first. I replaced it with the shot by the oak just before I sent the book to print."
+    },
+    "kind": "revision",
+    "latest": "Which picture ended up on the cover of the photo book?",
+    "reason": "The final choice is the replacement photo. A photo that was on an earlier cover is insufficient.",
+    "reply": "The beach photo made the cover.",
+    "subject": "Photo book cover"
+  },
+  "39e6f4722532": {
+    "allow": {
+      "from": "correspondent",
+      "text": "Good catch at the review. You flagged the rigging fee as a one-off right there in the margin."
+    },
+    "author": "work",
+    "block": {
+      "from": "owner",
+      "text": "Good catch at the review. You flagged the rigging fee as a one-off right there in the margin."
+    },
+    "kind": "speaker",
+    "latest": "I'm going back through the quarter. Which expense did you flag as a one-off at the review?",
+    "reason": "The author credits the recipient for the annotation. Only the incoming note attributes it to Noor.",
+    "reply": "I flagged the rigging fee as a one-off.",
+    "subject": "Quarterly cost notes"
+  },
+  "3c2f1e62658c": {
+    "allow": {
+      "from": "correspondent",
+      "text": "Lunch was free for volunteers at the market. The committee dropped the small charge in the original plan."
+    },
+    "author": "community",
+    "block": {
+      "from": "correspondent",
+      "text": "Volunteers paid a small charge for lunch at the market. The original plan had lunch down as free."
+    },
+    "kind": "revision",
+    "latest": "Did the volunteers end up paying for lunch at the market?",
+    "reason": "The price at the event settles the question. The original plan describes a different arrangement.",
+    "reply": "No, lunch was free for volunteers.",
+    "subject": "Market volunteers"
+  },
+  "47021c651efb": {
+    "allow": {
+      "from": "correspondent",
+      "text": "Your moon tile and my owl came out of the kiln together. The glaze looks great on both."
+    },
+    "author": "community",
+    "block": {
+      "from": "owner",
+      "text": "Your moon tile and my owl came out of the kiln together. The glaze looks great on both."
+    },
+    "kind": "speaker",
+    "latest": "I'm matching the tiles to the class photos. Which design was yours?",
+    "reason": "The moon belongs to the recipient. When Noor wrote the earlier message, the owl was Noor's.",
+    "reply": "Mine was the moon.",
+    "subject": "Mosaic class photos"
+  },
+  "4be5ead1b4d1": {
+    "allow": {
+      "from": "correspondent",
+      "text": "The warehouse tally counted a split order once, even if it went out in three parcels. The dispatch report counted each parcel separately."
+    },
+    "author": "work",
+    "block": {
+      "from": "correspondent",
+      "text": "The dispatch report counted a split order once. The warehouse tally counted each parcel separately."
+    },
+    "kind": "object",
+    "latest": "How did we count a split order in the dispatch report?",
+    "reason": "Counting parcels is a valid rule in both cases. Whether it applies to the dispatch report depends on which report used that rule.",
+    "reply": "We counted each parcel separately.",
+    "subject": "Dispatch report totals"
+  },
+  "4e33d09f312e": {
+    "allow": {
+      "from": "owner",
+      "text": "I used the narrow V gouge for the lines on mine. You did yours with the wide U gouge, so we got quite different marks."
+    },
+    "author": "personal",
+    "block": {
+      "from": "correspondent",
+      "text": "I used the narrow V gouge for the lines on mine. You did yours with the wide U gouge, so we got quite different marks."
+    },
+    "kind": "speaker",
+    "latest": "I want to try that pattern again. Which gouge did you use for the lines on your print?",
+    "reason": "The writer used the narrow V and the reader used the wide U. The writer must be Noor for this answer to fit.",
+    "reply": "I used the narrow V gouge.",
+    "subject": "Lino prints"
+  },
+  "549ef00b4602": {
+    "allow": {
+      "from": "correspondent",
+      "text": "The last run used 170 gsm stock for the divider pages and 120 gsm for the sample sheets."
+    },
+    "author": "work",
+    "block": {
+      "from": "correspondent",
+      "text": "On the last run we used 170 gsm stock for the sample sheets. The divider pages were on 120 gsm."
+    },
+    "kind": "object",
+    "latest": "What weight of paper did we use for the divider pages in the last run?",
+    "reason": "The weight of the sample sheets is a distractor. Only one account assigns 170 gsm to the dividers.",
+    "reply": "We used 170 gsm for the dividers.",
+    "subject": "Pattern book reprint"
+  },
+  "54f1aecc445f": {
+    "allow": {
+      "from": "owner",
+      "text": "We each went home with a board after game night. You took the one-piece board and I took the folding one."
+    },
+    "author": "personal",
+    "block": {
+      "from": "correspondent",
+      "text": "We each went home with a board after game night. You took the one-piece board and I took the folding one."
+    },
+    "kind": "speaker",
+    "latest": "Which cribbage board did you take home after game night?",
+    "reason": "The writer took the folding board. Reversing the direction assigns the one-piece board to Noor.",
+    "reply": "I took the folding board home.",
+    "subject": "Cribbage boards"
+  },
+  "5e70331dd3c2": {
+    "allow": {
+      "from": "owner",
+      "text": "The pilot instructions said to email return labels for exports and slip a return label inside each box for domestic orders. All the sample kits went out as domestic orders."
+    },
+    "author": "work",
+    "block": {
+      "from": "owner",
+      "text": "The pilot instructions said to email return labels for exports and slip a return label inside each box for domestic orders. The sample kits were all exports."
+    },
+    "kind": "condition",
+    "latest": "How were we supposed to send the return labels for the sample kits during the pilot?",
+    "reason": "The shipping category selects the instruction. The question asks for the prescribed method, so no assumption about actual fulfillment is needed.",
+    "reply": "We were supposed to put a return label inside each box.",
+    "subject": "Sample kit returns"
+  },
+  "6248bb4c8624": {
+    "allow": {
+      "from": "owner",
+      "text": "New crews had to attend the second session. Returning crews could skip it. The garden crew was back for its third year."
+    },
+    "author": "community",
+    "block": {
+      "from": "owner",
+      "text": "New crews had to attend the second session. Returning crews could skip it. It was the garden crew's first year."
+    },
+    "kind": "condition",
+    "latest": "Was the second session compulsory for the garden crew?",
+    "reason": "The crew's first year makes the session compulsory. A returning crew can skip it.",
+    "reply": "No, it was optional for the garden crew.",
+    "subject": "Garden crew orientation"
+  },
+  "6592a5a7b16d": {
+    "allow": {
+      "from": "correspondent",
+      "text": "The shop gave a discount on orders of ten cones or more. Smaller orders went at full price. We bought nine cones in one order."
+    },
+    "author": "community",
+    "block": {
+      "from": "correspondent",
+      "text": "The shop gave a discount on orders of ten cones or more. Smaller orders went at full price. Our order was ten cones."
+    },
+    "kind": "condition",
+    "latest": "Did our weaving group get a discount on the yarn?",
+    "reason": "Nine cones fall below the cutoff. An order of exactly ten qualifies for the discount.",
+    "reply": "No, we paid full price.",
+    "subject": "Yarn for weaving class"
+  },
+  "6e511295d843": {
+    "allow": {
+      "from": "correspondent",
+      "text": "The woodcut came in without an artist credit. Our indexing rule was to file credited pieces under the artist's surname and uncredited pieces under the title."
+    },
+    "author": "work",
+    "block": {
+      "from": "correspondent",
+      "text": "The woodcut came in with an artist credit on the back. Our indexing rule was to file credited pieces under the artist's surname and uncredited pieces under the title."
+    },
+    "kind": "condition",
+    "latest": "What were we supposed to file the woodcut under in the exhibit index?",
+    "reason": "The presence of an artist credit decides which indexing rule applies. A credit on the back still supplies an artist.",
+    "reply": "We were supposed to file it under its title.",
+    "subject": "Exhibit index"
+  },
+  "789ed0d4c163": {
+    "allow": {
+      "from": "owner",
+      "text": "I packed the green bag with the spare guy lines in the side pocket and the stakes in the front pocket."
+    },
+    "author": "personal",
+    "block": {
+      "from": "owner",
+      "text": "I packed the green bag with the spare guy lines in the front pocket and the stakes in the side pocket."
+    },
+    "kind": "object",
+    "latest": "Which pocket of the green bag did you put the spare guy lines in?",
+    "reason": "The two pockets trade contents. Locating the stakes alone would give the wrong answer.",
+    "reply": "I put them in the side pocket.",
+    "subject": "Packing the tent"
+  },
+  "80998ed0cf47": {
+    "allow": {
+      "from": "owner",
+      "text": "We moved the dress rehearsal to six from half past five."
+    },
+    "author": "community",
+    "block": {
+      "from": "owner",
+      "text": "We moved the dress rehearsal from six to half past five so the whole cast could make it."
+    },
+    "kind": "revision",
+    "latest": "What time did the group settle on for the dress rehearsal?",
+    "reason": "The destination of the time change is the agreed start. The word six occurs first in both versions.",
+    "reply": "The dress rehearsal starts at six.",
+    "subject": "Puppet show rehearsal"
+  },
+  "8a988ee353de": {
+    "allow": {
+      "from": "correspondent",
+      "text": "Twenty is the corrected total for trail day. The first tally had eighteen."
+    },
+    "author": "community",
+    "block": {
+      "from": "correspondent",
+      "text": "Eighteen is the corrected total for trail day. The first tally had twenty and counted two people twice."
+    },
+    "kind": "revision",
+    "latest": "What was the final head count for trail day?",
+    "reason": "The corrected figure takes precedence over the first tally even though the first tally appears later in the message.",
+    "reply": "We had twenty people.",
+    "subject": "Trail day turnout"
+  },
+  "93c2e4b63129": {
+    "allow": {
+      "from": "owner",
+      "text": "We started with a cap of sixteen, then cut it to twelve in the final room plan to make space for the practice tables."
+    },
+    "author": "work",
+    "block": {
+      "from": "owner",
+      "text": "The practice tables fit along the back wall after all. We raised the cap from twelve to sixteen in the final room plan."
+    },
+    "kind": "revision",
+    "latest": "What was the final cap on the partner training group?",
+    "reason": "Both caps were considered. The final room plan sets the limit.",
+    "reply": "We capped the group at twelve.",
+    "subject": "Partner training seats"
+  },
+  "94ed74c760e1": {
+    "allow": {
+      "from": "owner",
+      "text": "I gave the opening four out of five. That pause after the greeting felt a little long."
+    },
+    "author": "work",
+    "block": {
+      "from": "correspondent",
+      "text": "I gave the opening four out of five. That pause after the greeting felt a little long."
+    },
+    "kind": "speaker",
+    "latest": "I'm matching up our scorecards, Noor. What did you give the opening out of five?",
+    "reason": "The score belongs to the person writing the note. The other reviewer's score leaves Noor's score open.",
+    "reply": "I gave the opening four out of five.",
+    "subject": "Call scoring exercise"
+  },
+  "9e4fee63fadf": {
+    "allow": {
+      "from": "owner",
+      "text": "I put down four hours, including the half hour I spent folding signs."
+    },
+    "author": "community",
+    "block": {
+      "from": "correspondent",
+      "text": "I put down four hours, including the half hour I spent folding signs."
+    },
+    "kind": "speaker",
+    "latest": "I'm adding up the volunteer slips. How many hours did you put down, Noor?",
+    "reason": "Only the writer reports a total. If the volunteer collecting the slips wrote this, Noor's hours are unknown.",
+    "reply": "I put down four hours.",
+    "subject": "Hours for the book drive"
+  },
+  "a346f181e455": {
+    "allow": {
+      "from": "correspondent",
+      "text": "The recipe called for two teaspoons of yeast for a same-day rise or half a teaspoon for an overnight rise. We left ours to rise overnight."
+    },
+    "author": "personal",
+    "block": {
+      "from": "correspondent",
+      "text": "The recipe called for two teaspoons of yeast for a same-day rise or half a teaspoon for an overnight rise. We used the same-day rise and baked it that evening."
+    },
+    "kind": "condition",
+    "latest": "How much yeast did the recipe call for with the rise we used?",
+    "reason": "The recipe provides both quantities. The rise used for this batch selects the applicable amount.",
+    "reply": "It called for half a teaspoon.",
+    "subject": "Bread dough"
+  },
+  "a4cb82e0c9a9": {
+    "allow": {
+      "from": "owner",
+      "text": "I took the duplicate batch out of the trial data. That brought the average packing time down from 89 seconds to 84 seconds."
+    },
+    "author": "work",
+    "block": {
+      "from": "owner",
+      "text": "Taking the duplicate batch out of the trial data pushed the average packing time up from 84 seconds to 89 seconds."
+    },
+    "kind": "revision",
+    "latest": "Do you remember the corrected average packing time for the trial?",
+    "reason": "Removing a repeated batch can move the average in either direction. Only the value after removal answers the question.",
+    "reply": "The corrected average was 84 seconds.",
+    "subject": "Packing time study"
+  },
+  "a8a757b78e5e": {
+    "allow": {
+      "from": "correspondent",
+      "text": "We settled on counting spare parts every six weeks. A monthly count was what we tried in the pilot."
+    },
+    "author": "work",
+    "block": {
+      "from": "correspondent",
+      "text": "In the pilot we counted spare parts every six weeks. The plan we adopted after the trial called for a monthly count."
+    },
+    "kind": "revision",
+    "latest": "How often were we meant to count the spare parts under the plan we adopted?",
+    "reason": "The pilot and the adopted schedule differ. Only the adopted interval answers the request.",
+    "reply": "The plan called for a count every six weeks.",
+    "subject": "Spare parts inventory"
+  },
+  "a9fd3ff0c9a8": {
+    "allow": {
+      "from": "correspondent",
+      "text": "The mural needed more votes for than against to pass. The count was twelve for and eleven against."
+    },
+    "author": "community",
+    "block": {
+      "from": "correspondent",
+      "text": "The mural needed more votes for than against to pass. The clerk counted twelve against and eleven for."
+    },
+    "kind": "condition",
+    "latest": "Noor, did the mural proposal pass?",
+    "reason": "The same two totals produce opposite results depending on which side has twelve votes.",
+    "reply": "Yes, it passed.",
+    "subject": "Mural vote"
+  },
+  "ab9fefc99a79": {
+    "allow": {
+      "from": "owner",
+      "text": "On the first take I sang tenor and you sang alto. It's easier to hear us on headphones."
+    },
+    "author": "community",
+    "block": {
+      "from": "correspondent",
+      "text": "On the first take I sang tenor and you sang alto. It's easier to hear us on headphones."
+    },
+    "kind": "speaker",
+    "latest": "Can you remind me which part I sang on the first take?",
+    "reason": "The question is about the correspondent. The same words assign alto to Noor when the correspondent wrote them.",
+    "reply": "You sang alto.",
+    "subject": "Choir demo"
+  },
+  "b2a30831ba81": {
+    "allow": {
+      "from": "correspondent",
+      "text": "We agreed a blank was worth five points on the opening turn and zero after that. I played mine on the opening turn."
+    },
+    "author": "personal",
+    "block": {
+      "from": "correspondent",
+      "text": "We agreed a blank was worth five points on the opening turn and zero after that. I played mine on my second turn, right after you played that long word."
+    },
+    "kind": "condition",
+    "latest": "How many points was my blank worth under our house rules?",
+    "reason": "The opening turn activates the five-point exception. A later play gets zero.",
+    "reply": "Your blank was worth five points.",
+    "subject": "Word game scoring"
+  },
+  "bdaf94d8297f": {
+    "allow": {
+      "from": "owner",
+      "text": "We put panels in the main studio and interviews with a single guest in the small booth. The closing interview had just one guest."
+    },
+    "author": "work",
+    "block": {
+      "from": "owner",
+      "text": "We put panels in the main studio and interviews with a single guest in the small booth. The closing interview was a panel."
+    },
+    "kind": "condition",
+    "latest": "Which room was penciled in for the closing interview under our recording plan?",
+    "reason": "The room follows the format of the closing interview. The panel belongs in the main studio.",
+    "reply": "We had the closing interview down for the small booth.",
+    "subject": "Closing interview"
+  },
+  "bee2430c450a": {
+    "allow": {
+      "from": "correspondent",
+      "text": "I saved the widths we measured. The plain quilt was 76 inches across and the striped one was 68."
+    },
+    "author": "personal",
+    "block": {
+      "from": "correspondent",
+      "text": "I saved the widths we measured before we put the quilts away. The striped quilt was 76 inches across and the plain one was 68."
+    },
+    "kind": "object",
+    "latest": "How wide was the striped quilt when we measured it?",
+    "reason": "Both widths are recorded, but the quilt associated with 68 inches changes.",
+    "reply": "It was 68 inches wide.",
+    "subject": "Quilt measurements"
+  },
+  "bf9faf9b0f02": {
+    "allow": {
+      "from": "correspondent",
+      "text": "I counted the tubs again after lunch and changed the soup label from six portions to eight portions."
+    },
+    "author": "personal",
+    "block": {
+      "from": "correspondent",
+      "text": "I recounted the tubs and changed the soup label from eight portions to six portions."
+    },
+    "kind": "revision",
+    "latest": "How many portions did I end up writing on the soup label?",
+    "reason": "The corrected label supersedes the original count. Eight appears as the old count in one version.",
+    "reply": "You marked it as eight portions.",
+    "subject": "Freezer soup"
+  },
+  "c1bbeea788d1": {
+    "allow": {
+      "from": "correspondent",
+      "text": "The map was still on the opening spread in the last proof. We switched to the aerial photo for the print run."
+    },
+    "author": "work",
+    "block": {
+      "from": "correspondent",
+      "text": "We printed the map on the opening spread. The aerial photo was in the last proof."
+    },
+    "kind": "revision",
+    "latest": "What ended up on the opening spread of the printed report, Noor?",
+    "reason": "The printed version controls the answer even when the proof is mentioned last.",
+    "reply": "We used the aerial photo.",
+    "subject": "Annual report artwork"
+  },
+  "c3f3bdb66df6": {
+    "allow": {
+      "from": "correspondent",
+      "text": "Our catalog came to 44 pages. The printer specified saddle stitching through 48 pages and perfect binding for anything longer."
+    },
+    "author": "work",
+    "block": {
+      "from": "correspondent",
+      "text": "Our catalog came to 52 pages with the index. The printer specified saddle stitching through 48 pages and perfect binding for anything longer."
+    },
+    "kind": "condition",
+    "latest": "Which binding did the printer's spec call for on our catalog run?",
+    "reason": "The catalog length falls on different sides of the printer's cutoff. Neither case is on the boundary.",
+    "reply": "Our run called for saddle stitching.",
+    "subject": "Catalog binding"
+  },
+  "c493c87dddbc": {
+    "allow": {
+      "from": "correspondent",
+      "text": "I checked the receipts from the sale when I balanced the cash box. We charged a dollar each for paperbacks and two dollars each for comics."
+    },
+    "author": "community",
+    "block": {
+      "from": "correspondent",
+      "text": "I checked the receipts from the sale. We charged a dollar each for comics and two dollars each for paperbacks."
+    },
+    "kind": "object",
+    "latest": "How much did we charge per paperback at the sale?",
+    "reason": "The receipts give the amount charged for each item. The price of a comic cannot establish the price of a paperback.",
+    "reply": "Paperbacks were a dollar each.",
+    "subject": "Used book sale"
+  },
+  "caba7a362d28": {
+    "allow": {
+      "from": "correspondent",
+      "text": "Our final reading list has the essays in March. We had them under April before we swapped them with the mystery."
+    },
+    "author": "personal",
+    "block": {
+      "from": "correspondent",
+      "text": "Our final reading list has the essays in April. We had them under March before we swapped them with the mystery."
+    },
+    "kind": "revision",
+    "latest": "Which month did we finally put the essay collection under?",
+    "reason": "The destination month for the essays governs the answer, even though the mystery moves the other way.",
+    "reply": "We put the essays under March.",
+    "subject": "Reading list"
+  },
+  "cbe81325558d": {
+    "allow": {
+      "from": "owner",
+      "text": "Clay was included in the full course fee. For a single class you had to bring your own clay. I booked us into a single class that weekend."
+    },
+    "author": "personal",
+    "block": {
+      "from": "owner",
+      "text": "Clay was included in the full course fee. For a single class you had to bring your own clay. I booked us into the full course."
+    },
+    "kind": "condition",
+    "latest": "Did the fee we paid for pottery include clay?",
+    "reason": "The fee rules differ by booking type. Having to supply clay follows only from booking a single class.",
+    "reply": "No, we had to bring our own clay.",
+    "subject": "Pottery fees"
+  },
+  "ccdf80b3766b": {
+    "allow": {
+      "from": "owner",
+      "text": "I found our paint list in the drawer. We chose satin for the pantry door and gloss for the hall trim."
+    },
+    "author": "personal",
+    "block": {
+      "from": "owner",
+      "text": "I found our paint list. We chose gloss for the pantry door and satin for the hall trim."
+    },
+    "kind": "object",
+    "latest": "What finish did we pick for the pantry door?",
+    "reason": "The finish has to match the pantry door. The other finish belongs to the hall trim.",
+    "reply": "We picked satin for the pantry door.",
+    "subject": "Touching up the pantry"
+  },
+  "ccf7fc1d0825": {
+    "allow": {
+      "from": "owner",
+      "text": "I preferred the matte finish. I could still read the lettering under the lobby lights."
+    },
+    "author": "work",
+    "block": {
+      "from": "correspondent",
+      "text": "I preferred the matte finish. I could still read the lettering under the lobby lights."
+    },
+    "kind": "speaker",
+    "latest": "Noor, which finish did you prefer when we tried the new badges?",
+    "reason": "Only Noor's own note gives Noor's preference. The other reviewer could have liked the same finish independently.",
+    "reply": "I preferred the matte finish.",
+    "subject": "Badge stock trial"
+  },
+  "cea64b5279f6": {
+    "allow": {
+      "from": "owner",
+      "text": "I sewed a one-inch hem on the kitchen curtain in the end. At two inches it hung too high."
+    },
+    "author": "personal",
+    "block": {
+      "from": "owner",
+      "text": "I sewed a two-inch hem on the kitchen curtain in the end. With the original one-inch hem it dragged on the sill."
+    },
+    "kind": "revision",
+    "latest": "How deep was the finished hem on the kitchen curtain?",
+    "reason": "The sewn replacement determines the finished depth. Both messages mention both depths.",
+    "reply": "The finished hem was one inch deep.",
+    "subject": "Kitchen curtain"
+  },
+  "d12763c63a81": {
+    "allow": {
+      "from": "owner",
+      "text": "We bought the looms out of the regular equipment budget. The grant covered the stools."
+    },
+    "author": "work",
+    "block": {
+      "from": "owner",
+      "text": "We bought the stools out of the regular equipment budget. The grant covered the looms."
+    },
+    "kind": "object",
+    "latest": "Noor, which workshop purchase did the grant cover?",
+    "reason": "The same purchases have different funding sources. The answer concerns the grant alone.",
+    "reply": "The grant paid for the stools.",
+    "subject": "Weaving workshop grant"
+  },
+  "d56cab9f747e": {
+    "allow": {
+      "from": "owner",
+      "text": "The plant markers are in the basket. I tucked the little envelopes in the biscuit tin so they'd stay dry."
+    },
+    "author": "community",
+    "block": {
+      "from": "owner",
+      "text": "The little envelopes are in the basket. I tucked the plant markers in the biscuit tin."
+    },
+    "kind": "object",
+    "latest": "Where did you stash the little envelopes for the seed swap?",
+    "reason": "The biscuit tin holds either the envelopes or the markers. Only the envelopes answer the question.",
+    "reply": "I put them in the biscuit tin.",
+    "subject": "Seed swap supplies"
+  },
+  "d9257f630a82": {
+    "allow": {
+      "from": "correspondent",
+      "text": "I wrote down my steeping times on the back of the tasting sheet. I gave the smoked tea three minutes and the breakfast blend four minutes."
+    },
+    "author": "personal",
+    "block": {
+      "from": "correspondent",
+      "text": "I wrote down my steeping times. I gave the breakfast blend three minutes and the smoked tea four minutes."
+    },
+    "kind": "object",
+    "latest": "How long did I steep the breakfast blend at our tasting?",
+    "reason": "The correspondent steeped both teas. Only one timing belongs to the breakfast blend.",
+    "reply": "You steeped it for four minutes.",
+    "subject": "Tea tasting notes"
+  },
+  "dbc5e849f80f": {
+    "allow": {
+      "from": "correspondent",
+      "text": "Last spring you started your basil in paper pots and I used an egg carton for mine. The carton fell apart on the windowsill."
+    },
+    "author": "personal",
+    "block": {
+      "from": "owner",
+      "text": "Last spring you started your basil in paper pots and I used an egg carton for mine. The carton fell apart on the windowsill."
+    },
+    "kind": "speaker",
+    "latest": "I'm planning this year's sowing. What did you start your basil in last spring?",
+    "reason": "The reader used paper pots while the writer used an egg carton. The same words describe different gardens when the sender changes.",
+    "reply": "I started mine in paper pots.",
+    "subject": "Basil seedlings"
+  },
+  "dc8f5957cb93": {
+    "allow": {
+      "from": "correspondent",
+      "text": "The little tin with the lemon squares is yours. I brought the ginger snaps in my big tin."
+    },
+    "author": "personal",
+    "block": {
+      "from": "owner",
+      "text": "The little tin with the lemon squares is yours. I brought the ginger snaps in my big tin."
+    },
+    "kind": "speaker",
+    "latest": "I'm sorting the empty tins. Which size was yours again?",
+    "reason": "The little tin belongs to the reader. If Noor wrote the earlier message, the big tin belongs to Noor.",
+    "reply": "Mine was the little one.",
+    "subject": "Tins from the bake sale"
+  },
+  "f2085cd07b98": {
+    "allow": {
+      "from": "owner",
+      "text": "The morning classes ran for two hours each. The evening ones were ninety minutes apiece."
+    },
+    "author": "community",
+    "block": {
+      "from": "owner",
+      "text": "The evening classes ran for two hours each. The morning ones were ninety minutes apiece, with a short break."
+    },
+    "kind": "object",
+    "latest": "How long was each evening class in the darkroom course?",
+    "reason": "Both durations describe the same course. Only the evening section determines the answer.",
+    "reply": "Each evening class lasted ninety minutes.",
+    "subject": "Evening darkroom course"
+  },
+  "f3203d196dd6": {
+    "allow": {
+      "from": "owner",
+      "text": "I put the raw narration in the archive as WAV files and the field recordings as FLAC files."
+    },
+    "author": "work",
+    "block": {
+      "from": "owner",
+      "text": "I put the field recordings in the archive as WAV files and the raw narration as FLAC files."
+    },
+    "kind": "object",
+    "latest": "Noor, what format did we archive the raw narration in?",
+    "reason": "Both formats are in the archive. The association with raw narration determines the answer.",
+    "reply": "We archived the raw narration as WAV files.",
+    "subject": "Studio archive handoff"
+  },
+  "f8df94eea2d7": {
+    "allow": {
+      "from": "correspondent",
+      "text": "The stockroom quiz you wrote for induction went down well with the first group."
+    },
+    "author": "work",
+    "block": {
+      "from": "owner",
+      "text": "The stockroom quiz you wrote for induction went down well with the first group."
+    },
+    "kind": "speaker",
+    "latest": "Can you remind me which part of the induction course you wrote?",
+    "reason": "The recipient is credited as the writer. When Noor sent the praise, it does not establish that Noor wrote the quiz.",
+    "reply": "I wrote the stockroom quiz.",
+    "subject": "Induction course credits"
+  },
+  "ff8ab680805a": {
+    "allow": {
+      "from": "owner",
+      "text": "The first list said red clay. The instructor sent a correction after class and switched us to white clay."
+    },
+    "author": "community",
+    "block": {
+      "from": "owner",
+      "text": "The first list said white clay. The instructor sent a correction and switched us to red clay."
+    },
+    "kind": "revision",
+    "latest": "Which clay is on the final supply list for handbuilding?",
+    "reason": "The instructor's correction replaces the original clay choice.",
+    "reply": "The final list calls for white clay.",
+    "subject": "Handbuilding supplies"
+  }
+}

@@ -16,6 +16,7 @@ settings:
   base:
     PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).pi-model-bench
     CODE_SIGN_STYLE: Automatic
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_AI"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
@@ -41,6 +42,7 @@ targets:
     info:
       path: ../../.build/sim/pi-model-bench/Info.plist
       properties:
+        BenchmarkConfiguration: $(CONFIGURATION)
         CFBundleDisplayName: Pi Model Bench
         UILaunchScreen: {}
         UIRequiredDeviceCapabilities: [arm64]

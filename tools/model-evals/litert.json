@@ -1,0 +1,16 @@
+{
+  "repo": "litert-community/gemma-4-E2B-it-litert-lm",
+  "revision": "c6a1202a829ddd234650c1adaebfa7215c935c8b",
+  "api": "0.21.0.dev20261217",
+  "sdk": "2.5.0.dev20261216",
+  "files": {
+    "gpu": {
+      "name": "gemma-4-E2B-it-gpu.litertlm",
+      "sha256": "3128b3d7ac7f261fce24d69fb25f1c6138be9abda54f54d6693c759564121396"
+    },
+    "npu": {
+      "name": "gemma-4-E2B-it_coreai_4k_32k.litertlm",
+      "sha256": "219d577d9d0b4c41a73af8adeb9a1762ddab1326183daaf543f8c39bc71a3772"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run an isolated, local-only iOS action-capture benchmark and preserve correlated output."""
-import argparse,hashlib,json,pathlib,plistlib,subprocess,tempfile,time,uuid
+import argparse,hashlib,shutil,json,pathlib,plistlib,subprocess,tempfile,time,uuid
 p=argparse.ArgumentParser()
 p.add_argument('device');p.add_argument('app',type=pathlib.Path);p.add_argument('backend')
 p.add_argument('--model',type=pathlib.Path);p.add_argument('--output',type=pathlib.Path,required=True)
@@ -18,7 +18,8 @@ if a.model:
  for name,expected in manifest['files'].items():
   if pathlib.PurePosixPath(name).name!=name:p.error('Manifest paths must be flat file names')
   local=a.model/name
-  if hashlib.sha256(local.read_bytes()).hexdigest()!=expected['sha256']:p.error('Model digest mismatch: '+name)
+  with local.open('rb') as stream:
+   if hashlib.file_digest(stream,'sha256').hexdigest()!=expected['sha256']:p.error('Model digest mismatch: '+name)
 run=str(uuid.uuid4())
 def command(parts,check=True,timeout=60):
  r=subprocess.run(['xcrun','devicectl',*parts],capture_output=True,text=True,timeout=timeout)
@@ -26,7 +27,10 @@ def command(parts,check=True,timeout=60):
  return r
 command(['device','install','app','--device',a.device,str(a.app)],timeout=120)
 if a.model:
- command(['device','copy','to','--device',a.device,'--source',str(a.model),'--destination','Documents/models/'+a.backend,'--domain-type','appDataContainer','--domain-identifier',bundle],timeout=150)
+ with tempfile.TemporaryDirectory(prefix='pi-weights-') as staging:
+  for name in manifest['files']:
+   shutil.copyfile(a.model/name,pathlib.Path(staging)/name)
+  command(['device','copy','to','--device',a.device,'--source',staging,'--destination','Documents/models/'+a.backend,'--domain-type','appDataContainer','--domain-identifier',bundle],timeout=150)
 command(['device','process','launch','--device',a.device,'--terminate-existing',bundle,'--','--run','--backend',a.backend,'--run-id',run,'--cases',a.cases,'--repeats',str(a.repeats)])
 with tempfile.TemporaryDirectory(prefix='pi-model-bench-') as tmp:
  dest=pathlib.Path(tmp)/'results.json';deadline=time.monotonic()+360;last=-1
@@ -38,10 +42,9 @@ with tempfile.TemporaryDirectory(prefix='pi-model-bench-') as tmp:
    if r.get('run')==run:
     count=len(r.get('results',[]))
     if count!=last:print(f'{a.backend}: {count} cases complete',flush=True);last=count
+    if manifest:r['modelManifest']=manifest
+    a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(r,indent=2)+'\n')
     if r.get('complete'):
-     r['physicalDeviceUDID']=a.device
-     if manifest:r['modelManifest']=manifest
-     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(r,indent=2)+'\n')
      print(json.dumps({k:v for k,v in r.items() if k!='results'},indent=2),flush=True)
      if r.get('error'):raise SystemExit(1)
      break

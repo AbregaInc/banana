@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Serial, inference-only Apple-Silicon engine comparison. Never executes Banana tools."""
-import argparse,datetime,hashlib,importlib.metadata,json,math,os,pathlib,platform,re,socket,statistics,subprocess,time,urllib.request,urllib.error
+import argparse,datetime,hashlib,importlib.metadata,json,math,os,pathlib,platform,re,secrets,socket,statistics,subprocess,time,urllib.request,urllib.error
 from jsonschema import Draft7Validator
 
 HERE=pathlib.Path(__file__).resolve().parent
 p=argparse.ArgumentParser()
-p.add_argument('--engine',choices=['locals','mlx','mlx-server'],required=True)
+p.add_argument('--engine',choices=['locals','mlx','mlx-server','mlx-serve','llama.cpp'],required=True)
+p.add_argument('--mlx-serve',type=pathlib.Path)
+p.add_argument('--llama-server',type=pathlib.Path)
+p.add_argument('--cache-gb',type=int,choices=[1,2],default=2)
 p.add_argument('--model',type=pathlib.Path,required=True)
 p.add_argument('--python',type=pathlib.Path,required=True)
 p.add_argument('--manifest',type=pathlib.Path,required=True)
@@ -22,6 +25,12 @@ p.add_argument('--mlx-matmul',action='store_true',help='Use documented LOCALS_KE
 p.add_argument('--template-tools-key',choices=['tools','xml_tools'],default='tools')
 p.add_argument('--recipe-note',default='Controlled Qwen nonthinking baseline')
 a=p.parse_args()
+gguf=a.engine=='llama.cpp'
+native=a.engine=='mlx-serve' or gguf
+if gguf and not a.llama_server:p.error('Supply --llama-server for llama.cpp')
+if a.engine=='mlx-serve' and not a.mlx_serve:p.error('Supply --mlx-serve for the native Mac worker')
+if native and a.capability_routing:p.error('Native engine screening uses direct tool contracts only')
+token=secrets.token_hex(32) if native else None
 if a.mlx_matmul and a.engine!='locals':p.error('--mlx-matmul only applies to the Locals compute engine')
 if a.template_tools_key!='tools' and a.engine!='mlx-server':p.error('Explicit list-valued template-tool mapping requires the native MLX frontend')
 if not math.isfinite(a.repetition_penalty) or a.repetition_penalty<=0:p.error('Invalid repetition penalty')
@@ -45,6 +54,7 @@ def host():
   'ramBytes':command(['sysctl','-n','hw.memsize']),'os':platform.mac_ver()[0],'swap':swap,'paging':counters}
 def http(path,payload=None,timeout=120):
  request=urllib.request.Request(f'http://127.0.0.1:{a.port}'+path,data=json.dumps(payload,sort_keys=True).encode() if payload is not None else None,headers={'Content-Type':'application/json'})
+ if token:request.add_header('Authorization','Bearer '+token)
  with urllib.request.urlopen(request,timeout=timeout) as r:return json.load(r)
 
 def resolved_day(args,default='2026-10-25'):
@@ -101,8 +111,18 @@ if listening(a.port) or listening(41789):raise SystemExit('Close Banana Pi/other
 manifest=json.loads(a.manifest.read_text());model=a.model.resolve()
 for name,entry in manifest['files'].items():
  path=model/name
+ if not path.resolve().is_relative_to(model):raise SystemExit('Checkpoint outside model directory')
  if not path.is_file() or path.stat().st_size!=entry['bytes'] or sha(path)!=entry['sha256']:raise SystemExit('Checkpoint verification failed: '+name)
-weight_bytes=sum(v['bytes'] for k,v in manifest['files'].items() if k.endswith('.safetensors'))
+weights=[k for k in manifest['files'] if k.endswith('.gguf' if gguf else '.safetensors')]
+if not weights:raise SystemExit('Expected an explicit weight pin for this engine')
+if gguf:
+ weights.sort()
+ if any(pathlib.Path(k).name!=k for k in weights):raise SystemExit('GGUF weights must be in the model directory')
+ split=re.fullmatch(r'(.+)-([0-9]{5})-of-([0-9]{5})\.gguf',weights[0])
+ if split or len(weights)>1:
+  if not split or int(split[3])!=len(weights) or any(k!=f'{split[1]}-{i:05d}-of-{len(weights):05d}.gguf' for i,k in enumerate(weights,1)):
+   raise SystemExit('Expected a complete, contiguous GGUF shard set for one checkpoint')
+weight_bytes=sum(manifest['files'][k]['bytes'] for k in weights)
 if weight_bytes>a.memory_budget_gb*1e9:raise SystemExit('Checkpoint alone exceeds the explicit memory budget; not loaded')
 fixture_path=a.fixture;fixture=json.loads(fixture_path.read_text())
 cases=[c for c in fixture['cases'] if not a.cases or c['id'] in a.cases.split(',')]
@@ -115,7 +135,7 @@ report={'complete':False,'scope':fixture.get('scope','Synthetic inference/tool c
  'clockContextSha256':sha(HERE.parent/'pi-host-proof/runtime/clock-context.ts') if a.capability_routing else None,
  'requestLanguageSha256':sha(HERE.parent/'pi-host-proof/runtime/request-language.ts') if a.capability_routing else None,
  'routingSha256':sha(HERE.parent/'pi-host-proof/runtime/capability-routing.ts') if a.capability_routing else None,
- 'settings':{'thinking':a.thinking=='on','context':a.context,'maxTokens':a.max_tokens,'temperature':a.temperature,'topP':a.top_p,'topK':a.top_k,'repetitionPenalty':a.repetition_penalty,'templateToolsKey':a.template_tools_key,'slots':1,'cacheGB':2,'repeats':a.repeats,'memoryBudgetGB':a.memory_budget_gb,'budgetMeaning':'Checkpoint preflight only; working memory is observed, not hard-limited by this option'},
+ 'settings':{'thinking':a.thinking=='on','context':a.context,'maxTokens':a.max_tokens,'temperature':a.temperature,'topP':a.top_p,'topK':a.top_k,'repetitionPenalty':a.repetition_penalty,'templateToolsKey':a.template_tools_key,'slots':1,'cacheGB':a.cache_gb,'repeats':a.repeats,'memoryBudgetGB':a.memory_budget_gb,'budgetMeaning':'Checkpoint preflight only; working memory is observed, not hard-limited by this option'},
  'runtimeEnvironment':{k:os.environ.get(k) for k in ['LOCALS_KERNELS','LOCALS_TUNE','LOCALS_DTYPE','LOCALS_FUSE']},'environmentOverrides':{'LOCALS_KERNELS':'0'} if a.mlx_matmul else {},
  'hostBefore':host(),'results':[]}
 report['versions']=json.loads(command([str(a.python),'-c','import importlib.metadata,json;print(json.dumps({n:importlib.metadata.version(n) for n in ["mlx","mlx-lm","locals"]}))']))
@@ -123,7 +143,7 @@ source=HERE.parents[2]/'pi-inference-upstream/locals'
 report['engineSourceCommit']=command(['git','-C',str(source),'rev-parse','HEAD'])
 report['engineSourceDirty']=command(['git','-C',str(source),'status','--porcelain'])
 report['servingImplementation']='mlx_lm.server' if a.engine=='mlx-server' else 'locals.server'
-if a.engine=='mlx-server':
+if native or a.engine=='mlx-server':
  report['unusedLocalsReference']={'commit':report.pop('engineSourceCommit'),'dirty':report.pop('engineSourceDirty')}
  report['engineSourceCommit']=None
  report['engineSourceDirty']=None
@@ -132,30 +152,55 @@ if a.engine=='mlx-server':
 a.output.parent.mkdir(parents=True,exist_ok=True)
 def save():
  temporary=a.output.with_suffix('.tmp');temporary.write_text(json.dumps(report,indent=2)+'\n');temporary.replace(a.output)
-args=[str(a.python),'-m','locals.server','--model',str(model),'--engines',a.engine,'--preload',a.engine,'--host','127.0.0.1','--port',str(a.port),'--slots','1','--cache-gb','2','--max-context',str(a.context),'--max-tokens',str(a.max_tokens),'--temp',str(a.temperature),'--top-p',str(a.top_p),'--top-k',str(a.top_k),'--seed','0']
+args=[str(a.python),'-m','locals.server','--model',str(model),'--engines',a.engine,'--preload',a.engine,'--host','127.0.0.1','--port',str(a.port),'--slots','1','--cache-gb',str(a.cache_gb),'--max-context',str(a.context),'--max-tokens',str(a.max_tokens),'--temp',str(a.temperature),'--top-p',str(a.top_p),'--top-k',str(a.top_k),'--seed','0']
 if a.engine=='mlx-server':
- args=[str(a.python),'-m','mlx_lm.server','--model',str(model),'--host','127.0.0.1','--port',str(a.port),'--temp',str(a.temperature),'--top-p',str(a.top_p),'--top-k',str(a.top_k),'--max-tokens',str(a.max_tokens),'--decode-concurrency','1','--prompt-concurrency','1','--prompt-cache-size','1','--prompt-cache-bytes','2GB']
+ args=[str(a.python),'-m','mlx_lm.server','--model',str(model),'--host','127.0.0.1','--port',str(a.port),'--temp',str(a.temperature),'--top-p',str(a.top_p),'--top-k',str(a.top_k),'--max-tokens',str(a.max_tokens),'--decode-concurrency','1','--prompt-concurrency','1','--prompt-cache-size','1','--prompt-cache-bytes',f'{a.cache_gb}GB']
  report['settings']['contextEnforcement']='Fixture inputs/output bound; standalone server has no matching max-context flag'
- report['settings']['cachePolicy']='One retained prompt cache, 2GB cap; different implementation from Locals slots'
+ report['settings']['cachePolicy']=f'One retained prompt cache, {a.cache_gb}GB cap; different implementation from Locals slots'
  report['settings']['serverSeed']='Per-request seed=0; standalone API rather than Locals server-global RNG'
+if gguf:
+ args=[str(a.llama_server.resolve()),'--model',str(model/weights[0]),'--host','127.0.0.1','--port',str(a.port),
+       '--parallel','1','--ctx-size',str(a.context),'--gpu-layers','all','--cache-ram',str(a.cache_gb*1024),
+       '--no-webui','--no-mmproj','--no-context-shift','--jinja','--reasoning',a.thinking,'--seed','0']
+ report['servingImplementation']='llama.cpp'
+ report['serverSha256']=sha(a.llama_server)
+ report['engineSourceNote']='GGUF with embedded chat template. Check Metal placement in the retained worker log.'
+ report['settings']['cachePolicy']='llama.cpp host prompt cache MiB = cacheGB * 1024'
+elif native:
+ kind=json.loads((model/'config.json').read_text())['model_type'].lower()
+ args=[str(a.mlx_serve.resolve()),'--model',str(model),'--host','127.0.0.1','--port',str(a.port),'--no-vision',
+       '--ctx-size',str(a.context),'--max-tokens',str(a.max_tokens),'--prefix-cache-mem',f'{a.cache_gb}GB','--no-pld']
+ if kind.startswith(('qwen3_5','qwen4','inkling2')):args+=['--prefill-chunk','512','--ssm-checkpoint-stride','512']
+ if kind.startswith(('gemma4','inkling2')):args+=['--kv-quant','8']
+ if kind.startswith('lfm2'):args+=['--prefill-chunk','256','--ssm-checkpoint-stride','256']
+ args+=['--api-key-env','BANANA_WORKER_TOKEN','--api-key-strict']
+ report['servingImplementation']='mlx-serve'
+ report['serverSha256']=sha(a.mlx_serve)
+ report['engineSourceNote']='Native worker binary digest recorded. Python versions describe the comparison environment only.'
 report['command']=args
 start=time.perf_counter();proc=None
 try:
  with a.output.with_suffix('.server.log').open('w') as log:
-  proc=subprocess.Popen(args,stdout=log,stderr=subprocess.STDOUT,env={**os.environ,'HF_HUB_OFFLINE':'1','HF_HUB_DISABLE_TELEMETRY':'1','DO_NOT_TRACK':'1',**report['environmentOverrides']})
-  deadline=time.monotonic()+120
+  env={**os.environ,'HF_HUB_OFFLINE':'1','HF_HUB_DISABLE_TELEMETRY':'1','DO_NOT_TRACK':'1',**report['environmentOverrides']}
+  if native:
+   home=a.output.with_suffix('.home').resolve()
+   home.mkdir()
+   env={'HOME':str(home),'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','TMPDIR':os.environ.get('TMPDIR','/tmp'),('LLAMA_API_KEY' if gguf else 'BANANA_WORKER_TOKEN'):token}
+  proc=subprocess.Popen(args,stdout=log,stderr=subprocess.STDOUT,env=env)
+  deadline=time.monotonic()+(600 if gguf else 120)
   while True:
    if proc.poll() is not None:raise RuntimeError('Inference engine exited during load; inspect server log')
    try:
+    if gguf and http('/health',timeout=1).get('status')!='ok':raise ValueError('Worker warming up')
     models=http('/v1/models',timeout=1)['data']
-    server_model='default_model' if a.engine=='mlx-server' else next(m['id'] for m in models if m['id'].startswith(a.engine+'/') and m['id'].endswith('-thinking')==(a.thinking=='on'))
+    server_model=next(m['id'] for m in models) if native else 'default_model' if a.engine=='mlx-server' else next(m['id'] for m in models if m['id'].startswith(a.engine+'/') and m['id'].endswith('-thinking')==(a.thinking=='on'))
     break
    except (OSError,ValueError,StopIteration):
-    if time.monotonic()>deadline:raise TimeoutError('Engine readiness exceeded 120 seconds')
+    if time.monotonic()>deadline:raise TimeoutError('Engine readiness deadline exceeded')
     time.sleep(.1)
   report['serverReadySeconds']=round(time.perf_counter()-start,3)
-  report['loadSeconds']=report['serverReadySeconds'] if a.engine!='mlx-server' else None
-  if a.engine=='mlx-server':report['readinessNote']='HTTP readiness is not a separate completed-model-load measurement; loading may overlap readiness/first response'
+  report['loadSeconds']=report['serverReadySeconds'] if not native and a.engine!='mlx-server' else None
+  if native or a.engine=='mlx-server':report['readinessNote']='HTTP readiness is not a separate completed-model-load measurement; loading may overlap readiness/first response'
   report['serverModel']=server_model;save()
   for repeat in range(a.repeats):
    for case in cases:
@@ -163,7 +208,8 @@ try:
      'tools':[{'type':'function','function':t} for t in request['tools']],'tool_choice':'auto','parallel_tool_calls':False,'stream':False,
      'max_tokens':a.max_tokens,'temperature':a.temperature,'top_p':a.top_p,'top_k':a.top_k,'chat_template_kwargs':{'enable_thinking':a.thinking=='on','preserve_thinking':True}}
     if a.template_tools_key=='xml_tools':payload['chat_template_kwargs']['xml_tools']=request['tools']
-    if a.thinking=='off':payload['reasoning_effort']='none'
+    if gguf:payload.update(seed=0,repeat_penalty=1.0)
+    elif a.thinking=='off':payload['reasoning_effort']='none'
     if a.engine=='mlx-server':payload.update(seed=0,repetition_penalty=a.repetition_penalty)
     row={'case':case['id'],'repeat':repeat};began=time.perf_counter();request_error=None
     try:
@@ -177,7 +223,7 @@ try:
     except Exception as error:
      row.update(milliseconds=round((time.perf_counter()-began)*1000,1),passed=False,error=str(error));request_error=error
      if isinstance(error,urllib.error.HTTPError):row['errorBody']=error.read().decode(errors='replace')[:2000]
-    if a.engine=='mlx-server':
+    if native or a.engine=='mlx-server':
      rss=command(['ps','-o','rss=','-p',str(proc.pid)])
      row['engineStats']={'memory':{'rss_mb':int(rss)*1024/1e6 if rss.isdigit() else None},'note':'Observed process RSS; standalone server exposes no Locals /stats GPU counters'}
     else:row['engineStats']=http('/stats')
