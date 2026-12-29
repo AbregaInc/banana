@@ -1,6 +1,43 @@
 import XCTest
 
 final class MailOvernightDraftWindowTests: XCTestCase {
+    func testRepeatedMemoryStopsShareTheFirstTurnAcrossEligibleAccounts() throws {
+        let night = MailDraftNight(start: at(5, 22), end: at(6, 6))
+        for count in 2...7 {
+            let accounts = (0..<count).map { "mailbox-\($0)" }
+            for capacity in 0..<count {
+                var data: Data?
+                var starts = [String]()
+                var completed = [String: Int]()
+                for _ in 0..<(count * 2) {
+                    let rotation = MailOvernightAccountRotation.resume(data, night: night)
+                    let order = rotation.order(accounts)
+                    XCTAssertEqual(order.sorted(), accounts)
+                    starts.append(try XCTUnwrap(order.first))
+                    for account in order.prefix(capacity) { completed[account, default: 0] += 1 }
+                    data = try XCTUnwrap(rotation.afterMemoryPause(count: count))
+                }
+                XCTAssertEqual(starts, accounts + accounts)
+                for account in accounts { XCTAssertEqual(completed[account, default: 0], capacity * 2) }
+            }
+        }
+    }
+
+    func testOvernightRotationResumesOnlyForTheSameNightAndCurrentMembership() throws {
+        let night = MailDraftNight(start: at(5, 22), end: at(6, 6))
+        let nextNight = MailDraftNight(start: at(6, 22), end: at(7, 6))
+        let first = MailOvernightAccountRotation.resume(Data([0]), night: night)
+        let data = try XCTUnwrap(first.afterMemoryPause(count: 4))
+        let next = MailOvernightAccountRotation.resume(data, night: night)
+        let accounts = ["one", "three", "four"]
+        XCTAssertEqual(first.order(accounts), accounts)
+        XCTAssertEqual(next.order(accounts), ["three", "four", "one"])
+        XCTAssertEqual(next.order(["four"]), ["four"])
+        XCTAssertEqual(next.order([]), [])
+        XCTAssertNil(next.afterMemoryPause(count: 1))
+        XCTAssertEqual(MailOvernightAccountRotation.resume(data, night: nextNight).order(accounts), accounts)
+    }
+
     func testAbstentionAndMissingRecipientAreNotReportedAsNoReplyNeeded() {
         let tally = MailOvernightTally(ruleSkipped: 1, abstained: 2, noRecipient: 1)
         XCTAssertEqual(tally.line(account: "mail", model: "local"), "mail: rule skipped 1 · model abstained 2 · no recipient 1 · local")

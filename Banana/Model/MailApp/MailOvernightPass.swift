@@ -10,6 +10,7 @@ struct MailOvernightPass {
 
     static let attemptsPerMessage = 3
     static let progressKey = "mailOvernightDraftProgress"
+    static let rotationKey = "mailOvernightAccountRotation"
 
     let suiteName: String?
     let clock: @Sendable () -> Date
@@ -42,7 +43,9 @@ struct MailOvernightPass {
         var errors: [String] = []
         var memoryDeferred = false
         var interrupted = false
-        accountLoop: for account in accounts {
+        let rotation = MailOvernightAccountRotation.resume(defaults.data(forKey: Self.rotationKey), night: night)
+        var beganPage = false
+        accountLoop: for account in rotation.order(accounts) {
             let cursors = defaults.dictionary(forKey: key) as? [String: Data] ?? [:]
             var scan = MailOvernightScan.resume(cursors[account], night: night)
             if let next = scan.notBefore, clock() < next { continue }
@@ -56,6 +59,7 @@ struct MailOvernightPass {
                 !Task.isCancelled && isEnabled(account) && clock() < night.end && moduleEnabled()
             }
             guard enabled() else { continue }
+            beganPage = true
             let writer = makeWriter()
             var tally = MailOvernightTally()
             defer {
@@ -111,6 +115,9 @@ struct MailOvernightPass {
                     break accountLoop
                 } catch {
                     if error is MailModelResourceFailure {
+                        if let next = rotation.afterMemoryPause(count: accounts.count) {
+                            defaults.set(next, forKey: Self.rotationKey)
+                        }
                         report("memoryDeferred")
                         memoryDeferred = true
                         log("Paused overnight drafting for memory")
@@ -130,6 +137,9 @@ struct MailOvernightPass {
                 scan.notBefore = clock().addingTimeInterval(15 * 60)
                 persist()
             }
+        }
+        if beganPage && !memoryDeferred && !interrupted && !Task.isCancelled {
+            defaults.removeObject(forKey: Self.rotationKey)
         }
         if interrupted && totalDrafted + totalNotNeeded + totalSkipped + totalNeedsOwner == 0 && errors.isEmpty { return nil }
         let saved = defaults.dictionary(forKey: key) as? [String: Data] ?? [:]
