@@ -145,9 +145,9 @@ extension LocalEditJournal {
         opened.journal(at: url(account: account, in: directory))
     }
 
-    static func forBoundAccount(defaults: UserDefaults = .standard) -> LocalEditJournal? {
+    static func forBoundAccount(_ binding: SyncAccountBinding = .current) -> LocalEditJournal? {
         guard SpaceSyncFlag.isOn, BananaService.isAvailable,
-              let account = defaults.string(forKey: LegacyCloud.boundAccountKey) else { return nil }
+              let account = binding.account else { return nil }
         return shared(account: account)
     }
 

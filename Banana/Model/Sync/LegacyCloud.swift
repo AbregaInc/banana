@@ -157,10 +157,8 @@ final class LegacyCloudModeStore: @unchecked Sendable {
 }
 
 enum LegacyCloud {
-    static let boundAccountKey = "spaceSyncAccount"
-
     static let modes = LegacyCloudModeStore(
-        defaults: .standard, account: UserDefaults.standard.string(forKey: boundAccountKey),
+        defaults: .standard, account: SyncAccountBinding.current.account,
         enabled: SpaceSyncFlag.isOn)
 
     static func mode(_ tier: LegacyTier) -> LegacyCloudMode { modes.mode(tier) }

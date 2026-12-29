@@ -74,6 +74,30 @@ final class AppVariantTests: XCTestCase {
         }
     }
 
+    func testOnlyTheDirectPhoneBuildIsCalledNext() throws {
+        let project = try Self.text("project.yml")
+        let beta = try XCTUnwrap(Self.block("BananaBeta", in: project))
+        let parts = beta.components(separatedBy: "        TestFlight:\n")
+        XCTAssertEqual(parts.count, 2)
+        let direct = try XCTUnwrap(parts.first), testFlight = try XCTUnwrap(parts.last)
+        XCTAssertTrue(direct.contains("BANANA_BETA_DISPLAY_NAME: Banana Next"))
+        XCTAssertTrue(direct.contains("ASSETCATALOG_COMPILER_APPICON_NAME: AppIconNext"))
+        XCTAssertFalse(testFlight.contains("Next"))
+        for name in ["Banana", "BananaMac", "BananaMacBeta", "BananaMacBetaDirect"] {
+            XCTAssertFalse(try XCTUnwrap(Self.target(name, in: project), name).contains("Banana Next"), name)
+        }
+    }
+
+    func testPermissionQuestionsNameTheInstalledApp() throws {
+        let data = Data(try Self.text("Banana/InfoBeta.plist").utf8)
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let reasons = plist.filter { $0.key.hasSuffix("UsageDescription") }
+        XCTAssertFalse(reasons.isEmpty)
+        for (key, reason) in reasons {
+            XCTAssertTrue(try XCTUnwrap(reason as? String).hasPrefix("$(BANANA_BETA_DISPLAY_NAME) "), key)
+        }
+    }
+
     func testThePlistsOnDiskMatch() throws {
         for path in ["Banana/InfoBeta.plist", "BananaMac/InfoBeta.plist", "BananaMac/InfoBetaDirect.plist"] {
             let plist = try Self.text(path)

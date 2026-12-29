@@ -27,6 +27,13 @@ PUPIL_OFFSETS = {
     "Down": (0, 16),
     "DownRight": (16, 16),
 }
+BADGES = {"beta": ("BETA", "#FFDC56"), "next": ("NEXT", "#A9EC6B")}
+UNRIPE = {
+    "#fff044": "#b4ee5c", "#fee637": "#a4e44c", "#fedd29": "#94da3e", "#fdd720": "#88d236",
+    "#fdd31b": "#80cc31", "#fed31a": "#7bc82f", "#ffcd13": "#70bf2a", "#fec409": "#64b425",
+    "#f9b805": "#56a51f", "#f7b203": "#4f9c1c", "#e89400": "#2f8a12", "#ed9800": "#2f8a12",
+    "#ed9200": "#2a8010", "#c27917": "#2f6f14", "#fff285": "#dcffa8", "#995300": "#1f5a0c",
+}
 CATALOG_INFO = {"author": "xcode", "version": 1}
 ET.register_namespace("", "http://www.w3.org/2000/svg")
 
@@ -40,26 +47,34 @@ def gaze_svg(gaze: str, *, rounded: bool = True) -> str:
     return ET.tostring(root, encoding="unicode") + "\n"
 
 
+def unripe(svg: str) -> str:
+    for ripe, green in UNRIPE.items():
+        svg = svg.replace(ripe, green)
+    return svg
+
+
 def raster(svg: str, size: int) -> Image.Image:
     result = subprocess.run(["rsvg-convert", "--width", str(size), "--height", str(size)],
                             input=svg.encode(), capture_output=True, check=True)
     return Image.open(io.BytesIO(result.stdout)).convert("RGBA")
 
 
-@lru_cache(maxsize=len(PUPIL_OFFSETS))
-def master(gaze: str = "Center") -> Image.Image:
-    image = raster(gaze_svg(gaze, rounded=False), 1024)
+@lru_cache(maxsize=2 * len(PUPIL_OFFSETS))
+def master(gaze: str = "Center", green: bool = False) -> Image.Image:
+    svg = gaze_svg(gaze, rounded=False)
+    image = raster(unripe(svg) if green else svg, 1024)
     assert image.getextrema()[3] == (255, 255), "Native icon master must be opaque"
     return image.convert("RGB")
 
 
-def icon(size: int, *, gaze: str = "Center", beta: bool = False, mac: bool = False) -> Image.Image:
-    canvas = master(gaze).copy()
-    if beta:
+def icon(size: int, *, gaze: str = "Center", channel: str = "stable", mac: bool = False) -> Image.Image:
+    canvas = master(gaze, channel == "next").copy()
+    if channel in BADGES:
+        label, color = BADGES[channel]
         draw = ImageDraw.Draw(canvas)
         draw.rounded_rectangle((85, 88, 380, 218), radius=28, fill=INK)
         face = ImageFont.truetype(str(ROOT/"tools/app-store/fonts/IBMPlexMono-700.ttf"), 66)
-        draw.text((232, 150), "BETA", font=face, anchor="mm", fill="#FFDC56")
+        draw.text((232, 150), label, font=face, anchor="mm", fill=color)
     if mac:
         mask = Image.new("L", canvas.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle((24, 24, 1000, 1000), radius=204, fill=255)
@@ -107,8 +122,8 @@ def export_gazes() -> None:
             continue
         (variants / f"{gaze}.svg").write_text(gaze_svg(gaze))
 
-    for channel, beta in (("AppIcons", False), ("BetaAppIcons", True)):
-        catalog = ROOT / "Brand" / f"{channel}.xcassets"
+    for name, channel in (("AppIcons", "stable"), ("BetaAppIcons", "beta"), ("NextAppIcons", "next")):
+        catalog = ROOT / "Brand" / f"{name}.xcassets"
         catalog_contents(catalog)
         for gaze in PUPIL_OFFSETS:
             choice = catalog / f"IconChoice{gaze}.imageset"
@@ -116,14 +131,15 @@ def export_gazes() -> None:
                 {"filename": "preview.png", "idiom": "universal"},
                 {"filename": "dock.png", "idiom": "mac"},
             ])
-            icon(144, gaze=gaze, beta=beta).save(choice / "preview.png", optimize=True)
-            icon(512, gaze=gaze, beta=beta, mac=True).save(choice / "dock.png", optimize=True)
-            if gaze != "Center":
-                alternate = catalog / f"AppIcon{gaze}.appiconset"
+            icon(144, gaze=gaze, channel=channel).save(choice / "preview.png", optimize=True)
+            icon(512, gaze=gaze, channel=channel, mac=True).save(choice / "dock.png", optimize=True)
+            native = "Next" if gaze == "Center" and channel == "next" else gaze
+            if native != "Center":
+                alternate = catalog / f"AppIcon{native}.appiconset"
                 catalog_contents(alternate, images=[{
                     "filename": "icon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024",
                 }])
-                icon(1024, gaze=gaze, beta=beta).save(alternate / "icon.png", optimize=True)
+                icon(1024, gaze=gaze, channel=channel).save(alternate / "icon.png", optimize=True)
 
 
 def monochrome() -> Image.Image:
@@ -138,7 +154,7 @@ def export_store_brand(store: Path) -> None:
     for name in names:
         shutil.copyfile(SOURCE.parent / name, output / name)
     beta_name = "BananaBetaAppIconMaster.png"
-    icon(1024, beta=True).save(output / beta_name, optimize=True)
+    icon(1024, channel="beta").save(output / beta_name, optimize=True)
     manifest = store / "checksums.json"
     if manifest.exists():
         recorded = json.loads(manifest.read_text())
@@ -164,7 +180,7 @@ def main() -> None:
         for item in json.loads((assets/"Contents.json").read_text())["images"]:
             if not item.get("filename"): continue
             size = round(float(item["size"].split("x")[0])*float(item.get("scale","1x").removesuffix("x")))
-            icon(size, beta=beta, mac=mac).save(assets/item["filename"], optimize=True)
+            icon(size, channel="beta" if beta else "stable", mac=mac).save(assets/item["filename"], optimize=True)
     export_gazes()
     marks = ROOT/"Banana/Brand.xcassets/BrandMark.imageset"
     for item in json.loads((marks/"Contents.json").read_text())["images"]:

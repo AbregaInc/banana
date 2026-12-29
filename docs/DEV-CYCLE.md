@@ -22,7 +22,7 @@ The following table describes the separate local Beta installation used for fixt
 
 | | Production | Beta (test here) |
 |---|---|---|
-| iPhone and iPad | `com.boris.banana` | `com.boris.banana.beta` — "Banana Beta" |
+| iPhone and iPad | `com.boris.banana` | `com.boris.banana.beta` — "Banana Next", green icon. TestFlight's "Banana Beta" uses `com.boris.banana` |
 | Mac | `com.boris.banana` | `com.boris.banana.beta` — "Banana Beta" (was `.mac.beta` until 18 Oct 2026) |
 
 Separate bundle ids mean separate data containers, separate TCC permission grants, and separate

@@ -13,10 +13,11 @@ final class SpaceSyncQuestions: ObservableObject {
     @Published private(set) var engineRunning = false
     @Published var blockedTypes: Set<String> = []
     var historyBlocked: Bool { !blockedTypes.isEmpty }
-    @Published private(set) var declinedChange: (from: String, to: String)?
+    @Published private(set) var declinedChange: SyncAccountChange?
     @Published private(set) var sending = false
     @Published private(set) var pendingConsent: Bool?
     @Published var askingAccountChange = false
+    @Published var askingDataOwner = false
 
     private let defaults: UserDefaults
     private var account: String?
@@ -101,27 +102,36 @@ final class SpaceSyncQuestions: ObservableObject {
         consent.answer(on, account: account)
     }
 
-    private(set) var accountChange: (from: String, to: String)?
+    private(set) var accountChange: SyncAccountChange?
     private func declinedKey(_ account: String) -> String { "spaceSync.accountChangeDeclined.\(account)" }
 
     @discardableResult
-    func accountChanged(from old: String, to new: String) -> Bool {
-        guard !defaults.bool(forKey: declinedKey(new)) else {
-            declinedChange = (old, new)
+    func accountChanged(_ change: SyncAccountChange) -> Bool {
+        guard !defaults.bool(forKey: declinedKey(change.to)) else {
+            declinedChange = change
             return false
         }
-        accountChange = (old, new)
-        askingAccountChange = true
+        accountChange = change
+        switch change.origin {
+        case .thisApp: askingAccountChange = true
+        case .stableApp: askingDataOwner = true
+        }
         return true
     }
 
-    func answerAccountChange(clear: Bool) {
+    enum AccountChangeAnswer { case keep, clear, dontSync }
+
+    func answerAccountChange(_ answer: AccountChangeAnswer) {
         askingAccountChange = false
+        askingDataOwner = false
         guard let change = accountChange else { return }
         accountChange = nil
-        if clear {
+        switch answer {
+        case .keep:
+            SpaceSyncLaunch.keepDataThenStart(as: change.to)
+        case .clear:
             SpaceSyncLaunch.clearDeviceThenStart(from: change.from, to: change.to)
-        } else {
+        case .dontSync:
             defaults.set(true, forKey: declinedKey(change.to))
             declinedChange = change
             PlaybackDiagnostics.shared.log("☁️ space", "another account: the person chose not to sync it here")
@@ -132,6 +142,6 @@ final class SpaceSyncQuestions: ObservableObject {
         guard let change = declinedChange else { return }
         defaults.removeObject(forKey: declinedKey(change.to))
         declinedChange = nil
-        accountChanged(from: change.from, to: change.to)
+        accountChanged(change)
     }
 }
