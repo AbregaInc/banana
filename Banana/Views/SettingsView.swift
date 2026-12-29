@@ -576,6 +576,8 @@ struct SettingsView: View {
             heldRemovalCount: calendarWriteBack.heldRemovalCount,
             removingCount: calendarWriteBack.removingCount,
             lastError: calendarWriteBack.lastError,
+            unsettledError: calendarWriteBack.unsettledError,
+            sinceSettled: Date().timeIntervalSince(calendarWriteBack.settledAt),
             rebuilding: calendarWriteBack.rebuilding,
             cleanupRunning: calendarWriteBack.cleanupRunning,
             cleanupPending: calendarWriteBack.cleanupPending))

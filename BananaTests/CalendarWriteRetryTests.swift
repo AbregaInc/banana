@@ -246,6 +246,18 @@ final class BusyCopyProblemTests: XCTestCase {
         XCTAssertNil(BusyCopyProblem.message("Couldn’t write", CloudOperationHeld(seconds: 65, reason: "Operation is still running.")))
     }
 
+    func testABlockAnotherDeviceAlreadyWroteIsNotAProblem() {
+        XCTAssertNil(BusyCopyProblem.message("Couldn’t write", GoogleCalendarError.api(status: 409, message: "This busy block already exists.")))
+        XCTAssertNil(BusyCopyProblem.message("Couldn’t write", GoogleCalendarError.changedElsewhere))
+    }
+
+    func testOnlyFailuresThatWillBeRetriedSettleThemselves() {
+        for error in [CloudCalendarSnapshot.Failure.unavailable, GoogleCalendarError.api(status: 503, message: nil), URLError(.timedOut)] as [Error] {
+            XCTAssertTrue(BusyCopyProblem.settlesItself(error), "\(error)")
+        }
+        XCTAssertFalse(BusyCopyProblem.settlesItself(GoogleCalendarError.api(status: 403, message: "Denied")))
+    }
+
     func testARealFailureIsReported() {
         let refused = GoogleCalendarError.api(status: 500, message: "Google is down")
         XCTAssertEqual(BusyCopyProblem.message("Couldn’t write", refused), "Couldn’t write: Google is down")

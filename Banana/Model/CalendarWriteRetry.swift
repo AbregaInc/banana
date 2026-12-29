@@ -105,7 +105,14 @@ struct CloudOperationHolds: Equatable {
 
 enum BusyCopyProblem {
     static func message(_ action: String, _ error: Error) -> String? {
-        error is CloudOperationHeld ? nil : "\(action): \(error.localizedDescription)"
+        error is CloudOperationHeld || isAnotherWritersWork(error) ? nil : "\(action): \(error.localizedDescription)"
+    }
+
+    static func settlesItself(_ error: Error) -> Bool { CalendarWriteOutcome.result(of: error).waitsToRetry }
+
+    private static func isAnotherWritersWork(_ error: Error) -> Bool {
+        if case .api(status: 409, _)? = error as? GoogleCalendarError { return true }
+        return GoogleCalendarError.isStale(error)
     }
 }
 
