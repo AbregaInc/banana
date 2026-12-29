@@ -48,6 +48,15 @@ enum GenericFoodCatalog {
         text.lowercased().split { !$0.isLetter }.map { singular(String($0)) }
     }
 
+    static func nameFilter(_ query: String) -> (String) -> Bool {
+        func tokens(_ text: String) -> [String] {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+                .split { !$0.isLetter && !$0.isNumber }.map { singular(String($0)) }
+        }
+        let phrase = tokens(query)
+        return { !phrase.isEmpty && contains(tokens($0), phrase) }
+    }
+
     private static func singular(_ word: String) -> String {
         guard word.count > 3 else { return word }
         if word.hasSuffix("ies") { return String(word.dropLast(3)) + "y" }

@@ -7,6 +7,8 @@ import {
   createRegistry,
   defineExtension,
   defineTool,
+  GenerationTask,
+  hook,
   ROOT_CONVERSATION_ID,
   type ConversationId,
   type EntryRecord,
@@ -17,7 +19,7 @@ import {
 } from '@earendil-works/pi-durable';
 import { Type } from 'typebox';
 import { canPresentDayPlan, dayPlanToolResponse, parseDayPlan, readDayPlan, requestsDayPlan } from './day-plan.ts';
-import { bananaFoundationProvider } from './apple-provider.ts';
+import { bananaFoundationProvider, previewOriginRequest } from './apple-provider.ts';
 import { ApplePiSession } from './apple-session.ts';
 import { deviceOnlyMailTools } from './capability-routing.ts';
 import { buildToolCard, type AssistantCardPayload } from './cards.ts';
@@ -25,7 +27,7 @@ import { clockInstructions, type NativeClockSnapshot } from './clock-context.ts'
 import { createBananaContextExtension } from './context-extension.ts';
 import { macLocalProvider, type LocalModelConfiguration } from './local-provider.ts';
 import { NutritionDoc, nutritionExtension, updateNutrition } from './nutrition.ts';
-import { nutritionForInput, nutritionInputId, type NutritionHistoryEntry } from './nutrition-presentation.ts';
+import { activeNutritionTurn, hasMealReview, nutritionDisplayState, nutritionTouchOwner, nutritionHistory, nutritionInputId, visibleMealCopy, selectedMealPreviews, preservesSelection, retainedMealMessage, retainedMealOperation, savedReviewMatches, type MealPreview } from './nutrition-presentation.ts';
 import {
   exportSyncedConversations,
   importSyncedConversations,
@@ -82,9 +84,11 @@ Pages: calendar/agenda=plan, exercise=workouts, food=nutrition, notes=notes, rou
 let session: ApplePiSession | undefined;
 let harness: Harness | undefined;
 let selected: ConversationId | undefined;
+let mealSelection: { conversation: ConversationId; operation: string; meals: MealPreview[] } | undefined;
 let unsubscribe: { detach(): void } | undefined;
 let publishing = false;
 let publishAgain = false;
+let selectedRevision = 0;
 let historyLimit = 100;
 let conversationLimit = 50;
 let lastError: string | undefined;
@@ -233,7 +237,7 @@ const tool = <T extends ReturnType<typeof Type.Object>>(name: string, descriptio
               workspace.batchSlots = [];
             }
             const nutrition = await tx.doc(NutritionDoc, api.conversationId);
-            if (nutrition.surface) {
+            if (nutrition.surface && !hasMealReview(nutrition.surface)) {
               nutrition.revision += 1;
               nutrition.surface = null;
             }
@@ -246,17 +250,22 @@ const tool = <T extends ReturnType<typeof Type.Object>>(name: string, descriptio
   });
 
 const registry = createRegistry();
-async function currentNutritionInput(api: Pick<ToolExecutionApi, 'conversationId'>, ctx: typeof context): Promise<string | null> {
+async function currentNutritionInput(api: Pick<ToolExecutionApi, 'conversationId'>, ctx: typeof context) {
   const conversation = await harness!.conversation(api.conversationId, ctx);
   const page = await conversation!.entries({}, 100, undefined, ctx);
-  return nutritionInputId(page.items as unknown as NutritionHistoryEntry[]);
+  const entries = nutritionHistory(page.items, CompactionEntry.kind);
+  return { inputId: nutritionInputId(entries), entries };
 }
 
 registry.install(
   nutritionExtension(
     nativeTool,
     uuid,
-    async (api, ctx) => {
+    (api, ctx) => workspaceRequestText(harness!, api, ctx),
+    async (api, ctx, operation, previous, result) => {
+      if (previous && mealSelection?.conversation === api.conversationId && mealSelection.operation === previous) {
+        mealSelection = preservesSelection(mealSelection.meals, result) ? { ...mealSelection, operation } : undefined;
+      }
       await api.commit(async (tx) => {
         const doc = await tx.doc(WorkspaceDoc, api.conversationId);
         if (doc.action || (doc.actions?.length ?? 0) > 0) {
@@ -271,8 +280,16 @@ registry.install(
         }
       }, ctx);
     },
-    currentNutritionInput,
+    async (api, ctx) => (await currentNutritionInput(api, ctx)).inputId,
     deferredSet,
+    async (conversationId, doc, ctx) => {
+      const { entries } = await currentNutritionInput({ conversationId }, ctx);
+      const active = activeNutritionTurn(entries, doc.inputId) && !hasMealReview(doc.surface);
+      if (!active || mealSelection?.conversation !== conversationId || mealSelection.operation !== doc.operation) return { active };
+      const current = entries.find((entry) => entry.model?.some((part) => part.role === 'user'));
+      if (!current) return { active };
+      return { active, ...visibleMealCopy(current, doc.surface?.selectedDay, mealSelection.meals) };
+    },
   ),
 );
 registry.install(
@@ -316,6 +333,19 @@ if (deferredSet.size > 0) {
 registry.install(
   defineExtension({
     name: 'banana',
+    hooks: [
+      hook(GenerationTask, {
+        beforeProviderRequest: async ({ payload }, api, ctx) => {
+          if (payload !== previewOriginRequest) return;
+          const page = await api.entries({ order: 'descending' }, 12, undefined, ctx);
+          for (const entry of page.items) {
+            if (entry.kind === CompactionEntry.kind) continue;
+            const index = entry.model?.findLastIndex((message) => message.role === 'user') ?? -1;
+            if (index >= 0) return { payload: { conversation: String(api.conversationId), input: String(entry.id) + ':' + index } };
+          }
+        },
+      }),
+    ],
     tools: [
       tool(
         'list_notes',
@@ -673,6 +703,7 @@ async function open(options: { selected?: string | number } = {}) {
               else if (text === 'Compare with the previous period') args.changes = ['compare_previous'];
               else {
                 const now = new Date();
+                args.metric = 'protein';
                 args.start = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
                 args.end = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
               }
@@ -741,7 +772,12 @@ async function open(options: { selected?: string | number } = {}) {
   await autoUpgradeIfEligible(harness, selected);
   unsubscribe?.detach();
   unsubscribe = harness.observeCommits({
-    advance: () => {
+    advance: ({ changes }) => {
+      if (changes.some((change) => {
+        if ('conversationId' in change) return change.conversationId === selected;
+        if (change.type === 'conversation') return change.value.id === selected;
+        return change.value.conversationId === selected;
+      })) selectedRevision++;
       void publish();
     },
     end: () => {},
@@ -751,6 +787,8 @@ async function open(options: { selected?: string | number } = {}) {
 }
 
 interface DisplayMessage {
+  spokenText?: string;
+  requiresBodyAccess?: boolean;
   canBranch?: boolean;
   id: string;
   role: string;
@@ -865,6 +903,14 @@ function displayMessages(entries: ReadonlyArray<EntryRecord>, busy = false): Dis
             return [];
           }
           if (message.role === 'toolResult' && !message.isError) {
+            if (retainedMealOperation(message)) return [{ id, role: 'assistant', text: retainedMealMessage }];
+            if (message.toolName === 'nutrition_view') {
+              const lookup = (message.details as { mealLookup?: { text?: unknown; spokenText?: unknown } } | undefined)?.mealLookup;
+              if (typeof lookup?.text === 'string' && lookup.text) {
+                const spokenText = typeof lookup.spokenText === 'string' ? lookup.spokenText : undefined;
+                return [{ id, role: 'assistant', text: lookup.text, spokenText, requiresBodyAccess: true }];
+              }
+            }
             const raw = message.content
               .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
               .map((part) => part.text)
@@ -906,8 +952,9 @@ async function publish() {
       const viewing: ConversationId = selected;
       const conversation = await current.conversation(viewing, context);
       if (!conversation) return;
-      const page = await conversation.entries({}, historyLimit, undefined, context);
+      const revision = selectedRevision;
       const inspection = await current.inspect(context);
+      const page = await conversation.entries({}, historyLimit, undefined, context);
       const catalog = await current.commit((tx) => tx.scanConversations({ order: 'descending' }, conversationLimit), context);
       const conversations: Array<{ id: string; title: string; isBranch?: boolean }> = [];
       for (const record of catalog.items.filter((item) => !item.owner)) {
@@ -937,6 +984,11 @@ async function publish() {
       const busy =
         inspection.tasks.some((item) => item.record.conversationId === viewing && !item.record.background) ||
         inspection.submissions.some((item) => item.conversationId === viewing);
+      if (harness !== current) return;
+      if (selected !== viewing || (!busy && revision !== selectedRevision)) {
+        publishAgain = true;
+        continue;
+      }
       nativeAgentEvent(
         JSON.stringify({
           selected: String(viewing),
@@ -944,7 +996,7 @@ async function publish() {
           peerLockedLocal,
           conversations,
           messages: displayMessages([...page.items].reverse(), busy),
-          surface: nutritionForInput(nutrition, nutritionInputId(page.items as unknown as NutritionHistoryEntry[])),
+          surface: nutritionDisplayState(String(viewing), nutrition, nutritionHistory(page.items, CompactionEntry.kind)).surface,
           workspace: workspace
             ? { revision: workspace.revision, action: workspace.action, actions: workspaceActions }
             : { revision: 0, action: null, actions: [] },
@@ -967,6 +1019,7 @@ async function publish() {
 }
 
 async function command(operation: string, payload: Record<string, any>, cancelled?: () => boolean) {
+  if (['activate', 'deactivate', 'new', 'branchReply', 'deleteConversation'].includes(operation)) mealSelection = undefined;
   if (operation === 'activate') return open(payload);
   if (operation === 'deactivate') {
     unsubscribe?.detach();
@@ -998,6 +1051,7 @@ async function command(operation: string, payload: Record<string, any>, cancelle
     if (!(await harness.conversation(id, context)) || (await isConversationTombstoned(harness, id, context))) {
       throw new Error('Conversation not found');
     }
+    if (selected !== id) mealSelection = undefined;
     selected = id;
     historyLimit = 100;
     await autoUpgradeIfEligible(harness, selected);
@@ -1084,9 +1138,25 @@ async function command(operation: string, payload: Record<string, any>, cancelle
       return {};
     }
     if (operation === 'surface') {
-      await updateNutrition(harness, selected!, payload.patch, payload.requestId, nativeTool, context, {
-        inputId: await currentNutritionInput({ conversationId: selected! }, context),
+      const revision = selectedRevision;
+      const checkCurrent = () => {
+        if (harness !== current || selected !== viewing || selectedRevision !== revision) {
+          throw new Error('The conversation changed. Open the chart again.');
+        }
+      };
+      checkCurrent();
+      const doc = await current.snapshot(NutritionDoc, viewing, context);
+      const page = await conversation.entries({}, 100, undefined, context);
+      checkCurrent();
+      const entries = nutritionHistory(page.items, CompactionEntry.kind);
+      const inputId = nutritionTouchOwner(String(viewing), doc, entries, payload);
+      const result = await updateNutrition(current, viewing, payload.patch, payload.requestId, nativeTool, context, {
+        inputId, checkCurrent,
       });
+      const meals = selectedMealPreviews(result);
+      if (harness === current && selected === viewing) {
+        mealSelection = meals.length ? { conversation: viewing, operation: payload.requestId, meals } : undefined;
+      }
       await publish();
       return {};
     }
@@ -1108,6 +1178,18 @@ async function command(operation: string, payload: Record<string, any>, cancelle
         checkSelection();
         if (needsSpokenReview(page.items, page.next !== undefined, payload.text)) return { reviewRequired: true };
       }
+      if (payload.savedMealReview) {
+        await current.commit(async (tx) => {
+          const doc = await tx.doc(NutritionDoc, viewing);
+          checkSelection();
+          if (!savedReviewMatches(doc, payload.savedMealReview)) return;
+          doc.revision += 1;
+          doc.operation = null;
+          doc.inputId = null;
+          doc.surface = null;
+        }, context);
+        checkSelection();
+      }
       const usesPeer = await conversationPeerAllowed(current, viewing, peer, context);
       checkSelection();
       const chosen = peer && !usesPeer ? appleAgent : agent;
@@ -1121,6 +1203,12 @@ async function command(operation: string, payload: Record<string, any>, cancelle
         },
       );
       await publish();
+      if (spoken) {
+        const status = await submission.status(context);
+        if (status.type === 'input' && status.entry !== undefined) {
+          return { submissionId: String(submission.id), userMessageId: String(status.entry) + ':0' };
+        }
+      }
       return { submissionId: String(submission.id) };
     }
     if (operation === 'stop') await conversation.abort(context);

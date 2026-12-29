@@ -9,6 +9,8 @@ import type {
   NativeToolDefinition,
 } from './types.ts';
 import { brief } from './workspace-brief.ts';
+import { requestsDayPlan } from './day-plan.ts';
+import { turnAccess } from './policy.ts';
 
 const tool = (name: string): NativeToolDefinition => ({
   name,
@@ -26,6 +28,174 @@ const pick = (operation: string, extra: Record<string, unknown> = {}): NativeMod
   response('select_capability', { requirements: [], operation, section: 'plan', ...extra });
 const callPart = (res: NativeModelResult, i = 0) => res.content[i] as NativeToolCallPart;
 const textPart = (res: NativeModelResult, i = 0) => res.content[i] as NativeTextPart;
+
+function lookupRequest(input: string): NativeModelRequest {
+  const result = request(input, ['day_plan', 'nutrition_view']);
+  result.tools[0].parameters.properties = { date: { type: 'string' } };
+  result.tools[1].parameters.properties = { foodName: { type: 'string' }, responseMode: { type: 'string', enum: ['view', 'answer'] } };
+  return result;
+}
+
+test('unfiltered single-day agendas retain the user’s relative date without model selection', async () => {
+  for (const [input, date] of [
+    ['What’s on my calendar today?', 'today'],
+    ['Please show tomorrow’s agenda.', 'tomorrow'],
+    ['List my schedule for yesterday', 'yesterday'],
+    ['Could you show me my day plan for tomorrow please?', 'tomorrow'],
+  ]) {
+    const result = await routeGeneration(lookupRequest(input), async () => assert.fail(input));
+    assert.equal(requestsDayPlan(input), true, input);
+    assert.equal(callPart(result).name, 'day_plan');
+    assert.deepEqual(callPart(result).arguments, { date });
+  }
+});
+
+test('a single catalog ingredient in personal meal history needs no model or inferred nutrient', async () => {
+  for (const [prompt, foodName] of [
+    ['Find my logged meals containing squash.', 'squash'],
+    ['Please list my meals that contain lentils', 'lentils'],
+    ['Show me logged meals containing green beans', 'green beans'],
+    ['Find my meals containing oats today', 'oats'],
+  ]) {
+    const result = await routeGeneration(lookupRequest(prompt), async () => assert.fail(prompt));
+    assert.equal(callPart(result).name, 'nutrition_view');
+    assert.deepEqual(callPart(result).arguments, { foodName, responseMode: 'answer' });
+  }
+  for (const prompt of ['Suggest meals with squash', 'Show meals containing squash', 'Find my meals with friends',
+    'Find my meals with oats today', 'List my meals that contain protein', 'Tell me how much fiber is in my meals containing oats',
+    'Find my meals with oats but do not access my records.', '‘Show my meals containing squash.’']) {
+    const result = await routeGeneration(lookupRequest(prompt), async () => pick('unavailable'));
+    assert.equal(textPart(result).type, 'text', prompt);
+  }
+});
+
+test('an ingredient without a personal scope asks before reading records or calling a model', async () => {
+  for (const input of ['List meals that contain basil', 'Show meals containing green beans', 'Please find meals including lentils.']) {
+    const result = await routeGeneration(lookupRequest(input), async () => assert.fail(input));
+    assert.deepEqual(result.content, [{ type: 'text', text: 'Do you want meal ideas or matches from your food log?' }], input);
+  }
+  for (const input of ['Suggest meals with basil', 'Find meals with friends', 'List meals that contain protein',
+    'Find meals containing rice then send them', '“Find meals containing rice”', 'Do not search my food log. List meals containing rice.']) {
+    const result = await routeGeneration(lookupRequest(input), async () => pick('unavailable'));
+    assert.doesNotMatch(textPart(result).text, /matches from your food log/, input);
+  }
+});
+
+test('a named refusal cannot select its own source before routing or through the search tool', async () => {
+  for (const latestUserText of ['Search my notes without accessing my calendar for “basil”.', 'Search for “basil” but leave my calendar alone.']) {
+    const input = request(latestUserText, ['search_app', 'list_calendar_events']);
+    input.tools[0].parameters.properties!.section = { type: 'string' };
+    const routed = await routeGeneration(input, async () => pick('unavailable'));
+    assert.notEqual(callPart(routed).arguments?.section, 'plan');
+    const access = turnAccess({ latestUserText, hasUntrustedReadInTurn: false });
+    assert.equal(access.prohibits('search_app', { query: 'basil', section: 'plan' }), true);
+    assert.equal(access.prohibits('list_calendar_events'), true);
+  }
+  const text = 'Do not read my notes. Show my schedule today.';
+  const note = text + '\n\nSelected meeting note id: 00000000-0000-0000-0000-000000000001 (”Weekly”).';
+  const answer = await routeGeneration(request(note, ['read_note', 'day_plan']), async () => pick('unavailable'));
+  assert.notEqual(callPart(answer).name, 'read_note');
+  for (const latestUserText of [note, 'Find yogurt. Do not read my notes.', 'Look for yogurt but keep my notes private.']) {
+    const access = turnAccess({ latestUserText, hasUntrustedReadInTurn: false });
+    for (const tool of ['read_note', 'list_notes']) assert.ok(access.prohibits(tool));
+    assert.ok(access.prohibits('search_app', { query: 'yogurt', section: 'notes' }));
+  }
+});
+
+test('a proposed name search needs evidence of a food, not just the same suffix', async () => {
+  for (const [input, name, expected] of [
+    ['Find my logged meals with oats today', 'oats', true],
+    ['List meals containing basil', 'basil', false],
+    ['List recorded meals containing basil', 'basil', true],
+    ['Show meals with protein', 'protein', false],
+    ['Show logged meals containing fat', 'fat', false],
+    ['Find meals containing vitamin B12', 'vitamin B12', false],
+    ['Find meals with friends', 'friends', false],
+    ['Show meals with guests', 'guests', false],
+    ['List meals containing rice', 'beans', false],
+    ['List meals with other people', 'other people', false],
+    ['Find meals with colleagues', 'colleagues', false],
+    ['Show meals with green beans', 'green beans', false],
+    ['Show my meals with green beans', 'green beans', true],
+    ['List meals with oats then email me', 'oats then email me', false],
+  ] as const) {
+    let steps = 0;
+    const result = await routeGeneration(
+      lookupRequest(input),
+      async () => steps++ === 0 ? pick('nutrition_view', { section: 'nutrition' }) :
+        response('nutrition_view', { foodName: name, metricEvidence: '', period: 'last_7_days' }),
+    );
+    assert.equal(callPart(result).name === 'nutrition_view', expected, input);
+    if (expected) assert.equal(callPart(result).arguments.foodName, name);
+  }
+});
+
+test('unavailable fields and scoped, quoted or mixed requests cannot trigger direct lookups', async () => {
+  const noAnswer = lookupRequest('Show logged meals containing oats');
+  noAnswer.tools[1].parameters.properties!.responseMode.enum = ['view'];
+  const blocked = [
+    noAnswer,
+    request('List my schedule today', ['day_plan']),
+    request('Find meals containing rice', ['nutrition_view']),
+    ...[
+      'What’s on my calendar today and tomorrow?',
+      'List tomorrow’s schedule after lunch',
+      'What’s on my calendar today with conflicts?',
+      'Don’t list my agenda for yesterday',
+      'The note says “show my schedule today”',
+      'Please show me my calendar today and my messages',
+      'Find my logged meals containing rice stop',
+      'Find my logged meals containing rice wait',
+      'Find my logged meals containing rice plus beans',
+      'Find my logged meals containing folic acid',
+      'Show meals containing bread',
+      'Show meals with protein',
+      'Find meals with friends',
+      'Show me meals with guests',
+      'Show logged meals with family',
+      'Show meals containing eggs lately',
+      'List meals containing tomatoes alphabetically',
+      'Find meals containing eggs again',
+      'Find my meals containing oats thanks',
+      'Find meals containing omega three',
+      'Find meals containing ginger by date',
+      'Find meals containing walnuts yesterday evening',
+      'Find meals containing peaches sorted',
+      'Find meals containing peaches twice',
+      'Show logged meals containing coline',
+      'Find my meals with lentils',
+      'Find meals with rice ideas',
+      'Find meals containing chicken recipes',
+      'List meals with brown rice',
+      'Show logged meals with protein',
+      'Find meals containing peas or rice',
+      'List logged meals without red meat',
+      'Show my meals without dairy',
+      'Show meals with oats and berries',
+      'Find meals containing eggs this week',
+      'List meals with less fat',
+      'Find meals with "delete breakfast"',
+      'Find meals with rice then save',
+      'Find meals with no salt',
+      'Show meals with vitamin C',
+      'Delete meals containing toast',
+    ].map(lookupRequest),
+  ];
+  for (const prompt of blocked) {
+    const result = await routeGeneration(prompt, async () => pick('unavailable'));
+    assert.equal(textPart(result).type, 'text', JSON.stringify(prompt.messages));
+  }
+});
+
+test('a single day shortcut does not displace an active conversation or a review', async () => {
+  for (const context of ['Draft tools. Workspace: {"kind":"note"}', 'Current native nutrition view: {"surface":{"draftID":"existing"}}', 'earlier']) {
+    const input = lookupRequest('Show me my agenda today');
+    if (context === 'earlier') input.messages.unshift({ role: 'user', text: 'Prepare a reminder' });
+    else input.instructions = context;
+    const result = await routeGeneration(input, async () => pick('unavailable'));
+    assert.equal(textPart(result).type, 'text');
+  }
+});
 
 test('unsupported requests never expose app tools or execute a second generation', async () => {
   let calls = 0;
@@ -162,17 +332,51 @@ test('conversation cannot smuggle a draft call through the provider', async () =
   assert.equal(textPart(out).type, 'text');
 });
 
-test('nutrition follow-ups retain current chart data and exclude unrelated tools', async () => {
+test('nutrition follow-ups stay bound to the active view without repeating any records', async () => {
   const r = request('Compare with the previous period', ['nutrition_view', 'filter_nutrition', 'prepare_event']);
-  r.instructions = '<nutrition-view>Revision 2\nCurrent native nutrition view: {"surface":{"metric":"protein"}}. nutrition_view opens charts.</nutrition-view>';
+  r.instructions = '<nutrition-view>Revision 2\nCurrent native nutrition view: {"surface":{"active":true,"revision":2}}. nutrition_view opens charts.</nutrition-view>';
   let calls = 0;
   const out = await routeGeneration(r, async (next) => {
-    assert.match(next.instructions, /"metric":"protein"/);
+    assert.match(next.instructions, /"active":true/);
     if (calls++ === 0) return pick('filter_nutrition', { section: 'nutrition' });
     assert.deepEqual(next.tools.map((t) => t.name), ['nutrition_view', 'filter_nutrition']);
     return response('filter_nutrition', { changes: ['compare_previous'] });
   });
   assert.equal(callPart(out).name, 'filter_nutrition');
+  assert.equal(calls, 0);
+  const total = await routeGeneration({ ...r, messages: [{ role: 'user', text: 'What was the total in that chart?' }] },
+    async () => assert.fail('the aggregate must use the host chart, not a guessed period'));
+  assert.equal(callPart(total).name, 'nutrition_view');
+  assert.deepEqual(callPart(total).arguments, { responseMode: 'chart_total' });
+});
+
+test('unrelated history and an empty view cannot turn an ambiguous follow-up into food access', async () => {
+  for (const state of ['{"revision":0}', '{"surface":{"active":false}}', '{"surface":{"active":true,"hasDraft":true}}', '{}', 'broken']) {
+    const r = request('Only weekdays', ['nutrition_view', 'filter_nutrition', 'prepare_meal_copy', 'day_plan']);
+    r.instructions = 'Current native nutrition view: ' + state + '. nutrition_view opens charts.';
+    r.messages.unshift({ role: 'user', text: 'What’s on my calendar today?' });
+    const out = await routeGeneration(r, async () => pick('filter_nutrition', { section: 'nutrition' }));
+    assert.ok(!out.content.some((part) => part.type === 'toolCall'));
+  }
+});
+
+test('an incorrect capability selection cannot overrule denial or withdrawal of food access', async () => {
+  const names = ['nutrition_view', 'filter_nutrition', 'prepare_meal_copy', 'read_nutrients'];
+  for (const input of [
+    'Do not read my nutrition data.', 'Do not read my protein data.', 'Do not look at my meals.',
+    'Explain calories without accessing my logs.', 'Find my meals containing rice stop', 'Copy my lunch. Stop.',
+    'Never use my food log.', 'No food lookups.', 'Show protein. Wait!',
+  ]) {
+    const policy = turnAccess({ latestUserText: input, hasUntrustedReadInTurn: false });
+    for (const name of names) {
+      assert.equal(policy.prohibits(name, { changes: ['compare_previous'] }), true, input);
+      const r = request(input, names);
+      r.instructions = 'Current native nutrition view: {"surface":{"active":true},"meals":[{}]}. nutrition_view opens charts.';
+      let n = 0;
+      const out = await routeGeneration(r, async () => n++ ? response(name, { metric: 'protein', metricEvidence: 'protein' }) : pick(name, { section: 'nutrition' }));
+      assert.ok(!out.content.some((part) => part.type === 'toolCall'), input);
+    }
+  }
 });
 
 test('navigation retains the unique inference call ID', async () => {

@@ -16,6 +16,7 @@ import { getCurrentSystemMessage } from '@earendil-works/pi-ai/utils/transcript'
 import { Type, type TProperties } from 'typebox';
 import type { NativeToolInvoker, WorkspaceAction } from './types.ts';
 import { brief } from './workspace-brief.ts';
+import { foodReadDenied } from './nutrition-presentation.ts';
 import { latestUserRequest } from './user-turn.ts';
 
 export { brief };
@@ -224,6 +225,9 @@ export function workspaceExtension(
         const sourceRequest = await requestText(api, ctx);
         const deviceEvidenceOnly = prepareDeviceMail ? await prepareDeviceMail(name, api, ctx) : false;
         const typedArgs = args as Record<string, unknown>;
+        if ((name === 'search_app' && !sourceRequest) || foodReadDenied(name, sourceRequest ?? '', typedArgs)) {
+          throw new Error('Choose a section to search without accessing food logs.');
+        }
         const extra = extraFields ? extraFields(typedArgs) : {};
         const action = await updateWorkspace(
           api,

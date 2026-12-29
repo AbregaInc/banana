@@ -11,9 +11,15 @@ struct AssistantMessage: Decodable, Identifiable, Equatable, ReportConversationM
     var id: String
     var role: String
     var text: String
+    var spokenText: String? = nil
+    var requiresBodyAccess: Bool? = nil
     var agenda: AssistantAgenda? = nil
     var card: AssistantCard? = nil
     var canBranch: Bool? = nil
+
+    static func currentReply(in messages: [Self]) -> Self? {
+        AssistantTurn.currentReply(in: messages) { $0.agenda != nil || $0.card != nil }
+    }
 }
 
 struct AssistantAgenda: Decodable, Equatable {
@@ -103,8 +109,14 @@ private struct AssistantSnapshot: Decodable {
 final class AssistantStore: ObservableObject {
     static let shared = AssistantStore()
     @Published private(set) var conversations: [AssistantConversation] = []
-    @Published private(set) var messages: [AssistantMessage] = []
-    @Published private(set) var selected: String?
+    @Published private var messageHistory = AssistantMessageVisibility<AssistantMessage>([]) { _ in false }
+    private(set) var messages: [AssistantMessage] {
+        get { messageHistory.visible(bodyAllowed: ModuleStore.shared.fitnessEligible && FeatureAccessStore.fitnessAllowed) }
+        set { messageHistory = AssistantMessageVisibility(newValue) { $0.requiresBodyAccess == true } }
+    }
+    @Published private(set) var selected: String? {
+        didSet { if selected != oldValue { invalidateSpokenTurn() } }
+    }
     @Published private(set) var busy = false
     @Published private(set) var sending = false
     @Published private(set) var changingConversation = false
@@ -127,7 +139,9 @@ final class AssistantStore: ObservableObject {
         false
         #endif
     }
-    @Published var error: String?
+    @Published var error: String? {
+        didSet { if error != nil, error != oldValue { invalidateSpokenTurn() } }
+    }
     @Published private(set) var interruptedVoice: AssistantPendingInput.Interruption?
     @Published private(set) var savedNotes: [String: [SavedNote]] = [:]
     var isDiagnostic: Bool { diagnostic }
@@ -206,9 +220,26 @@ final class AssistantStore: ObservableObject {
     #endif
     private var offlineURL: URL { directory.appending(path: "offline-requests.json") }
     #endif
-    @Published private(set) var historyOwner: String?
+    @Published private(set) var historyOwner: String? {
+        didSet { if historyOwner != oldValue { invalidateSpokenTurn() } }
+    }
     private let historyFiles: AssistantHistoryFiles
-    private var historyGeneration: UInt64 = 0
+    private var historyGeneration: UInt64 = 0 {
+        didSet { if historyGeneration != oldValue { invalidateSpokenTurn() } }
+    }
+    private(set) var spokenLifetime = AssistantSpokenLifetime()
+    var spokenRevision: UInt64 { spokenLifetime.revision }
+    private(set) var previewOrigin: AppleRuntimeHost.PreviewOrigin?
+
+    private func invalidateSpokenTurn() {
+        spokenLifetime.invalidate()
+        clearSpokenPreview()
+    }
+
+    private func clearSpokenPreview() {
+        previewOrigin = nil
+        AssistantStreamingState.shared.clear()
+    }
 
     func historyKey(_ key: String, owner: String?) -> String {
         diagnostic || AppSupport.isPiVerification ? key : historyFiles.key(key, for: owner)
@@ -494,17 +525,65 @@ final class AssistantStore: ObservableObject {
         return result
     }
 
-    private func generateWithAppleFoundation(_ raw: String, emitDelta: @escaping @MainActor (String) -> Void) async throws -> String {
-        defer { AssistantStreamingState.shared.clear() }
-        return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
+    private enum Backend {
+        case foundation
+        #if os(macOS)
+        case local
+        #endif
+        #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        case peer
+        #endif
     }
 
-    #if os(macOS)
-    private func generateWithLocalModel(_ raw: String, emitDelta: @escaping @MainActor (String) -> Void) async throws -> String {
-        defer { AssistantStreamingState.shared.clear() }
-        return try await MacLocalInference.shared.generate(raw, onTextDelta: emitDelta)
+    private func generate(
+        _ raw: String, using backend: Backend, generation: UInt64, origin: AppleRuntimeHost.PreviewOrigin?
+    ) async throws -> String {
+        guard generation == historyGeneration else { throw CancellationError() }
+        let revision = spokenRevision
+        let stream = AssistantStreamingState.shared
+        let canPublish: @MainActor () -> Bool = { [weak self] in
+            guard let self, let origin, self.spokenRevision == revision, self.busy, self.error == nil, !Task.isCancelled,
+                  origin.matches(conversation: self.selected, input: self.messages.last(where: { $0.role == "user" })?.id)
+            else { return false }
+            if self.previewOrigin !== origin {
+                stream.clear()
+                self.previewOrigin = origin
+            }
+            return true
+        }
+        let emitDelta: @MainActor (String) -> Void = { text in
+            guard canPublish() else { return }
+            stream.update(text: text, for: origin?.conversation)
+        }
+        defer {
+            if let origin, previewOrigin === origin {
+                previewOrigin = nil
+                stream.clear()
+            }
+        }
+        switch backend {
+        case .foundation:
+            return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
+        #if os(macOS)
+        case .local:
+            return try await MacLocalInference.shared.generate(raw, onTextDelta: emitDelta)
+        #endif
+        #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        case .peer:
+            return try await generateWithDesktopPeer(raw, emitStatus: { status in
+                guard canPublish() else { return }
+                stream.updateStatus(status.isEmpty ? nil : status, for: origin?.conversation)
+            }, emitDelta: emitDelta)
+        #endif
+        }
     }
-    #endif
+
+    private func handler(_ backend: Backend, generation: UInt64) -> AppleRuntimeHost.ModelHandler {
+        { [weak self] raw, origin in
+            guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
+            return try await self.generate(raw, using: backend, generation: generation, origin: origin)
+        }
+    }
 
     #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
     private func generateWithDesktopPeer(
@@ -512,7 +591,6 @@ final class AssistantStore: ObservableObject {
         emitStatus: @escaping @MainActor (String) -> Void,
         emitDelta: @escaping @MainActor (String) -> Void
     ) async throws -> String {
-        defer { AssistantStreamingState.shared.clear() }
         if let input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
            input["backend"] as? String == "mac-local" {
             do {
@@ -550,10 +628,7 @@ final class AssistantStore: ObservableObject {
             configuration["personalContextPrompt"] = cachedProfile.promptGuidance(compact: true)
         }
         #endif
-        let emitDelta: @MainActor (String) -> Void = { [weak self] text in
-            AssistantStreamingState.shared.update(text: text, for: self?.selected)
-        }
-        var modelHandler: AppleRuntimeHost.AsyncHandler?
+        var modelHandler: AppleRuntimeHost.ModelHandler?
         var modelStatusHandler: AppleRuntimeHost.ModelStatusHandler?
         #if os(macOS)
         hostUsesLocalModel = false
@@ -565,16 +640,10 @@ final class AssistantStore: ObservableObject {
                 hostUsesLocalModel = true
                 hostLocalModelId = local.modelId
                 if AppSupport.isPiVerification { configuration["compactionKeepRecentTokens"] = 0 }
-                modelHandler = { [weak self] raw in
-                    guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
-                    return try await self.generateWithLocalModel(raw, emitDelta: emitDelta)
-                }
+                modelHandler = handler(.local, generation: generation)
                 modelStatusHandler = { MacLocalInference.shared.statusSnapshot }
             } else {
-                modelHandler = { [weak self] raw in
-                    guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
-                    return try await self.generateWithAppleFoundation(raw, emitDelta: emitDelta)
-                }
+                modelHandler = handler(.foundation, generation: generation)
             }
         }
         #endif
@@ -587,19 +656,10 @@ final class AssistantStore: ObservableObject {
             configuration["localModel"] = desktopModel.agent
             configuration["pairedRecipient"] = desktopRecipient
             configuration["deviceModelStatus"] = AppleFoundationModel.availability()
-            let emitStatus: @MainActor (String) -> Void = { [weak self] status in
-                AssistantStreamingState.shared.updateStatus(status.isEmpty ? nil : status, for: self?.selected)
-            }
-            modelHandler = { [weak self] raw in
-                guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
-                return try await self.generateWithDesktopPeer(raw, emitStatus: emitStatus, emitDelta: emitDelta)
-            }
+            modelHandler = handler(.peer, generation: generation)
             modelStatusHandler = { desktopModel.status }
         } else if !diagnostic {
-            modelHandler = { [weak self] raw in
-                guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
-                return try await self.generateWithAppleFoundation(raw, emitDelta: emitDelta)
-            }
+            modelHandler = handler(.foundation, generation: generation)
         }
         #endif
         let config = String(decoding: try JSONSerialization.data(withJSONObject: configuration), as: UTF8.self)
@@ -895,6 +955,14 @@ final class AssistantStore: ObservableObject {
 
     private func call(_ operation: String, _ payload: [String: Any] = [:]) async throws -> String {
         guard let host else { throw AssistantFailure(message: "The assistant is not ready yet.") }
+        #if BANANA_MODULE_FOOD
+        var payload = payload
+        if operation == "send", let selected, payload["conversationId"] as? String == selected,
+           let surface, surface.hasMealReview, FeatureAccessStore.fitnessAllowed,
+           case .saved(let meal) = surface.mealReview(in: WellnessStore.shared.meals) {
+            payload["savedMealReview"] = ["id": meal.id.uuidString, "revision": surface.revision] as [String: Any]
+        }
+        #endif
         let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
         defer { refreshHostIfIdle() }
         return try await host.request(operation, payload: json)
@@ -904,11 +972,16 @@ final class AssistantStore: ObservableObject {
         await submit(text, requestID: requestID, spoken: false) == .accepted
     }
 
-    func sendSpoken(_ text: String) async -> AssistantSubmission {
-        await submit(text, requestID: UUID().uuidString, spoken: true)
+    func sendSpoken(_ text: String) async -> (outcome: AssistantSubmission, input: String?) {
+        let revision = spokenRevision
+        var input: String?
+        let result = await submit(text, requestID: UUID().uuidString, spoken: true) { input = $0 }
+        if result == .accepted, let input { spokenLifetime.admit(input, for: revision) }
+        return (result, input)
     }
 
-    private func submit(_ text: String, requestID: String, spoken: Bool) async -> AssistantSubmission {
+    private func submit(_ text: String, requestID: String, spoken: Bool,
+                        admitted: (String) -> Void = { _ in }) async -> AssistantSubmission {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .blocked }
         let started = ContinuousClock.now
@@ -920,6 +993,10 @@ final class AssistantStore: ObservableObject {
         }
         guard active, available, !sending, !retryingInput, !busy, !changingConversation, let selected else {
             outcome = available ? "blocked" : "unavailable"
+            return .blocked
+        }
+        guard !workspaceDrafts.hasPendingEdits else {
+            error = "Save or discard your edits before starting another request."
             return .blocked
         }
         let generation = historyGeneration
@@ -940,7 +1017,12 @@ final class AssistantStore: ObservableObject {
                 let raw = try await call("send", ["conversationId": selected, "text": trimmed, "requestId": requestID, "spoken": true])
                 try Task.checkCancellation()
                 guard historyGeneration == generation, self.selected == selected else { throw CancellationError() }
-                let receipt = try AssistantSubmission.spokenReceipt(raw)
+                var messageID: String?
+                let receipt = try AssistantSubmission.spokenReceipt(raw) { messageID = $0 }
+                if receipt == .accepted {
+                    guard let messageID else { return .blocked }
+                    admitted(messageID)
+                }
                 outcome = receipt == .review ? "reviewRequired" : "accepted"
                 return receipt
             }
@@ -1050,21 +1132,53 @@ final class AssistantStore: ObservableObject {
 
     func select(_ id: String) async {
         guard !changingConversation, !retryingInput, !sending else { return }
-        AssistantStreamingState.shared.clear()
+        if selected != id { invalidateSpokenTurn() }
         await perform("select", ["id": id])
     }
-    func stop() async { AssistantStreamingState.shared.clear(); await perform("stop") }
+    func stop() async { invalidateSpokenTurn(); await perform("stop") }
+
+    func interruptSpokenReply(in session: UInt64) {
+        let current = messages.last(where: { $0.role == "user" })?.id
+        let input = spokenLifetime.admittedInput
+        guard spokenLifetime.interrupt(in: session, currentInput: current) != nil else { return }
+        clearSpokenPreview()
+        guard busy, let input, !sending, !retryingInput, !changingConversation else { return }
+        let generation = historyGeneration
+        sending = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if historyGeneration == generation {
+                    sending = false
+                    refreshHostIfIdle()
+                    #if os(iOS)
+                    drainOfflineQueue()
+                    #endif
+                }
+            }
+            let latest = messages.last(where: { $0.role == "user" })?.id
+            guard historyGeneration == generation, busy, !retryingInput, !changingConversation,
+                  spokenLifetime.canStop(input, in: session, currentInput: latest) else { return }
+            await perform("stop")
+        }
+    }
     func loadEarlier() async { await perform("earlier") }
     func loadMoreConversations() async { await perform("moreConversations") }
     func compact() async { await perform("compact") }
     #if BANANA_MODULE_FOOD
-    func updateSurface(_ patch: [String: Any]) async {
-        guard active, !updatingSurface else { return }
+    func updateSurface(_ patch: [String: Any], from displayed: AssistantNutritionSurface? = nil) async {
+        guard active, !updatingSurface, let selected else { return }
+        if let displayed, displayed != surface {
+            error = "The chart changed. Try again."
+            return
+        }
         updatingSurface = true
         defer { updatingSurface = false }
         var patch = patch
         patch["revision"] = surface?.revision ?? 0
-        await perform("surface", ["patch": patch, "requestId": UUID().uuidString])
+        var request: [String: Any] = ["patch": patch, "requestId": UUID().uuidString, "conversation": selected]
+        if let id = surface?.touchID { request["touchID"] = id }
+        await perform("surface", request)
     }
     #endif
     func dismissWorkspace(actionID: String? = nil) async {

@@ -44,6 +44,26 @@ final class AssistantWorkspaceDraftStateTests: XCTestCase {
         XCTAssertEqual(entry.mailBodyText, "Draft")
     }
 
+    func testPendingEditsBlockAReplacingRequestOnlyUntilResolved() {
+        let store = AssistantWorkspaceDraftState()
+        let note = makeAction(id: "draft", kind: .note, title: "New note", notes: "Rough")
+        store.seedIfNeeded(for: note)
+        XCTAssertFalse(store.hasPendingEdits)
+        store.update(for: note) { $0.noteText = "Final" }
+        XCTAssertTrue(store.hasPendingEdits)
+        for phase in [AssistantWorkspaceDraftState.Phase.saving, .failed, .undoing] {
+            store.update(for: note) { $0.phase = phase }
+            XCTAssertTrue(store.hasPendingEdits)
+        }
+        store.update(for: note) { $0.phase = .saved }
+        XCTAssertFalse(store.hasPendingEdits)
+        store.update(for: note) { $0.phase = .draft; $0.noteText = "Rough" }
+        XCTAssertFalse(store.hasPendingEdits)
+        store.update(for: note) { $0.noteText = "Final" }
+        store.remove(actionID: note.id)
+        XCTAssertFalse(store.hasPendingEdits)
+    }
+
     func testSeedingTwiceDoesNotOverwriteModifiedFields() {
         let store = AssistantWorkspaceDraftState()
         let noteAction = makeAction(id: "note-1", kind: .note, title: "New note", notes: "Initial note")

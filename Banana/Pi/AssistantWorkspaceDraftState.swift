@@ -197,6 +197,10 @@ final class AssistantWorkspaceDraftState: ObservableObject {
 
     @Published private(set) var entries: [String: Entry] = [:]
 
+    var hasPendingEdits: Bool {
+        entries.values.contains { $0.phase == .saving || $0.phase == .undoing || ($0.canEdit && $0.isDirty) }
+    }
+
     func entry(for action: AssistantAction) -> Entry {
         entries[action.id] ?? Entry(action: action)
     }
