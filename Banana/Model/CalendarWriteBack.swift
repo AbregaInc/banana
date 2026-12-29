@@ -598,13 +598,15 @@ final class CalendarWriteBack: ObservableObject {
         includingShared includedSharedCalendarIDs: Set<String> = [],
         reserveTaskTime: Bool = true,
         sourcesHealthy: Bool,
+        remindersWereRead: Bool,
         sourceExcluding sourceExcludedCalendarIDs: Set<String>? = nil
     ) async -> Int {
         self.reserveTaskTime = reserveTaskTime
         ownedReads = OwnedReadCount()
         capture(PlanInputs(occurrences: occurrences, existingBusyIntervals: existingBusyIntervals,
                            excluded: excludedCalendarIDs, includedShared: includedSharedCalendarIDs,
-                           reserveTaskTime: reserveTaskTime, sourcesHealthy: sourcesHealthy))
+                           reserveTaskTime: reserveTaskTime, sourcesHealthy: sourcesHealthy,
+                           remindersWereRead: remindersWereRead))
         guard enabled else { return 0 }
         guard !Self.isDiagnosticLaunch else { return 0 }
         guard !passInFlight else {
@@ -663,7 +665,11 @@ final class CalendarWriteBack: ObservableObject {
                 "sources_healthy": sourcesHealthy ? "true" : "false",
             ])
         let written = await reconcile(desired, destinations: destinations,
-                                      sourcesHealthy: sourcesHealthy)
+                                      sourcesHealthy: sourcesHealthy,
+                                      removals: BusyCopyRemovals(remindersWereRead: remindersWereRead,
+                                                                 reservesTaskTime: reserveTaskTime,
+                                                                 chosenCalendars: Set(destinations),
+                                                                 choiceIsKnown: goLive && calendarChoiceIsKnown))
         let failure = lastError ?? unsettledError
         DiagnosticJournal.shared.finish(
             diagnostic,
@@ -821,8 +827,10 @@ final class CalendarWriteBack: ObservableObject {
          now.addingTimeInterval(Double(OccurrenceStore.writeBackTravelHorizonDays + 14) * 86_400))
     }
 
+    private var calendarChoiceIsKnown: Bool { SmartScheduleStore.shared.syncSettingsUpdatedAt != nil }
+
     private func reconcile(_ desired: [DesiredBlock], destinations: [String],
-                           sourcesHealthy: Bool) async -> Int {
+                           sourcesHealthy: Bool, removals: BusyCopyRemovals) async -> Int {
         let google = GoogleCalendarService.shared
         let variant = Self.scheme
         let byCalendar = Dictionary(grouping: desired, by: \.calendarID)
@@ -859,7 +867,8 @@ final class CalendarWriteBack: ObservableObject {
                 .map { ours($0, on: calendarID) }
             if let shared, OwnedBlockReads.sharedReadSettles(
                 calendarID: calendarID, desired: Self.planned(byCalendar[calendarID] ?? []),
-                shared: Self.planned(shared), recorded: recordedWrites(on: calendarID), memory: memory, now: now) {
+                shared: Self.planned(shared), recorded: recordedWrites(on: calendarID), memory: memory, now: now,
+                clearingPast: removals.clearsPast(on: calendarID), keeping: { removals.keeps($0, on: calendarID) }) {
                 ownedTotal += Self.upcoming(shared, after: now)
             } else {
                 toRead.append(calendarID)
@@ -895,7 +904,8 @@ final class CalendarWriteBack: ObservableObject {
             ownedTotal += Self.upcoming(ownedDetails, after: now)
 
             let wanted = byCalendar[calendarID] ?? []
-            let plan = Self.plan(wanted, owned: ownedDetails, recorded: recordedWrites(on: calendarID), now: now)
+            let plan = Self.plan(wanted, owned: ownedDetails, recorded: recordedWrites(on: calendarID), now: now,
+                                 clearingPast: removals.clearsPast(on: calendarID), keeping: { removals.keeps($0, on: calendarID) })
             heldTravel += plan.held.count
             if plan.leavesGoogleAsItIs { memory.liveReadNeededNothing(calendarID, at: now) } else { memory.disturbed(calendarID) }
             for extra in plan.duplicates {
@@ -972,7 +982,7 @@ final class CalendarWriteBack: ObservableObject {
         let reviewed = removalGate.review(unwanted: Set(unwanted.keys), sourcesHealthy: healthy,
                                           now: Date())
         let split = ChosenRemovals.split(reviewed, calendarOf: { unwanted[$0]?.calendarID }, chosen: Set(destinations),
-                                         choiceIsKnown: goLive && SmartScheduleStore.shared.syncSettingsUpdatedAt != nil)
+                                         choiceIsKnown: removals.choiceIsKnown)
         let leaving = unwanted.values.filter { !destinations.contains($0.calendarID) }.count
         if removingCount != leaving { removingCount = leaving }
         var confirmed = split.unexpected
@@ -1079,8 +1089,10 @@ final class CalendarWriteBack: ObservableObject {
     }
 
     private static func plan(_ wanted: [DesiredBlock], owned: [String: [GoogleCalendarService.OwnedBlock]],
-                             recorded: [String: BusyCopyPlanner.Recorded], now: Date) -> BusyCopyPlanner.CalendarPlan {
-        BusyCopyPlanner.plan(desired: planned(wanted), owned: planned(owned), recorded: recorded, now: now)
+                             recorded: [String: BusyCopyPlanner.Recorded], now: Date,
+                             clearingPast: Bool, keeping isKept: (String) -> Bool) -> BusyCopyPlanner.CalendarPlan {
+        BusyCopyPlanner.plan(desired: planned(wanted), owned: planned(owned), recorded: recorded, now: now,
+                             clearingPast: clearingPast, keeping: isKept)
     }
 
     private static func hash(_ block: DesiredBlock) -> Int {
@@ -1115,6 +1127,7 @@ final class CalendarWriteBack: ObservableObject {
         let includedShared: Set<String>
         let reserveTaskTime: Bool
         let sourcesHealthy: Bool
+        let remindersWereRead: Bool
     }
 
     enum PreviewFailure: Error, Equatable {
@@ -1169,6 +1182,9 @@ final class CalendarWriteBack: ObservableObject {
         guard !destinations.isEmpty else { return .failure(.noCalendars) }
         let desired = desiredBlocks(from: inputs.occurrences, destinations: destinations,
                                     existingBusyIntervals: inputs.existingBusyIntervals)
+        let removals = BusyCopyRemovals(remindersWereRead: inputs.remindersWereRead,
+                                        reservesTaskTime: inputs.reserveTaskTime,
+                                        chosenCalendars: Set(destinations), choiceIsKnown: calendarChoiceIsKnown)
         let byCalendar = Dictionary(grouping: desired, by: \.calendarID)
         let google = GoogleCalendarService.shared
         let titles = Dictionary(google.allCalendarInfos.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
@@ -1188,7 +1204,8 @@ final class CalendarWriteBack: ObservableObject {
                 return .failure(.unreadable)
             }
             let wanted = byCalendar[calendarID] ?? []
-            let plan = Self.plan(wanted, owned: owned, recorded: recordedWrites(on: calendarID), now: now)
+            let plan = Self.plan(wanted, owned: owned, recorded: recordedWrites(on: calendarID), now: now,
+                                 clearingPast: removals.clearsPast(on: calendarID), keeping: { removals.keeps($0, on: calendarID) })
             for write in plan.writes {
                 let block: DesiredBlock
                 switch write {

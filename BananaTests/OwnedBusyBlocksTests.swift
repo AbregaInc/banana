@@ -97,6 +97,32 @@ final class OwnedBusyBlocksTests: XCTestCase {
         XCTAssertEqual(account.liveReads, 1)
     }
 
+    func testKeptReminderBlocksDoNotCauseAReadEveryPass() {
+        let shared = ["task:walk": [BusyCopyPlanner.Owned(eventID: "t", etag: "1", end: now.addingTimeInterval(3_600))]]
+        var memory = OwnedBlockReadMemory()
+        memory.liveReadNeededNothing("work", at: now)
+        func settles(read: Bool) -> Bool {
+            let removals = BusyCopyRemovals(remindersWereRead: read, reservesTaskTime: true, chosenCalendars: ["work"],
+                                          choiceIsKnown: true)
+            return OwnedBlockReads.sharedReadSettles(calendarID: "work", desired: [], shared: shared, recorded: [:],
+                                                     memory: memory, now: now, keeping: { removals.keeps($0, on: "work") })
+        }
+        XCTAssertTrue(settles(read: false))
+        XCTAssertFalse(settles(read: true))
+    }
+
+    func testPastBlocksOnALeftCalendarAreNotSettled() {
+        let shared = ["mirror-1": [BusyCopyPlanner.Owned(eventID: "p", etag: "1", end: now.addingTimeInterval(-3_600))]]
+        var memory = OwnedBlockReadMemory()
+        memory.liveReadNeededNothing("family", at: now)
+        func settles(clearingPast: Bool) -> Bool {
+            OwnedBlockReads.sharedReadSettles(calendarID: "family", desired: [], shared: shared, recorded: [:],
+                                              memory: memory, now: now, clearingPast: clearingPast)
+        }
+        XCTAssertTrue(settles(clearingPast: false))
+        XCTAssertFalse(settles(clearingPast: true))
+    }
+
     func testABlockAnotherDeviceChangedIsReadAgainAndPutBack() {
         let account = Account()
         account.events = [block("a", item: "mirror-1", etag: "1", startsIn: 3_600)]
