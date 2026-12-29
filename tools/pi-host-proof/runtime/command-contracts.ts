@@ -16,8 +16,20 @@ function command(value: string, verbs: string[]): ParsedCommand | null {
   return { verb: words[at], tail };
 }
 
+export function nutritionDates(value: string): string {
+  return value.replace(/\b(this|last|past)-(week|month)\b/gi, '$1 $2')
+    .replace(/\b(last|past) (\d+|seven|thirty)-days\b/gi, '$1 $2 days');
+}
+
 function literalCommand(value: string, verbs: string[]): ParsedCommand | null {
-  return hideQuotedData(value) === value ? command(value, verbs) : null;
+  if (value.length > 300 || hideQuotedData(value) !== value) return null;
+  const body = nutritionDates(value).trim().replace(/[ \t]+/g, ' ')
+    .replace(/^(?:(?:hi|hello|hey),? |quick question: )/i, '')
+    .replace(/^(?:(?:can|could|would) you |i (?:want|would like) you to )?(?:please )?/i, '')
+    .replace(/(?:[,.!?]? (?:please|thanks|thank you))?[.!?]?$/i, '');
+  if (!/^[A-Za-z]+(?: [A-Za-z0-9]+)*$/.test(body)) return null;
+  const [verb, ...tail] = body.toLowerCase().split(' ');
+  return verbs.includes(verb) ? { verb, tail } : null;
 }
 
 export interface CommandCall {
@@ -25,7 +37,20 @@ export interface CommandCall {
   arguments: Record<string, unknown>;
 }
 
+export function directAgendaCommand(value: string): CommandCall | null {
+  if (value.length > 160 || /[\r\n]/.test(value) || hideQuotedData(value) !== value || requestsUnsupportedAction(value)) return null;
+  const query = value.trim()
+    .replace(/^(?:(?:can|could|would) you )?(?:please )?/i, '')
+    .replace(/(?:,? please)?[?.!]*$/i, '');
+  const day = query.match(/^(?:show(?: me)?|list|give me|pull up|what(?:['’]s| is) on) (?:(?:my|the) )?(?:(?:calendar|schedule|agenda|day plan) (?:for )?(today|tomorrow|yesterday)|(today|tomorrow|yesterday)['’]s (?:calendar|schedule|agenda|day plan))$/i);
+  if (day) return { name: 'day_plan', arguments: { date: (day[1] ?? day[2]).toLowerCase() } };
+  return null;
+}
+
 export function nutritionCommand(value: string, activeChart: boolean, today?: string): CommandCall | null {
+  if (activeChart && /^(?:what (?:is|was)|what['’]s|show(?: me)?) (?:the )?(?:logged )?total (?:in|on|for|from) (?:that|this|the|my) chart[?.!]?$/i.test(value.trim())) {
+    return { name: 'nutrition_view', arguments: { responseMode: 'chart_total' } };
+  }
   const total = value.trim().match(/^how (?:much|many) (protein|calories?|carbs|carbohydrates|fat) (?:have i|did i) (?:logged|log|recorded|record) (today|this month|last month)[?.!]*$/i);
   if (total) {
     const metricMap: Record<string, string> = { calorie: 'calories', carbohydrates: 'carbs' };

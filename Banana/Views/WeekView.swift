@@ -23,6 +23,50 @@ private struct CalendarRefreshStatus<Content: View>: View {
     var body: some View { content(loading.active) }
 }
 
+private struct CalendarUntimedLabel: View {
+    let occurrence: Occurrence
+    let tint: Color
+    var fillsRow = false
+    var height: CGFloat = 24
+    var inList = false
+
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var distinguish
+
+    private var symbol: String? {
+        if let sync = occurrence.syncState { return sync.symbolName }
+        let allDaySymbol = occurrence.blocksWholeDay ? "calendar.badge.clock" : nil
+        return occurrence.calendarStatus().symbol(distinguish: distinguish,
+            fallback: occurrence.behavior == .allDay ? allDaySymbol : occurrence.icon)
+    }
+
+    var body: some View {
+        let busy = occurrence.blocksWholeDay
+        let free = occurrence.behavior == .allDay && !busy
+        let weight: Font.Weight = busy ? .semibold : .medium
+        HStack(spacing: DS.Space.xs) {
+            Capsule()
+                .fill(tint)
+                .frame(width: DS.Event.spineWidth, height: min(16, height - 6))
+            if let symbol {
+                Image(systemName: symbol)
+                    .accessibilityHidden(true)
+            }
+            Text(occurrence.title)
+                .lineLimit(inList ? nil : 1)
+                .strikethrough(occurrence.completed || occurrence.skipped, color: .secondary)
+        }
+        .font(inList ? .subheadline.weight(weight) : DS.Typeface.small(weight))
+        .foregroundStyle(.primary)
+        .padding(.horizontal, inList ? DS.Space.s : 6)
+        .frame(maxWidth: fillsRow ? .infinity : nil, minHeight: height, alignment: .leading)
+        .background(tint.opacity(busy ? DS.Event.fill : DS.Event.quietFill), in: Capsule())
+        .overlay {
+            if free { Capsule().strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
 enum GridDraftSelection {
     static func rangeLabel(start: Date, durationMinutes: Int, calendar: Calendar = .current) -> String {
         let end = calendar.date(byAdding: .minute, value: durationMinutes, to: start)
@@ -70,6 +114,7 @@ enum CalendarLaneAllocator {
         let lane: Int
         let laneCount: Int
         var laneSpan: Int = 1
+        var conflict = false
     }
 
     static func placements(_ occurrences: [Occurrence]) -> [Placement] {
@@ -153,6 +198,19 @@ private struct TravelBand: View {
     }
     private var tint: Color { DS.Palette.travel }
 
+    private var symbol: some View {
+        Image(systemName: icon)
+            .font(DS.Typeface.small(.semibold))
+    }
+
+    private func label(_ value: String) -> some View {
+        HStack(spacing: 3) {
+            symbol
+            Text(value).lineLimit(1)
+        }
+        .fixedSize()
+    }
+
     private var minutesText: String {
         "\(detail?.minutes ?? minutes) min"
     }
@@ -161,28 +219,24 @@ private struct TravelBand: View {
         #if DEBUG
         let _ = RenderStats.note("TravelBand.\(isReturn ? "home" : "there").\(detail?.mode.rawValue ?? "none").\(detail?.placeName ?? "")")
         #endif
-        HStack(spacing: 3) {
-            Image(systemName: icon)
-                .font(DS.Typeface.small(.semibold))
-            if height >= 22 {
-                Text(text)
-                    .font(DS.Typeface.small(.medium).monospacedDigit())
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            } else if height >= DS.Typeface.minimumSize + 2 {
-                Text(minutesText)
-                    .font(DS.Typeface.small(.medium).monospacedDigit())
-                    .lineLimit(1)
+        ViewThatFits(in: .horizontal) {
+            if height >= 22 && text != minutesText {
+                label(text)
             }
-            Spacer(minLength: 0)
+            if height >= DS.Typeface.minimumSize + 2 {
+                label(minutesText)
+                Text(minutesText).fixedSize()
+            }
+            symbol
         }
+        .font(DS.Typeface.small(.medium).monospacedDigit())
         .foregroundStyle(.primary)
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: height >= 22 ? .leading : .center)
         .background(tint.opacity(DS.Tint.subtle), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
         .blockedDayBase(cornerRadius: 3)
         .allowsHitTesting(false)
-        .accessibilityLabel(isReturn ? "Travel home, \(text)" : "Travel, \(text)")
+        .accessibilityLabel(isReturn ? "Travel home, \(minutesText)" : "Travel, \(text)")
     }
 }
 
@@ -203,6 +257,54 @@ func sourceCalendarColor(_ occ: Occurrence, colors: [String: String]) -> Color? 
           let id = occ.meeting?.calendarID,
           let hex = colors[id] else { return nil }
     return calendarTint(hex)
+}
+
+private extension CalendarLaneAllocator.Placement {
+    var laneInput: CalendarLanePlan.MobileItem {
+        CalendarLanePlan.MobileItem(id: id, start: occurrence.start, end: occurrence.resolvedEnd,
+                                    lane: lane, laneCount: laneCount, laneSpan: laneSpan)
+    }
+}
+
+private func calendarConflicts(_ placements: [CalendarLaneAllocator.Placement]) -> Set<String> {
+    CalendarConflict.identifiers(inStartOrder: placements.lazy.compactMap { placement in
+        placement.occurrence.planBusyInterval.map { (placement.id, $0) }
+    })
+}
+
+private struct CalendarGridProposal {
+    let slot: CalendarEditSlot
+    let original: Occurrence
+
+    init?<Day>(slot: CalendarEditSlot?, days: [Day], date: KeyPath<Day, Date>,
+               items: KeyPath<Day, [Occurrence]>, visible: Range<Int>? = nil) {
+        guard let slot, days.indices.contains(where: { index in
+            (visible?.contains(index) ?? true) && Calendar.current.isDate(days[index][keyPath: date], inSameDayAs: slot.start)
+        }) else { return nil }
+        for day in days {
+            if let item = day[keyPath: items].first(where: {
+                $0.behavior == .event && $0.hasScheduledTime &&
+                    slot.moves($0.meeting?.eventID, from: $0.start, until: $0.resolvedEnd)
+            }) {
+                self.slot = slot
+                original = item
+                return
+            }
+        }
+        return nil
+    }
+
+    func items(_ existing: [Occurrence], on day: Date) -> [Occurrence]? {
+        guard var preview = slot.projecting(existing, on: day, calendar: .current, original: original,
+            move: { item, start, end in
+                item.start = start
+                item.end = end
+                item.meeting?.start = start
+                item.meeting?.end = end
+            }) else { return nil }
+        preview.sort(by: Occurrence.planningOrder)
+        return preview
+    }
 }
 
 struct OverflowCluster: Identifiable {
@@ -241,6 +343,14 @@ struct MacWeekView: View {
 
     @AppStorage("macWeekSpan") private var weekSpan: MacWeekSpan = .sevenDays
     private let dayMode: Bool
+    @State private var dayAgenda = PlanDayAgenda()
+    @Environment(\.inspectedPlanID) private var inspectedPlanID
+    @Environment(\.planEditPreview) private var editPreview
+    private var selectedEventID: String? { eventSheet?.googleMeeting.id ?? inspectedPlanID }
+    private var activeSlot: CalendarEditSlot? {
+        guard let slot = editPreview?.slot, slot.eventID == selectedEventID else { return nil }
+        return slot
+    }
 
     init(dayMode: Bool = false) {
         self.dayMode = dayMode
@@ -249,7 +359,11 @@ struct MacWeekView: View {
     private var visibleDayCount: Int { dayMode ? 1 : weekSpan.rawValue }
 
     @State private var mountedDays: [MacWeekDay]?
-    private typealias TimedLayout = (placements: [MacWeekPlacement], overflow: [OverflowCluster])
+    private struct VisibleLayout {
+        let placements: [MacWeekPlacement]
+        let overflow: [OverflowCluster]
+        let clustered: Set<String>
+    }
     private typealias PreparedWeekMount = (days: [MacWeekDay], timedLayouts: [Date: TimedLayout])
     @State private var mountSnapshot = CalendarMountSnapshot<PreparedWeekMount>()
     private var resolvedMount: PreparedWeekMount {
@@ -307,6 +421,14 @@ struct MacWeekView: View {
     @State private var weekOffset = 0
     @State private var loading = CalendarPageLoading()
     @State private var nativeInitialOffset: CGFloat?
+    @State private var macGridFocus: CalendarGridFocus?
+
+    private var macTitleToReveal: CalendarTitleFrame? {
+        let proposed = activeSlot == nil ? nil : editPreview?.focus
+        guard let focus = proposed ?? macGridFocus, let day = days.first(where: { Calendar.app.isDate($0.date, inSameDayAs: focus.time) })
+        else { return nil }
+        return CalendarTitleFrame(request: focus.id, top: gridY(for: focus.time, on: day.date), height: 42)
+    }
     @State private var didSetInitialScroll = false
     @AppStorage("macDayScrollOffset") private var persistedDayScrollOffset: Double = -1
     @State private var scrollBookkeeping = MacGridScrollBookkeeping()
@@ -315,8 +437,9 @@ struct MacWeekView: View {
     #endif
 
     @State private var secondaryZone: TimeZone?
-    private static let secondaryGutterWidth: CGFloat = 44
-    private var timeGutterWidth: CGFloat { 58 + (secondaryZone == nil ? 0 : Self.secondaryGutterWidth) }
+    private static let primaryGutterWidth: CGFloat = 58
+    private static let secondaryGutterWidth: CGFloat = 60
+    private var timeGutterWidth: CGFloat { Self.primaryGutterWidth + (secondaryZone == nil ? 0 : Self.secondaryGutterWidth) }
     private let hourHeight: CGFloat = 58
     private let dayHeaderHeight: CGFloat = 30
     private var allDayHeight: CGFloat {
@@ -350,18 +473,25 @@ struct MacWeekView: View {
                     let viewportWidth = geometry.size.width
                     TimelineView(.everyMinute) { timeline in
                         let now = CalendarNowLine.minute(of: timeline.date)
+                        let tiles = macViewportItems(width: geometry.size.width, now: now)
+                        let extent = tiles.reduce(gridHeight) { bottom, item in
+                            max(bottom, CalendarTitleFrame.extent(grid: gridHeight, frame: item.frame,
+                                                                  protectsTitle: item.protectsTitle))
+                        }
                         CalendarMacCollectionViewport(
-                            items: macViewportItems(width: geometry.size.width, now: now),
-                            contentSize: CGSize(width: geometry.size.width, height: gridHeight),
+                            items: tiles,
+                            contentSize: CGSize(width: geometry.size.width, height: extent),
                             background: AnyView(timeGrid(now: now)),
                             backgroundKey: macViewportBackgroundKey(now: now),
                             initialOffset: nativeInitialOffset ?? openingScrollOffset(),
+                            titleToReveal: macTitleToReveal,
                             activeID: draggingEventID,
                             onOffset: { scrollBookkeeping.offset = $0.rounded() },
                             onScrollEnd: { persistDayScrollPosition() },
                             slotActions: { nativeSlotActions(at: $0, width: viewportWidth) })
                     }
                 }
+                .preference(key: PlanGutterWidth.self, value: timeGutterWidth)
                 .accessibilityIdentifier("mac.week.timeGrid")
                 #if DEBUG
                 if Self.observationAuditEnabled {
@@ -397,6 +527,8 @@ struct MacWeekView: View {
                 #endif
             }
             .background(Color(uiColor: .systemBackground))
+            .modifier(PlanAgendaPanel(agenda: $dayAgenda, dayMode: dayMode, items: days.first?.items ?? [],
+                                      tint: { blockTint(for: $0) }, activate: activate))
             .navigationTitle(dateRangeTitle)
             .toolbar(removing: .title)
             .macToolbarLeading { plannerPaging }
@@ -659,6 +791,11 @@ struct MacWeekView: View {
 
     private var plannerActions: some View {
         MoreMenu(identifier: "mac.planner.more") {
+            PlanAgendaToggle(agenda: $dayAgenda)
+            if weekOffset == 0 {
+                Button(action: moveToCurrentWeek) { Label("Jump to now", systemImage: "clock") }
+                    .accessibilityIdentifier("plan.jump.now")
+            }
             BookingShareButton()
             Button { MacNavigator.shared.toggleAvailability() } label: {
                 Label("Share availability", systemImage: "calendar.badge.checkmark")
@@ -713,31 +850,35 @@ struct MacWeekView: View {
     private var dayHeaders: some View {
         GeometryReader { geometry in
             let dayWidth = availableDayWidth(in: geometry.size.width)
+            let proposal = CalendarGridProposal(slot: activeSlot, days: days, date: \.date, items: \.items)
             HStack(spacing: 0) {
                 zoneHeader.frame(width: timeGutterWidth, height: dayHeaderHeight, alignment: .bottom)
                 ForEach(days) { day in
-                    let overflow = timedLayout(for: day).overflow
+                    let overflow = timedLayout(for: day, width: dayWidth, proposal: proposal).overflow
+                    let more = overflow.reduce(0) { $0 + $1.hidden }
                     HStack(spacing: DS.Space.xs) {
-                        Text(day.date.formatted(.dateTime.weekday(.abbreviated)))
+                        Text(day.date.formatted(.dateTime.weekday(dayWidth < 88 && more > 0 ? .narrow : .abbreviated)))
+                            .lineLimit(1)
                             .font(day.isToday ? DS.Typeface.dayHeaderToday : DS.Typeface.dayHeader)
-                            .foregroundStyle(day.isToday ? DS.Palette.accent : .secondary)
+                            .foregroundStyle(day.isToday ? Color.primary : DS.Palette.quietText)
                         Text(day.date.formatted(.dateTime.day()))
                             .font(DS.Typeface.dayHeaderToday)
                             .monospacedDigit()
-                            .foregroundStyle(day.isToday ? DS.Palette.onAccent : Color.primary)
+                            .foregroundStyle(day.isToday ? DS.FilledControl.action.foreground : Color.primary)
                             .frame(width: 22, height: 22)
-                            .background(day.isToday ? DS.Palette.accent : Color.clear, in: Circle())
+                            .background(day.isToday ? DS.FilledControl.action.background : Color.clear, in: Circle())
                         if !overflow.isEmpty {
                             CalendarOverflowButton { dismiss in
                                 overflowList(OverflowCluster(start: day.date,
-                                    hidden: overflow.reduce(0) { $0 + $1.hidden },
+                                    hidden: more,
                                     items: overflow.flatMap(\.items)), dismiss: dismiss)
                             } label: {
-                                Text("+\(overflow.reduce(0) { $0 + $1.hidden })")
+                                Text("+\(more)")
                                     .font(.caption.monospacedDigit())
                             }
                             .buttonStyle(.plain)
-                            .help("Show overlapping events hidden by the column's lane limit")
+                            .help("Show overlapping events")
+                            .accessibilityLabel("\(more) more events on \(day.date.formatted(.dateTime.weekday(.wide).month().day()))")
                             .accessibilityIdentifier("mac.week.overflow.\(Self.dayIDFormatter.string(from: day.date))")
                         }
                     }
@@ -917,12 +1058,15 @@ struct MacWeekView: View {
         let blocked: Bool
         let outbound: MacViewportTravelBand?
         let returning: MacViewportTravelBand?
-        let returnCaption: String?
+        let homeArrival: CalendarHomeArrival?
         let tint: Color
         let ribbons: [Color]
         let displayStart: Date
         let optimisticStart: Date?
         let isSaving: Bool
+        let emphasis: CalendarEmphasis
+        let selected: Bool
+        let conflict: Bool
         let isDragging: Bool
         let dragOffsetY: CGFloat
         let dragDayShift: Int
@@ -938,6 +1082,7 @@ struct MacWeekView: View {
 
     private struct MacViewportNowContentKey: Equatable, Hashable {
         let isToday: Bool
+        let segments: [Range<CGFloat>]
     }
 
     private func macViewportBackgroundKey(now: Date) -> MacViewportBackgroundKey {
@@ -961,9 +1106,13 @@ struct MacWeekView: View {
     private func macViewportItems(width: CGFloat, now: Date) -> [CalendarMacViewportItem] {
         let columnWidth = availableDayWidth(in: width)
         let includesToday = days.contains(where: \.isToday)
+        let proposal = CalendarGridProposal(slot: activeSlot, days: days, date: \.date, items: \.items)
         return days.enumerated().flatMap { dayIndex, day in
-            let layout = timedLayout(for: day)
+            let layout = timedLayout(for: day, width: columnWidth, proposal: proposal)
             let placements = layout.placements
+            let badgeWidth: CGFloat = layout.overflow.contains { $0.hidden > 99 } ? 50 : 38
+            let inlineOverflow = !layout.overflow.isEmpty &&
+                CalendarLanePlan.hasRoomForBadge(width: columnWidth, badge: badgeWidth)
             let neighbors = CalendarMacLaneNeighbors.make(placements.map {
                 .init(lane: $0.lane, start: $0.occurrence.start, end: $0.occurrence.resolvedEnd,
                       displayedStart: moveState.displayStart($0.occurrence))
@@ -971,17 +1120,20 @@ struct MacWeekView: View {
             let dayKey = Occurrence.dayKey(day.date)
             let blocked = day.items.contains(where: \.blocksWholeDay)
             let events = zip(placements, neighbors).map { placement, neighbor in
-                let x = laneX(totalWidth: columnWidth, lane: placement.lane, lanes: placement.laneCount)
+                let laneSpace = inlineOverflow && layout.clustered.contains(placement.id) ? columnWidth - badgeWidth : columnWidth
+                let span = CalendarLanePlan.horizontalSpan(width: laneSpace, inset: CalendarLanePlan.desktopInset,
+                                                            lane: placement.lane, lanes: placement.laneCount, span: placement.laneSpan)
+                let x = span.lowerBound
                 let displayStart = moveState.displayStart(placement.occurrence)
                 let y = gridY(for: displayStart, on: day.date)
-                let blockWidth = laneWidth(totalWidth: columnWidth, lanes: placement.laneCount) * CGFloat(placement.laneSpan) + 2 * CGFloat(placement.laneSpan - 1)
+                let blockWidth = span.upperBound - span.lowerBound
                 let room = neighbor.nextDisplayedStart.map { gridY(for: $0, on: day.date) - y }
                 let height = min(blockHeight(for: placement.occurrence, on: day.date, endingAt: neighbor.visualEnd),
                                  max(12, room ?? .greatestFiniteMagnitude))
                 let eventFrame = CGRect(x: x, y: y, width: blockWidth, height: height)
                 let outward: MacViewportTravelBand?
                 let returning: MacViewportTravelBand?
-                let returnCaption: String?
+                let homeArrival: CalendarHomeArrival?
                 var top = y
                 var bottom = y + height
                 if let outbound = outboundBand(forGrid: placement.occurrence) {
@@ -992,20 +1144,17 @@ struct MacWeekView: View {
                     top = min(top, bandTop)
                     bottom = max(bottom, bandTop + bandHeight)
                 } else { outward = nil }
-                if let ret = returnLeg(forGrid: placement.occurrence), (ret.end ?? ret.start) > Date() {
+                if let ret = returnLeg(forGrid: placement.occurrence), (ret.end ?? ret.start) > now {
                     let returnEnd = ret.end ?? ret.start
                     let bandTop = max(gridY(for: ret.start, on: day.date), y + height)
                     let bandHeight = max(6, gridY(for: returnEnd, on: day.date) - bandTop)
                     let mins = Int(returnEnd.timeIntervalSince(ret.start) / 60)
                     returning = .init(y: bandTop, height: bandHeight, minutes: mins, detail: ret.travel)
                     bottom = max(bottom, bandTop + bandHeight)
-                    if height >= DS.Event.twoLineMinHeight {
-                        returnCaption = height >= 48 ? "Home by \(TimeRangeText.time(ret.start)) · \(mins) min"
-                            : TimeRangeText.time(ret.start)
-                    } else { returnCaption = nil }
+                    homeArrival = CalendarHomeArrival(eventStart: displayStart, departure: ret.start, arrival: ret.end, now: now)
                 } else {
                     returning = nil
-                    returnCaption = nil
+                    homeArrival = nil
                 }
                 let localFrame = CGRect(x: x, y: top, width: blockWidth, height: bottom - top)
                 let frame = localFrame.offsetBy(dx: timeGutterWidth + CGFloat(dayIndex) * columnWidth, dy: 0)
@@ -1021,22 +1170,26 @@ struct MacWeekView: View {
                     blocked: blocked,
                     outbound: outward,
                     returning: returning,
-                    returnCaption: returnCaption,
+                    homeArrival: homeArrival,
                     tint: tint,
                     ribbons: ribbons,
                     displayStart: displayStart,
                     optimisticStart: moveState.optimisticStart[placement.occurrence.id],
                     isSaving: moveState.isSaving(placement.occurrence.id),
+                    emphasis: EventStateStyle.emphasis(placement.occurrence, now: now,
+                        conflict: placement.conflict, saving: moveState.isSaving(placement.occurrence.id)),
+                    selected: selectedEventID != nil && selectedEventID == placement.occurrence.meeting?.id,
+                    conflict: placement.conflict,
                     isDragging: isDragging,
                     dragOffsetY: isDragging ? dragOffsetY : 0,
                     dragDayShift: isDragging ? dragDayShift : 0
                 )
                 return CalendarMacViewportItem(
                     id: dayKey + "|" + placement.occurrence.id,
-                    frame: frame, zIndex: isDragging ? 3 : 0,
+                    frame: frame, zIndex: isDragging ? 3 : 0, protectsTitle: !isDragging,
                     contentKey: contentKey) {
                         AnyView(macPlacementLayer(placement, frame: eventFrame, outbound: outward, returning: returning,
-                                                  day: day.date, width: columnWidth)
+                                                  homeArrival: homeArrival, day: day.date, width: columnWidth)
                             .frame(width: columnWidth, height: gridHeight, alignment: .topLeading)
                             .offset(x: -localFrame.minX, y: -localFrame.minY)
                             .frame(width: localFrame.width, height: localFrame.height, alignment: .topLeading)
@@ -1044,8 +1197,8 @@ struct MacWeekView: View {
                                 ? Color(uiColor: .systemBackground) : nil))
                     }
             }
-            let overflow = layout.overflow.map { cluster in
-                let x = max(4, columnWidth - 34)
+            let overflow = (inlineOverflow ? layout.overflow : []).map { cluster in
+                let x = columnWidth - badgeWidth
                 let contentKey = MacViewportOverflowContentKey(
                     start: cluster.start,
                     hidden: cluster.hidden,
@@ -1059,33 +1212,25 @@ struct MacWeekView: View {
                                   y: gridY(for: cluster.start, on: day.date) + 2,
                                   width: max(1, columnWidth - x), height: 26), zIndex: 2,
                     contentKey: contentKey) {
-                    AnyView(macOverflowControl(cluster, width: columnWidth)
-                        .frame(width: columnWidth, height: 26, alignment: .topLeading)
-                        .offset(x: -x)
-                        .frame(width: max(1, columnWidth - x), height: 26, alignment: .topLeading).clipped())
+                    AnyView(macOverflowControl(cluster)
+                        .frame(width: badgeWidth, height: 26, alignment: .top).clipped())
                 }
             }
             var result = events + overflow
             if includesToday {
                 let y = gridY(for: now, on: Calendar.current.startOfDay(for: now))
-                result.append(CalendarMacViewportItem(
-                    id: dayKey + "|now",
-                    frame: CGRect(x: timeGutterWidth + CGFloat(dayIndex) * columnWidth,
-                                  y: day.isToday ? y - 3.5 : y,
-                                  width: columnWidth, height: day.isToday ? 7 : 1),
-                    zIndex: 1, allowsHitTesting: false,
-                    contentKey: MacViewportNowContentKey(isToday: day.isToday)) {
-                        AnyView(Group {
-                            if day.isToday {
-                                HStack(spacing: 0) {
-                                    Circle().fill(DS.Palette.now).frame(width: 7, height: 7)
-                                    Rectangle().fill(DS.Palette.now).frame(height: 1.5)
-                                }.offset(x: -3)
-                            } else {
-                                Rectangle().fill(DS.Palette.now.opacity(DS.Tint.strong))
-                            }
-                        }.clipped().accessibilityHidden(true))
-                    })
+                let origin = timeGutterWidth + CGFloat(dayIndex) * columnWidth
+                let segments = CalendarNowLine.segments(width: columnWidth, at: y,
+                    avoiding: result.map { $0.frame.offsetBy(dx: -origin, dy: 0) })
+                if !segments.isEmpty {
+                    result.append(CalendarMacViewportItem(
+                        id: dayKey + "|now",
+                        frame: CGRect(x: origin, y: y - 3, width: columnWidth, height: 6),
+                        zIndex: 1, allowsHitTesting: false,
+                        contentKey: MacViewportNowContentKey(isToday: day.isToday, segments: segments)) {
+                            AnyView(CalendarTimeRule(segments: segments, isToday: day.isToday))
+                        })
+                }
             }
             return result
         }
@@ -1146,7 +1291,6 @@ struct MacWeekView: View {
                             .foregroundStyle(DS.Palette.quietText)
                             .monospacedDigit()
                             .lineLimit(1)
-                            .minimumScaleFactor(0.8)
                             .frame(width: Self.secondaryGutterWidth - 6, alignment: .trailing)
                             .offset(y: max(0, CGFloat(hour) * hourHeight - 7))
                     }
@@ -1160,23 +1304,23 @@ struct MacWeekView: View {
                     Text(hourLabel(hour))
                         .font(DS.Typeface.gutter)
                         .foregroundStyle(DS.Palette.quietText)
-                        .frame(width: 58 - DS.Space.s, alignment: .trailing)
+                        .frame(width: Self.primaryGutterWidth - DS.Space.s, alignment: .trailing)
                         .offset(y: max(0, y - 7))
                         .opacity(nowY.map { abs($0 - y) < 12 } == true ? 0 : 1)
                 }
                 if let nowY {
                     Text(TimeRangeText.clockOnly(now))
                         .font(DS.Typeface.gutter.weight(.semibold))
-                        .foregroundStyle(DS.Palette.onAccent)
+                        .foregroundStyle(Color(uiColor: .systemBackground))
                         .padding(.horizontal, DS.Space.xs)
                         .frame(height: 16)
-                        .background(DS.Palette.now, in: RoundedRectangle(cornerRadius: DS.Radius.chip - 2, style: .continuous))
-                        .frame(width: 58 - DS.Space.xs, alignment: .trailing)
+                        .background(Color.primary, in: Capsule())
+                        .frame(width: Self.primaryGutterWidth - DS.Space.xs, alignment: .trailing)
                         .offset(y: max(0, nowY - 8))
                         .accessibilityLabel("Now, \(TimeRangeText.time(now))")
                 }
             }
-            .frame(width: 58)
+            .frame(width: Self.primaryGutterWidth)
         }
         .overlay(alignment: .trailing) { verticalSeparator }
     }
@@ -1272,7 +1416,7 @@ struct MacWeekView: View {
         .overlay(alignment: .trailing) { verticalSeparator }
     }
 
-    private func macOverflowControl(_ cluster: OverflowCluster, width: CGFloat) -> some View {
+    private func macOverflowControl(_ cluster: OverflowCluster) -> some View {
                 CalendarOverflowButton { dismiss in
                     overflowList(cluster, dismiss: dismiss)
                 } label: {
@@ -1290,12 +1434,12 @@ struct MacWeekView: View {
                 }
                 .buttonStyle(.plain)
                 .help("\(cluster.hidden) more at this time — click to see all \(cluster.items.count)")
-                .offset(x: max(4, width - 34), y: 0)
+                .accessibilityLabel("\(cluster.hidden) more events at \(TimeRangeText.time(cluster.start))")
     }
 
     private func macPlacementLayer(_ placement: MacWeekPlacement, frame: CGRect,
                                    outbound: MacViewportTravelBand?, returning: MacViewportTravelBand?,
-                                   day: Date, width: CGFloat) -> some View {
+                                   homeArrival: CalendarHomeArrival?, day: Date, width: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
             if let outbound {
                 TravelBand(minutes: outbound.minutes, height: outbound.height, detail: outbound.detail)
@@ -1310,8 +1454,8 @@ struct MacWeekView: View {
             let eventContent = occurrenceBlock(
                 placement.occurrence,
                 height: frame.height,
-                width: frame.width,
-                showsIcon: width >= DS.Event.iconMinColumnWidth
+                homeArrival: homeArrival,
+                showsIcon: frame.width >= DS.Event.iconMinColumnWidth, conflict: placement.conflict
             )
                 .frame(
                     width: frame.width,
@@ -1322,7 +1466,7 @@ struct MacWeekView: View {
                 eventContent
                     .modifier(CalendarEventDragFeedback(
                         enabled: placement.occurrence.behavior == .event && placement.occurrence.meeting != nil && placement.occurrence.pendingWriteID == nil,
-                        columnWidth: width, showProgress: moveState.isSaving(placement.occurrence.id),
+                        columnWidth: width, showProgress: placement.occurrence.syncState == nil && moveState.isSaving(placement.occurrence.id),
                         finish: { finishMoveGesture(for: placement.occurrence, on: day,
                             translation: $0, columnWidth: width) }))
                     .offset(x: frame.minX,
@@ -1335,7 +1479,7 @@ struct MacWeekView: View {
                 .shadow(color: .black.opacity(isDragging ? 0.25 : 0), radius: isDragging ? 6 : 0, y: 3)
                 .zIndex(isDragging ? 1 : 0)
                 .overlay(alignment: .topTrailing) {
-                    if moveState.isSaving(placement.occurrence.id) {
+                    if placement.occurrence.syncState == nil && moveState.isSaving(placement.occurrence.id) {
                         ProgressView()
                             .controlSize(.small)
                             .padding(3)
@@ -1353,24 +1497,20 @@ struct MacWeekView: View {
         }
     }
 
-    private func occurrenceBlock(_ occurrence: Occurrence, height: CGFloat, width: CGFloat,
-                                 showsIcon: Bool) -> some View {
+    private func occurrenceBlock(_ occurrence: Occurrence, height: CGFloat, homeArrival: CalendarHomeArrival?,
+                                 showsIcon: Bool, conflict: Bool) -> some View {
         let tint = blockTint(for: occurrence)
         let ribbons = EventStateStyle.ribbonColors(occurrence, tint: tint, colors: smart.calendarColorHex)
-        let returnCaption: String?
-        if height >= DS.Event.twoLineMinHeight,
-           let ret = returnLeg(forGrid: occurrence), (ret.end ?? ret.start) > Date() {
-            let mins = Int((ret.end ?? ret.start).timeIntervalSince(ret.start) / 60)
-            returnCaption = height >= 48 ? "Home by \(TimeRangeText.time(ret.start)) · \(mins) min"
-                : TimeRangeText.time(ret.start)
-        } else { returnCaption = nil }
         let start = moveState.displayStart(occurrence)
         let end = start.addingTimeInterval(occurrence.resolvedEnd.timeIntervalSince(occurrence.start))
-        let timeRange = TimeRangeText.compact(start, end)
+        let timeRange = occurrence.end == nil ? TimeRangeText.time(start) : TimeRangeText.compact(start, end)
+        let spokenTime = homeArrival.map { timeRange + ", " + $0.spoken } ?? timeRange
         let paint = CalendarEventPaint(occurrence: occurrence, tint: tint, ribbons: ribbons,
             startText: TimeRangeText.time(start),
-            timeRange: height >= DS.Event.twoLineMinHeight && returnCaption == nil ? timeRange : "",
-            returnCaption: returnCaption)
+            timeRange: height >= DS.Event.twoLineMinHeight && homeArrival == nil ? timeRange : "",
+            returnCaption: homeArrival?.time, conflict: conflict,
+            selected: selectedEventID != nil && selectedEventID == occurrence.meeting?.id,
+            saving: moveState.isSaving(occurrence.id))
         return CalendarPreparedArtwork(paint: paint, height: height, layout: .desktop, showsIcon: showsIcon)
         .blockedDayBase(cornerRadius: DS.Radius.block)
         .overlay(alignment: .topTrailing) {
@@ -1390,32 +1530,19 @@ struct MacWeekView: View {
             }
         }
         .contextMenu { occurrenceMenu(occurrence) }
-        .help("\(occurrence.title), \(timeRange)")
+        .help("\(occurrence.title), \(spokenTime)")
         .modifier(CalendarEventAccessibility(occurrence: occurrence,
-            timeRange: timeRange, activate: { activate(occurrence) }))
+            timeRange: spokenTime, activate: { activate(occurrence) }, conflict: conflict, selected: paint.selected))
     }
 
     private func allDayChip(_ occurrence: Occurrence) -> some View {
         let tint = blockTint(for: occurrence)
-        let outlined = occurrence.behavior == .allDay && !occurrence.blocksWholeDay
-        let solid = occurrence.blocksWholeDay
-        let shape = Capsule()
         return Button { activate(occurrence) } label: {
-            HStack(spacing: DS.Space.xs) {
-                Image(systemName: occurrence.completed ? "checkmark.circle.fill" : occurrence.icon)
-                    .font(DS.Typeface.small(.semibold))
-                Text(occurrence.title).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .font(DS.Typeface.eventTitle)
-            .foregroundStyle(solid ? Color.white : tint)
-            .padding(.horizontal, DS.Space.s - 2)
-            .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-            .background(solid ? tint : outlined ? Color.clear : tint.opacity(DS.Event.fill), in: shape)
-            .overlay { shape.strokeBorder(tint.opacity(outlined ? 0.6 : 0), lineWidth: 1) }
+            CalendarUntimedLabel(occurrence: occurrence, tint: tint, fillsRow: true, height: 18)
         }
         .buttonStyle(.plain)
-        .opacity(occurrence.completed || occurrence.skipped ? 0.48 : 1)
+        .accessibilityLabel(occurrence.isUntimedCue ? "\(occurrence.title), no set time" : "\(occurrence.title), all day\(occurrence.blocksWholeDay ? ", busy" : ", free")")
+        .accessibilityValue(CalendarEventAccessibility.state(of: occurrence))
         .contextMenu { occurrenceMenu(occurrence) }
         .accessibilityIdentifier("mac.week.occurrence.\(occurrence.id)")
     }
@@ -1442,9 +1569,9 @@ struct MacWeekView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 Text(occurrence.title)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(DS.Typeface.eventTitle)
                     .lineLimit(1)
-                    .strikethrough(occurrence.completed, color: .secondary)
+                    .strikethrough(occurrence.completed || occurrence.skipped, color: .secondary)
                 Text(reminderDetail(occurrence))
                     .font(DS.Typeface.small(occurrence.overdue ? .semibold : .regular))
                     .foregroundStyle(occurrence.overdue ? DS.Palette.danger : Color.secondary)
@@ -1455,7 +1582,6 @@ struct MacWeekView: View {
         .padding(.horizontal, 5)
         .frame(maxWidth: .infinity, minHeight: reminderRowHeight, alignment: .leading)
         .background(DS.Palette.task.opacity(DS.Tint.subtle), in: Capsule())
-        .opacity(occurrence.completed ? 0.5 : 1)
         .contentShape(Rectangle())
         .onTapGesture { editingTask = occurrence }
         .contextMenu { occurrenceMenu(occurrence) }
@@ -1475,6 +1601,9 @@ struct MacWeekView: View {
     }
 
     private func activate(_ occurrence: Occurrence) {
+        if occurrence.hasScheduledTime && occurrence.behavior != .allDay {
+            macGridFocus = CalendarGridFocus(time: occurrence.start, itemID: occurrence.meeting?.id ?? occurrence.id)
+        }
         switch occurrence.behavior {
         case .task:
             editingTask = occurrence
@@ -1735,14 +1864,17 @@ struct MacWeekView: View {
         updateSecondaryZone()
     }
 
-    private static let maxVisibleLanes = 3
-
-    private func timedLayout(for day: MacWeekDay) -> TimedLayout {
-        if Self.reuseTimedLayouts,
-           let layout = preparedTimedLayouts[day.date] ?? (mountedDays == nil ? mountSnapshot.current?.timedLayouts[day.date] : nil) {
-            return layout
+    private func timedLayout(for day: MacWeekDay, width: CGFloat, proposal: CalendarGridProposal?) -> VisibleLayout {
+        let layout: TimedLayout
+        if let adjusted = proposal?.items(day.items, on: day.date) {
+            layout = Self.makeTimedLayout(for: MacWeekDay(date: day.date, isToday: day.isToday, items: adjusted))
+        } else if Self.reuseTimedLayouts,
+           let existing = preparedTimedLayouts[day.date] ?? (mountedDays == nil ? mountSnapshot.current?.timedLayouts[day.date] : nil) {
+            layout = existing
+        } else {
+            layout = Self.makeTimedLayout(for: day)
         }
-        return Self.makeTimedLayout(for: day)
+        return layout.visible(capacity: CalendarLanePlan.desktopCapacity(width: width), selectedID: selectedEventID)
     }
 
     private static func makeTimedLayout(for day: MacWeekDay) -> TimedLayout {
@@ -1750,21 +1882,52 @@ struct MacWeekView: View {
         let timed = day.items.filter { $0.hasScheduledTime && $0.behavior != .block
             && !OutstandingReminders.leavesTheGrid(overdueReminder: $0.isOverdueReminder,
                                                    onToday: day.isToday, lineIsTodays: true) }
-        let allocated = CalendarLaneAllocator.placements(timed)
-        let hiddenIDs = Set(allocated.filter { $0.lane >= Self.maxVisibleLanes }.map { $0.occurrence.id })
-        let placements = allocated.compactMap { placement -> MacWeekPlacement? in
-            guard placement.lane < Self.maxVisibleLanes else { return nil }
-            return MacWeekPlacement(occurrence: placement.occurrence, lane: placement.lane,
-                                    laneCount: min(placement.laneCount, Self.maxVisibleLanes),
-                                    laneSpan: min(placement.laneSpan, Self.maxVisibleLanes - placement.lane))
+        return TimedLayout(CalendarLaneAllocator.placements(timed))
+    }
+
+    @MainActor
+    private final class TimedLayout {
+        let all: [MacWeekPlacement]
+        let inputs: [CalendarLanePlan.MobileItem]
+        let conflicts: Set<String>
+        private var cached: (capacity: Int, selected: String?, result: VisibleLayout)?
+
+        init(_ placements: [MacWeekPlacement]) {
+            all = placements
+            inputs = placements.map(\.laneInput)
+            conflicts = calendarConflicts(placements)
         }
-        let byID = Dictionary(timed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let groups = CalendarOverflowRules.groups(timed.map {
-            .init(id: $0.id, start: $0.start, end: $0.resolvedEnd, title: $0.title)
-        }, hiddenIDs: hiddenIDs)
-        return (placements, groups.map {
-            OverflowCluster(start: $0.start, hidden: $0.hidden, items: $0.itemIDs.compactMap { byID[$0] })
-        })
+
+        func visible(capacity: Int, selectedID: String?) -> VisibleLayout {
+            if let cached, cached.capacity == capacity, cached.selected == selectedID { return cached.result }
+            let selected = selectedID.flatMap { id in all.firstIndex { $0.occurrence.meeting?.id == id } }
+            let slots = CalendarLanePlan.revealing(selected, in: inputs,
+                slots: CalendarLanePlan.slots(inputs, capacity: capacity), capacity: capacity)
+            var hidden: Set<String> = []
+            var placements: [MacWeekPlacement] = []
+            for (item, slot) in zip(all, slots) {
+                if let slot {
+                    placements.append(MacWeekPlacement(occurrence: item.occurrence, lane: slot.lane,
+                        laneCount: slot.count, laneSpan: slot.span, conflict: conflicts.contains(item.id)))
+                } else { hidden.insert(item.id) }
+            }
+            let overflow: [OverflowCluster]
+            if hidden.isEmpty {
+                overflow = []
+            } else {
+                let byID = Dictionary(all.map { ($0.id, $0.occurrence) }, uniquingKeysWith: { first, _ in first })
+                let groups = CalendarOverflowRules.groups(all.map {
+                    .init(id: $0.id, start: $0.occurrence.start, end: $0.occurrence.resolvedEnd, title: $0.occurrence.title)
+                }, hiddenIDs: hidden)
+                overflow = groups.map {
+                    OverflowCluster(start: $0.start, hidden: $0.hidden, items: $0.itemIDs.compactMap { byID[$0] })
+                }
+            }
+            let layout = VisibleLayout(placements: placements, overflow: overflow,
+                                       clustered: Set(overflow.flatMap { $0.items.map(\.id) }))
+            cached = (capacity, selectedID, layout)
+            return layout
+        }
     }
 
     private func setInitialScrollPosition() {
@@ -1950,16 +2113,6 @@ struct MacWeekView: View {
         return max(22, CGFloat(seconds / 3_600) * hourHeight)
     }
 
-    private func laneWidth(totalWidth: CGFloat, lanes: Int) -> CGFloat {
-        let inset: CGFloat = 4
-        let gap: CGFloat = 2
-        return max(8, (totalWidth - inset * 2 - gap * CGFloat(max(0, lanes - 1))) / CGFloat(lanes))
-    }
-
-    private func laneX(totalWidth: CGFloat, lane: Int, lanes: Int) -> CGFloat {
-        4 + CGFloat(lane) * (laneWidth(totalWidth: totalWidth, lanes: lanes) + 2)
-    }
-
     private func date(on day: Date, atGridY y: CGFloat) -> Date {
         let rawMinutes = Int((max(0, y) / hourHeight * 60 / 5).rounded()) * 5
         let minutes = min(23 * 60 + 55, rawMinutes)
@@ -2002,6 +2155,7 @@ struct MacWeekView: View {
     }
 
     private func moveWeek(_ delta: Int) {
+        macGridFocus = nil
         weekOffset += delta
         draftSelection = nil
         rebuild(occurrences.occurrences)
@@ -2035,11 +2189,13 @@ struct MacWeekView: View {
         }
         guard let meeting else { return }
         if target.start == nil { moveWeek(periodOffset(to: meeting.start) - weekOffset) }
+        if !meeting.isAllDay { macGridFocus = CalendarGridFocus(time: meeting.start, itemID: meeting.id) }
         MacNavigator.shared.inspect(meeting)
     }
 
     private func moveToCurrentWeek() {
         weekOffset = 0
+        macGridFocus = CalendarGridFocus(time: Date())
         draftSelection = nil
         rebuild(occurrences.occurrences)
         Task { await refreshVisibleWeek() }
@@ -2396,6 +2552,8 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
     let onZoomChanged: (CGFloat) -> Void
     let onZoomEnded: (CGFloat) -> Void
     var nativeItems: [CalendarViewportItem]? = nil
+    var titleToReveal: CalendarTitleFrame? = nil
+    var editCover: CGFloat = 0
     var week: CalendarColumnScrollConfiguration? = nil
     var preservesActiveGesture = false
     let content: Content
@@ -2420,7 +2578,9 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
     private func configureBottomEdge(_ view: UIScrollView, environment: EnvironmentValues) {
         view.bottomEdgeEffect.style = environment.bottomBarShell ? .soft : .automatic
         let inset = environment.bottomBarShell ? environment.toastBottomInset : 0
-        if view.contentInset.bottom != inset {
+        if let collection = view as? CalendarDayCollectionView {
+            collection.configureViewport(footer: inset, title: titleToReveal, editCover: editCover)
+        } else if view.contentInset.bottom != inset {
             view.contentInset.bottom = inset
             view.verticalScrollIndicatorInsets.bottom = inset
         }
@@ -2802,6 +2962,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
                                  programmatic: !scrollView.isTracking && !scrollView.isDragging && !scrollView.isDecelerating)
         }
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            (scrollView as? CalendarDayCollectionView)?.stopFollowingTitle()
             dragStart = scrollView.contentOffset
             horizontalDayAnchorY = nil
             dragOriginDay = nil
@@ -3098,6 +3259,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
                 GridZoom.gate.pinchChanged()
                 horizontalDayAnchorY = nil
                 isPinching = true
+                (scrollView as? CalendarDayCollectionView)?.stopFollowingTitle()
                 pinchBase = hourHeight
                 #if DEBUG
                 if auditColumns { pinchStarts += 1 }
@@ -3282,6 +3444,7 @@ private struct MobileAllDayStrip: View {
     @State private var showingAll: Int?
 
     private static let limit = 2
+    @ScaledMetric(relativeTo: .caption2) private var chipHeight: CGFloat = 18
 
     private func events(_ day: WeekView.DayData) -> [Occurrence] {
         AllDayEvents.busyFirst(day.items.filter { $0.behavior == .allDay }, blocks: \.blocksWholeDay)
@@ -3290,7 +3453,7 @@ private struct MobileAllDayStrip: View {
     private var height: CGFloat {
         let counts = days.map { events($0).count }
         let chips = CGFloat(min(Self.limit, counts.max() ?? 0))
-        return 6 + chips * 18 + max(0, chips - 1) * 2 + (counts.contains { $0 > Self.limit } ? 20 : 0)
+        return 6 + chips * chipHeight + max(0, chips - 1) * 2 + (counts.contains { $0 > Self.limit } ? chipHeight + 2 : 0)
     }
 
     var body: some View {
@@ -3306,7 +3469,7 @@ private struct MobileAllDayStrip: View {
                                     .font(DS.Typeface.small(.medium))
                                     .foregroundStyle(.secondary)
                                     .padding(.leading, 3)
-                                    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                                    .frame(maxWidth: .infinity, minHeight: chipHeight, alignment: .leading)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -3363,7 +3526,6 @@ private struct MobileAllDayStrip: View {
     private func chip(_ occurrence: Occurrence, inList: Bool = false) -> some View {
         let color = tint(occurrence)
         let busy = occurrence.blocksWholeDay
-        let shape = Capsule()
         return Button {
             guard inList else { return onOpen(occurrence) }
             showingAll = nil
@@ -3372,13 +3534,8 @@ private struct MobileAllDayStrip: View {
                 onOpen(occurrence)
             }
         } label: {
-            Text(occurrence.title)
-                .font(inList ? Font.subheadline.weight(busy ? .semibold : .regular) : DS.Typeface.small(busy ? .semibold : .regular))
-                .lineLimit(1)
-                .foregroundStyle(busy ? Color.white : Color.primary)
-                .padding(.horizontal, inList ? 10 : 6)
-                .frame(maxWidth: .infinity, minHeight: inList ? 30 : 18, alignment: .leading)
-                .background(busy ? color : color.opacity(DS.Tint.soft), in: shape)
+            CalendarUntimedLabel(occurrence: occurrence, tint: color, fillsRow: true,
+                                 height: inList ? 40 : chipHeight, inList: inList)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -3397,6 +3554,7 @@ private struct MobileAllDayStrip: View {
         .accessibilityLabel(occurrence.isUntimedCue
                             ? "\(occurrence.title), no set time"
                             : "\(occurrence.title), all day\(busy ? ", busy" : ", free")")
+        .accessibilityValue(CalendarEventAccessibility.state(of: occurrence))
         .accessibilityIdentifier(occurrence.isUntimedCue ? "untimed.cue" : "allDay.chip")
     }
 }
@@ -3560,13 +3718,13 @@ private struct MobileDayHeaderStrip: View {
                             VStack(spacing: 1) {
                                 Text(day.letter.uppercased())
                                     .font(DS.Typeface.small(.semibold, design: .rounded))
-                                    .foregroundStyle(day.isToday ? DS.Palette.accent : .secondary)
+                                    .foregroundStyle(day.isToday ? Color.primary : DS.Palette.quietText)
                                 Text(day.dayNum)
                                     .font(.system(size: 16, weight: day.isToday ? .bold : .medium, design: .rounded))
                                     .monospacedDigit()
-                                    .foregroundStyle(day.isToday ? DS.Palette.onAccent : .primary)
+                                    .foregroundStyle(day.isToday ? DS.FilledControl.action.foreground : .primary)
                                     .frame(width: 26, height: 24)
-                                    .background(day.isToday ? DS.Palette.accent : Color.clear, in: Circle())
+                                    .background(day.isToday ? DS.FilledControl.action.background : Color.clear, in: Circle())
                             }
                             .offset(x: labelOffset)
                             .frame(width: dateWidth, height: 44)
@@ -3645,6 +3803,7 @@ extension CalendarMeetingCell {
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
+            .accessibilityAddTraits(paint.selected ? .isSelected : [])
     }
 }
 
@@ -3670,6 +3829,14 @@ struct WeekView: View {
     @ObservedObject private var signals = CalendarSignals.shared
 
     private let dayMode: Bool
+    @State private var dayAgenda = PlanDayAgenda()
+    @Environment(\.inspectedPlanID) private var inspectedPlanID
+    @Environment(\.planEditPreview) private var editPreview
+    private var selectedEventID: String? { eventSheet?.googleMeeting.id ?? inspectedPlanID }
+    private var activeSlot: CalendarEditSlot? {
+        guard let slot = editPreview?.slot, slot.eventID == selectedEventID else { return nil }
+        return slot
+    }
     @State private var mountedOverdueTasks: [Occurrence]?
     private var overdueTasks: [Occurrence] {
         mountedOverdueTasks ?? occurrences.overdueTasks
@@ -3731,6 +3898,8 @@ struct WeekView: View {
     @State private var newTaskDue: Date?
     @State private var showingAlarms = false
     @State private var mobileVisibleDayID: Int?
+    @State private var mobileVisibleCount = 0
+    @State private var mobileGridFocus: CalendarGridFocus?
     @State private var mobileSecondaryZone: TimeZone?
     @State private var mobileDayList: MobileDayListPresentation?
     @State private var mobileDayOverflowCount = 0
@@ -3796,6 +3965,10 @@ struct WeekView: View {
                 mobilePlanner
             }
             .dynamicTypeSize(...DS.Typeface.gridLargest)
+            .modifier(PlanAgendaPanel(agenda: $dayAgenda, dayMode: dayMode,
+                                      items: calendarDays.first(where: { $0.id == 1 })?.items ?? [],
+                                      tint: { sourceCalendarColor($0, colors: smart.calendarColorHex) ?? $0.tint.color },
+                                      activate: activateMobileItem))
             .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: .all)
             .pageNavigationTitle("Plan")
             .modifier(CalendarMoveDialogsModifier(
@@ -3818,7 +3991,7 @@ struct WeekView: View {
                 if wideShell {
                     ReviewToolbarItem(section: .plan)
                     PlanPagingToolbar(days: dayMode ? 1 : 7,
-                                      dates: PlanPaging.dates(start: mobileVisibleWeekStart, days: dayMode ? 1 : 7),
+                                      dates: mobileWeekRangeTitle, visibleDays: mobileDayCount,
                                       day: dayMode ? mobileVisibleWeekStart : Date(),
                                       isCurrent: mobileWeekOffset == 0,
                                       step: { moveMobileWeek($0) }, toCurrent: { moveMobileWeekToCurrent() }) {
@@ -3904,6 +4077,11 @@ struct WeekView: View {
                 Task { @MainActor in
                     guard PlanOpenRequests.shared.take(pending) else { return }
                     await openFromPush(pending)
+                }
+            }
+            .onChange(of: editingTask?.id) { _, _ in
+                if let task = editingTask, task.hasScheduledTime {
+                    mobileGridFocus = CalendarGridFocus(time: task.start, itemID: task.id)
                 }
             }
             .sheet(item: $eventSheet) { eventDetail($0) }
@@ -4067,6 +4245,11 @@ struct WeekView: View {
     }
 
     @ViewBuilder private var planMoreItems: some View {
+        PlanAgendaToggle(agenda: $dayAgenda)
+        if mobileWeekOffset == 0 {
+            Button(action: moveMobileWeekToCurrent) { Label("Jump to now", systemImage: "clock") }
+                .accessibilityIdentifier("plan.jump.now")
+        }
         Button {
             Task { await smart.refreshCalendar(); await occurrences.recompute() }
         } label: {
@@ -4114,9 +4297,8 @@ struct WeekView: View {
 
     private var mobilePagingRow: some View {
         let days = dayMode ? 1 : 7
-        let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
         return PlanPagingRow(days: days, step: { moveMobileWeek($0) }) {
-            PlanPeriodMenu(dates: dates, datesPlace: .under)
+            PlanPeriodMenu(dates: mobileWeekRangeTitle, datesPlace: .under, visibleDays: mobileDayCount)
                 .frame(maxWidth: .infinity)
         }
     }
@@ -4171,7 +4353,9 @@ struct WeekView: View {
     }
 
     @ViewBuilder private var mobileCalendarGrid: some View {
-        mobileWeekCalendarGrid
+        TimelineView(.everyMinute) { timeline in
+            mobileWeekCalendarGrid(now: CalendarNowLine.minute(of: timeline.date))
+        }
     }
 
     @ViewBuilder private func mobileAllDayBand(_ day: DayData?) -> some View {
@@ -4193,14 +4377,7 @@ struct WeekView: View {
     private func untimedCueChip(_ occ: Occurrence) -> some View {
         let tint = occ.tint.color
         return Button { inspectingCue = occ } label: {
-            Label(occ.title, systemImage: occ.completed ? "checkmark.circle.fill" : occ.icon)
-                .font(.caption)
-                .lineLimit(1)
-                .strikethrough(occ.skipped || occ.completed, color: .secondary)
-                .foregroundStyle(occ.skipped ? Color.secondary : tint)
-                .padding(.horizontal, DS.Space.s)
-                .padding(.vertical, DS.Space.xs)
-                .background(tint.opacity(occ.skipped ? 0 : DS.Tint.soft), in: Capsule())
+            CalendarUntimedLabel(occurrence: occ, tint: tint)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -4217,13 +4394,7 @@ struct WeekView: View {
         return Button {
             if let meeting = occ.meeting { openEvent(meeting) }
         } label: {
-            Label(occ.title, systemImage: busy ? "calendar.badge.clock" : "calendar")
-                .font(.caption.weight(busy ? .semibold : .regular))
-                .lineLimit(1)
-                .foregroundStyle(busy ? Color.white : Color.primary)
-                .padding(.horizontal, DS.Space.s)
-                .padding(.vertical, DS.Space.xs)
-                .background(busy ? tint : tint.opacity(DS.Tint.soft), in: Capsule())
+            CalendarUntimedLabel(occurrence: occ, tint: tint)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -4238,6 +4409,7 @@ struct WeekView: View {
             }
         }
         .accessibilityLabel("\(occ.title), all day\(busy ? ", busy" : ", free")")
+        .accessibilityValue(CalendarEventAccessibility.state(of: occ))
         .accessibilityIdentifier("allDay.chip")
     }
 
@@ -4382,11 +4554,10 @@ struct WeekView: View {
         .contextMenu { taskMenu(reminder) }
     }
 
-    private var mobileWeekCalendarGrid: some View {
+    private func mobileWeekCalendarGrid(now: Date) -> some View {
         GeometryReader { geometry in
             let timeWidth = mobileGutterWidth
-            let visibleDays = dayMode ? 1 : (geometry.size.width >= 700 ? 7
-                : (geometry.size.width >= 520 ? 5 : 3))
+            let visibleDays = PlanPaging.visibleDays(in: Double(geometry.size.width), dayMode: dayMode)
             let measured = geometry.size.width > 100 ? geometry.size.width : (ShellChrome.keyWindow?.bounds.width ?? geometry.size.width)
             let dayWidth = dayMode
                 ? max(64, measured - timeWidth)
@@ -4398,7 +4569,7 @@ struct WeekView: View {
             let gridHeight = CGFloat(endHour - startHour) * hourHeight
             let capacity = CalendarLanePlan.visibleMobileLanes(width: dayWidth,
                 minimumTileWidth: DS.Typeface.Size.scaled(CalendarLanePlan.mobileTileWidth, typeSize))
-            let columns = mobileGridColumns(capacity: capacity, hourHeight: hourHeight)
+            let columns = mobileGridColumns(capacity: capacity, hourHeight: hourHeight, visibleDays: visibleDays)
             let listItems = mobileDayList.flatMap { request in
                 columns.first { $0.day.date == request.id }.map {
                     MobileDayListPresentation.Items(all: $0.day.items, overflow: $0.overflowItems)
@@ -4462,7 +4633,7 @@ struct WeekView: View {
                     mobileRemindersBand(bandDay)
                 }
                 if dayMode, let currentDay = calendarDays.first(where: { $0.id == 1 }) {
-                    mobileNativeCalendarViewport(columns: columns, timeWidth: timeWidth, dayWidth: dayWidth,
+                    mobileNativeCalendarViewport(now: now, columns: columns, timeWidth: timeWidth, dayWidth: dayWidth,
                         hourHeight: hourHeight, gridHeight: gridHeight, visibleDays: 1,
                         viewportWidth: geometry.size.width)
                     .safeAreaInset(edge: .top, spacing: 0) {
@@ -4475,13 +4646,18 @@ struct WeekView: View {
                         }
                     }
                 } else {
-                    mobileNativeCalendarViewport(columns: columns, timeWidth: timeWidth, dayWidth: dayWidth,
+                    mobileNativeCalendarViewport(now: now, columns: columns, timeWidth: timeWidth, dayWidth: dayWidth,
                         hourHeight: hourHeight, gridHeight: gridHeight, visibleDays: visibleDays,
                         viewportWidth: measured)
                 }
             }
             .onChange(of: dayMode ? columns.first { $0.day.id == 1 }?.overflowItems.count ?? 0 : 0, initial: true) { _, count in
                 if mobileDayOverflowCount != count { mobileDayOverflowCount = count }
+            }
+            .preference(key: PlanGutterWidth.self, value: timeWidth)
+            .onChange(of: visibleDays, initial: true) { _, count in
+                if !dayMode { mobileVisibleDayID = visibleColumn(days: count, reveal: true) }
+                mobileVisibleCount = count
             }
             .onChange(of: capacity, initial: true) { _, value in
                 if mobileGridLaneCapacity != value { mobileGridLaneCapacity = value }
@@ -4500,41 +4676,53 @@ struct WeekView: View {
     @State private var headerOffset = HeaderScrollOffset()
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    private var mobileGutterWidth: CGFloat { DS.Typeface.Size.scaled(40, typeSize) }
+    private var mobileGutterWidth: CGFloat {
+        DS.Typeface.Size.scaled(mobileSecondaryZone == nil ? 46 : 64, typeSize)
+    }
 
     private func mobileTimeGutter(
-        width: CGFloat,
-        startHour: Int,
-        endHour: Int,
-        hourHeight: CGFloat
+        width: CGFloat, hourHeight: CGFloat, day: Date, now: Date, nowY: CGFloat?
     ) -> some View {
-        let gridHeight = CGFloat(endHour - startHour) * hourHeight
-        let other = hourHeight >= 30 ? mobileSecondaryZone : nil
-        let day = dayMode ? mobileVisibleWeekStart : calendarDays.first?.date ?? Date()
-        return VStack(spacing: 0) {
-            ForEach(startHour..<endHour, id: \.self) { hour in
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text(mobileHourLabel(hour))
-                        .font(DS.Typeface.small(design: .rounded))
-                        .foregroundStyle(DS.Palette.quietText)
-                        .lineLimit(1)
-                    if let other {
-                        Text(TripTimeZone.label(forHour: hour, on: day, primary: .current, zone: other))
-                            .font(DS.Typeface.small(design: .rounded))
-                            .foregroundStyle(DS.Palette.quietText)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                            .accessibilityIdentifier("plan.tripZoneHour")
+        let gridHeight = 24 * hourHeight
+        let line = DS.Typeface.Size.scaled(15, typeSize)
+        let height = line + 3
+        let labelTop = nowY.map { max(0, min(gridHeight - height, $0 - height / 2)) }
+        return ZStack(alignment: .topTrailing) {
+            ForEach(0..<24, id: \.self) { hour in
+                let y = max(0, CGFloat(hour) * hourHeight - line / 2)
+                let bottom = y + (mobileSecondaryZone == nil ? line : min(2 * line, hourHeight))
+                if labelTop.map({ $0 >= bottom || $0 + height <= y }) ?? true {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text(mobileHourLabel(hour, on: day))
+                        if let other = mobileSecondaryZone {
+                            Text(TripTimeZone.label(forHour: hour, on: day, primary: .current, zone: other))
+                                .foregroundStyle(DS.Palette.quietText)
+                                .accessibilityIdentifier("plan.tripZoneHour")
+                        }
                     }
+                    .font(DS.Typeface.small(design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .foregroundStyle(mobileSecondaryZone == nil ? DS.Palette.quietText : Color.primary)
+                    .offset(y: y)
                 }
-                .monospacedDigit()
-                .frame(width: width - 5, height: hourHeight, alignment: .topTrailing)
-                .offset(y: hour == startHour ? 0 : -6)
-                .id(hour)
+            }
+            if let labelTop {
+                Text(TimeRangeText.clockOnly(now))
+                    .font(DS.Typeface.gutter.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .systemBackground))
+                    .lineLimit(1)
+                    .padding(.horizontal, DS.Space.xs)
+                    .frame(height: height)
+                    .background(Color.primary, in: Capsule())
+                    .offset(y: labelTop)
+                    .accessibilityLabel("Now, \(TimeRangeText.time(now))")
+                    .accessibilityIdentifier("plan.currentTime")
             }
         }
+        .padding(.trailing, DS.Space.xs)
+        .frame(width: width, height: gridHeight, alignment: .topTrailing)
         .background(Color(uiColor: .systemBackground))
-        .frame(width: width, height: gridHeight, alignment: .topLeading)
         .overlay(alignment: .trailing) {
             Rectangle().fill(Color(uiColor: .separator).opacity(0.35)).frame(width: 0.5)
         }
@@ -4543,6 +4731,10 @@ struct WeekView: View {
     private func activateMobileDayListSelection() {
         guard let occurrence = mobileDayListSelection else { return }
         mobileDayListSelection = nil
+        activateMobileItem(occurrence)
+    }
+
+    private func activateMobileItem(_ occurrence: Occurrence) {
         if occurrence.syncState == .failed, let ticket = occurrence.pendingWriteID {
             failedWriteToResolve = ticket
             return
@@ -4581,38 +4773,60 @@ struct WeekView: View {
         mobileDayList = MobileDayListPresentation(day: column.day, overflow: column.overflowItems, showsOverflow: overflow)
     }
 
-    private func openingWeekColumn(visibleDays: Int) -> Int {
-        let selected = calendarDays.firstIndex {
-            Calendar.current.isDate($0.date, inSameDayAs: mobileSelectedDay)
-        } ?? 0
-        return min(selected, max(0, calendarDays.count - visibleDays))
+    private var mobileDayCount: Int {
+        if mobileVisibleCount > 0 { return mobileVisibleCount }
+        return PlanPaging.visibleDays(in: Double(ShellChrome.keyWindow?.bounds.width ?? 0), dayMode: dayMode)
     }
 
-    private func mobileGridColumns(capacity: Int, hourHeight: CGFloat) -> [MobileCalendarColumn] {
+    private func visibleColumn(days: Int, reveal: Bool) -> Int {
+        let calendar = Calendar.app
+        let selected = calendar.dateComponents([.day], from: mobileVisibleWeekStart,
+                                               to: calendar.startOfDay(for: mobileSelectedDay)).day ?? 0
+        return PlanPaging.visibleStart(first: mobileVisibleDayID, selected: selected,
+                                       days: days, revealingSelection: reveal)
+    }
+
+    private func mobileGridColumns(capacity: Int, hourHeight: CGFloat, visibleDays: Int) -> [MobileCalendarColumn] {
         let days = calendarDays
         mobileLaneHistory.retain(days: days.map(\.date))
-        return days.map { mobileGridColumn(for: $0, capacity: capacity, hourHeight: hourHeight) }
+        let first = dayMode ? 1 : visibleColumn(days: visibleDays, reveal: visibleDays != mobileVisibleCount)
+        let proposal = CalendarGridProposal(slot: activeSlot, days: days, date: \.date, items: \.items,
+                                            visible: first..<(first + visibleDays))
+        return days.map { day in
+            guard let adjusted = proposal?.items(day.items, on: day.date) else {
+                return mobileGridColumn(for: day, capacity: capacity, hourHeight: hourHeight)
+            }
+            let proposed = DayData(id: day.id, date: day.date, weekday: day.weekday, dayNum: day.dayNum,
+                                   letter: day.letter, isToday: day.isToday, items: adjusted,
+                                   committed: day.committed, calendarGrid: true)
+            return mobileGridColumn(for: proposed, capacity: capacity, hourHeight: hourHeight, previewing: true)
+        }
     }
 
-    private func mobileGridColumn(for day: DayData, capacity: Int, hourHeight: CGFloat) -> MobileCalendarColumn {
+    private func mobileGridColumn(for day: DayData, capacity: Int, hourHeight: CGFloat,
+                                  previewing: Bool = false) -> MobileCalendarColumn {
         let clock = CalendarDayClockGeometry(day: day.date, calendar: .current, startHour: 0, hourHeight: hourHeight)
         let all = mobileDayPlacements(day, clock: clock, endHour: 24)
-        let inputs = all.map { item in
-            CalendarLanePlan.MobileItem(id: item.id, start: item.occurrence.start, end: item.occurrence.resolvedEnd,
-                                        lane: item.lane, laneCount: item.laneCount, laneSpan: item.laneSpan)
+        let conflicts = calendarConflicts(all)
+        let inputs = all.map(\.laneInput)
+        let selected = selectedEventID.flatMap { id in
+            all.firstIndex { $0.occurrence.meeting?.id == id }
         }
-        let slots = mobileLaneHistory.slots(for: inputs, on: day.date, capacity: capacity)
+        let base = previewing ? CalendarLanePlan.slots(inputs, capacity: capacity)
+            : mobileLaneHistory.slots(for: inputs, on: day.date, capacity: capacity)
+        let slots = CalendarLanePlan.revealing(selected, in: inputs, slots: base, capacity: capacity)
         var visible: [GridPlacement] = [], overflow: [Occurrence] = []
         for (item, slot) in zip(all, slots) {
             if let slot {
-                visible.append(GridPlacement(occurrence: item.occurrence, lane: slot.lane, laneCount: slot.count, laneSpan: slot.span))
+                visible.append(GridPlacement(occurrence: item.occurrence, lane: slot.lane, laneCount: slot.count, laneSpan: slot.span,
+                                             conflict: conflicts.contains(item.id)))
             } else { overflow.append(item.occurrence) }
         }
         return MobileCalendarColumn(day: day, clock: clock, placements: visible, overflowItems: overflow)
     }
 
     private func mobileNativeCalendarViewport(
-        columns: [MobileCalendarColumn], timeWidth: CGFloat, dayWidth: CGFloat, hourHeight: CGFloat,
+        now: Date, columns: [MobileCalendarColumn], timeWidth: CGFloat, dayWidth: CGFloat, hourHeight: CGFloat,
         gridHeight: CGFloat, visibleDays: Int, viewportWidth: CGFloat
     ) -> some View {
         #if DEBUG && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
@@ -4626,18 +4840,40 @@ struct WeekView: View {
         #endif
         let days = calendarDays
         let calendar = Calendar.current
+        let first = dayMode ? 1 : visibleColumn(days: visibleDays, reveal: visibleDays != mobileVisibleCount)
+        let visible = columns.dropFirst(first).prefix(visibleDays)
+        let today = visible.first { calendar.isDate($0.day.date, inSameDayAs: now) }
+        let gutterDay = today?.day.date ?? visible.first?.day.date ?? mobileVisibleWeekStart
+        var contentHeight = gridHeight
+        var titleToReveal: CalendarTitleFrame?
+        let proposed = activeSlot.flatMap { slot in
+            visible.contains { calendar.isDate($0.day.date, inSameDayAs: slot.start) } ? editPreview?.focus : nil
+        }
+        let focus = proposed ?? mobileGridFocus
         let items = columns.enumerated().flatMap { index, column in
             let day = column.day
             let dayKey = Occurrence.dayKey(day.date)
-            return mobileNativeDayItems(day, placements: column.placements, clock: column.clock,
+            return mobileNativeDayItems(day, now: now, placements: column.placements, clock: column.clock,
                                  width: dayWidth, gutter: timeWidth + CGFloat(index) * dayWidth, endHour: 24)
-                .compactMap {
-                    $0.clipped(to: CGRect(x: timeWidth + CGFloat(index) * dayWidth, y: 0,
-                                         width: dayWidth, height: gridHeight))?
-                        .namespaced(dayKey)
+                .compactMap { item -> CalendarViewportItem? in
+                    let extent = CalendarTitleFrame.extent(grid: gridHeight, frame: item.frame,
+                        protectsTitle: item.focusID != nil && !item.retainsActiveGesture)
+                    contentHeight = max(contentHeight, extent)
+                    guard let clipped = item.clipped(to: CGRect(x: timeWidth + CGFloat(index) * dayWidth,
+                                                                 y: 0, width: dayWidth, height: extent)) else { return nil }
+                    if let focus, let id = focus.itemID, item.focusID == id,
+                       calendar.isDate(focus.time, inSameDayAs: day.date), !dayMode || day.id == 1 {
+                        titleToReveal = CalendarTitleFrame(request: focus.id, top: clipped.frame.minY, height: clipped.frame.height)
+                    }
+                    return clipped.namespaced(dayKey)
                 }
         }
+        if titleToReveal == nil, let focus,
+           let column = columns.first(where: { (!dayMode || $0.day.id == 1) && calendar.isDate($0.day.date, inSameDayAs: focus.time) }) {
+            titleToReveal = CalendarTitleFrame(request: focus.id, top: column.clock.y(focus.time), height: 24)
+        }
         func dayAt(_ point: CGPoint) -> DayData? {
+            guard point.y < gridHeight else { return nil }
             let index = Int(floor((point.x - timeWidth) / dayWidth))
             return days.indices.contains(index) ? days[index] : nil
         }
@@ -4646,7 +4882,7 @@ struct WeekView: View {
             : (mobileWeekScrollY.y > 0 ? mobileWeekScrollY.y : nil)
         let openingOffset = max(0, (CGFloat(GridOpeningHour.current) - (dayMode ? 1.5 : 1)) * hourHeight)
         return DirectionalDayScrollView(
-            resetToken: Occurrence.dayKey(mobileVisibleWeekStart), contentHeight: gridHeight,
+            resetToken: Occurrence.dayKey(mobileVisibleWeekStart), contentHeight: contentHeight,
             initialOffset: savedOffset ?? openingOffset,
             onHorizontalSwipe: { moveMobileWeek($0 ? 1 : -1, landingAtEdge: true) }, canBeginSwipe: { draggingEventID == nil },
             onVerticalOffset: { offset in
@@ -4678,13 +4914,15 @@ struct WeekView: View {
             onZoomChanged: { mobileLiveHourHeight = $0 },
             onZoomEnded: { mobileStoredHourHeight = Double($0); mobileLiveHourHeight = nil },
             nativeItems: items,
+            titleToReveal: titleToReveal,
+            editCover: activeSlot?.coverHeight ?? 0,
             week: CalendarColumnScrollConfiguration(
                 pagesBetweenDays: dayMode, contentWidth: timeWidth + CGFloat(days.count) * dayWidth,
                 columnWidth: dayWidth,
-                selectedColumn: dayMode ? 1 : mobileVisibleDayID ?? openingWeekColumn(visibleDays: visibleDays),
+                selectedColumn: first,
                 gutterWidth: timeWidth,
-                gutter: AnyView(mobileTimeGutter(width: timeWidth, startHour: 0, endHour: 24,
-                                                hourHeight: hourHeight)),
+                gutter: AnyView(mobileTimeGutter(width: timeWidth, hourHeight: hourHeight, day: gutterDay,
+                                                 now: now, nowY: today?.clock.y(now))),
                 centerDay: mobileVisibleWeekStart, selectDay: { showMobileDay($0) },
                 onHorizontalOffset: { x in
                     guard !dayMode else { return }
@@ -4700,7 +4938,7 @@ struct WeekView: View {
             content: HStack(alignment: .top, spacing: 0) {
                 Color.clear.frame(width: timeWidth)
                 ForEach(columns, id: \.day.date) { column in
-                    mobileDayColumn(column.day, width: dayWidth, startHour: 0, endHour: 24,
+                    mobileDayColumn(column.day, now: now, width: dayWidth, startHour: 0, endHour: 24,
                                     hourHeight: hourHeight, nativePlacements: column.placements)
                 }
             }.frame(width: timeWidth + CGFloat(days.count) * dayWidth, height: gridHeight, alignment: .topLeading)
@@ -4724,13 +4962,14 @@ struct WeekView: View {
         let event: CGRect
         let outbound: Band?
         let returning: Band?
+        let homeArrival: CalendarHomeArrival?
         let isDragging: Bool
     }
 
     private func mobileEventLayout(
         _ placement: GridPlacement, among placements: [GridPlacement],
         neighbors: [String: CalendarMobileNeighbors.Result]?, width: CGFloat,
-        clock: CalendarDayClockGeometry, visibleStart: Date, visibleEnd: Date, endHour: Int
+        clock: CalendarDayClockGeometry, visibleStart: Date, visibleEnd: Date, endHour: Int, now: Date
     ) -> MobileEventLayout {
         let occurrence = placement.occurrence
         let geometry = neighbors?[occurrence.id] ?? CalendarMobileNeighbors.Result(
@@ -4742,7 +4981,7 @@ struct WeekView: View {
             mobileTravelBandTop(placement, among: placements, clock: clock,
                                 preferred: clock.y(max($0.leaveBy, visibleStart)), neighbors: neighbors)
         }
-        let returning = returnLeg(forGrid: occurrence).flatMap { ($0.end ?? $0.start) > Date() ? $0 : nil }
+        let returning = returnLeg(forGrid: occurrence).flatMap { ($0.end ?? $0.start) > now ? $0 : nil }
         let isDragging = draggingEventID == occurrence.id
         let frames = CalendarMobileFrames(
             span: mobileLaneSpan(placement, width: width), start: moveState.displayStart(occurrence),
@@ -4760,11 +4999,14 @@ struct WeekView: View {
                                        detail: leg.travel, isReturn: true)
             }
         }
-        return MobileEventLayout(event: frames.event, outbound: departure, returning: arrival, isDragging: isDragging)
+        let homeArrival = returning.flatMap { leg in
+            CalendarHomeArrival(eventStart: moveState.displayStart(occurrence), departure: leg.start, arrival: leg.end, now: now)
+        }
+        return MobileEventLayout(event: frames.event, outbound: departure, returning: arrival, homeArrival: homeArrival, isDragging: isDragging)
     }
 
     private func mobileDayColumn(
-        _ day: DayData,
+        _ day: DayData, now: Date,
         width: CGFloat,
         startHour: Int,
         endHour: Int,
@@ -4828,7 +5070,7 @@ struct WeekView: View {
             ForEach(includesEvents ? placements : []) { placement in
                 let occurrence = placement.occurrence
                 let layout = mobileEventLayout(placement, among: placements, neighbors: neighbors, width: width,
-                                               clock: clock, visibleStart: visibleStart, visibleEnd: visibleEnd, endHour: endHour)
+                                               clock: clock, visibleStart: visibleStart, visibleEnd: visibleEnd, endHour: endHour, now: now)
                 let laneWidth = layout.event.width
                 let blockHeight = layout.event.height
                 let isDragging = layout.isDragging
@@ -4840,7 +5082,7 @@ struct WeekView: View {
                     band.view.frame(width: band.frame.width, height: band.frame.height)
                         .offset(x: band.frame.minX, y: band.frame.minY)
                 }
-                gridBlock(occurrence, height: blockHeight, width: laneWidth)
+                gridBlock(occurrence, layout: layout, conflict: placement.conflict)
                     .overlay(alignment: .topTrailing) {
                         if let sync = occurrence.syncState {
                             EventSyncBadge(state: sync)
@@ -4865,14 +5107,14 @@ struct WeekView: View {
             }
 
             if day.isToday && includesEvents {
-                let nowY = clock.y(Date())
-                if nowY >= 0, nowY <= CGFloat(endHour - startHour) * hourHeight {
-                    HStack(spacing: 0) {
-                        Circle().fill(DS.Palette.accent).frame(width: 6, height: 6)
-                        Rectangle().fill(DS.Palette.accent).frame(height: 1)
-                    }
-                    .offset(y: nowY - 3)
+                let y = clock.y(now)
+                let frames = placements.map {
+                    mobileEventLayout($0, among: placements, neighbors: neighbors, width: width, clock: clock,
+                                      visibleStart: visibleStart, visibleEnd: visibleEnd, endHour: endHour, now: now).event
                 }
+                CalendarTimeRule(segments: CalendarNowLine.segments(width: width, at: y, avoiding: frames), isToday: true)
+                    .frame(height: 6)
+                    .offset(y: y - 3)
             }
         }
         .environment(\.blockedDayBase, blockedBy == nil ? nil : Color(uiColor: .systemBackground))
@@ -4901,7 +5143,7 @@ struct WeekView: View {
     }
 
     private func mobileNativeDayItems(
-        _ day: DayData, placements: [GridPlacement], clock: CalendarDayClockGeometry,
+        _ day: DayData, now: Date, placements: [GridPlacement], clock: CalendarDayClockGeometry,
         width: CGFloat, gutter: CGFloat, endHour: Int
     ) -> [CalendarViewportItem] {
         let startHour = clock.startHour
@@ -4916,7 +5158,7 @@ struct WeekView: View {
         for placement in placements {
                 let occurrence = placement.occurrence
                 let layout = mobileEventLayout(placement, among: placements, neighbors: neighbors, width: width,
-                                               clock: clock, visibleStart: visibleStart, visibleEnd: visibleEnd, endHour: endHour)
+                                               clock: clock, visibleStart: visibleStart, visibleEnd: visibleEnd, endHour: endHour, now: now)
                 let laneWidth = layout.event.width
                 let blockHeight = layout.event.height
                 let isDragging = layout.isDragging
@@ -4933,6 +5175,7 @@ struct WeekView: View {
                     ? occurrence.meeting : nil
                 items.append(CalendarViewportItem(id: occurrence.id,
                     frame: layout.event.offsetBy(dx: gutter, dy: 0),
+                    focusID: occurrence.meeting?.id ?? occurrence.id,
                     zIndex: isDragging ? 1 : 0, retainsActiveGesture: isDragging,
                     move: occurrence.behavior == .event && occurrence.meeting != nil && occurrence.pendingWriteID == nil
                         ? CalendarViewportMove(id: occurrence.id, columnWidth: width,
@@ -4949,8 +5192,9 @@ struct WeekView: View {
                                 if !CalendarDayCollectionView.localMovementFeedbackEnabled { cancelMobileMove() }
                             }) : nil,
                     meeting: confirmedMeeting.map { _ in {
-                        CalendarMeetingCell(paint: gridPaint(occurrence, height: blockHeight),
-                            label: gridLabel(occurrence), size: CGSize(width: laneWidth, height: blockHeight),
+                        CalendarMeetingCell(paint: gridPaint(occurrence, layout: layout, conflict: placement.conflict),
+                            label: gridLabel(occurrence, homeArrival: layout.homeArrival, conflict: placement.conflict),
+                            size: CGSize(width: laneWidth, height: blockHeight),
                             blocked: blockedBy != nil, saving: moveState.isSaving(occurrence.id),
                             optimisticStart: moveState.optimisticStart[occurrence.id],
                             sortPriority: -occurrence.start.timeIntervalSince(day.date))
@@ -4958,7 +5202,7 @@ struct WeekView: View {
                     openMeeting: confirmedMeeting.map { meeting in {
                         if GridZoom.gate.allowsTap() { openEvent(meeting) }
                     } }) {
-                    AnyView(gridBlock(occurrence, height: blockHeight, width: laneWidth)
+                    AnyView(gridBlock(occurrence, layout: layout, conflict: placement.conflict)
                     .overlay(alignment: .topTrailing) {
                         if let sync = occurrence.syncState {
                             EventSyncBadge(state: sync)
@@ -4981,16 +5225,15 @@ struct WeekView: View {
                     .environment(\.blockedDayBase, blockedBy == nil ? nil : Color(uiColor: .systemBackground)))
                 })
             }
-        if day.isToday {
-            let nowY = clock.y(Date())
-            if nowY >= 0, nowY <= CGFloat(endHour - startHour) * hourHeight {
+        if Calendar.current.isDate(day.date, inSameDayAs: now) {
+            let y = clock.y(now)
+            let segments = CalendarNowLine.segments(width: width, at: y,
+                avoiding: items.map { $0.frame.offsetBy(dx: -gutter, dy: 0) })
+            if !segments.isEmpty, y >= 0, y <= CGFloat(endHour - startHour) * hourHeight {
                 items.append(CalendarViewportItem(id: "calendar.currentTime", frame:
-                    CGRect(x: gutter, y: nowY - 3, width: width, height: 6), zIndex: 2,
+                    CGRect(x: gutter, y: y - 3, width: width, height: 6), zIndex: 2,
                     allowsHitTesting: false) {
-                    AnyView(HStack(spacing: 0) {
-                        Circle().fill(DS.Palette.accent).frame(width: 6, height: 6)
-                        Rectangle().fill(DS.Palette.accent).frame(height: 1)
-                    }.allowsHitTesting(false))
+                    AnyView(CalendarTimeRule(segments: segments, isToday: true))
                 })
             }
         }
@@ -5034,6 +5277,7 @@ struct WeekView: View {
         guard let selection = mobileDraftSelection else { return }
         mobileDraftSelection = nil
         mobileSelectedDay = day
+        mobileGridFocus = CalendarGridFocus(time: selection.start)
         newEventRequest = MobileNewEventRequest(
             start: selection.start,
             durationMinutes: selection.durationMinutes)
@@ -5101,7 +5345,7 @@ struct WeekView: View {
     }
 
     private func mobileLaneSpan(_ placement: GridPlacement, width: CGFloat) -> Range<CGFloat> {
-        CalendarLanePlan.horizontalSpan(width: width, inset: 3, lane: placement.lane,
+        CalendarLanePlan.horizontalSpan(width: width, inset: CalendarLanePlan.mobileInset, lane: placement.lane,
                                         lanes: placement.laneCount, span: placement.laneSpan)
     }
 
@@ -5154,8 +5398,8 @@ struct WeekView: View {
         if zone?.identifier != mobileSecondaryZone?.identifier { mobileSecondaryZone = zone }
     }
 
-    private func mobileHourLabel(_ hour: Int) -> String {
-        let date = Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: Date()) ?? Date()
+    private func mobileHourLabel(_ hour: Int, on day: Date) -> String {
+        let date = Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day
         return date.formatted(.dateTime.hour())
     }
 
@@ -5171,21 +5415,11 @@ struct WeekView: View {
     }
 
     private var mobileWeekRangeTitle: String {
-        if dayMode { return mobileVisibleWeekStart.formatted(.dateTime.weekday(.wide).month().day()) }
-        guard let last = Calendar.current.date(byAdding: .day, value: 6, to: mobileVisibleWeekStart)
-        else { return "This week" }
-        let calendar = Calendar.current
-        let sameMonth = calendar.component(.month, from: mobileVisibleWeekStart)
-            == calendar.component(.month, from: last)
-        let sameYear = calendar.component(.year, from: mobileVisibleWeekStart)
-            == calendar.component(.year, from: last)
-        if sameMonth && sameYear {
-            return "\(mobileVisibleWeekStart.formatted(.dateTime.month(.abbreviated).day()))–\(last.formatted(.dateTime.day()))"
-        }
-        if sameYear {
-            return "\(mobileVisibleWeekStart.formatted(.dateTime.month(.abbreviated).day()))–\(last.formatted(.dateTime.month(.abbreviated).day()))"
-        }
-        return Self.mobileRangeFormatter.string(from: mobileVisibleWeekStart, to: last)
+        let count = mobileDayCount
+        let start = mobileVisibleWeekStart
+        if dayMode { return PlanPaging.dates(start: start, days: 1, calendar: .app) }
+        return PlanPaging.dates(week: start, first: visibleColumn(days: count, reveal: false),
+                                days: count, calendar: .app)
     }
 
     private func calendarInput(_ all: [Occurrence]) -> CalendarInput {
@@ -5262,6 +5496,7 @@ struct WeekView: View {
     }
 
     private func moveMobileWeek(_ delta: Int, landingAtEdge: Bool = false) {
+        mobileGridFocus = nil
         let edge = delta > 0 ? 0 : 6
         let visibleDay = landingAtEdge ? edge : mobileVisibleDayID
         let calendar = Calendar.current
@@ -5288,10 +5523,14 @@ struct WeekView: View {
         }
         if target != mobileWeekOffset { moveMobileWeek(target - mobileWeekOffset) }
         mobileSelectedDay = date
+        if !dayMode { mobileVisibleDayID = visibleColumn(days: mobileDayCount, reveal: true) }
     }
 
     private func openFromPush(_ target: BananaService.BookingPushTarget) async {
-        if let start = target.start { showMobileDay(start) }
+        if let start = target.start {
+            showMobileDay(start)
+            mobileGridFocus = CalendarGridFocus(time: start)
+        }
         guard !target.cancelled else { return }
         if let taskID = target.taskID {
             var task = occurrences.occurrences.first(where: {
@@ -5323,6 +5562,7 @@ struct WeekView: View {
     private func moveMobileWeekToCurrent() {
         mobileWeekOffset = 0
         mobileSelectedDay = Date()
+        mobileGridFocus = CalendarGridFocus(time: mobileSelectedDay)
         mobileVisibleDayID = nil
         rebuildMobileCalendar(mobileWindowOccurrences())
         Task { await refreshMobileWeek() }
@@ -5383,13 +5623,6 @@ struct WeekView: View {
             ?? mobileSelectedDay
     }
 
-    private static let mobileRangeFormatter: DateIntervalFormatter = {
-        let formatter = DateIntervalFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
-
     private func durMin(_ occ: Occurrence) -> Int { max(0, Int(occ.resolvedEnd.timeIntervalSince(occ.start) / 60)) }
     private func spanItem(_ occ: Occurrence) -> Bool { occ.behavior == .event || (occ.behavior == .task && occ.hasScheduledTime) }
     private func blockHeight(_ occ: Occurrence) -> CGFloat {
@@ -5400,39 +5633,43 @@ struct WeekView: View {
         CalendarLaneAllocator.placements(occurrences)
     }
 
-    @ViewBuilder private func gridBlock(_ occ: Occurrence, height: CGFloat = 24, width: CGFloat = .infinity) -> some View {
+    @ViewBuilder private func gridBlock(_ occ: Occurrence, layout: MobileEventLayout, conflict: Bool) -> some View {
+        let width = layout.event.width
+        let height = layout.event.height
+        let content = CalendarMeetingCell.artwork(gridPaint(occ, layout: layout, conflict: conflict),
+            height: height, label: gridLabel(occ, homeArrival: layout.homeArrival, conflict: conflict))
         switch occ.behavior {
         case .allDay:
             EmptyView()
         case .event:
             if occ.pendingWriteID != nil {
-                gridBlockContent(occ, height: height)
+                content
             } else if let meeting = occ.meeting {
                 Button {
                     guard GridZoom.gate.allowsTap() else { return }
                     openEvent(meeting)
-                } label: { gridBlockContent(occ, height: height) }
+                } label: { content }
                     .buttonStyle(.plain)
             } else {
-                gridBlockContent(occ, height: height)
+                content
             }
         case .cue:
             if let routine = routines.routines.first(where: { $0.id == occ.routineID }) {
                 Button {
                     guard GridZoom.gate.allowsTap() else { return }
                     inspectingCue = occ
-                } label: { gridBlockContent(occ, height: height) }
+                } label: { content }
                     .buttonStyle(.plain)
                     .contextMenu { cueMenu(routine, occ) }
             } else {
-                gridBlockContent(occ, height: height)
+                content
             }
         case .task:
             Button {
                 guard GridZoom.gate.allowsTap(), occ.reminderID != nil else { return }
                 editingTask = occ
             } label: {
-                gridBlockContent(occ, height: height)
+                content
             }
             .buttonStyle(.plain)
             .overlay(alignment: .topLeading) {
@@ -5450,7 +5687,7 @@ struct WeekView: View {
             }
             .contextMenu { taskMenu(occ) }
         case .alarm:
-            gridBlockContent(occ, height: height)
+            content
                 .contextMenu {
                     Button(role: .destructive) {
                         if let id = UUID(uuidString: String(occ.id.dropFirst("alarm:".count))), let alarms {
@@ -5467,30 +5704,34 @@ struct WeekView: View {
 
 
 
-    private func gridPaint(_ occ: Occurrence, height: CGFloat) -> CalendarEventPaint {
+    private func gridPaint(_ occ: Occurrence, layout: MobileEventLayout, conflict: Bool) -> CalendarEventPaint {
+        let height = layout.event.height
         let color = occ.behavior == .event
             ? (sourceCalendarColor(occ, colors: smart.calendarColorHex) ?? Color(uiColor: .systemGray))
             : occ.tint.color
         let ribbons = EventStateStyle.ribbonColors(occ, tint: color, colors: smart.calendarColorHex)
-        let returnCaption: String?
-        if occ.behavior == .event, let meeting = occ.meeting,
-           let ret = returnLeg(for: meeting), (ret.end ?? ret.start) > Date() {
-            let mins = Int((ret.end ?? ret.start).timeIntervalSince(ret.start) / 60)
-            returnCaption = height >= 40
-                ? "Home by \(ret.start.formatted(.dateTime.hour().minute())) · \(mins) min"
-                : ret.start.formatted(.dateTime.hour().minute())
-        } else { returnCaption = nil }
-        return CalendarEventPaint(occurrence: occ, tint: color, ribbons: ribbons,
-            startText: "", timeRange: height >= 40 && returnCaption == nil
-                ? TimeRangeText.compact(occ.start, occ.resolvedEnd) : "", returnCaption: returnCaption)
+        let returnCaption = height >= DS.Event.minimumArrivalHeight(typeSize) ? layout.homeArrival?.time : nil
+        var paint = CalendarEventPaint(occurrence: occ, tint: color, ribbons: ribbons,
+            startText: height < DS.Event.mobileTimeMinHeight && occ.hasScheduledTime ? TimeRangeText.time(occ.start) : "",
+            timeRange: height >= DS.Event.mobileTimeMinHeight && returnCaption == nil ? gridTime(occ) : "", returnCaption: returnCaption,
+            conflict: conflict, selected: selectedEventID.map { $0 == occ.meeting?.id } ?? false,
+            saving: moveState.isSaving(occ.id))
+        if returnCaption == nil, height >= DS.Event.twoLineMinHeight {
+            paint.inlineArrival = layout.homeArrival?.spoken
+        }
+        return paint
     }
 
-    private func gridLabel(_ occ: Occurrence) -> String {
-        "\(occ.title), \(occ.start.formatted(.dateTime.hour().minute()))"
+    private func gridTime(_ occ: Occurrence) -> String {
+        guard occ.hasScheduledTime else { return "" }
+        return occ.end.map { TimeRangeText.compact(occ.start, $0) } ?? TimeRangeText.time(occ.start)
     }
 
-    private func gridBlockContent(_ occ: Occurrence, height: CGFloat) -> some View {
-        CalendarMeetingCell.artwork(gridPaint(occ, height: height), height: height, label: gridLabel(occ))
+    private func gridLabel(_ occ: Occurrence, homeArrival: CalendarHomeArrival?, conflict: Bool) -> String {
+        let state = CalendarEventAccessibility.state(of: occ, conflict: conflict)
+        var parts = [occ.title, gridTime(occ), state]
+        if let homeArrival { parts.append(homeArrival.spoken) }
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     @ViewBuilder private func cueMenu(_ r: Routine, _ occ: Occurrence) -> some View {
@@ -5596,12 +5837,18 @@ struct WeekView: View {
                 await smart.refreshAgenda()
                 await occurrences.recompute()
             }
-        })
+        }, editsInPlace: true)
     }
 
     private func openEvent(_ meeting: MeetingInfo) {
         guard meeting.eventID != nil else { return }
         if GoogleCalendarService.isGoogleEventInfoID(meeting.eventID) {
+            if !meeting.isAllDay {
+                mobileGridFocus = CalendarGridFocus(time: meeting.start, itemID: meeting.id)
+                if calendarDays.contains(where: { Calendar.app.isDate($0.date, inSameDayAs: meeting.start) }) {
+                    mobileSelectedDay = meeting.start
+                }
+            }
             presentEvent(CalendarEventSheet(googleMeeting: meeting))
         }
     }

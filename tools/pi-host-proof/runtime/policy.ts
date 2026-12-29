@@ -1,10 +1,11 @@
 import {
   declinesMailAccess, groundedMailTerms, hideQuotedData, metadataRequest, notMailRequest, lookupFollowUp,
-  explicitMailGoal, inboxTriageRequest, mailTopic, threadReference,
+  explicitMailGoal, inboxTriageRequest, mailTopic, threadReference, restrictedSources,
   mailOrdinal, mailQuestion, mailReadTarget, mailSourcePhrase, proposalMailAccess, turnRestrictions, userInstruction,
 } from './request-language.ts';
 
 import { suppliedInterval } from './mail-interval.ts';
+import { foodReadDenied } from './nutrition-presentation.ts';
 import type { NativeMessage } from './types.ts';
 
 export { proposalMailAccess };
@@ -498,8 +499,12 @@ export function turnAccess(ctx: PolicyEvalContext) {
     : lookupFollowUp(instruction, ctx.pendingMailQuestion, ctx.previousMailRead?.subjects);
   const permissions = withdrawn || followsMail ? writePermissions(instruction) : undefined;
   const selectionKey = selectedMailKey(ctx, instruction);
+  const restricted = restrictedSources(instruction);
   function prohibits(name: string, args?: Record<string, unknown>) {
     if (stopped || mail === 'clarify') return true;
+    if (restricted.notes && (name === 'read_note' || name === 'list_notes')) return true;
+    if (restricted.plan && ['day_plan', 'list_calendar_events', 'find_free_time', 'check_calendar_interval'].includes(name)) return true;
+    if (foodReadDenied(name, instruction, args)) return true;
     if (name === 'open_page' && args?.section === 'mail' && (subjects || mail === 'stop')) return true;
     if (mailActions.has(name)) {
       if (subjects || denied || noReads) return true;

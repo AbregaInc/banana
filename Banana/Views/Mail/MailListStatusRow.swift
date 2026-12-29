@@ -27,6 +27,8 @@ struct MailListStatusRow: View {
     var body: some View {
         Group {
             switch feed.shown.paging {
+            case _ where navigation.scope.isSearching && feed.shown.searchUnavailable:
+                Color.clear.accessibilityHidden(true)
             case .hidden where feed.shown.remote == .offline, .end where feed.shown.remote == .offline:
                 HStack(spacing: DS.Space.s) {
                     Text("Gmail couldn’t be reached").foregroundStyle(.secondary)

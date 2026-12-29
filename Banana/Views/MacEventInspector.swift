@@ -14,6 +14,7 @@ struct MacEventInspectorView: View {
     private var notesText: AttributedString? { loader.notesText }
     private var canEdit: Bool { DetailsLoadState.canEdit(detailsCanEditPersonal: details?.canEditPersonal) }
     @State private var editingGoogle = false
+    @Environment(\.planEditorPresented) private var planEditorPresented
     #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
     @ObservedObject private var noteStore = VoiceNoteStore.shared
     #endif
@@ -193,6 +194,8 @@ struct MacEventInspectorView: View {
                 apply: { $0(&loader) }
             )
         }
+        .onChange(of: editingGoogle) { _, active in planEditorPresented?.wrappedValue = active }
+        .onDisappear { if editingGoogle { planEditorPresented?.wrappedValue = false } }
         .sheet(isPresented: $editingGoogle) {
             GoogleCalendarEventView(meeting: meeting) {
                 Task {

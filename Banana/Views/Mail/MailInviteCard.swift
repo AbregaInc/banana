@@ -96,7 +96,14 @@ private enum MailInviteAnswerError: LocalizedError {
 }
 
 struct MailInviteCard: View {
-    let account: String
+    let conversation: MailConversationID
+    let sample: Bool
+    private var account: String { conversation.account }
+    @Environment(\.mailDayInspector) private var dayInspector
+    @State private var sheetDay: MailInvitationDay?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var isCounter: Bool { invite.method == .counter || (invite.method == .reply && invite.proposedStart != nil) }
+    @ObservedObject private var network = NetworkMonitor.shared
     let invite: MailInvite
     var me: Set<String> = []
     let calendar: MailInviteCalendar
@@ -128,7 +135,26 @@ struct MailInviteCard: View {
             }
         }
         }
+        .sheet(item: $sheetDay) { day in
+            NavigationStack {
+                MailInviteAvailability(invitation: day)
+                    .navigationTitle("Availability")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { SheetClose(id: "mail.day.close") { sheetDay = nil } }
+                    .toastHost(edge: .top)
+                    .safeAreaInset(edge: .bottom) {
+                        sheetResponses
+                            .padding(DS.Space.l)
+                            .disabled(!network.isOnline)
+                    }
+            }
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+            #if os(macOS)
+            .frame(minWidth: 380, minHeight: 440)
+            #endif
+        }
         .task(id: requestKey) {
+            sheetDay = nil
             chosen = nil
             acceptedProposal = false
             acceptingProposal = false
@@ -141,6 +167,56 @@ struct MailInviteCard: View {
             let found: MailInviteEvent? = if case .ready(let event) = lookup.phase, !event.isCancelled { event } else { nil }
             chosen = calendar.pendingAnswer(account, invite.uid, recurrenceID, found?.infoID) ?? found?.response
         }
+    }
+
+    @ViewBuilder private var sheetResponses: some View {
+        switch lookup.phase {
+        case .ready(let event) where event.isCancelled:
+            EmptyView()
+        case .ready(let event) where !event.isCopy || !answersByEmail:
+            replyActions(event)
+        default:
+            if answersByEmail {
+                let title = invite.summary?.isEmpty == false ? invite.summary ?? "Invitation" : "Invitation"
+                responseButtons { sendByEmail($0, title: title) }
+            }
+        }
+    }
+
+    @ViewBuilder private func replyActions(_ event: MailInviteEvent) -> some View {
+        if isCounter { proposalButtons(event) }
+        else { responseButtons { send($0, event) } }
+    }
+
+    private func responseButtons(_ respond: @escaping (GoogleCalendarRSVP) -> Void) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: DS.Space.s))
+            : AnyLayout(HStackLayout(spacing: DS.Space.s))
+        return layout {
+            answer("Yes", .accepted) { respond(.accepted) }
+            answer("No", .declined) { respond(.declined) }
+            answer("Maybe", .tentative) { respond(.tentative) }
+        }
+    }
+
+    private func dateButton(start: Date, end: Date?, allDay: Bool, event: MailInviteEvent?, uncertain: Bool, proposed: Bool = false) -> some View {
+        Button {
+            let day = MailInvitationDay(conversation: conversation, start: start, end: end, allDay: allDay,
+                                        proposed: proposed, uncertain: uncertain, zone: invite.timeZone, event: event, sample: sample)
+            if let dayInspector { dayInspector.wrappedValue = day } else { sheetDay = day }
+        } label: {
+            HStack(spacing: DS.Space.xs) {
+                Text(when(start: start, end: end, isAllDay: allDay))
+                    .multilineTextAlignment(.leading)
+                Image(systemName: "chevron.forward").font(.caption).accessibilityHidden(true)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(minHeight: DS.Mail.controlTarget, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Check calendar availability")
+        .accessibilityIdentifier("mail.invite.time")
     }
 
     private var answersByEmail: Bool {
@@ -163,10 +239,9 @@ struct MailInviteCard: View {
                         .font(.headline)
                         .lineLimit(2)
                     if let start {
-                        Text(when(start: start, end: invite.start == nil ? copy?.end : invite.end,
-                                  isAllDay: invite.start == nil ? copy?.isAllDay == true : invite.isAllDay))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        dateButton(start: start, end: invite.start == nil ? copy?.end : invite.end,
+                                   allDay: invite.start == nil ? copy?.isAllDay == true : invite.isAllDay,
+                                   event: copy, uncertain: invite.start != nil && invite.timesUncertain)
                     }
                 }
                 if lookup.phase == .failed {
@@ -175,11 +250,7 @@ struct MailInviteCard: View {
                         .accessibilityIdentifier("mail.invite.retry")
                 }
             }
-            HStack(spacing: DS.Space.s) {
-                answer("Yes", .accepted) { sendByEmail(.accepted, title: title) }
-                answer("No", .declined) { sendByEmail(.declined, title: title) }
-                answer("Maybe", .tentative) { sendByEmail(.tentative, title: title) }
-            }
+            responseButtons { sendByEmail($0, title: title) }
         }
         .padding(DS.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -250,10 +321,9 @@ struct MailInviteCard: View {
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(2)
                     }
-                    if let whenText {
-                        Text(whenText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    if let start = invite.start {
+                        dateButton(start: start, end: invite.end, allDay: invite.isAllDay, event: nil,
+                                   uncertain: invite.timesUncertain)
                     }
                     Text("Not in your calendar yet")
                         .font(.caption)
@@ -280,7 +350,6 @@ struct MailInviteCard: View {
 
     @ViewBuilder
     private func card(_ event: MailInviteEvent) -> some View {
-        let isCounter = invite.method == .counter || (invite.method == .reply && invite.proposedStart != nil)
         let titleText = (invite.summary?.isEmpty == false ? invite.summary! : nil)
             ?? (event.title.isEmpty ? (isCounter ? "Proposed new time" : "Invitation") : event.title)
         VStack(alignment: .leading, spacing: DS.Space.m) {
@@ -300,18 +369,16 @@ struct MailInviteCard: View {
                         .lineLimit(2)
                     if isCounter, let start = invite.proposedStart {
                         let end = invite.proposedEnd ?? start.addingTimeInterval(max(60, event.end.timeIntervalSince(event.start)))
-                        Text(when(start: start, end: end, isAllDay: event.isAllDay))
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
+                        dateButton(start: start, end: end, allDay: event.isAllDay,
+                                   event: event, uncertain: invite.timesUncertain, proposed: true)
                         if start != event.start {
                             Text("Currently \(when(event))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     } else {
-                        Text(when(event))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        dateButton(start: event.start, end: event.end, allDay: event.isAllDay,
+                                   event: event, uncertain: false)
                     }
                     if isCounter, let comment = invite.comment, !comment.isEmpty {
                         Text(comment)
@@ -321,15 +388,7 @@ struct MailInviteCard: View {
                     }
                 }
             }
-            if isCounter {
-                proposalButtons(event)
-            } else {
-                HStack(spacing: DS.Space.s) {
-                    answer("Yes", .accepted) { send(.accepted, event) }
-                    answer("No", .declined) { send(.declined, event) }
-                    answer("Maybe", .tentative) { send(.tentative, event) }
-                }
-            }
+            replyActions(event)
         }
         .padding(DS.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -379,10 +438,7 @@ struct MailInviteCard: View {
     }
 
     private func when(start: Date, end: Date?, isAllDay: Bool) -> String {
-        let day = start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
-        if isAllDay { return day }
-        if let end { return "\(day) \u{00B7} \(TimeRangeText.compact(start, end))" }
-        return "\(day) \u{00B7} \(start.formatted(date: .omitted, time: .shortened))"
+        AvailabilityTimeText.period(start: start, end: end, allDay: isAllDay, day: .weekday)
     }
 
     @ViewBuilder

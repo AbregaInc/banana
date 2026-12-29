@@ -1,24 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-struct MailSendLaterButton: View {
-    @ObservedObject var model: MailComposerModel
-
-    var body: some View {
-        Button { model.toggleTimePicker() } label: {
-            Image(systemName: model.schedule == nil ? "clock" : "clock.fill")
-                .frame(width: DS.Row.minHeight, height: DS.Mail.header)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .composerShortcut("l", [.command, .shift])
-        .disabled(!model.isReady)
-        .accessibilityLabel(MailScheduleCopy.sendLater)
-        .accessibilityIdentifier(MailID.composerSendLater)
-        .help("\(MailScheduleCopy.sendLater) (\u{21E7}\u{2318}L)")
-    }
-}
-
 struct MailSendLaterPanel: View {
     @ObservedObject var model: MailComposerModel
 
@@ -30,15 +12,14 @@ struct MailSendLaterPanel: View {
             }
             if let line = model.scheduleLine {
                 HStack(spacing: DS.Space.s) {
-                    Image(systemName: "clock").foregroundStyle(DS.Palette.info)
-                    Text(line).font(.callout).monospacedDigit()
+                    Image(systemName: "clock").foregroundStyle(DS.Palette.quietText)
+                    Text(line).font(.callout).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     Button { model.clearSchedule() } label: {
                         Image(systemName: "xmark")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: DS.Mail.glyphSlot, height: DS.Mail.glyphSlot)
-                            .contentShape(Rectangle())
+                            .foregroundStyle(DS.Palette.quietText)
+                            .mailSymbolTarget()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(MailScheduleCopy.clear)
@@ -71,10 +52,11 @@ struct MailTimePickerPanel<Extra: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: DS.Space.s) {
-                Image(systemName: "clock").foregroundStyle(.secondary)
+                Image(systemName: "clock").foregroundStyle(DS.Palette.quietText)
                 TextField(MailScheduleCopy.pickerPrompt, text: $picker.text)
                     .textFieldStyle(.plain)
                     .focused($isTyping)
+                    .frame(minHeight: DS.Mail.controlTarget)
                     .onSubmit { if let date = picker.chosen() { choose(date) } }
                     .onKeyPress(.downArrow) {
                         picker.moveHighlight(by: 1)
@@ -89,44 +71,38 @@ struct MailTimePickerPanel<Extra: View>: View {
                         return .handled
                     }
                     .accessibilityLabel(picker.title)
+                    .accessibilityHint("For example, tomorrow at 9 AM or in two hours.")
                     .accessibilityIdentifier(MailID.timePickerField)
                 Button(action: close) {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(DS.Palette.quietText)
+                        .mailSymbolTarget()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")
             }
-            .padding(.horizontal, DS.Space.m)
-            .frame(height: DS.Row.minHeight)
+            .padding(.leading, DS.Space.m)
+            .frame(minHeight: DS.Mail.oneLineRow)
             MailDivider(axis: .horizontal)
             if picker.isPast {
                 Text(MailScheduleCopy.inThePast)
                     .font(.callout).foregroundStyle(DS.Palette.danger)
                     .padding(.horizontal, DS.Space.m)
-                    .frame(height: DS.Mail.oneLineRow, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: DS.Mail.oneLineRow, alignment: .leading)
                     .accessibilityIdentifier(MailID.timePickerPast)
             }
-            ForEach(Array(picker.rows.enumerated()), id: \.element.id) { index, row in
-                Button { choose(row.date) } label: {
-                    HStack(spacing: DS.Space.s) {
-                        Text(row.title).font(.callout).lineLimit(1)
-                        Spacer(minLength: DS.Space.s)
-                        Text(row.time).font(.callout).monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, DS.Space.m)
-                    .frame(height: DS.Mail.oneLineRow)
-                    .background(index == picker.highlighted && !picker.isPast ? DS.Palette.selection : .clear,
-                                in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(MailID.timePickerRow(row.id))
+            ViewThatFits(in: .horizontal) {
+                choices(stacked: false)
+                choices(stacked: true)
             }
+            .fixedSize(horizontal: false, vertical: true)
             extra
             if !picker.note.isEmpty {
                 MailDivider(axis: .horizontal)
                 Text(picker.note)
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(DS.Mail.composerDetail)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(DS.Space.m)
             }
@@ -144,6 +120,34 @@ struct MailTimePickerPanel<Extra: View>: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.timePicker)
+    }
+
+    private func choices(stacked: Bool) -> some View {
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.hair))
+            : AnyLayout(HStackLayout(spacing: DS.Space.s))
+        return VStack(spacing: 0) {
+            ForEach(Array(picker.rows.enumerated()), id: \.element.id) { index, row in
+                Button { choose(row.date) } label: {
+                    layout {
+                        Text(row.title).fixedSize(horizontal: !stacked, vertical: true)
+                        if !stacked { Spacer(minLength: 0) }
+                        Text(row.time).monospacedDigit().foregroundStyle(DS.Mail.composerDetail)
+                            .fixedSize(horizontal: !stacked, vertical: true)
+                    }
+                    .font(.callout)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, DS.Space.m)
+                    .padding(.vertical, stacked ? DS.Space.s : DS.Space.xs)
+                    .frame(maxWidth: .infinity, minHeight: DS.Mail.oneLineRow, alignment: .leading)
+                    .background(index == picker.highlighted && !picker.isPast ? DS.Palette.selection : .clear,
+                                in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(MailID.timePickerRow(row.id))
+            }
+        }
     }
 }
 

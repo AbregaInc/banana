@@ -15,7 +15,7 @@ declare function nativeDatabaseClose(id: number): string;
 
 declare function nativeCurrentClock(): string;
 declare function nativeModelStatus(): string;
-declare var nativeModelStart: (requestJson: string, callback: (rawResult: string) => void) => number;
+declare var nativeModelStart: (requestJson: string, callback: (rawResult: string) => void, previewOrigin?: string) => number;
 declare var nativeModelCancel: (id: number) => void;
 declare function nativeModelValidateSchema(schemaJson: string): string;
 declare var nativeToolStart: (requestJson: string, callback: (rawResult: string) => void) => string | number;

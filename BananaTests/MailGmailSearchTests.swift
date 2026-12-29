@@ -287,6 +287,24 @@ import GRDB
         XCTAssertTrue(asked.isEmpty)
     }
 
+    func testFileAndInvitationFiltersOnlyUseTheIndexThatKnowsThoseDetails() async throws {
+        let gmail = Gmail()
+        let (source, _) = try await source(gmail, held: [("t-local", "Budget review", 5000)])
+        for filter: MailFilter in [.files, .invites] {
+            let scope = MailScope(place: .search("budget"), filters: [filter])
+            XCTAssertTrue(scope.requiresDownloadedDetails)
+            XCTAssertFalse(scope.searchesProvider)
+            let (token, snapshots) = await watch(source, scope) { $0.remote == nil }
+            token.cancel()
+            XCTAssertNotNil(snapshots.last)
+            XCTAssertNil(snapshots.last?.remote)
+        }
+        let asked = await gmail.asked
+        XCTAssertTrue(asked.isEmpty)
+        XCTAssertTrue(MailScope(place: .search("budget"), filters: [.starred]).searchesProvider)
+        XCTAssertFalse(MailScope(place: .search("budget"), localSearchOnly: true).searchesProvider)
+    }
+
     func testDraftSearchOnAConnectedAccountReturnsLocalMatchesUntilProviderSearchIsChosen() async throws {
         let gmail = Gmail()
         let (source, _) = try await source(gmail, held: [("t-local", "Budget review", 5000)])

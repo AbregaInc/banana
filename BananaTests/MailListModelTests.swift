@@ -2820,6 +2820,96 @@ extension MailListModelTests {
         XCTAssertNil(h.row("D"), "Only the conversation under the cursor is held")
     }
 
+    func testSearchCountsDistinguishEmptyFromUnavailableAndPartialResults() {
+        for size in [0, 1, 20] {
+            let h = TriageHarness(scope: MailScope(place: .search("budget")), rows: size)
+            var shown = h.model.list.shown
+            shown.remote = .done(added: 0, more: false)
+            XCTAssertEqual(shown.searchCount, MailCount(value: size, isAtLeast: false))
+            XCTAssertEqual(shown.searchCountLabel, size == 1 ? "1 result" : "\(size) results")
+            for phase: MailRemoteSearch in [.pending, .offline, .failed] {
+                shown.remote = phase
+                XCTAssertEqual(shown.searchUnavailable, phase != .pending)
+                XCTAssertEqual(shown.searchCount, size == 0 ? nil : MailCount(value: size, isAtLeast: true))
+                XCTAssertEqual(shown.rows.count, size)
+            }
+            shown.remote = .done(added: 0, more: true)
+            shown.hasMore = false
+            XCTAssertEqual(shown.searchCount, size == 0 ? nil : MailCount(value: size, isAtLeast: true))
+            shown.hasMore = true
+            if size == 0 { XCTAssertNil(shown.searchCountLabel) }
+        }
+    }
+
+    func testSearchCanExpandAnEmptyFilteredChatPageOnlyOnceAndHonorsTheWindowLimit() {
+        let scope = MailScope(place: .search("notes"), filters: [.unread])
+        let cap = MailTuning.listStep + 12
+        let model = MailListModel(scope: scope, deviceName: "Phone", cap: cap) { _ in "" }
+        var page = MailListSnapshot(scope: scope, rows: [], total: MailCount(value: 0, isAtLeast: false),
+                                    hasMore: false, stillLoading: 0, isRebuilding: false, remote: nil,
+                                    coverage: nil, appliedThrough: 0, chatSearch: .checking)
+        model.handle(.snapshot(page))
+        XCTAssertNil(model.list.shown.searchCount)
+        XCTAssertEqual(model.list.shown.chatSearch, .checking)
+        XCTAssertTrue(model.handle(.searchMoreChats).isEmpty)
+        page.chatSearch = .more
+        page.hasMore = true
+        model.handle(.snapshot(page))
+        XCTAssertNil(model.list.shown.searchCount)
+        XCTAssertEqual(model.handle(.searchMoreChats), [.growTo(limit: cap)])
+        XCTAssertEqual(model.list.shown.chatSearch, .checking)
+        XCTAssertTrue(model.handle(.searchMoreChats).isEmpty)
+        model.handle(.snapshot(page, answersRequest: true))
+        XCTAssertEqual(model.list.shown.chatSearch, .limited)
+        XCTAssertNil(model.list.shown.searchCount)
+        XCTAssertTrue(model.handle(.searchMoreChats).isEmpty)
+        page.chatSearch = nil
+        page.hasMore = false
+        model.handle(.snapshot(page))
+        XCTAssertNil(model.list.shown.chatSearch)
+        XCTAssertEqual(model.list.shown.searchCountLabel, "0 results")
+    }
+
+    func testSearchEditingKeepsTheAccountAndFiltersAndStartsFromTheFirstPage() {
+        let place = MailScope(place: .search("budget"), filters: [.files, .unread], account: "noor@plan.example",
+                              before: TriageHarness.row("C", rank: 2).key, localSearchOnly: true)
+        let edited = place.editingSearch("budget update")
+        XCTAssertNil(edited.before)
+        XCTAssertEqual(edited.account, place.account)
+        XCTAssertEqual(edited.localSearchOnly, true)
+        XCTAssertEqual(edited.filters, place.filters)
+        let toggled = MailListModel.scope(toggling: .invites, in: edited)
+        XCTAssertEqual(toggled.filters, [.invites, .files, .unread])
+        XCTAssertEqual(MailListModel.scope(toggling: .invites, in: toggled), edited)
+    }
+
+    func testSearchKeepsAutomaticallyReadMatchesUntilRefresh() {
+        let h = TriageHarness(scope: MailScope(place: .search("update"), filters: [.unread]), rows: 20)
+        let initial = h.model.rows.map(\.id)
+        for letter in ["B", "G"] {
+            let id = h.id(letter)
+            h.send(.open(id))
+            h.send(.keptRead(id))
+            h.outside { rows in
+                if let index = rows.firstIndex(where: { $0.id == id }) { rows[index].isUnread = false }
+            }
+            h.send(.close)
+            h.send(.dropLeavingKept)
+            h.send(.move(.older))
+            XCTAssertTrue(h.model.isDimmed(id))
+            XCTAssertEqual(h.row(letter)?.isUnread, false)
+            XCTAssertEqual(h.model.rows.map(\.id), initial)
+            XCTAssertEqual(h.model.list.shown.searchCount?.value, initial.count)
+        }
+        h.send(.leave)
+        h.send(.enter)
+        XCTAssertEqual(h.model.rows.map(\.id), initial)
+        h.send(.refresh)
+        XCTAssertNil(h.row("B"))
+        XCTAssertNil(h.row("G"))
+        XCTAssertEqual(h.model.rows.count, 18)
+    }
+
     func testKeptReadRemainsDimmedWhileFocusedThenDropsWithoutTouchingCheckingRows() {
         let unreadScope = MailScope(place: .mailbox(.inbox), filters: [.unread])
         let h = TriageHarness(scope: unreadScope)

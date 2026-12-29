@@ -136,7 +136,8 @@ struct RootView: View {
                 let invitation = ProcessInfo.processInfo.arguments.contains("--event-editor-invite")
                 EventEditorPreviewHost(event: GoogleCalendarEvent.preview(
                     invitation: invitation,
-                    withGuests: ProcessInfo.processInfo.arguments.contains("--event-editor-guests")))
+                    withGuests: ProcessInfo.processInfo.arguments.contains("--event-editor-guests"),
+                    recurring: !ProcessInfo.processInfo.arguments.contains("--event-editor-single")))
             } else if ProcessInfo.processInfo.arguments.contains("--booking-preview") {
                 NavigationStack { BookingSettingsView() }.toastHost()
             } else if ProcessInfo.processInfo.arguments.contains("--calendar-settings-preview") {
@@ -620,12 +621,25 @@ struct RootView: View {
     }
     @State private var lastBody = AppSection.workouts
     @AppStorage(ShellRailVisibility.key) private var railShown = true
+    @State private var panelFit = PlanPanelLayout.inline
+    @State private var planInspectorWidth = ShellLayout.inspectorColumn
+    @State private var inspectingPlan = false
+    @State private var peekingRail = false
+
+    private var planRailPeek: PlanRailPeek? {
+        guard !bottomBarShell, railShown, inspectingPlan, panelFit == .tucked else { return nil }
+        return PlanRailPeek(presented: $peekingRail) {
+            AnyView(ShellSidebar(pages: shellPages, current: currentShellPage, open: openShellPage,
+                                 dismiss: { peekingRail = false }, allowsPlanPin: true))
+        }
+    }
 
     @ViewBuilder private var mainTabs: some View {
         HStack(spacing: 0) {
-            if !bottomBarShell, railShown {
+            if !bottomBarShell, railShown, planRailPeek == nil {
                 ShellSidebar(pages: shellPages, current: currentShellPage, open: openShellPage,
-                             bodyPages: sidebarBodyPages, bodyCurrent: sidebarBodyCurrent, openBody: openSidebarBody)
+                             bodyPages: sidebarBodyPages, bodyCurrent: sidebarBodyCurrent, openBody: openSidebarBody,
+                             allowsPlanPin: true)
                     .background(.regularMaterial)
                     .overlay(alignment: .trailing) { Divider() }
                     .transition(.move(edge: .leading))
@@ -634,7 +648,16 @@ struct RootView: View {
                 .environment(\.bodySidebarVisible, !bottomBarShell && railShown && currentShellPage == .body && sidebarBodyPages.count > 1)
                 .modifier(VerticalBarShellReader())
         }
-        .modifier(PageChromeHost(sidebar: showsSidebarSections, inspector: !bottomBarShell))
+        .environment(\.planRailPeek, planRailPeek)
+        .modifier(PageChromeHost(sidebar: showsSidebarSections, inspector: !bottomBarShell,
+                                 detailsSheet: panelFit == .sheet, inspectorWidth: $planInspectorWidth))
+        .modifier(PlanPanelSizer(railShown: railShown, inspector: planInspectorWidth, layout: $panelFit))
+        .onReceive(chrome.$workspacePanel.removeDuplicates()) { panel in
+            inspectingPlan = panel == .details
+        }
+        .onChange(of: planRailPeek == nil) { _, closed in
+            if closed { peekingRail = false }
+        }
         .onGeometryChange(for: ShellLayout.self) { ShellLayout.of(width: Double($0.size.width)) } action: { layout in
             if rootShell != layout {
                 rootShell = layout
@@ -1082,6 +1105,9 @@ private enum ShellTab: Hashable {
 private struct PageChromeHost: ViewModifier {
     let sidebar: Bool
     var inspector = false
+    var detailsSheet = false
+    var inspectorWidth: Binding<Double> = .constant(ShellLayout.inspectorColumn)
+    private var usesInspector: Bool { inspector && !(chrome.workspacePanel == .details && detailsSheet) }
     @Environment(\.weekSmartStore) private var smart
     @ObservedObject private var chrome = PageChrome.shared
     @ObservedObject private var shell = ShellNavigation.shared
@@ -1098,12 +1124,18 @@ private struct PageChromeHost: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.showsWorkspaceChat, inspector && chrome.showAssistant)
+            .environment(\.planPanelOccupied, chrome.workspacePanel != nil)
+            .environment(\.inspectedPlanID, chrome.workspacePanel == .details ? chrome.inspectedPlanEvent?.googleMeeting.id : nil)
             .inspector(isPresented: inspectorPresentation) {
                 HStack(spacing: 0) {
                     Divider().accessibilityHidden(true)
-                    if inspector { workspacePanel }
+                    if usesInspector { workspacePanel }
                 }
-                .inspectorColumnWidth(min: 320, ideal: 340, max: 420)
+                .inspectorColumnWidth(min: ShellLayout.inspectorBounds.lowerBound, ideal: ShellLayout.inspectorColumn,
+                                      max: ShellLayout.inspectorBounds.upperBound)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    if ShellLayout.inspectorBounds.contains(Double(width)) { inspectorWidth.wrappedValue = Double(width) }
+                }
             }
             .sheet(isPresented: planPanelSheet) {
                 if !chrome.showAssistant { workspacePanel }
@@ -1158,14 +1190,14 @@ private struct PageChromeHost: ViewModifier {
     }
 
     private var inspectorPresentation: Binding<Bool> {
-        Binding(get: { inspector && chrome.workspacePanel != nil }, set: { visible in
-            if inspector && !visible { setWorkspacePanel(nil) }
+        Binding(get: { usesInspector && chrome.workspacePanel != nil }, set: { visible in
+            if usesInspector && !visible { setWorkspacePanel(nil) }
         })
     }
 
     private var planPanelSheet: Binding<Bool> {
-        Binding(get: { !inspector && chrome.workspacePanel != nil && !chrome.showAssistant }, set: { visible in
-            if !inspector && !visible && !chrome.showAssistant { setWorkspacePanel(nil) }
+        Binding(get: { !usesInspector && chrome.workspacePanel != nil && !chrome.showAssistant }, set: { visible in
+            if !usesInspector && !visible && !chrome.showAssistant { setWorkspacePanel(nil) }
         })
     }
 
@@ -1182,7 +1214,7 @@ private struct PageChromeHost: ViewModifier {
                         await smart.store?.refreshAgenda()
                         await OccurrenceStore.shared.recompute()
                     }
-                }, close: { setWorkspacePanel(nil) })
+                }, close: { setWorkspacePanel(nil) }, editsInPlace: !usesInspector)
                 .id(event.id)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("shell.details.panel")
@@ -1284,7 +1316,8 @@ private struct EventEditorPreviewHost: View {
                 GoogleCalendarEventView(
                     meeting: MeetingInfo(start: event.start, end: event.end, coordinate: nil, address: nil,
                                          isVirtual: false, title: event.title, eventID: event.id),
-                    preloaded: event)
+                    preloaded: event,
+                    preloadedCalendars: ProcessInfo.processInfo.arguments.contains("--event-editor-unavailable") ? [] : nil)
             }
     }
 }

@@ -32,11 +32,34 @@ enum MailBodyLayout: Equatable, Sendable {
     var toggled: MailBodyLayout { self == .original ? .simplified : .original }
 }
 
+struct MailReadingPlace: Equatable {
+    let offset: CGFloat
+    let message: MailMessageID?
+    let progress: CGFloat
+
+    init(offset: CGFloat, viewport: CGFloat, frames: [MailMessageID: CGRect]) {
+        self.offset = offset
+        guard offset > 0, viewport > 0,
+              let hit = frames.filter({ $0.value.minY <= offset && offset < $0.value.maxY })
+                .max(by: { $0.value.minY < $1.value.minY }) else {
+            message = nil
+            progress = 0
+            return
+        }
+        message = hit.key
+        let distance = hit.value.height - viewport
+        progress = distance > 0 ? min(1, max(0, (offset - hit.value.minY) / distance)) : 0
+    }
+}
+
 @MainActor
 final class MailReaderModel: ObservableObject {
     let id: MailConversationID
     @Published private(set) var conversation: MailConversation?
-    @Published private(set) var bodies: [MailMessageID: MailBody] = [:]
+    @Published private(set) var bodies: [MailMessageID: MailBody] = [:] {
+        didSet { findRevision &+= 1 }
+    }
+    private(set) var findRevision = 0
     @Published private(set) var opening: (id: MailMessageID, body: MailBody, generation: UInt64)?
     func displayedBody(_ id: MailMessageID) -> MailBody? {
         opening?.id == id ? opening?.body : bodies[id]
@@ -101,7 +124,88 @@ final class MailReaderModel: ObservableObject {
         retryRemoteAction?()
     }
 
+    private var openedUnread = Set<MailMessageID>()
+    @Published private(set) var expanded = Set<MailMessageID>()
+    var returnAfterReply: MailReadingPlace?
+    var resumeAfterResize: MailReadingPlace?
+    var movedWhileAnswering = false
+    @Published var focusedMessage: MailMessageID?
+
+    var isLongThread: Bool { messages.count > 4 }
+
+    func canFold(_ message: MailMessageDisplay, replyingTo: MailMessageID?, match: MailMessageID?) -> Bool {
+        isLongThread && message.id != messages.first?.id && message.id != replyingTo && message.id != match
+            && message.delivery == nil && !message.isSenderUnverified && !openedUnread.contains(message.id)
+    }
+
+    func setExpanded(_ value: Bool, for id: MailMessageID) {
+        guard bodyStates[id] != nil, expanded.contains(id) != value else { return }
+        if value { expanded.insert(id) } else { expanded.remove(id) }
+    }
+
+    struct Matches: Equatable, Sendable {
+        var ids: [MailMessageID] = []
+        var quotes: Set<MailMessageID> = []
+        var incomplete = false
+
+        func status(at index: Int) -> String {
+            let count: String
+            if ids.isEmpty { count = "No matches" }
+            else if ids.count == 1 { count = "1 matching message" }
+            else { count = "\(min(ids.count - 1, max(0, index)) + 1) of \(ids.count) matching messages" }
+            return incomplete ? count + " · Downloaded text only" : count
+        }
+    }
+
+    func find(_ input: String) async -> Matches {
+        let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return Matches() }
+        let messages = self.messages
+        let bodies = self.bodies
+        let task = Task.detached(priority: .userInitiated) {
+            var result = Matches()
+            for message in messages {
+                if Task.isCancelled { break }
+                let text: MailText?
+                var hidden: Range<Int>?
+                switch bodies[message.id] {
+                case .text(let body, let start, let notices)?:
+                    text = body
+                    hidden = MailQuoteFolding.hiddenRange(in: body.blocks, from: start, expanded: false,
+                                                          entireTail: MailOutgoingDraft.draftID(message.id) != nil)
+                    if notices.contains(.truncated) || notices.contains(.tooLarge) { result.incomplete = true }
+                case .designed(_, _, _, let plain, let notices)?:
+                    text = plain
+                    if notices.contains(.truncated) || notices.contains(.tooLarge) { result.incomplete = true }
+                case .notOnDevice?, nil:
+                    result.incomplete = true
+                    text = nil
+                }
+                let fields = [message.sender, message.senderAddress, message.firstLine] + message.files.map(\.name)
+                let index = text?.blocks.firstIndex { MailAttributedText.plain($0.runs).localizedStandardContains(query) }
+                if index != nil || fields.contains(where: { $0.localizedStandardContains(query) }) {
+                    result.ids.append(message.id)
+                    if let index, hidden?.contains(index) == true { result.quotes.insert(message.id) }
+                }
+            }
+            return result
+        }
+        return await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+    }
+
     var scrollOffset: CGFloat = 0
+    var visibleHeight: CGFloat = 0
+    private var messageFrames: [MailMessageID: CGRect] = [:]
+
+    var place: MailReadingPlace {
+        MailReadingPlace(offset: scrollOffset, viewport: visibleHeight, frames: messageFrames)
+    }
+
+    func measure(_ frame: CGRect, message: MailMessageID) {
+        if frame.height > 0, frame.width > 0, bodyStates[message] != nil {
+            messageFrames[message] = frame
+        }
+    }
 
     private let source: MailSource
     private var observation: MailObservation?
@@ -185,7 +289,14 @@ final class MailReaderModel: ObservableObject {
         bodyStates.removeAll(keepingCapacity: true)
         let ordered = MailReadingOrder.newestFirst(conversation?.messages ?? [])
         let visible = ordered.filter { ($0.draft == nil && !$0.isUnsentDraft) || $0.delivery != nil }
-        for message in visible { bodyStates[message.id] = message.body }
+        findRevision &+= 1
+        for message in visible {
+            bodyStates[message.id] = message.body
+            if message.isUnread { openedUnread.insert(message.id) }
+        }
+        openedUnread.formIntersection(bodyStates.keys)
+        messageFrames = messageFrames.filter { bodyStates[$0.key] != nil }
+        if !expanded.isSubset(of: bodyStates.keys) { expanded.formIntersection(bodyStates.keys) }
         if let current = opening, current.id != visible.first?.id || bodyStates[current.id] != oldStates[current.id] {
             opening = nil
         }

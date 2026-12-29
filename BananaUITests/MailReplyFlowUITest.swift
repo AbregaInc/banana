@@ -154,13 +154,13 @@ final class MailReplyFlowUITest: XCTestCase {
         let style = any(MailID.composerReplyStyle).label
         XCTAssertTrue(style.localizedCaseInsensitiveContains("all"), "the composer shows it answers everyone: \(style)")
         any(MailID.composerBody).typeText("Test draft")
-        let answered = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Good catch, Jane")).firstMatch
-        let grip = answered.exists ? answered : any(MailID.conversationTitle)
+        let grip = any(MailID.composerHandle)
+        XCTAssertTrue(grip.isHittable)
         let from = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 420)))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 240)))
         let marker = any(MailID.draftMarker)
-        let folded = any(MailID.composerFolded)
-        XCTAssertTrue(marker.waitForExistence(timeout: 5) || folded.exists, app.debugDescription)
+        XCTAssertTrue(marker.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(any(MailID.composerFolded).exists)
         Thread.sleep(forTimeInterval: 1)
         keep("reply-field-draft-kept")
     }

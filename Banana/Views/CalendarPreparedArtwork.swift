@@ -46,6 +46,30 @@ struct CalendarPreparedArtwork: View {
     }
 
     var body: some View {
+        artwork
+            .overlay(alignment: .leading) {
+                if paint.ribbons.count == 1 && !paint.tentative {
+                    Capsule()
+                        .fill(paint.tint)
+                        .frame(width: DS.Event.spineWidth)
+                        .padding(.leading, 1)
+                        .padding(.vertical, DS.Space.hair)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay {
+                if paint.selected || paint.emphasis == .current {
+                    RoundedRectangle(cornerRadius: DS.Radius.block, style: .continuous)
+                        .strokeBorder(paint.selected || environment.colorSchemeContrast == .increased
+                            ? Color.primary : DS.Event.currentOutline, lineWidth: paint.selected ? 2 : 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+
+    @ViewBuilder private var artwork: some View {
         if Self.enabled && paint.isEvent {
             GeometryReader { geometry in
                 let key = CalendarArtworkRasterRequest(paint: paint, size: geometry.size,

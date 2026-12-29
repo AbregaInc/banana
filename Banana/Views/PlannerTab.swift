@@ -65,6 +65,7 @@ struct PlanPeriodMenu: View {
     var datesPlace = DatesPlace.beside
     var fills = false
     var labelWidth: CGFloat?
+    var visibleDays: Int? = nil
     enum DatesPlace: Hashable { case beside, under, hidden }
     @AppStorage("planMode") private var mode: PlanMode = .day
     #if os(macOS)
@@ -96,6 +97,11 @@ struct PlanPeriodMenu: View {
         }
     }
 
+    private var pagingHint: String {
+        guard mode == .week, let visibleDays, visibleDays < 7 else { return "" }
+        return "\(visibleDays) days visible. Previous and Next move one week."
+    }
+
     private func name(_ choice: Choice) -> String {
         switch choice {
         case .day: PlanMode.day.title
@@ -115,6 +121,7 @@ struct PlanPeriodMenu: View {
         }
         .environment(\.layoutClass, datesPlace == .under ? .compact : .regular)
         .accessibilityValue(dates)
+        .accessibilityHint(pagingHint)
         #if os(macOS)
         .help("Day, several days or week (D, 2–7, W)")
         #endif
@@ -221,6 +228,7 @@ struct MacPeriodPagingControls<Mode: View>: View {
 struct PlanPagingToolbar<Accessory: View>: ToolbarContent {
     let days: Int
     let dates: String
+    var visibleDays: Int? = nil
     let day: Date
     let isCurrent: Bool
     let step: (Int) -> Void
@@ -235,7 +243,7 @@ struct PlanPagingToolbar<Accessory: View>: ToolbarContent {
         }
         ToolbarSpacer(.fixed, placement: .topBarLeading)
         ToolbarItemGroup(placement: .topBarLeading) {
-            PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true, labelWidth: 152)
+            PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true, labelWidth: 152, visibleDays: visibleDays)
             HStack(spacing: DS.Space.s) { accessory }.fixedSize()
         }
     }
@@ -292,5 +300,110 @@ struct PlanModePicker: View {
 
     var body: some View {
         PageSwitch(label: "View", selection: $mode, choices: PlanMode.allCases, title: \.title, fills: fills, widest: widest)
+    }
+}
+
+struct PlanAgendaToggle: View {
+    @Binding var agenda: PlanDayAgenda
+
+    var body: some View {
+        if agenda.hasRoom {
+            Toggle(isOn: $agenda.requested) {
+                Label("Agenda", systemImage: "list.bullet")
+            }
+            .accessibilityIdentifier("plan.agenda.toggle")
+        }
+    }
+}
+
+struct PlanAgendaPanel: ViewModifier {
+    @Binding var agenda: PlanDayAgenda
+    let dayMode: Bool
+    let items: [Occurrence]
+    let tint: (Occurrence) -> Color
+    let activate: (Occurrence) -> Void
+    @Environment(\.planPanelOccupied) private var occupied
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width = 0.0
+
+    func body(content: Content) -> some View {
+        let fits = PlanDayAgenda.fits(width: width, day: dayMode, occupied: occupied,
+                                      accessibilityText: typeSize.isAccessibilitySize)
+        HStack(spacing: 0) {
+            content.frame(maxWidth: .infinity)
+            if fits, agenda.requested {
+                Divider()
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Agenda").font(.headline).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button { agenda.requested = false } label: {
+                            Image(systemName: "xmark")
+                                .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Close agenda")
+                    }
+                    .padding(.leading, DS.Space.l)
+                    .padding(.trailing, DS.Space.xs)
+                    Divider()
+                    List(items.sorted(by: Occurrence.planningOrder)) { item in
+                        if opens(item) {
+                            Button { activate(item) } label: { row(item) }
+                                .buttonStyle(.plain)
+                        } else {
+                            row(item)
+                        }
+                    }
+                    .listStyle(.plain)
+                    .overlay {
+                        if items.isEmpty { ContentUnavailableView("Nothing scheduled", systemImage: "calendar") }
+                    }
+                }
+                .frame(width: 302)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("plan.agenda")
+            }
+        }
+        .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { width = $0 }
+        .onChange(of: fits, initial: true) { _, fits in
+            if agenda.hasRoom != fits { agenda.hasRoom = fits }
+        }
+    }
+
+    private func opens(_ item: Occurrence) -> Bool {
+        if item.pendingWriteID != nil { return item.syncState == .failed }
+        switch item.behavior {
+        case .task: return item.reminderID != nil
+        case .event, .allDay: return item.meeting?.eventID != nil
+        case .cue: return item.routineID != nil
+        case .alarm, .block: return false
+        }
+    }
+
+    private func row(_ item: Occurrence) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+            Image(systemName: item.skipped ? "xmark.circle" : item.completed ? "checkmark.circle.fill" : item.icon)
+                .foregroundStyle(tint(item))
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Text(item.title).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                if item.behavior == .allDay {
+                    Text("All day").font(.subheadline).foregroundStyle(.secondary)
+                } else if item.hasScheduledTime {
+                    Text(item.end.map { TimeRangeText.compact(item.start, $0) } ?? TimeRangeText.time(item.start))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            if let sync = item.syncState { EventSyncBadge(state: sync) }
+        }
+        .padding(.vertical, DS.Space.xs)
+        .frame(minHeight: DS.Row.minHeight)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(CalendarEventAccessibility.state(of: item))
     }
 }

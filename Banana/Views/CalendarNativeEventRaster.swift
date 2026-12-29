@@ -3,9 +3,17 @@ import CoreText
 import Foundation
 
 enum CalendarNativeEventRaster {
+    static let iconAdvance: CGFloat = 13
+    static func leadingInset(ribbons: Int) -> CGFloat { 8 + (ribbons > 1 ? 9 : 0) }
+
     struct Text {
         let value: NSAttributedString
         let maximumLines: Int
+
+        func fits(_ width: CGFloat) -> Bool {
+            let line = CTLineCreateWithAttributedString(value)
+            return CTLineGetTypographicBounds(line, nil, nil, nil) <= Double(width)
+        }
     }
     struct Request {
         let size: CGSize
@@ -29,6 +37,9 @@ enum CalendarNativeEventRaster {
         let strikeThrough: Bool
         var redacted = false
         var subtitleIcon: CGImage? = nil
+        var trailingInset: CGFloat = 4
+        var verticalInset: CGFloat? = nil
+        var rowSpacing: CGFloat = 1
     }
     enum Failure: Error { case invalidDimensions, exceedsBudget, allocation }
 
@@ -76,8 +87,8 @@ enum CalendarNativeEventRaster {
             }
         }
         if request.redacted && request.textVisible {
-            let inset: CGFloat = 8 + (request.ribbons.count > 1 ? 9 : 0)
-            let available = max(0, size.width - inset - 4)
+            let inset = leadingInset(ribbons: request.ribbons.count)
+            let available = max(0, size.width - inset - request.trailingInset)
             for (index, fraction) in [CGFloat(0.8), 0.6, 0.7].enumerated() {
                 let y = CGFloat(index) * 15 + 4
                 guard y + 8 <= size.height else { break }
@@ -89,10 +100,10 @@ enum CalendarNativeEventRaster {
                 context.fillPath()
             }
         } else if request.textVisible {
-            let inset: CGFloat = 8 + (request.ribbons.count > 1 ? 9 : 0)
-            var leading = request.rightToLeft ? 4 : inset
-            var available = max(0, size.width - inset - 4)
-            let initialY: CGFloat = request.centerSingleLine ? 0 : (request.desktop ? 4 : (size.height < 16 ? 0 : 2))
+            let inset = leadingInset(ribbons: request.ribbons.count)
+            var leading = request.rightToLeft ? request.trailingInset : inset
+            var available = max(0, size.width - inset - request.trailingInset)
+            let initialY: CGFloat = request.verticalInset ?? (request.centerSingleLine ? 0 : (request.desktop ? 4 : (size.height < 16 ? 0 : 2)))
             var icons: [CGImage] = []
             if let icon = request.icon { icons.append(icon) }
             if let warning = request.warning { icons.append(warning) }
@@ -103,8 +114,8 @@ enum CalendarNativeEventRaster {
                 context.translateBy(x: iconX, y: iconY + 9); context.scaleBy(x: 1, y: -1)
                 context.draw(image, in: CGRect(x: 0, y: 0, width: 9, height: 9))
                 context.restoreGState()
-                if !request.rightToLeft { leading += 13 }
-                available = max(0, available - 13)
+                if !request.rightToLeft { leading += iconAdvance }
+                available = max(0, available - iconAdvance)
             }
             let title = CalendarNativeText(request.title.value, width: available,
                 maximumLines: request.title.maximumLines)
@@ -124,14 +135,14 @@ enum CalendarNativeEventRaster {
                 }
                 context.strokePath(); context.restoreGState()
             }
-            y += title.height + 1
-            let metaX: CGFloat = request.rightToLeft ? 4 : inset
-            let metaWidth = max(0, size.width - inset - 4)
+            y += title.height + request.rowSpacing
+            let metaX: CGFloat = request.rightToLeft ? request.trailingInset : inset
+            let metaWidth = max(0, size.width - inset - request.trailingInset)
             for (index, text) in [request.subtitle, request.location].enumerated() {
                 guard let text else { continue }
                 let icon = index == 0 ? request.subtitleIcon : nil
-                let textX = metaX + (icon != nil && !request.rightToLeft ? 13 : 0)
-                let textWidth = max(0, metaWidth - (icon == nil ? 0 : 13))
+                let textX = metaX + (icon != nil && !request.rightToLeft ? iconAdvance : 0)
+                let textWidth = max(0, metaWidth - (icon == nil ? 0 : iconAdvance))
                 if let icon {
                     let iconX = request.rightToLeft ? metaX + metaWidth - 9 : metaX
                     context.saveGState()
@@ -142,7 +153,7 @@ enum CalendarNativeEventRaster {
                 let layout = CalendarNativeText(text.value, width: textWidth, maximumLines: text.maximumLines)
                 layout.draw(in: context, rect: CGRect(x: textX, y: y, width: textWidth,
                     height: max(0, size.height - y)), rightAligned: request.rightToLeft)
-                y += layout.height + 1
+                y += layout.height + request.rowSpacing
             }
         }
         func border(width: CGFloat, dash: [CGFloat]) {
@@ -156,9 +167,11 @@ enum CalendarNativeEventRaster {
         }
         if request.free { border(width: 1.5, dash: [4, 3]) }
         if request.tentative {
+            let edge = request.rightToLeft ? size.width - 5 : 0
+            context.clip(to: CGRect(x: edge, y: 3, width: 5, height: max(0, size.height - 6)))
             context.setLineDash(phase: 0, lengths: [])
             context.setLineWidth(1.5)
-            context.setStrokeColor(request.tint.copy(alpha: request.tint.alpha * 0.35)!)
+            context.setStrokeColor(request.tint)
             var x = -size.height
             while x < size.width {
                 context.move(to: CGPoint(x: x, y: size.height))

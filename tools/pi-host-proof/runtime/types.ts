@@ -76,7 +76,12 @@ export interface NativeModelResult {
   content: NativeContentPart[];
 }
 
-export type NativeGenerateFn = (request: NativeModelRequest, signal?: AbortSignal) => Promise<NativeModelResult>;
+export interface NativePreviewOrigin {
+  conversation: string;
+  input: string;
+}
+
+export type NativeGenerateFn = (request: NativeModelRequest, signal?: AbortSignal, origin?: NativePreviewOrigin) => Promise<NativeModelResult>;
 
 export type NativeToolInvoker = (
   request: { name: string; arguments: Record<string, any>; operationId?: string; deviceEvidenceOnly?: boolean },

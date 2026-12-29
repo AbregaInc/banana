@@ -51,6 +51,8 @@ enum MailAttachmentText {
     static let tooLargeToSend = MailToast(
         text: "Too large for Gmail, which takes \(limitWords). Remove one to send.", action: nil)
 
+    static let attaching = MailToast(text: "Still adding attachments", action: nil)
+
     static func removed(_ name: String) -> MailToast {
         MailToast(text: "Removed \u{201C}\(name)\u{201D}", action: .undo)
     }

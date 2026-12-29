@@ -990,6 +990,58 @@ final class VoiceTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(recordCalls, 3)
     }
 
+    #if BANANA_AI
+    @MainActor
+    func testInterruptedReplyAllowsAnotherSpokenQuestionInTheSameConversation() async throws {
+        let voice = VoiceSession()
+        var lifetime = AssistantSpokenLifetime()
+        let session = lifetime.session
+        let first = MockVoiceSpeechPlayer()
+        let next = MockVoiceSpeechPlayer()
+        var resumed: CheckedContinuation<Void, Never>?
+        var recordings = 0
+        var delivered = [String]()
+        voice.environment = VoiceEnvironment(
+            status: { .ready },
+            install: { _ in },
+            prepare: { _ in },
+            requestPermission: { true },
+            canRecord: { true },
+            record: { _ in
+                recordings += 1
+                if recordings == 1 { return "What changed?" }
+                if recordings == 2 { return "What is next?" }
+                try await Task.sleep(for: .seconds(20))
+                throw CancellationError()
+            },
+            makeSpeaker: { recordings == 1 ? first : next }
+        )
+        defer { voice.cancel() }
+        voice.start(conversation: true, onInterrupt: { _ = lifetime.interrupt(in: session) }) { question, push in
+            guard let revision = lifetime.current(in: session) else { throw VoiceFailure.changed }
+            delivered.append(question)
+            if delivered.count == 1 {
+                push("The meeting is later. ")
+                XCTAssertEqual(voice.phase, .waiting)
+                XCTAssertTrue(first.spoken.isEmpty)
+                push("The agenda is unchanged. ")
+                await withCheckedContinuation { resumed = $0 }
+                guard revision == lifetime.revision else { throw VoiceFailure.answer }
+                return "Obsolete response."
+            }
+            return "A reminder is next."
+        }
+        try await waitUntil { resumed != nil && voice.phase == .speaking }
+        voice.interruptReply()
+        resumed?.resume()
+        try await waitUntil { recordings == 3 && next.finishCount == 1 }
+        XCTAssertEqual(delivered, ["What changed?", "What is next?"])
+        XCTAssertTrue(first.stopped)
+        XCTAssertEqual(first.spoken, ["The meeting is later. The agenda is unchanged."])
+        XCTAssertEqual(next.spoken, ["A reminder is next."])
+    }
+    #endif
+
     @MainActor
     func testCancelledOrInterruptedSpeechIgnoresLateDeltasAndFinalAnswer() async throws {
         for (cancel, abort) in [(true, false), (false, false), (false, true)] {

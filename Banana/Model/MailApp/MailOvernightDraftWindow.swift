@@ -17,6 +17,31 @@ struct MailDraftNight {
     }
 }
 
+struct MailOvernightAccountRotation: Codable {
+    private let nightStart: Date
+    private let offset: Int
+
+    static func resume(_ data: Data?, night: MailDraftNight) -> Self {
+        guard let data, let saved = try? JSONDecoder().decode(Self.self, from: data),
+              saved.nightStart == night.start, saved.offset >= 0 else {
+            return Self(nightStart: night.start, offset: 0)
+        }
+        return saved
+    }
+
+    func order(_ accounts: [String]) -> [String] {
+        guard accounts.count > 1 else { return accounts }
+        let start = offset % accounts.count
+        return Array(accounts.dropFirst(start) + accounts.prefix(start))
+    }
+
+    func afterMemoryPause(count: Int) -> Data? {
+        guard count > 1 else { return nil }
+        let next = (offset % count + 1) % count
+        return try? JSONEncoder().encode(Self(nightStart: nightStart, offset: next))
+    }
+}
+
 struct MailOvernightScan: Codable {
     let nightStart: Date
     var before: MailOrderKey?

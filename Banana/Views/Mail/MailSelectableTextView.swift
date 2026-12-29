@@ -362,9 +362,7 @@ private enum MailSelectableRenderer {
         case .quote:
             UIFont.preferredFont(forTextStyle: .callout)
         case .preformatted:
-            UIFontMetrics(forTextStyle: .callout).scaledFont(
-                for: .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
-            )
+            DS.Mail.preformattedFont()
         case .fineprint:
             UIFont.preferredFont(forTextStyle: .caption1)
         default:

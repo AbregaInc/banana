@@ -79,36 +79,26 @@ private struct MailOneLineRow: View {
             MailUnreadDot(isUnread: display.isUnread)
             HStack(spacing: DS.Space.xs) {
                 if let face = display.face {
-                    MailRowFace(face: face, size: DS.Mail.faceInline, conversationID: conversationID)
-                        .overlay(alignment: .bottomTrailing) {
-                            if isWhatsApp {
-                                Image(systemName: "bubble.left.fill")
-                                    .font(.system(size: DS.Mail.faceInline * 0.42))
-                                    .foregroundStyle(DS.Palette.success)
-                                    .padding(1)
-                                    .background(.background, in: Circle())
-                            }
-                        }
+                    MailRowFace(face: face, inline: true, conversationID: conversationID)
                         .padding(.trailing, DS.Space.xs)
                 }
                 Text(display.who)
                     .fontWeight(display.isUnread ? .semibold : .regular)
                     .lineLimit(1)
-                if let count = display.count {
-                    Text("\(count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                }
+                if let count = display.count { MailRowCount(count: count) }
                 Spacer(minLength: 0)
             }
             .frame(width: DS.Mail.senderColumn)
-            (isWhatsApp
-             ? MailRowSnippet.text(display).foregroundStyle(.secondary)
-             : Text("\(subject)  \(MailRowSnippet.text(display).foregroundStyle(.secondary))"))
+            let snippet = MailRowSnippet.text(display).foregroundStyle(DS.Palette.quietText)
+            (isWhatsApp ? snippet : Text("\(subject)  \u{2068}\(snippet)\u{2069}"))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            MailGlyphs(display: display)
+            if display.statusCount > 0 { MailGlyphs(display: display) }
             Text(display.date)
-                .font(.footnote).monospacedDigit().foregroundStyle(.secondary)
-                .frame(width: DS.Mail.dateColumn, alignment: .trailing)
+                .font(.footnote).monospacedDigit().foregroundStyle(DS.Palette.quietText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: DS.Mail.dateColumn, alignment: .trailing)
         }
         .padding(.trailing, DS.Space.m)
         .frame(maxHeight: .infinity)
@@ -117,22 +107,24 @@ private struct MailOneLineRow: View {
     private var subject: Text {
         Text(display.subject)
             .fontWeight(display.isUnread ? .semibold : .regular)
-            .foregroundStyle(display.subjectIsPlaceholder ? .secondary : .primary)
+            .foregroundStyle(display.subjectIsPlaceholder ? DS.Palette.quietText : Color.primary)
     }
 }
 
 struct MailThreeLineRow: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     let display: MailRowDisplay
     var conversationID: MailConversationID? = nil
 
     private var isWhatsApp: Bool { conversationID?.isWhatsApp == true }
 
     var body: some View {
+        let tighterSpacing = textSize.isAccessibilitySize && !isWhatsApp
         HStack(alignment: .top, spacing: 0) {
             MailUnreadDot(isUnread: display.isUnread)
                 .frame(height: DS.Mail.face)
-            if let face = display.face {
-                avatar(face)
+            if let face = display.listPortrait(accessibilityText: textSize.isAccessibilitySize, isChat: isWhatsApp) {
+                MailRowFace(face: face, inline: false, conversationID: conversationID)
                     .padding(.trailing, DS.Space.m)
             }
             VStack(alignment: .leading, spacing: DS.Space.hair) {
@@ -140,50 +132,65 @@ struct MailThreeLineRow: View {
                     Text(display.who)
                         .font(.callout.weight(display.isUnread ? .semibold : .regular))
                         .lineLimit(1)
-                    if let count = display.count {
-                        Text("\(count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                    }
+                    if let count = display.count { MailRowCount(count: count) }
                     Spacer(minLength: DS.Space.s)
-                    Text(display.date).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                    Text(display.date).font(.footnote).monospacedDigit().foregroundStyle(DS.Palette.quietText)
+                        .lineLimit(1)
+                        .layoutPriority(1)
                 }
-                if !display.subject.isEmpty || display.hasAttachment || display.isInvitation || display.isStarred {
-                    HStack(spacing: DS.Space.s) {
+                if !display.subject.isEmpty || display.statusCount > 0 {
+                    HStack(spacing: tighterSpacing ? DS.Space.xs : DS.Space.s) {
                         Text(display.subject)
                             .font(.subheadline.weight(display.isUnread ? .medium : .regular))
-                            .foregroundStyle(display.subjectIsPlaceholder ? .secondary : .primary)
+                            .foregroundStyle(display.subjectIsPlaceholder ? DS.Palette.quietText : Color.primary)
                             .lineLimit(1)
-                        Spacer(minLength: 0)
-                        MailGlyphs(display: display)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if display.statusCount > 0 { MailGlyphs(display: display) }
                     }
                 }
                 MailRowSnippet.text(display)
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(isWhatsApp ? 2 : 1)
+                    .font(.subheadline).foregroundStyle(DS.Palette.quietText).lineLimit(isWhatsApp ? 2 : 1)
             }
-            .padding(.trailing, DS.Space.l)
+            .padding(.trailing, tighterSpacing ? DS.Space.m : DS.Space.l)
         }
         .padding(.top, DS.Space.s)
     }
+}
 
-    private func avatar(_ face: MailFace) -> some View {
-        MailRowFace(face: face, size: DS.Mail.face, conversationID: conversationID)
-            .overlay(alignment: .bottomTrailing) {
-                if isWhatsApp {
-                    Image(systemName: "bubble.left.fill")
-                        .font(.system(size: DS.Mail.face / 3))
-                        .foregroundStyle(DS.Palette.success)
-                        .padding(2)
-                        .background(.background, in: Circle())
-                }
-            }
+private struct MailRowCount: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(.caption)
+            .monospacedDigit()
+            .foregroundStyle(DS.Palette.quietText)
+            .lineLimit(1)
+            .layoutPriority(1)
+            .accessibilityLabel("\(count) messages")
     }
 }
 
 private struct MailRowFace: View {
     let face: MailFace
-    let size: CGFloat
+    let inline: Bool
     let conversationID: MailConversationID?
+    private var size: CGFloat { inline ? DS.Mail.faceInline : DS.Mail.face }
 
     var body: some View {
+        portrait.overlay(alignment: .bottomTrailing) {
+            if conversationID?.isWhatsApp == true {
+                Image(systemName: "bubble.left.fill")
+                    .font(.system(size: inline ? size * 0.42 : size / 3))
+                    .foregroundStyle(DS.Palette.success)
+                    .padding(inline ? DS.Space.hair / 2 : DS.Space.hair)
+                    .background(.background, in: Circle())
+                    .accessibilityLabel("WhatsApp")
+            }
+        }
+    }
+
+    @ViewBuilder private var portrait: some View {
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if let jid = conversationID?.whatsAppChatJID {
             MobileWhatsAppPortrait(jid: jid, size: size) { MailFaceView(face: face, size: size) }
@@ -228,6 +235,9 @@ struct MailUnreadDot: View {
             }
         }
         .frame(width: DS.Mail.gutter)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Unread")
+        .accessibilityHidden(!isUnread)
     }
 }
 
@@ -236,17 +246,21 @@ private struct MailGlyphs: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            slot("paperclip", on: display.hasAttachment)
-            slot("calendar", on: display.isInvitation)
-            slot("star.fill", on: display.isStarred, tint: DS.Mail.star)
+            if display.hasAttachment { slot("paperclip", "Has attachments") }
+            if display.isInvitation { slot("calendar", "Invitation") }
+            if display.isStarred { slot("star.fill", "Starred", tint: DS.Mail.star) }
         }
+        .frame(minWidth: DS.Mail.glyphSlot * CGFloat(display.statusCount))
+        .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func slot(_ symbol: String, on: Bool, tint: Color = .secondary) -> some View {
-        ZStack {
-            if on { Image(systemName: symbol).font(.footnote).foregroundStyle(tint) }
-        }
-        .frame(width: DS.Mail.glyphSlot)
+    private func slot(_ symbol: String, _ label: LocalizedStringKey, tint: Color = .secondary) -> some View {
+        Image(systemName: symbol)
+            .font(.footnote)
+            .foregroundStyle(tint)
+            .fixedSize()
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel(Text(label))
     }
 }
 

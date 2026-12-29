@@ -1,6 +1,33 @@
 #if !BANANA_PUBLIC
 import Foundation
 
+struct MailSearchTravel: Equatable, Sendable {
+    private(set) var tucked = false
+    private var last: Double?
+    private var travel = 0.0
+
+    mutating func begin(at offset: Double, alreadyTucked: Bool) {
+        tucked = alreadyTucked
+        last = max(0, offset)
+        travel = 0
+    }
+
+    mutating func move(to offset: Double, maximum: Double) -> Bool? {
+        guard let previous = last, offset.isFinite, maximum.isFinite else { return nil }
+        let position = max(0, min(offset, maximum))
+        last = position
+        let delta = position - min(previous, maximum)
+        if position < 5 || delta < 0 {
+            travel = 0
+            if tucked { tucked = false; return false }
+        } else if !tucked {
+            travel += delta
+            if travel >= 56 { tucked = true; return true }
+        }
+        return nil
+    }
+}
+
 enum MailPaging {
 
     static func bottomOverlayInset(viewBottom: Double, safeBottom: Double, overlayBottom: Double, overlayHeight: Double) -> Double {

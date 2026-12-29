@@ -6,6 +6,15 @@ enum MailReplyStyle: Equatable, Sendable {
     case reply, replyAll, forward
 }
 
+struct MailSendPresentation: Equatable, Sendable {
+    let scheduled: Bool
+    let offersArchive: Bool
+    let archives: Bool
+
+    var buttonTitle: String { scheduled ? MailScheduleCopy.schedule : "Send" }
+    var actionTitle: String { archives ? "Send and archive" : buttonTitle }
+}
+
 struct PendingSend: Equatable, Sendable {
     var draft: MailDraftID
     var host: MailConversationID
@@ -29,6 +38,11 @@ extension MailSession {
 
     var composer: MailComposerModel? { navigation.composer }
 
+    func focusComposer(_ field: MailComposerModel.Field? = nil) {
+        navigation.revealComposer()
+        composer?.askForFocus(field)
+    }
+
     func reply(_ style: MailReplyStyle, requestFocus: Bool = true) {
         if let id = model.open?.id ?? model.cursor, id.isWhatsApp {
             guard allowsChanges, style != .forward, requestFocus, composer == nil else { return }
@@ -38,8 +52,9 @@ extension MailSession {
         }
         guard allowsComposing else { explainComposingUnavailable(); return }
         if let composer {
-            if !composer.isForeign { composer.askForFocus(); return }
-            closeComposer()
+            if !composer.isForeign { focusComposer(); return }
+            requestCloseComposer()
+            guard self.composer == nil else { return }
         }
         let target: MailConversationID
         if let open = model.open?.id {
@@ -61,10 +76,11 @@ extension MailSession {
         guard allowsComposing else { explainComposingUnavailable(); return }
         if let composer {
             if !composer.isForeign, composer.replyToMessage == message, composer.replyStyle == style {
-                composer.askForFocus()
+                focusComposer()
                 return
             }
-            closeComposer()
+            requestCloseComposer()
+            guard self.composer == nil else { return }
         }
         beginReply(style, in: conversation, message: message)
     }
@@ -83,7 +99,7 @@ extension MailSession {
 
     func compose(requestFocus: Bool = true) {
         guard allowsComposing else { explainComposingUnavailable(); return }
-        if let composer { composer.askForFocus(); return }
+        if composer != nil { focusComposer(); return }
         if pane.isActive, model.open != nil { send(.close) }
         if let kept = keptNewDraft {
             begin(.continuing(kept), requestFocus: requestFocus)
@@ -119,8 +135,11 @@ extension MailSession {
         composer.load(recipient: recipient)
     }
 
-    func leaveNewMessage() {
-        if let composer, composer.host == nil { closeComposer() }
+    func prepareToOpen(_ conversation: MailConversationID) -> Bool {
+        guard let composer, composer.host != conversation else { return true }
+        guard prepareToLeaveComposer() else { return false }
+        if composer.host == nil { closeComposer() }
+        return true
     }
 
     func paneShows(_ id: MailConversationID?) {
@@ -131,7 +150,7 @@ extension MailSession {
     func typing(_ key: MailKey, shift: Bool, typed: String?, into composer: MailComposerModel) -> Bool {
         switch key {
         case .escape:
-            closeComposer()
+            if !composer.consumeEscape() { requestCloseComposer() }
             return true
         case .character(let character):
             guard !composer.failed else { return true }
@@ -146,7 +165,7 @@ extension MailSession {
         case .up, .down, .left, .right:
             break
         }
-        if !composer.failed, !composer.awaitingFocus { composer.askForFocus() }
+        if !composer.failed, !composer.awaitingFocus || navigation.dock?.isFolded == true { focusComposer() }
         return true
     }
 
@@ -154,6 +173,42 @@ extension MailSession {
         !text.isEmpty && !text.unicodeScalars.contains { scalar in
             CharacterSet.controlCharacters.contains(scalar) || (0xF700...0xF8FF).contains(scalar.value)
         }
+    }
+
+    func requestCloseComposer() {
+        if prepareToLeaveComposer() { closeComposer() }
+    }
+
+    func prepareToLeaveComposer() -> Bool {
+        guard let composer else { return true }
+        guard !composer.isResolving, !composer.isDiscarding, !composer.isChoosingFiles else { return false }
+        if !composer.files.pending.isEmpty {
+            navigation.revealComposer()
+            showToast(MailAttachmentText.attaching)
+        } else if composer.needsDiscardConfirmation {
+            navigation.revealComposer()
+            composer.confirmingDiscard = true
+        } else if !composer.typedAhead.isEmpty {
+            focusComposer(composer.focusRequest?.field)
+        } else if !composer.isReady, composer.hasContent {
+            navigation.revealComposer()
+            showToast(MailToast(text: "Opening draft", action: nil))
+        } else if composer.isChangingIdentity {
+            navigation.revealComposer()
+            showToast(MailToast(text: "Updating sender", action: nil))
+        } else if composer.editingLink {
+            navigation.revealComposer()
+            showToast(MailToast(text: "Finish editing the link first", action: nil))
+        } else if composer.timePicker != nil {
+            navigation.revealComposer()
+            showToast(MailToast(text: "Choose a send time or cancel", action: nil))
+        } else if composer.isReady, !composer.isEditingDisabled, let text = composer.unfinishedAddress() {
+            showToast(MailToastText.notAnAddress(text))
+            focusComposer(composer.problemField)
+        } else {
+            return true
+        }
+        return false
     }
 
     func closeComposer() {
@@ -181,7 +236,7 @@ extension MailSession {
     func discardComposer() {
         guard let composer, composer.canDiscard else { return }
         if composer.failed, composer.draftID == nil {
-            navigation.setComposer(nil)
+            requestCloseComposer()
             return
         }
         guard let request = composer.beginDiscard() else { return }
@@ -234,20 +289,55 @@ extension MailSession {
 
     @discardableResult
     func perform(_ chord: MailComposerChord) -> Bool {
-        guard let composer else { return false }
+        guard let composer, !composer.format.isPresentingSheet, !composer.isChoosingFiles else { return false }
         switch chord {
         case .send: sendComposer()
         case .sendAndDone: sendComposer(thenDone: true)
         case .discard: discardComposer()
-        case .sendLater: if composer.isReady { composer.toggleTimePicker() }
-        case .recipient(let field): composer.reveal(field)
-        case .format, .paragraph, .pastePlain, .attach: composer.chords.perform(chord)
+        case .sendLater:
+            if composer.isReady, composer.allowsScheduling {
+                let wasFolded = navigation.dock?.isFolded == true
+                navigation.revealComposer()
+                if !wasFolded || composer.timePicker == nil { composer.toggleTimePicker() }
+            }
+        case .recipient(let field):
+            navigation.revealComposer()
+            guard !composer.editingLink, composer.timePicker == nil else { return true }
+            composer.reveal(field)
+        case .attach:
+            guard !composer.isEditingDisabled, !composer.isResolving else { return true }
+            navigation.revealComposer()
+            if !composer.chords.perform(.attach) { composer.isChoosingFiles = true }
+        case .listMove: return composer.chords.perform(chord)
+        case .format, .paragraph, .pastePlain: composer.chords.perform(chord)
         }
         return true
     }
 
     func sendComposer(thenDone: Bool? = nil) {
-        guard let composer, composer.isReady, !composer.isDiscarding, !composer.discardRefused else { return }
+        guard composer?.attachmentQuestion == nil else { return }
+        sendComposer(thenDone: thenDone, confirmed: nil)
+    }
+
+    func confirmSendWithoutAttachment(_ question: MailComposerModel.AttachmentQuestion, in editor: MailComposerModel) {
+        guard composer === editor else { return }
+        editor.attachmentQuestion = nil
+        sendComposer(thenDone: question.archive, confirmed: question)
+    }
+
+    private func sendComposer(thenDone: Bool?, confirmed: MailComposerModel.AttachmentQuestion?) {
+        guard let composer, !composer.format.isPresentingSheet else { return }
+        guard composer.canAttemptSend else {
+            if !composer.files.pending.isEmpty {
+                navigation.revealComposer()
+                showToast(MailAttachmentText.attaching)
+            } else if composer.timePicker != nil || composer.editingLink {
+                navigation.revealComposer()
+            } else if !composer.typedAhead.isEmpty {
+                focusComposer(composer.focusRequest?.field)
+            }
+            return
+        }
         if let problem = composer.sendProblem() {
             switch problem {
             case .nothing: showToast(MailToastText.nothingToSend)
@@ -255,15 +345,24 @@ extension MailSession {
             case .notAnAddress(let text): showToast(MailToastText.notAnAddress(text))
             case .attachmentsTooLarge: showToast(MailAttachmentText.tooLargeToSend)
             }
-            composer.askForFocus(composer.problemField)
+            focusComposer(composer.problemField)
             return
         }
         if composer.schedulePassed(now: clock()) {
+            navigation.revealComposer()
             composer.clearSchedule()
             showToast(MailScheduleCopy.timePassed)
             return
         }
         let archives = sendWillArchive(composer, thenDone: thenDone)
+        let question = composer.attachmentCheck(archive: archives)
+        if let confirmed {
+            guard confirmed == question else { return }
+        } else if let question {
+            navigation.revealComposer()
+            composer.attachmentQuestion = question
+            return
+        }
         let host = composer.host
         guard let draft = composer.handOver() else { return }
         let nowMillis = Int64(clock().timeIntervalSince1970 * 1_000)
@@ -295,6 +394,12 @@ extension MailSession {
             return
         }
         sendAlone(draft)
+    }
+
+    func sendPresentation(_ composer: MailComposerModel) -> MailSendPresentation {
+        let available = sendWillArchive(composer, thenDone: true)
+        return MailSendPresentation(scheduled: composer.schedule != nil, offersArchive: available,
+                                    archives: available && navigation.archiveOnSend)
     }
 
     func sendWillArchive(_ composer: MailComposerModel, thenDone: Bool? = nil) -> Bool {
@@ -346,23 +451,26 @@ extension MailSession {
 
     func cancelSend(_ entry: MailUndoEntry) {
         guard case .send(let draft, _, _) = entry.kind else { return }
+        let request = navigation.advanceDraftRequest()
         cancelling = Task { @MainActor [weak self] in
             guard let self else { return }
             let succeeded = await self.source.cancelSend(draft)
             self.showToast(self.undoStack.outcome(cancelling: entry, succeeded: succeeded).toast)
-            self.reverseDone(of: entry)
+            let reopen = self.navigation.draftRequest == request && self.composer == nil
+            self.reverseDone(of: entry, restoreReading: reopen)
             if succeeded {
                 self.pendingDeliveryReceipts.removeValue(forKey: draft)
-                self.begin(.continuing(draft))
+                if reopen, self.composer == nil { self.begin(.continuing(draft)) }
             }
         }
     }
 
-    func reverseDone(of entry: MailUndoEntry) {
+    func reverseDone(of entry: MailUndoEntry, restoreReading: Bool = true) {
         guard case .send(_, _, let done) = entry.kind, done != nil else { return }
-        switchTo(entry.scope)
+        let restore = restoreReading && composer == nil
+        if restore { switchTo(entry.scope) }
         let answer = source.undo(entry.receipt)
-        run(model.handle(.restore(entry, through: answer.sequence)))
+        if restore { run(model.handle(.restore(entry, through: answer.sequence))) }
     }
 
     func settle() async {

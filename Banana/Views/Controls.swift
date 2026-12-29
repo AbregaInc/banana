@@ -88,13 +88,25 @@ extension View {
 
 struct ChoiceChip<Label: View>: View {
     @Binding var isOn: Bool
+    var size: ControlSize = .small
+    var neutralSelection = false
     @ViewBuilder var label: Label
 
     var body: some View {
+        if neutralSelection {
+            toggle
+                .tint(.primary)
+                .fontWeight(isOn ? .semibold : .regular)
+        } else {
+            toggle
+        }
+    }
+
+    private var toggle: some View {
         Toggle(isOn: $isOn) { label }
             .toggleStyle(.button)
             .buttonBorderShape(.capsule)
-            .controlSize(.small)
+            .controlSize(size)
     }
 }
 

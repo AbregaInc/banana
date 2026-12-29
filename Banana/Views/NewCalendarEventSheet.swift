@@ -10,6 +10,8 @@ struct NewCalendarEventSheet: View {
     @State private var title = ""
     @State private var eventStart: Date
     @State private var eventEnd: Date
+    @State private var startVisible = true
+    @State private var endVisible = true
     @State private var isAllDay = false
     @State private var location = ""
     @State private var structuredLocation: CalendarEventLocation?
@@ -295,6 +297,8 @@ struct NewCalendarEventSheet: View {
                 NavigationStack {
                     eventForm
                         .navigationTitle("New event")
+                        .navigationSubtitle(!isAllDay && (!startVisible || !endVisible)
+                            ? EventTimeEditor.title(start: normalizedStart, end: normalizedEnd) : "")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             SheetCancel { requestCancel() }
@@ -641,7 +645,9 @@ struct NewCalendarEventSheet: View {
                 DatePicker("Ends", selection: $eventEnd, displayedComponents: .date)
             } else {
                 momentField("Starts", selection: $eventStart)
+                    .onScrollVisibilityChange { startVisible = $0 }
                 momentField("Ends", selection: $eventEnd)
+                    .onScrollVisibilityChange { endVisible = $0 }
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
                     Text("Quick duration").fixedSize(horizontal: false, vertical: true)
                     ViewThatFits(in: .horizontal) {
@@ -881,6 +887,7 @@ struct CalendarDestinationPicker: View {
                             }
                         }
                         .accessibilityLabel("\(calendar.title), \(account.title)")
+                        .accessibilityAddTraits(selection == calendar.id ? .isSelected : [])
                     }
                 }
             }

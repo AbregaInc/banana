@@ -5,6 +5,133 @@ import UIKit
 import AppKit
 #endif
 
+@propertyWrapper
+private struct StoredAvailability: DynamicProperty {
+    @AppStorage(AvailabilityPreferences.Key.durationMinutes) private var duration = AvailabilityPreferences.defaultDurationMinutes
+    @AppStorage(AvailabilityPreferences.Key.dayCount) private var days = AvailabilityPreferences.defaultDayCount
+    @AppStorage(AvailabilityPreferences.Key.dayStartMinutes) private var start = AvailabilityPreferences.defaultDayStartMinutes
+    @AppStorage(AvailabilityPreferences.Key.dayEndMinutes) private var end = AvailabilityPreferences.defaultDayEndMinutes
+    @AppStorage(AvailabilityPreferences.Key.includeWeekends) private var weekends = AvailabilityPreferences.defaultIncludeWeekends
+    @AppStorage(AvailabilityPreferences.Key.bufferMinutes) private var buffer = AvailabilityPreferences.defaultBufferMinutes
+
+    var wrappedValue: AvailabilityRequest {
+        get {
+            AvailabilityPreferences.request(durationMinutes: duration, dayCount: days, dayStartMinutes: start,
+                                            dayEndMinutes: end, includeWeekends: weekends, bufferMinutes: buffer)
+        }
+        nonmutating set {
+            let old = wrappedValue
+            if newValue.duration != old.duration { duration = Int(newValue.duration / 60) }
+            if newValue.dayCount != old.dayCount { days = newValue.dayCount }
+            if newValue.dayStartMinutes != old.dayStartMinutes { start = newValue.dayStartMinutes }
+            if newValue.dayEndMinutes != old.dayEndMinutes { end = newValue.dayEndMinutes }
+            if newValue.includeWeekends != old.includeWeekends { weekends = newValue.includeWeekends }
+            if newValue.buffer != old.buffer { buffer = Int(newValue.buffer / 60) }
+        }
+    }
+
+    var projectedValue: Binding<AvailabilityRequest> {
+        Binding(get: { wrappedValue }, set: { wrappedValue = $0 })
+    }
+}
+
+@MainActor
+struct AvailabilityControls {
+    let request: Binding<AvailabilityRequest>
+
+    var length: some View {
+        Picker("Meeting length", selection: request.duration) {
+            ForEach(AvailabilityPreferences.durationOptions, id: \.self) {
+                Text(DS.duration(minutes: Double($0))).tag(TimeInterval($0 * 60))
+            }
+        }
+        .tint(.primary)
+    }
+
+    var days: some View {
+        Picker("Look ahead", selection: request.dayCount) {
+            ForEach(AvailabilityPreferences.dayCountOptions, id: \.self) {
+                Text(BookingText.horizon($0)).tag($0)
+            }
+        }
+        .tint(.primary)
+    }
+
+    var weekends: some View {
+        Toggle("Include weekends", isOn: request.includeWeekends)
+    }
+
+    @ViewBuilder var hours: some View {
+        clock("From", value: request.dayStartMinutes, choices: AvailabilityPreferences.dayStartMinutesOptions)
+        clock("Until", value: request.dayEndMinutes, choices: AvailabilityPreferences.dayEndMinutesOptions)
+        Picker("Gap around meetings", selection: request.buffer) {
+            ForEach(AvailabilityPreferences.bufferOptions, id: \.self) {
+                Text(BookingText.buffer($0)).tag(TimeInterval($0 * 60))
+            }
+        }
+        .tint(.primary)
+    }
+
+    private func clock(_ label: LocalizedStringKey, value: Binding<Int>, choices: [Int]) -> some View {
+        Picker(label, selection: value) {
+            ForEach(choices, id: \.self) { Text(Self.clockLabel($0)).tag($0) }
+        }
+        .tint(.primary)
+    }
+
+    static func clockLabel(_ minutes: Int) -> String {
+        ClockTime.date(minutes: minutes).formatted(date: .omitted, time: .shortened)
+    }
+
+    var summary: String {
+        let options = request.wrappedValue
+        let hours = Self.clockLabel(options.dayStartMinutes) + " – " + Self.clockLabel(options.dayEndMinutes)
+        return BookingText.horizon(options.dayCount) + " · " + hours
+    }
+
+    func apply(_ relaxation: AvailabilityRelaxation) {
+        request.wrappedValue = relaxation.applying(to: request.wrappedValue)
+    }
+}
+
+private struct AvailabilityPreview: View {
+    let controls: AvailabilityControls
+    let slots: [DateInterval]
+    let text: String
+
+    init(controls: AvailabilityControls, occurrences: [Occurrence]) {
+        self.controls = controls
+        let request = controls.request.wrappedValue
+        slots = AvailabilityFinder.freeSlots(busy: occurrences.compactMap(\.planBusyInterval), request: request,
+                                             now: Date(), calendar: .current)
+        text = slots.isEmpty ? "" : AvailabilityFinder.text(for: slots, request: request, timeZone: .current)
+    }
+
+    var body: some View {
+        if slots.isEmpty {
+            AvailabilityEmptyState(relaxation: AvailabilityFinder.nextRelaxation(for: controls.request.wrappedValue),
+                                   onApply: controls.apply)
+        } else {
+            Text(text)
+                .font(.callout)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("availability.preview")
+        }
+    }
+
+    func copy() -> Bool {
+        guard !text.isEmpty else { return false }
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        return true
+        #else
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+}
+
 struct AvailabilitySheet: View {
     var close: (() -> Void)? = nil
     @ObservedObject private var store = OccurrenceStore.shared
@@ -12,100 +139,27 @@ struct AvailabilitySheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    @AppStorage(AvailabilityPreferences.Key.durationMinutes) private var durationMinutes = AvailabilityPreferences.defaultDurationMinutes
-    @AppStorage(AvailabilityPreferences.Key.dayCount) private var dayCount = AvailabilityPreferences.defaultDayCount
-    @AppStorage(AvailabilityPreferences.Key.dayStartMinutes) private var dayStartMinutes = AvailabilityPreferences.defaultDayStartMinutes
-    @AppStorage(AvailabilityPreferences.Key.dayEndMinutes) private var dayEndMinutes = AvailabilityPreferences.defaultDayEndMinutes
-    @AppStorage(AvailabilityPreferences.Key.includeWeekends) private var includeWeekends = AvailabilityPreferences.defaultIncludeWeekends
-    @AppStorage(AvailabilityPreferences.Key.bufferMinutes) private var bufferMinutes = AvailabilityPreferences.defaultBufferMinutes
+    @StoredAvailability private var request: AvailabilityRequest
     @State private var copied = false
 
-    private var request: AvailabilityRequest {
-        AvailabilityPreferences.request(
-            durationMinutes: durationMinutes,
-            dayCount: dayCount,
-            dayStartMinutes: dayStartMinutes,
-            dayEndMinutes: dayEndMinutes,
-            includeWeekends: includeWeekends,
-            bufferMinutes: bufferMinutes
-        )
-    }
-
-    static func busyIntervals(in occurrences: [Occurrence]) -> [DateInterval] {
-        occurrences.compactMap { occurrence in
-            if occurrence.blocksWholeDay, let end = occurrence.end, end > occurrence.start {
-                return DateInterval(start: occurrence.start, end: end)
-            }
-            guard occurrence.hasScheduledTime, !occurrence.skipped else { return nil }
-            let isMeeting = occurrence.source == .external && occurrence.behavior == .event
-                && !occurrence.showsAsFree
-                && occurrence.meeting?.calendarBlocksTime != false
-            let isOwnBusyBlock = occurrence.isWritable && occurrence.writePolicy == .busy
-            guard isMeeting || isOwnBusyBlock else { return nil }
-            let end = occurrence.resolvedEnd
-            guard end > occurrence.start else { return nil }
-            return DateInterval(start: occurrence.start, end: end)
-        }
-    }
-
-    static func slots(for request: AvailabilityRequest, in occurrences: [Occurrence]) -> [DateInterval] {
-        AvailabilityFinder.freeSlots(busy: busyIntervals(in: occurrences), request: request,
-                                     now: Date(), calendar: .current)
-    }
-
     var body: some View {
-        let request = self.request
-        let slots = Self.slots(for: request, in: store.occurrences)
-        let text = slots.isEmpty ? "" : AvailabilityFinder.text(for: slots, request: request, timeZone: .current)
-        let relaxation = slots.isEmpty ? AvailabilityFinder.nextRelaxation(for: request) : nil
+        let controls = AvailabilityControls(request: $request)
+        let preview = AvailabilityPreview(controls: controls, occurrences: store.occurrences)
         NavigationStack {
             Form {
                 if booking.isAvailable, booking.shareURL != nil {
                     Section { CopyBookingLinkButton() }
                 }
                 Section {
-                    Picker("Meeting length", selection: $durationMinutes) {
-                        ForEach(AvailabilityPreferences.durationOptions, id: \.self) { Text(Self.lengthLabel($0)).tag($0) }
-                    }
-                    .tint(.secondary)
-                    Picker("Days", selection: $dayCount) {
-                        ForEach(AvailabilityPreferences.dayCountOptions, id: \.self) { Text(Self.dayCountLabel($0)).tag($0) }
-                    }
-                    .tint(.secondary)
-                    Toggle("Include weekends", isOn: $includeWeekends)
+                    controls.length
+                    controls.days
+                    controls.weekends
                 }
-                Section("Hours") {
-                    Picker("From", selection: $dayStartMinutes) {
-                        ForEach(AvailabilityPreferences.dayStartMinutesOptions, id: \.self) {
-                            Text(Self.clockLabel($0)).tag($0)
-                        }
-                    }
-                    .tint(.secondary)
-                    Picker("Until", selection: $dayEndMinutes) {
-                        ForEach(AvailabilityPreferences.dayEndMinutesOptions, id: \.self) {
-                            Text(Self.clockLabel($0)).tag($0)
-                        }
-                    }
-                    .tint(.secondary)
-                    Picker("Gap around meetings", selection: $bufferMinutes) {
-                        ForEach(AvailabilityPreferences.bufferOptions, id: \.self) {
-                            Text(Self.bufferLabel($0)).tag($0)
-                        }
-                    }
-                    .tint(.secondary)
-                }
+                Section("Hours") { controls.hours }
                 Section("Preview") {
-                    if slots.isEmpty {
-                        AvailabilityEmptyState(relaxation: relaxation, onApply: apply)
-                    } else {
-                        Text(text)
-                            .font(.callout)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityIdentifier("availability.preview")
-                    }
+                    preview
                     #if os(iOS)
-                    shareActions(text: text, disabled: slots.isEmpty)
+                    shareActions(preview)
                     #endif
                 }
             }
@@ -118,10 +172,10 @@ struct AvailabilitySheet: View {
                 }
                 #if os(macOS)
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(copied ? "Copied" : "Copy") { copy(text) }
+                    Button(copied ? "Copied" : "Copy") { copy(preview) }
                         .sheetConfirm()
                         .keyboardShortcut(.defaultAction)
-                        .disabled(slots.isEmpty)
+                        .disabled(preview.slots.isEmpty)
                         .accessibilityIdentifier("availability.copy")
                 }
                 #endif
@@ -133,69 +187,38 @@ struct AvailabilitySheet: View {
     }
 
     #if os(iOS)
-    private func shareActions(text: String, disabled: Bool) -> some View {
+    private func shareActions(_ preview: AvailabilityPreview) -> some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: DS.Space.s))
             : AnyLayout(HStackLayout(spacing: DS.Space.m))
         return layout {
             Button {
-                copy(text)
+                copy(preview)
             } label: {
                 Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.primary)
-            .disabled(disabled)
+            .disabled(preview.slots.isEmpty)
             .accessibilityIdentifier("availability.copy")
-            ShareLink(item: text) {
+            ShareLink(item: preview.text) {
                 Label("Share", systemImage: "square.and.arrow.up")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.secondary)
-            .disabled(disabled)
+            .disabled(preview.slots.isEmpty)
             .accessibilityIdentifier("availability.share")
         }
     }
     #endif
 
-    private func apply(_ relaxation: AvailabilityRelaxation) {
-        switch relaxation {
-        case .extendDays(let days): dayCount = days
-        case .includeWeekends: includeWeekends = true
-        case .clearBuffer: bufferMinutes = 0
-        }
-    }
-
-    private func copy(_ text: String) {
-        guard !text.isEmpty else { return }
-        #if os(iOS)
-        UIPasteboard.general.string = text
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #endif
+    private func copy(_ preview: AvailabilityPreview) {
+        guard preview.copy() else { return }
         copied = true
         Task {
             try? await Task.sleep(for: .seconds(1.5))
             copied = false
         }
-    }
-
-    static func lengthLabel(_ minutes: Int) -> String {
-        DS.duration(minutes: Double(minutes))
-    }
-
-    static func dayCountLabel(_ days: Int) -> String {
-        "Next \(days) days"
-    }
-
-    static func bufferLabel(_ minutes: Int) -> String {
-        minutes == 0 ? "None" : "\(minutes) min"
-    }
-
-    private static func clockLabel(_ minutes: Int) -> String {
-        let date = Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
-        return date.formatted(date: .omitted, time: .shortened)
     }
 }
 
@@ -228,175 +251,59 @@ struct MacAvailabilityPanel: View {
     @ObservedObject private var booking = BookingCenter.shared
     @ObservedObject private var nav = MacNavigator.shared
 
-    @AppStorage(AvailabilityPreferences.Key.durationMinutes) private var durationMinutes = AvailabilityPreferences.defaultDurationMinutes
-    @AppStorage(AvailabilityPreferences.Key.dayCount) private var dayCount = AvailabilityPreferences.defaultDayCount
-    @AppStorage(AvailabilityPreferences.Key.dayStartMinutes) private var dayStartMinutes = AvailabilityPreferences.defaultDayStartMinutes
-    @AppStorage(AvailabilityPreferences.Key.dayEndMinutes) private var dayEndMinutes = AvailabilityPreferences.defaultDayEndMinutes
-    @AppStorage(AvailabilityPreferences.Key.includeWeekends) private var includeWeekends = AvailabilityPreferences.defaultIncludeWeekends
-    @AppStorage(AvailabilityPreferences.Key.bufferMinutes) private var bufferMinutes = AvailabilityPreferences.defaultBufferMinutes
-
-    private var request: AvailabilityRequest {
-        AvailabilityPreferences.request(
-            durationMinutes: durationMinutes,
-            dayCount: dayCount,
-            dayStartMinutes: dayStartMinutes,
-            dayEndMinutes: dayEndMinutes,
-            includeWeekends: includeWeekends,
-            bufferMinutes: bufferMinutes
-        )
-    }
+    @StoredAvailability private var request: AvailabilityRequest
 
     var body: some View {
-        let request = self.request
-        let slots = AvailabilitySheet.slots(for: request, in: store.occurrences)
-        let text = slots.isEmpty ? "" : AvailabilityFinder.text(for: slots, request: request, timeZone: .current)
-        let relaxation = slots.isEmpty ? AvailabilityFinder.nextRelaxation(for: request) : nil
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Share availability").font(.system(size: 15, weight: .semibold))
-                    Text("Offered times are outlined on the calendar.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+        let controls = AvailabilityControls(request: $request)
+        let preview = AvailabilityPreview(controls: controls, occurrences: store.occurrences)
+        VStack(spacing: 0) {
+            HStack {
+                Text("Share availability").font(.headline)
                 Spacer()
                 Button { nav.setPanel(nil) } label: {
                     Image(systemName: "xmark")
                 }
                 .iconButton()
                 .foregroundStyle(.secondary)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Close")
                 .help("Close (Esc)")
             }
             .padding(DS.Space.l)
 
-            if booking.isAvailable, booking.shareURL != nil {
-                CopyBookingLinkButton()
-                    .buttonStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding([.horizontal, .bottom], DS.Space.l)
-            }
-
             Divider()
-
-            VStack(spacing: 0) {
-                row("clock", "Length") {
-                    Picker("Length", selection: $durationMinutes) {
-                        ForEach(AvailabilityPreferences.durationOptions, id: \.self) {
-                            Text(AvailabilitySheet.lengthLabel($0)).tag($0)
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                row("calendar", "Days") {
-                    Picker("Days", selection: $dayCount) {
-                        ForEach(AvailabilityPreferences.dayCountOptions, id: \.self) {
-                            Text(AvailabilitySheet.dayCountLabel($0)).tag($0)
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                row("sun.max", "Hours") {
-                    HStack(spacing: DS.Space.xs) {
-                        clockPicker($dayStartMinutes, options: AvailabilityPreferences.dayStartMinutesOptions)
-                        Text("–").foregroundStyle(.secondary)
-                        clockPicker($dayEndMinutes, options: AvailabilityPreferences.dayEndMinutesOptions)
-                    }
-                }
-                row("arrow.left.and.right", "Gap around meetings") {
-                    Picker("Gap", selection: $bufferMinutes) {
-                        ForEach(AvailabilityPreferences.bufferOptions, id: \.self) {
-                            Text(AvailabilitySheet.bufferLabel($0)).tag($0)
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                row("calendar.day.timeline.left", "Include weekends") {
-                    Toggle("Include weekends", isOn: $includeWeekends).formControls().controlSize(.small).labelsHidden()
-                }
-            }
-            .padding(.vertical, DS.Space.xs)
-
-            Divider()
-
             ScrollView {
-                if slots.isEmpty {
-                    AvailabilityEmptyState(relaxation: relaxation, onApply: apply)
-                        .padding(DS.Space.l)
-                } else {
-                    Text(text)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(DS.Space.l)
-                        .accessibilityIdentifier("availability.preview")
-                }
-            }
-
-            Divider()
-
-            HStack(spacing: DS.Space.s) {
-                Button("Close") { nav.setPanel(nil) }
-                    .buttonStyle(.secondary)
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                Button {
-                    guard !text.isEmpty else { return }
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                    ToastCenter.shared.notify("Times copied to clipboard")
-                } label: {
-                    HStack(spacing: DS.Space.s) {
-                        Text("Copy times")
-                        Text("⌘C").font(.caption).foregroundStyle(DS.Palette.onAccent.opacity(0.7))
+                VStack(alignment: .leading, spacing: DS.Space.l) {
+                    if booking.isAvailable, booking.shareURL != nil {
+                        CopyBookingLinkButton().buttonStyle(.secondary)
                     }
+                    Form {
+                        controls.length
+                        controls.days
+                        controls.hours
+                        controls.weekends
+                    }
+                    .formStyle(.columns)
+                    .formControls()
+                    Divider()
+                    preview
                 }
-                .buttonStyle(.primary)
-                .keyboardShortcut("c", modifiers: .command)
-                .disabled(slots.isEmpty)
-                .accessibilityIdentifier("availability.copy")
+                .padding(DS.Space.l)
             }
+            Divider()
+            Button("Copy times") {
+                if preview.copy() { ToastCenter.shared.notify("Times copied to clipboard") }
+            }
+            .buttonStyle(.primary)
+            .keyboardShortcut("c", modifiers: .command)
+            .disabled(preview.slots.isEmpty)
+            .accessibilityIdentifier("availability.copy")
+            .help("Copy times (⌘C)")
+            .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(DS.Space.l)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear { nav.offeredSlots = slots }
-        .onChange(of: slots) { _, new in nav.offeredSlots = new }
-    }
-
-    private func apply(_ relaxation: AvailabilityRelaxation) {
-        switch relaxation {
-        case .extendDays(let days): dayCount = days
-        case .includeWeekends: includeWeekends = true
-        case .clearBuffer: bufferMinutes = 0
-        }
-    }
-
-    private func row(_ symbol: String, _ label: String, @ViewBuilder control: () -> some View) -> some View {
-        HStack(spacing: DS.Space.m) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 16)
-            Text(label).font(.system(size: 13)).lineLimit(1).fixedSize()
-            Spacer(minLength: DS.Space.s)
-            control()
-        }
-        .padding(.horizontal, DS.Space.l)
-        .frame(height: 36)
-    }
-
-    private func clockPicker(_ value: Binding<Int>, options: [Int]) -> some View {
-        Picker("", selection: value) {
-            ForEach(options, id: \.self) { minutes in
-                let date = Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60,
-                                                 second: 0, of: Date()) ?? Date()
-                Text(TimeRangeText.time(date)).tag(minutes)
-            }
-        }
-        .labelsHidden()
-        .fixedSize()
+        .onChange(of: preview.slots, initial: true) { _, slots in nav.offeredSlots = slots }
     }
 }
 #endif

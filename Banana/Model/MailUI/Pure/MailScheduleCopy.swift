@@ -65,7 +65,7 @@ enum MailScheduleCopy {
     static let keepAsDraft = "Keep as a draft"
     static let clear = "Clear the time"
     static let pickerTitle = "Send later\u{2026}"
-    static let pickerPrompt = "Try: fri 9am, in 2 hours, tomorrow 8:30"
+    static let pickerPrompt = "Date or time"
     static let inThePast = "That\u{2019}s in the past."
 
     static func scheduledToast(_ date: Date, now: Date, calendar: Calendar = .current) -> MailToast {

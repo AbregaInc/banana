@@ -95,7 +95,9 @@ enum MailPlace: Hashable, Codable, Sendable {
 }
 
 enum MailFilter: String, Codable, Sendable {
-    case unread, starred, important, noReply
+    case unread, starred, important, noReply, files, invites
+
+    var supportsChats: Bool { self == .unread }
 }
 
 struct MailScope: Hashable, Codable, Sendable {
@@ -105,6 +107,33 @@ struct MailScope: Hashable, Codable, Sendable {
     var before: MailOrderKey? = nil
     var localSearchOnly: Bool? = nil
     var includesChatHistory: Bool? = nil
+
+    var isSearching: Bool {
+        if case .search = place { return true }
+        return false
+    }
+
+    var requiresDownloadedDetails: Bool {
+        isSearching && (filters.contains(.files) || filters.contains(.invites))
+    }
+
+    var searchesProvider: Bool { isSearching && localSearchOnly != true && !requiresDownloadedDetails }
+
+    func acceptsRowFlags(_ row: MailRow) -> Bool {
+        if filters.contains(.unread), !row.isUnread { return false }
+        if filters.contains(.starred), !row.isStarred { return false }
+        if filters.contains(.important), !row.isImportant { return false }
+        if filters.contains(.files), !row.hasAttachment { return false }
+        if filters.contains(.invites), !row.isInvitation { return false }
+        return true
+    }
+
+    func editingSearch(_ expression: String) -> Self {
+        var next = self
+        next.place = .search(expression)
+        next.before = nil
+        return next
+    }
 }
 
 struct MailCount: Equatable, Codable, Sendable {
@@ -235,6 +264,11 @@ struct MailListSnapshot: Equatable, Codable, Sendable {
     var viewKey: String? = nil
     var forcesStructureMerge: Bool? = nil
     var selectLoadedRowsOnly: Bool? = nil
+    var chatSearch: MailChatSearch? = nil
+}
+
+enum MailChatSearch: String, Codable, Sendable {
+    case checking, more, limited
 }
 
 enum MailRemoteSearch: Equatable, Codable, Sendable {

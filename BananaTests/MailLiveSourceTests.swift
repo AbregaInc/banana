@@ -369,9 +369,10 @@ import CoreText
         }
     }
 
-    private func overnightRig() async throws -> OvernightRig {
+    private func overnightRig(accounts: [String]? = nil) async throws -> OvernightRig {
         let stores = try await stores()
         let access = Access(); access.grant = .granted
+        if let accounts { access.connectedAccountIDs = accounts }
         let account = try XCTUnwrap(access.connectedAccountIDs.first)
         let api = MailDraftDriverTests.Provider()
         let intent = try await Task.detached { try MailIntentStore(directories: stores.directories) }.value
@@ -479,6 +480,51 @@ import CoreText
         XCTAssertEqual(rig.replies, 1)
     }
 
+    func testOvernightMemoryStopSharesCapacityWithTheNextAccountWithoutRepeatingASave() async throws {
+        struct Pressure: MailModelResourceFailure {}
+        let accounts = ["first@plan.example", "second@plan.example"]
+        let first = try await overnightRig(accounts: accounts)
+        let second = OvernightRig(stores: first.stores, source: first.source, intent: first.intent, account: accounts[1])
+        let question = "Can you confirm the room is Oak?"
+        let body = "The venue lists the room as Oak. " + question
+        let model = OvernightRig.model(asking: question)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: first.suite))
+        try await first.receive("one", body, minute: 1)
+        try await second.receive("two", body, minute: 2)
+        func run(minute: Int, capacity: Int) async -> [String] {
+            let date = first.start.addingTimeInterval(Double(minute * 60))
+            let pass = MailOvernightPass(suiteName: first.suite, clock: { date }, accounts: accounts, isEnabled: { _ in true })
+            var attempts = [String]()
+            await pass.run(night: first.night, source: first.source, isEditing: { _ in false },
+                invalidations: Empty<Void, Never>().eraseToAnyPublisher(), moduleEnabled: { true },
+                makeWriter: { .wrapping(model) }, calendarAuthorized: { _ in true },
+                reply: { context, _, _, _ in
+                    attempts.append(try XCTUnwrap(context.selectedMessageID?.account))
+                    if attempts.count > capacity { throw Pressure() }
+                    return MailAIRun(outcome: .draft("Yes, the room is Oak."), model: "fixture", thinking: .low)
+                }, onVoiceFeedback: nil, log: { _ in })
+            return attempts
+        }
+        let initial = await run(minute: 5, capacity: 1)
+        XCTAssertEqual(initial, accounts)
+        let early = try await first.drafts()
+        let pending = try await second.drafts()
+        XCTAssertEqual(early.count, 1)
+        XCTAssertTrue(pending.isEmpty)
+        try await first.receive("three", body, minute: 12)
+        let next = await run(minute: 25, capacity: 1)
+        XCTAssertEqual(next, Array(accounts.reversed()))
+        let recovered = try await second.drafts()
+        XCTAssertEqual(recovered.count, 1)
+        let last = await run(minute: 45, capacity: 2)
+        XCTAssertEqual(last, [accounts[0]])
+        XCTAssertNil(defaults.data(forKey: MailOvernightPass.rotationKey))
+        let end = try await first.drafts()
+        let unchanged = try await second.drafts()
+        XCTAssertEqual(end.count, 2)
+        XCTAssertEqual(unchanged.count, 1)
+    }
+
     func testOvernightAdmissionAndRetryPressureNeverSaveAnEarlierCandidate() async throws {
         struct Pressure: MailModelResourceFailure {}
         let rig = try await overnightRig()
@@ -490,6 +536,13 @@ import CoreText
         await rig.pass(minute: 5, model: model, selected: blocked)
         XCTAssertEqual(rig.lastSummary?.memoryDeferred, true)
         XCTAssertEqual(rig.replies, 0)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: rig.suite))
+        XCTAssertNil(defaults.data(forKey: MailOvernightPass.rotationKey))
+        let saved = defaults.dictionary(forKey: MailOvernightPass.progressKey) as? [String: Data]
+        let scan = MailOvernightScan.resume(saved?[rig.account], night: rig.night)
+        XCTAssertTrue(scan.processed.isEmpty)
+        XCTAssertNil(scan.failures)
+        XCTAssertNil(scan.notBefore)
         await rig.pass(minute: 25, model: model, reply: "Dear [Name], here is my reply.", beforeReply: { attempt in
             if attempt == 2 { throw Pressure() }
         })

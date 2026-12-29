@@ -24,7 +24,7 @@ struct AgentInputField: View {
     private let iconSize: CGFloat = 24
     private let radius: CGFloat = 16
     #else
-    private let buttonSize: CGFloat = 44
+    private let buttonSize = DS.Row.controlTarget
     private let iconSize: CGFloat = 32
     private let radius: CGFloat = 26
     #endif
@@ -119,32 +119,20 @@ struct AgentInputField: View {
                 .frame(minHeight: buttonSize)
                 .accessibilityIdentifier("\(context.identifier).input")
 
-            if let dictate, text.isEmpty, !assistant.busy, assistant.available {
-                Button(action: dictate) {
-                    Image(systemName: "mic.fill")
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(DS.Palette.quietText)
-                        .frame(width: buttonSize, height: buttonSize)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(assistant.sending || assistant.changingConversation)
-                .accessibilityLabel("Dictate")
-                .accessibilityIdentifier("voice.dictate")
-            }
+            #if BANANA_FEATURE_VOICE
             if let talk, text.isEmpty, !assistant.busy, assistant.available {
-                Button(action: talk) {
-                    Image(systemName: "waveform")
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(DS.Palette.accent)
-                        .frame(width: buttonSize, height: buttonSize)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(assistant.sending || assistant.changingConversation)
-                .accessibilityLabel("Talk to Banana")
-                .accessibilityIdentifier("assistant.voice")
+                VoiceActionButton(title: "Talk to Banana", symbol: "waveform", identifier: "assistant.voice",
+                                  target: buttonSize, action: talk)
+                    .disabled(assistant.sending || assistant.changingConversation)
+                    .accessibilityHint("Start a conversation and send spoken questions")
             }
+            if let dictate, !assistant.busy, assistant.available {
+                VoiceActionButton(title: "Dictate", symbol: "mic.fill", identifier: "voice.dictate",
+                                  target: buttonSize, action: dictate)
+                    .disabled(assistant.sending || assistant.changingConversation)
+                    .accessibilityHint("Insert speech into the draft without sending")
+            }
+            #endif
             if assistant.busy {
                 Button { Task { await assistant.stop() } } label: {
                     actionIcon("stop.fill", enabled: true)

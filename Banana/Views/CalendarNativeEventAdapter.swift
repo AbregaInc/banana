@@ -16,7 +16,7 @@ enum CalendarNativeEventAdapter {
             return CGColor(srgbRed: CGFloat(resolved.red), green: CGFloat(resolved.green),
                 blue: CGFloat(resolved.blue), alpha: CGFloat(resolved.opacity))
         }
-        let tint = color(paint.tint), ink = color(DS.Event.ink(paint.tint))
+        let tint = color(paint.tint), ink = color(paint.ink(increasedContrast: environment.colorSchemeContrast == .increased))
         let titleSize = DS.Typeface.Size.title(environment.dynamicTypeSize)
         let metaSize = DS.Typeface.Size.meta(environment.dynamicTypeSize)
         let redacted = !environment.redactionReasons.isEmpty
@@ -58,49 +58,49 @@ enum CalendarNativeEventAdapter {
                 .withTintColor(UIColor(cgColor: tint), renderingMode: .alwaysOriginal).cgImage
             #endif
         }
-        let twoLine = desktop ? paintHeight >= DS.Event.twoLineMinHeight : paintHeight >= 40
-        let titleLines = desktop ? (twoLine ? max(1, Int(min(128, (paintHeight - 20) / 13))) : 1)
-            : (paintHeight >= 76 ? 3 : (paintHeight >= 40 ? 2 : 1))
-        var title = text(paint.title, size: titleSize,
-            bold: true, color: desktop ? ink : color(.primary), lines: titleLines)
-        if desktop && !twoLine {
-            let combined = NSMutableAttributedString(attributedString: title.value)
-            combined.append(text("  " + paint.startText, size: metaSize, digits: true,
-                color: ink).value)
-            title = .init(value: combined, maximumLines: 1)
-        } else if !desktop && !twoLine && paint.isMoment && paint.hasScheduledTime {
-            let combined = NSMutableAttributedString(attributedString: text(paint.startText + "  ",
-                size: metaSize, digits: true, color: ink).value)
-            combined.append(title.value)
-            title = .init(value: combined, maximumLines: 1)
+        let layout = paint.textLayout(height: paintHeight, desktop: desktop, typeSize: environment.dynamicTypeSize)
+        let marks = paint.symbols(layout: layout, showsIcon: desktop ? showsIcon : !paint.isEvent,
+                                  distinguish: environment.accessibilityDifferentiateWithoutColor)
+        let icon = marks.title.flatMap { symbol($0, tint: ink) }
+        let warning = paint.othersDeclined ? symbol("exclamationmark.triangle.fill", tint: color(DS.Palette.accent)) : nil
+        let inset = CalendarNativeEventRaster.leadingInset(ribbons: paint.ribbons.count)
+        let available = size.width - inset - paint.trailingInset
+        let advance = CalendarNativeEventRaster.iconAdvance
+        var title = text(paint.title, size: titleSize, bold: true, color: ink, lines: layout.titleLines)
+        if !redacted, let clock = paint.inlineTime(layout: layout, desktop: desktop) {
+            let time = text(desktop ? "  " + clock : clock + "  ", size: metaSize, digits: true, color: ink)
+            let combined = NSMutableAttributedString(attributedString: desktop ? title.value : time.value)
+            combined.append(desktop ? time.value : title.value)
+            let cue = CalendarNativeEventRaster.Text(value: combined, maximumLines: 1)
+            if cue.fits(available - (icon == nil ? 0 : advance) - (warning == nil ? 0 : advance)) { title = cue }
         }
         var subtitle: CalendarNativeEventRaster.Text?
-        if let caption = paint.returnCaption, !desktop || twoLine {
-            subtitle = text(caption, size: metaSize, bold: true, color: color(Color.primary), rounded: !desktop)
-        } else if twoLine {
-            subtitle = text(paint.timeRange, size: metaSize, digits: true, color: ink)
-        }
-        var iconName: String?
-        if paint.isTask { iconName = paint.completed ? "checkmark.circle.fill" : "circle" }
-        else if desktop || !paint.isEvent {
-            if paint.completed { iconName = "checkmark.circle.fill" }
-            else if paint.skipped { iconName = "xmark.circle" }
-            else if showsIcon || !desktop { iconName = paint.icon }
+        var subtitleIcon: CGImage?
+        if let line = paint.clockLine(layout: layout, desktop: desktop, symbol: marks.time) {
+            let foreground = line.home ? color(Color.primary) : ink
+            subtitleIcon = line.symbol.flatMap { symbol($0, tint: foreground) }
+            let width = available - (subtitleIcon == nil ? 0 : advance)
+            let full = text(line.text, size: metaSize, bold: line.home, digits: !line.home, color: foreground, rounded: line.home && !desktop)
+            if full.fits(width) {
+                subtitle = full
+            } else if line.allowsStartOnly {
+                let start = text(paint.startLabel, size: metaSize, digits: true, color: ink)
+                if start.fits(width) { subtitle = start }
+            }
+            if subtitle == nil, subtitleIcon != nil { subtitle = text("", size: metaSize, color: foreground) }
         }
         return .init(size: size, scale: environment.displayScale, tint: tint,
             ribbons: paint.ribbons.map(color), fillOpacity: paint.fillOpacity,
-            opacity: desktop ? (paint.completed ? 0.55 : (paint.skipped ? 0.4 : 1))
-                : (paint.completed || paint.skipped ? 0.55 : 1),
+            opacity: 1,
             title: title, subtitle: subtitle,
-            location: !desktop && paintHeight >= 64
+            location: layout.showsLocation
                 ? paint.location.map { text($0, size: metaSize, color: ink, rounded: true) } : nil,
-            icon: iconName.flatMap { symbol($0, tint: ink) },
-            warning: paint.othersDeclined ? symbol("exclamationmark.triangle.fill", tint: color(DS.Palette.accent)) : nil,
+            icon: icon, warning: warning,
             desktop: desktop, rightToLeft: environment.layoutDirection == .rightToLeft,
             free: paint.showsAsFree, tentative: paint.tentative, needsAction: paint.needsAction,
-            textVisible: desktop || paintHeight >= 9, centerSingleLine: desktop && !twoLine,
+            textVisible: layout.showsText, centerSingleLine: layout.centerSingleLine,
             strikeThrough: paint.completed || paint.skipped, redacted: redacted,
-            subtitleIcon: paint.returnCaption != nil && (!desktop || twoLine)
-                ? symbol("house", tint: color(Color.primary)) : nil)
+            subtitleIcon: subtitleIcon, trailingInset: paint.trailingInset,
+            verticalInset: layout.verticalInset, rowSpacing: layout.rowSpacing)
     }
 }

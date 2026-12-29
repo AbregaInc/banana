@@ -60,7 +60,7 @@ struct MailComposerAIOutcomeSection: View {
                 Button("Undo") { model.undoAssistantDraft() }
                     .buttonStyle(.plain)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.Palette.quietText)
                     .accessibilityIdentifier(MailID.composerAssistantUndo)
                 Spacer(minLength: 0)
             }
@@ -74,60 +74,74 @@ struct MailComposerAssistantBar: View {
     @ObservedObject var assistant: MailComposerAssistantCoordinator
     var instructing: FocusState<Bool>.Binding
     let onClose: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var canDraftReplyWithoutInstructions: Bool {
         assistant.canDraftReplyWithoutInstructions(for: model)
     }
 
     var body: some View {
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: DS.Space.xs))
         VStack(spacing: DS.Space.xs) {
             #if os(macOS) && BANANA_AI
             LocalModelDownloadBanner()
             #endif
-            HStack(spacing: DS.Space.s) {
-                BananaAIIcon(placement: assistant.thinking ? .bottomLeading : .leading)
-                TextField(canDraftReplyWithoutInstructions ? "Optional reply instructions" : "Say yes, Friday instead",
-                          text: $assistant.instruction)
-                    .textFieldStyle(.plain)
-                    .foregroundStyle(.primary)
-                    .focused(instructing)
-                    .submitLabel(.go)
-                    .onSubmit(run)
-                    .accessibilityIdentifier(MailID.composerAssistantField)
-                if assistant.thinking {
-                    HStack(spacing: DS.Space.xs) {
+            layout {
+                HStack(spacing: DS.Space.s) {
+                    MailComposerGlyph(artwork: .banana(assistant.thinking ? .bottomLeading : .leading))
+                    TextField("Instructions", text: $assistant.instruction)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(.primary)
+                        .focused(instructing)
+                        .submitLabel(.go)
+                        .onSubmit(run)
+                        .frame(minHeight: DS.Mail.controlTarget)
+                        .accessibilityLabel(canDraftReplyWithoutInstructions ? "Optional reply instructions" : "Draft instructions")
+                        .accessibilityIdentifier(MailID.composerAssistantField)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 0) {
+                    if assistant.thinking {
                         ProgressView().controlSize(.small)
                         Button { assistant.stopAssistant() } label: {
-                            Image(systemName: "stop.circle.fill")
+                            MailComposerGlyph(artwork: .symbol("stop.circle.fill")).mailSymbolTarget()
                         }
-                        .buttonStyle(.plain)
                         .accessibilityLabel("Stop")
-                    }
-                } else {
-                    Button(action: run) {
-                        if canDraftReplyWithoutInstructions {
-                            Text("Draft reply")
-                        } else {
-                            Image(systemName: "return")
+                    } else {
+                        Button(action: run) {
+                            if canDraftReplyWithoutInstructions {
+                                Text("Draft reply").font(.callout.weight(.medium))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(minWidth: DS.Mail.controlTarget, minHeight: DS.Mail.controlTarget)
+                                    .contentShape(Rectangle())
+                            } else {
+                                MailComposerGlyph(artwork: .symbol("return")).mailSymbolTarget()
+                            }
                         }
+                        .disabled(!canDraftReplyWithoutInstructions
+                                  && assistant.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityLabel(canDraftReplyWithoutInstructions ? "Draft reply" : "Write it")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canDraftReplyWithoutInstructions
-                              && assistant.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel(canDraftReplyWithoutInstructions ? "Draft reply" : "Write it")
-                }
-                Button {
-                    assistant.closeAsking()
-                    onClose()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Button {
+                        assistant.closeAsking()
+                        onClose()
+                    } label: {
+                        MailComposerGlyph(artwork: .symbol("xmark"))
+                            .foregroundStyle(DS.Palette.quietText)
+                            .mailSymbolTarget()
+                    }
+                    .accessibilityLabel("Close")
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Close")
+                .layoutPriority(1)
             }
-            .padding(.horizontal, DS.Space.m)
-            .frame(minHeight: DS.Mail.header)
-            .background(Color.primary.opacity(DS.Tint.soft), in: Capsule())
+            .padding(.leading, DS.Space.m)
+            .padding(.trailing, DS.Space.xs)
+            .frame(minHeight: DS.Mail.oneLineRow)
+            .background(Color.primary.opacity(DS.Tint.wash),
+                        in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
             .padding(.vertical, DS.Space.xs)
         }
     }

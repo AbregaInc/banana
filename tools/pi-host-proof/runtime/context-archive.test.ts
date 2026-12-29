@@ -2,10 +2,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   compactPriorToolResults,
+  summarizeToolPayload,
   summarizeArchivedToolResult,
   type ContextPrunePass,
 } from './context-archive.ts';
 import type { NativeMessage } from './types.ts';
+
+test('food records and native error previews stay out of archived conversation text', () => {
+  for (const name of ['nutrition_view', 'filter_nutrition', 'prepare_meal_copy', 'read_nutrients']) {
+    for (const error of [true, false]) {
+      for (const raw of ['private ingredient', '{"meal":"private ingredient"}']) {
+        for (const text of [summarizeToolPayload(name, raw, error), summarizeArchivedToolResult(name, raw, 2, error)]) {
+          assert.ok(text.includes(name));
+          assert.ok(!text.includes('private ingredient'));
+        }
+      }
+    }
+  }
+});
 
 test('compactPriorToolResults leaves short sessions untouched and preserves active-turn results under pressure', () => {
   const shortMessages: NativeMessage[] = [

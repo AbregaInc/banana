@@ -190,6 +190,50 @@ enum DS {
         }
     }
 
+    struct FilledControl {
+        static let action = FilledControl(Palette.accent)
+
+        let background: Color
+        let foreground: Color
+
+        init(_ tint: Color) {
+            background = Color(Layer(tint: tint, label: false))
+            foreground = Color(Layer(tint: tint, label: true))
+        }
+
+        private struct Layer: ShapeStyle, Hashable {
+            let tint: Color
+            let label: Bool
+
+            func resolve(in environment: EnvironmentValues) -> Color.Resolved {
+                let colors = FilledControl.resolve(tint.resolve(in: environment),
+                                                   increasedContrast: environment.colorSchemeContrast == .increased)
+                return label ? colors.foreground : colors.background
+            }
+        }
+
+        static func resolve(_ tint: Color.Resolved, increasedContrast: Bool) -> (background: Color.Resolved, foreground: Color.Resolved) {
+            let red = min(1, max(0, tint.linearRed))
+            let green = min(1, max(0, tint.linearGreen))
+            let blue = min(1, max(0, tint.linearBlue))
+            let luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+            let ratio: Float = increasedContrast ? 7.1 : 4.7
+            let lightLabel = luminance <= 0.3
+            let ceiling = 1.05 / ratio - 0.05
+            let floor = 0.05 * (ratio - 1)
+            let scale = lightLabel && luminance > ceiling ? ceiling / luminance : 1
+            let lift = !lightLabel && luminance < floor ? (floor - luminance) / (1 - luminance) : 0
+            func channel(_ value: Float) -> Float { value * scale * (1 - lift) + lift }
+            var fill = tint
+            fill.opacity = 1
+            fill.linearRed = channel(red)
+            fill.linearGreen = channel(green)
+            fill.linearBlue = channel(blue)
+            let ink: Float = lightLabel ? 1 : 0
+            return (fill, Color.Resolved(red: ink, green: ink, blue: ink))
+        }
+    }
+
     enum Tint {
         static let wash: Double = 0.04
         static let subtle: Double = 0.08
@@ -204,7 +248,53 @@ enum DS {
         static let fill: Double = Tint.fill
         static let quietFill: Double = Tint.wash + 0.02
         static let twoLineMinHeight: CGFloat = 34
+        static let mobileTimeMinHeight: CGFloat = 40
+        static let detailMinHeight: CGFloat = 64
         static let iconMinColumnWidth: CGFloat = 132
+        static let syncBadgeWidth: CGFloat = 19
+        static let titleGap: CGFloat = 1
+        static let currentOutline = Color.primary.opacity(0.5)
+
+        private static func mobileLineHeight(_ size: DynamicTypeSize) -> CGFloat {
+            size >= .xxxLarge ? 20 : size >= .xxLarge ? 18 : size >= .xLarge ? 16 : 14
+        }
+
+        static func minimumArrivalHeight(_ size: DynamicTypeSize) -> CGFloat {
+            max(twoLineMinHeight, 2 * mobileLineHeight(size))
+        }
+
+        struct TextLayout: Equatable {
+            let showsTime: Bool
+            let showsLocation: Bool
+            let showsText: Bool
+            let titleLines: Int
+            let verticalInset: CGFloat
+            let rowSpacing: CGFloat
+            let centerSingleLine: Bool
+
+            init(height: CGFloat, desktop: Bool, hasLocation: Bool, typeSize: DynamicTypeSize, hasArrival: Bool = false) {
+                let height = height.isFinite ? max(0, height) : 0
+                showsTime = height >= (desktop ? twoLineMinHeight : mobileTimeMinHeight)
+                centerSingleLine = desktop && !showsTime
+                showsText = desktop || height >= 9
+                if desktop {
+                    verticalInset = showsTime ? Space.xs : 0
+                    rowSpacing = titleGap
+                    showsLocation = false
+                    titleLines = showsTime ? max(1, Int(min(128, (height - 20) / 13))) : 1
+                } else {
+                    let line = mobileLineHeight(typeSize)
+                    showsLocation = hasLocation && height >= max(detailMinHeight, 3 * line + 2 * (titleGap + Space.hair))
+                    let details: CGFloat = (showsTime || hasArrival ? 1 : 0) + (showsLocation ? 1 : 0)
+                    let spare = max(0, height - (details + 1) * line)
+                    rowSpacing = details == 0 ? titleGap : min(titleGap, spare / details)
+                    verticalInset = height < 16 ? 0 : min(Space.hair, max(0, spare - details * rowSpacing) / 2)
+                    let room = height - 2 * verticalInset - details * (line + rowSpacing)
+                    let cap: CGFloat = height >= 76 ? 3 : 2
+                    titleLines = showsTime ? max(1, Int(min(cap, room / line))) : 1
+                }
+            }
+        }
 
         static let inkMix: Double = 0.45
 
@@ -214,6 +304,11 @@ enum DS {
     enum Row {
         static let minHeight: CGFloat = 44
         static let iconTile: CGFloat = 28
+        #if os(macOS)
+        static let controlTarget = iconTile
+        #else
+        static let controlTarget = minHeight
+        #endif
         static let glyphTile: CGFloat = 40
         static let thumbnail: CGFloat = 44
         static let avatar: CGFloat = 32
@@ -254,13 +349,58 @@ enum DS {
         static let senderColumn: CGFloat = 176
         static let dateColumn: CGFloat = 72
         static let glyphSlot: CGFloat = 20
-        static let header: CGFloat = 44
+        static let header = Row.minHeight
         static let face: CGFloat = Row.avatar
         static let faceInline: CGFloat = 20
         static let readingMeasure: CGFloat = 680
+
+        #if os(iOS)
+        static func preformattedFont(compatibleWith traits: UITraitCollection? = nil) -> UIFont {
+            let size = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits).pointSize
+            return .monospacedSystemFont(ofSize: size, weight: .regular)
+        }
+        #endif
+
         static let composerBodyMin: CGFloat = 120
         static let composerBodyMax: CGFloat = 320
-        static let composerLabel: CGFloat = 56
+        static let composerLabel: CGFloat = 48
+        static let composerControlDirection: LayoutDirection = .leftToRight
+        static let composerColumnGap = Space.xs
+        static let composerToolFont = Font.callout.weight(.medium)
+        static let suggestionInitial = Row.iconTile
+        static let suggestionInset = suggestionInitial + Space.s
+        #if os(macOS)
+        static let composerGlyphHeight: CGFloat = 13
+        static let composerFieldFont = Font.callout
+        #else
+        static let composerGlyphHeight: CGFloat = 16
+        static let composerFieldFont = Font.footnote
+        #endif
+
+        static func composerGlyphSize(scaledHeight: CGFloat) -> CGSize {
+            let height = min(scaledHeight, min(Row.iconTile, composerGlyphHeight * 1.25))
+            return CGSize(width: min(Row.iconTile, height * 1.65), height: height)
+        }
+
+        static func composerFieldSpacing(_ size: DynamicTypeSize) -> CGFloat {
+            size >= .xxLarge ? Space.xs : 0
+        }
+
+        static let composerDetail = Palette.quietText.mix(with: .primary, by: Tint.strong)
+        static let controlTarget = Row.controlTarget
+        static let footerLeading = max(Space.xs, Space.l - (controlTarget - Space.l) / 2)
+        static let footerTrailing = Space.s
+        static let tokenInset = max(Space.hair, (controlTarget - Row.iconTile) / 2)
+        static let recipientInset = (controlTarget - 20) / 2
+        static let recipientTextPadding = recipientInset + Space.hair
+        static let recipientRemoveInset = controlTarget - 18
+        static let recipientRowSpacing: CGFloat = 0
+        static let tokenTextPadding = tokenInset + Space.xs
+        #if os(macOS)
+        static let choiceSize = ControlSize.regular
+        #else
+        static let choiceSize = ControlSize.large
+        #endif
         static let composerSheetWidth: CGFloat = 520
         static let composerSheetHeight: CGFloat = 560
         static let composerTyping: CGFloat = 120

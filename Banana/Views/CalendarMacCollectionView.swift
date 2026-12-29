@@ -10,6 +10,7 @@ struct CalendarMacViewportItem {
     let id: String
     let frame: CGRect
     var zIndex: Int = 0
+    var protectsTitle = false
     var allowsHitTesting = true
     var contentKey: AnyHashable? = nil
     let content: () -> AnyView
@@ -119,10 +120,13 @@ final class CalendarMacScrollView: NSScrollView {
     var onDiscreteScrollEnd: () -> Void = {}
     var initialOffset: CGFloat?
     private var initializedOffset = false
+    private var appliedTitle: UUID?
+    var titleToReveal: CalendarTitleFrame?
 
     override func layout() {
         super.layout()
         applyInitialOffset()
+        revealTitle()
         #if DEBUG
         if window != nil { RenderStats.noteGridFrame(convert(bounds, to: nil), offset: contentView.bounds.minY) }
         #endif
@@ -134,6 +138,18 @@ final class CalendarMacScrollView: NSScrollView {
         let maximum = max(0, documentView.frame.height - contentView.bounds.height)
         contentView.scroll(to: CGPoint(x: 0, y: min(max(0, initialOffset), maximum)))
         reflectScrolledClipView(contentView)
+    }
+
+    func revealTitle() {
+        guard let titleToReveal, titleToReveal.request != appliedTitle,
+              let documentView, contentView.bounds.height > 0, documentView.frame.height > 0 else { return }
+        appliedTitle = titleToReveal.request
+        let current = contentView.bounds.minY
+        let target = titleToReveal.reveal(from: current, viewport: contentView.bounds.height, content: documentView.frame.height)
+        if abs(target - current) >= 0.5 {
+            contentView.scroll(to: CGPoint(x: contentView.bounds.minX, y: target))
+            reflectScrolledClipView(contentView)
+        }
     }
 
     private var idleTimer: Timer?
@@ -198,6 +214,7 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
     let background: AnyView
     var backgroundKey: AnyHashable? = nil
     let initialOffset: CGFloat?
+    var titleToReveal: CalendarTitleFrame? = nil
     var activeID: String?
     let onOffset: (CGFloat) -> Void
     var onScrollEnd: () -> Void = {}
@@ -358,7 +375,9 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
                 }
             }
             scroll.initialOffset = input.initialOffset
+            scroll.titleToReveal = input.titleToReveal
             scroll.applyInitialOffset()
+            scroll.revealTitle()
         }
         private func handleSlotMenu(_ event: NSEvent) -> NSEvent? {
             guard let window = scroll.window, event.window === window,

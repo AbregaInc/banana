@@ -509,7 +509,8 @@ final class MessagesCompositeSource: MailSource {
     func cachedFirstPage(_ scope: MailScope) -> MailListSnapshot? {
         if scope.localSearchOnly == true { return email.cachedFirstPage(scope).map(translatedList) }
         guard let base = email.cachedFirstPage(emailScope(for: scope)) else { return nil }
-        return mergedSnapshot(base, requestedScope: scope, limit: MailTuning.firstPageRows)
+        return mergedSnapshot(base, requestedScope: scope, limit: MailTuning.firstPageRows,
+                              checkingChats: chatSearch(in: scope, limit: MailTuning.firstPageRows) != nil)
     }
 
     func observeList(_ scope: MailScope, limit: Int,
@@ -1131,7 +1132,8 @@ final class MessagesCompositeSource: MailSource {
     private func publish(_ entry: ListSubscription, force: Bool) {
         guard let base = entry.lastEmail else { return }
         let snapshot = mergedSnapshot(base, requestedScope: entry.scope, limit: entry.limit,
-                                      forcesStructureMerge: force, hits: entry.hits, loadMore: true)
+                                      forcesStructureMerge: force, hits: entry.hits, loadMore: true,
+                                      checkingChats: entry.searchTask != nil)
         let revision = entry.revision
         entry.deliver(snapshot)
         guard entry.revision == revision, isInboxPlace(entry.scope.place),
@@ -1215,11 +1217,14 @@ final class MessagesCompositeSource: MailSource {
         return expression.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func updateSearch(for entry: ListSubscription) {
-        guard case .search(let text) = entry.scope.place else { return }
+    private func chatSearch(in scope: MailScope, limit: Int) -> Search? {
+        guard case .search(let text) = scope.place, let whatsApp, includesChats(scope) else { return nil }
         let query = chatQuery(text)
-        let canSearch = isWhatsAppEnabled && effectiveAccountScope != .email && !query.isEmpty
-        let request = canSearch ? Search(owner: whatsApp?.ownerAccount, query: query, limit: entry.limit) : nil
+        return query.isEmpty ? nil : Search(owner: whatsApp.ownerAccount, query: query, limit: limit)
+    }
+
+    private func updateSearch(for entry: ListSubscription) {
+        let request = chatSearch(in: entry.scope, limit: entry.limit)
         guard request != entry.search else { return }
         entry.searchTask?.cancel()
         entry.searchTask = nil
@@ -1271,7 +1276,7 @@ final class MessagesCompositeSource: MailSource {
 
     private func mergedSnapshot(_ base: MailListSnapshot, requestedScope: MailScope, limit: Int,
                                 forcesStructureMerge: Bool = false, hits: [MessagesChatSummary] = [],
-                                loadMore: Bool = false) -> MailListSnapshot {
+                                loadMore: Bool = false, checkingChats: Bool = false) -> MailListSnapshot {
         var snapshot = translatedList(base)
         snapshot.scope = requestedScope
         snapshot.viewKey = viewKey(for: requestedScope)
@@ -1318,8 +1323,9 @@ final class MessagesCompositeSource: MailSource {
             chats = snoozedWhatsAppRows(now: now)
         case (.mailbox(.drafts), _):
             chats = draftWhatsAppRows()
-        case (.search(let query), _):
-            chats = searchWhatsAppRows(query: query, hits: hits)
+        case (.search(let query), _) where includesChats(requestedScope):
+            let matches = searchWhatsAppRows(query: query, hits: hits)
+            chats = requestedScope.filters.isEmpty ? matches : matches.filter(requestedScope.acceptsRowFlags)
             moreChats = limit > 0 && hits.count > limit
         default:
             chats = []
@@ -1332,12 +1338,14 @@ final class MessagesCompositeSource: MailSource {
         }
         let truncated = limit > 0 && rows.count > limit
         snapshot.rows = truncated ? Array(rows.prefix(limit)) : rows
-        snapshot.selectLoadedRowsOnly = routed || !chats.isEmpty || moreChats || !includeMail ? true : nil
+        if checkingChats { snapshot.chatSearch = .checking }
+        else if requestedScope.isSearching, moreChats, snapshot.rows.count < limit { snapshot.chatSearch = .more }
+        snapshot.selectLoadedRowsOnly = routed || !chats.isEmpty || moreChats || checkingChats || !includeMail ? true : nil
         snapshot.hasMore = truncated || moreChats || moreMail
         let mailCount = routed ? mailRows.count : max(mailRows.count, base.total.value)
         let partial = includeMail && (routed ? moreMail : base.total.isAtLeast)
         snapshot.total = MailCount(value: (includeMail ? mailCount : 0) + chats.count,
-                                   isAtLeast: partial || moreChats || (routed && requestedScope.before != nil))
+                                   isAtLeast: partial || moreChats || checkingChats || (routed && requestedScope.before != nil))
         if !includeMail {
             snapshot.remote = nil
             snapshot.coverage = nil
@@ -1357,7 +1365,7 @@ final class MessagesCompositeSource: MailSource {
 
     private func includesChats(_ scope: MailScope) -> Bool {
         isWhatsAppEnabled && effectiveAccountScope != .email &&
-            scope.filters.isDisjoint(with: [.starred, .important, .noReply])
+            scope.filters.allSatisfy(\.supportsChats)
     }
 
     private func activeWhatsAppRows(for scope: MailScope, lane: MessagesInboxLane?, now: Date) -> [MailRow] {
@@ -1415,7 +1423,7 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func searchWhatsAppRows(query: String, hits: [MessagesChatSummary]) -> [MailRow] {
-        guard isWhatsAppEnabled, effectiveAccountScope != .email, let whatsApp else { return [] }
+        guard let whatsApp else { return [] }
         let trimmed = chatQuery(query)
         guard !trimmed.isEmpty else { return [] }
         let owner = whatsApp.ownerAccount ?? "mobile"

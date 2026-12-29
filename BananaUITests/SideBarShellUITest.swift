@@ -76,8 +76,8 @@ final class SideBarShellUITest: XCTestCase {
         compose.tap()
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "Compose must open the composer")
-        let required = [MailID.attach, MailID.composerPhoto, MailID.formatToggle, MailID.composerSchedulingLink, MailID.send]
-        let controls = (required + [MailID.composerAssistant]).map { app.descendants(matching: .any)[$0].firstMatch }
+        let required = [MailID.attach, MailID.formatToggle, MailID.composerSchedulingLink, MailID.send]
+        let controls = (required + [MailID.composerAssistant, MailID.composerPhoto]).map { app.descendants(matching: .any)[$0].firstMatch }
         for (identifier, control) in zip(required, controls) {
             XCTAssertTrue(control.waitForExistence(timeout: 5), "\(identifier) is missing\n" + app.debugDescription)
         }
@@ -102,6 +102,11 @@ final class SideBarShellUITest: XCTestCase {
         let body = app.descendants(matching: .any)[MailID.composerBody].firstMatch
         XCTAssertTrue(body.exists && body.frame.height > 0, "the message body keeps some room\n" + app.debugDescription)
         XCTAssertLessThanOrEqual(body.frame.maxY, controls[0].frame.minY, "the body gives way to the controls")
+        let directPhoto = controls.last?.isHittable == true
+        controls[0].tap()
+        XCTAssertTrue(app.descendants(matching: .any)[MailID.attachFiles].waitForExistence(timeout: 5))
+        let photos = app.descendants(matching: .any).matching(identifier: MailID.composerPhoto)
+        XCTAssertEqual(photos.count, 1, directPhoto ? "No second Photos command" : "Photos remains in Attach")
     }
 
     func testFocusSharesTheMailboxRowAndSecondaryIsAFolder() throws {

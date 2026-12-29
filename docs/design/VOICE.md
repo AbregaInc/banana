@@ -4,26 +4,44 @@ See the [voice evaluation suite](VOICE-EVALS.md) for repeatable comparisons
 of recognition, speaker attribution, playback, meeting questions, synthesis
 and full-duplex replies. It benchmarks a later FluidAudio revision in isolation.
 
-The keyboard mic edits the focused field. The waveform in an empty Assistant
-composer starts a conversation after confirmation. These are separate gestures
-because only the latter submits a question when speech stops. Dictation never
-calls Assistant or a cleanup LLM. Stop inserts once through the native text
-input, preserving selection replacement, bindings and undo. Cancel leaves the
-draft alone. Changing focus cancels capture. A changed selection or draft
-invalidates the pending edit. Secure, one-time-code, numeric and address input
-are excluded. Fields with their own input accessories keep them.
+Dictate edits the focused field. It turns into Insert on the same edge.
+Cancel is on the opposite edge. The Mac panel stays a fixed width while
+speech arrives. It avoids the insertion point when the target supplies its
+bounds. A microphone in the Mac message composer can append to a draft.
+Only the waveform in an empty Assistant composer starts a conversation
+after confirmation. That mode submits a question when speech stops.
+Dictation never calls Assistant or a cleanup LLM. Stop inserts once through
+the native input, preserving selection replacement, bindings and undo.
+Cancel leaves the draft alone. Changing focus cancels keyboard capture.
+A changed selection or draft invalidates the pending edit. Secure,
+one-time-code, numeric and address input are excluded. Fields with their
+own input accessories keep them.
 
-An explicit first-use download precedes recording. Settings → Permissions →
-Offline dictation also supports installation and removal. Use Application
-Support, excluded from backup, so cache eviction doesn't strand an offline
-user. Each file has a pinned revision, length and SHA-256. Partial installs
-resume at file boundaries. Only a verified complete model gets a ready stamp.
-The microphone prompt appears as the download starts. The download ends by
-compiling and warming the model, then listening starts on its own when the
-microphone is allowed and the app is in front; otherwise the mic waits ready.
-Tapping the mic loads and warms an unloaded model while the microphone starts.
-The model, CTC 110M and Silero stay loaded for 10 minutes after their last use
-and unload on a memory warning or when the iOS app moves to the background.
+Settings → Dictation → Download and optimize prepares the model without
+requesting microphone access. An installed copy can be optimized here
+after an OS or model change. If setup stops after file verification,
+retry prepares the local recognizer without repeating the transfer.
+Settings shows Optimized after a successful warmup for this model and OS.
+Only a verified, complete model gets a file stamp. Use Application Support,
+excluded from backup. Each file has a
+pinned revision, length and SHA-256. Partial installs resume at file
+boundaries.
+
+On activation, eligible devices prepare an installed model with one second
+of synthetic silence if the revision, precision or OS changed. This uses
+only local files, without opening an audio session or requesting access.
+It requires existing microphone permission, foreground activity, no active
+voice session, normal power and thermal conditions, and at least 2 GiB of
+memory headroom. A recent memory warning defers the work. Speculative
+loads expire after a minute. Demand extends residency to ten minutes.
+
+Starting from a mic requires an explicit download if the files are missing.
+In the app, permission is requested as this download begins. Once the
+download is verified, an authorized foreground recording can begin while
+the recognizer warms. The capture retains the opening samples. Stop releases
+the microphone before final decoding. A denied request, cancelled session
+or inactive mobile app cannot resume recording automatically. A system
+shortcut download on Mac ends at Ready and waits for the next shortcut.
 
 Spoken questions use the same selected conversation, event scope, tool
 permissions, action review and model route as typed questions. A paired Mac

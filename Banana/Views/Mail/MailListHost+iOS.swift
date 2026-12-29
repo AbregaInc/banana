@@ -2,6 +2,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import GameController
 import Combine
 
 struct MailListHost: UIViewRepresentable {
@@ -10,6 +11,16 @@ struct MailListHost: UIViewRepresentable {
     let opensOnTap: Bool
     @Environment(\.toastBottomInset) private var bottomOverlayHeight
     @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.sectionInFront) private var inFront
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+    @Environment(\.scenePhase) private var scenePhase
+
+    static func dismantleUIView(_ uiView: UICollectionView, coordinator: MailListCoordinator) {
+        coordinator.stopSearchTravel()
+    }
 
     func makeCoordinator() -> MailListCoordinator {
         MailListCoordinator(session: session, style: style, opensOnTap: opensOnTap)
@@ -23,6 +34,8 @@ struct MailListHost: UIViewRepresentable {
 
     func updateUIView(_ uiView: UICollectionView, context: Context) {
         uiView.bottomEdgeEffect.style = bottomBarShell ? .soft : .automatic
+        context.coordinator.compactSearch = inFront && bottomBarShell && widthClass == .compact && opensOnTap
+            && !voiceOver && !switchControl && typeSize <= .xLarge && scenePhase == .active
         context.coordinator.opensOnTap = opensOnTap
         context.coordinator.setStyle(style)
         if let list = uiView as? MailRestoringCollectionView {
@@ -97,6 +110,11 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     private var state = MailListHostState()
     private let bridge = MailListHostBridge()
     private var subscriptions: Set<AnyCancellable> = []
+    private let scrollOwner = UUID()
+    private var travel = MailSearchTravel()
+    var compactSearch = false {
+        didSet { if oldValue && !compactSearch { stopSearchTravel() } }
+    }
 
     init(session: MailSession, style: MailRowStyle, opensOnTap: Bool) {
         self.session = session
@@ -156,6 +174,20 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             view.dequeueConfiguredReusableSupplementary(using: status, for: path)
         }
 
+        session.model.markChanges.sink { [weak self] _ in self?.stopSearchTravel() }.store(in: &subscriptions)
+        session.navigation.$reader.dropFirst().sink { [weak self] _ in self?.stopSearchTravel() }.store(in: &subscriptions)
+        for name in [Notification.Name.GCKeyboardDidConnect, UIAccessibility.assistiveTouchStatusDidChangeNotification] {
+            NotificationCenter.default.publisher(for: name)
+                .sink { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.stopSearchTravel() }
+                }.store(in: &subscriptions)
+        }
+        ShellChrome.shared.$tuckedSearchOwner.removeDuplicates()
+            .sink { [weak self] owner in
+                guard let self else { return }
+                collectionView.bottomEdgeEffect.isHidden = owner == scrollOwner
+                if owner != scrollOwner { travel = MailSearchTravel() }
+            }.store(in: &subscriptions)
         updateAccessibilityCount(session.feed.shown)
         state = MailListHostState(shown: session.feed.shown)
         apply(session.feed.shown.rows, animated: false)
@@ -201,6 +233,10 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     }
 
     private func updateAccessibilityCount(_ shown: MailListShown) {
+        if session.isSearching {
+            collectionView.accessibilityValue = shown.searchCountLabel
+            return
+        }
         let total = shown.total
         collectionView.accessibilityValue = shown.hasDelivered
             ? MailToastText.number(total.value) + (total.isAtLeast ? "+" : "")
@@ -264,8 +300,43 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         collectionView.collectionViewLayout.invalidateLayout()
     }
 
+    func stopSearchTravel() {
+        travel = MailSearchTravel()
+        guard ShellChrome.shared.tuckedSearchOwner == scrollOwner else { return }
+        Task { @MainActor [scrollOwner] in
+            ShellChrome.shared.setSearchTucked(false, owner: scrollOwner)
+        }
+    }
+
+    private var mayTuck: Bool {
+        compactSearch && collectionView.window?.isKeyWindow == true && ShellChrome.shared.allowsSearchTuck &&
+            session.navigation.open == nil && session.composer == nil && session.scope.filters.isEmpty &&
+            !session.isSearching && session.model.selection.isEmpty && GCKeyboard.coalesced == nil &&
+            !UIAccessibility.isVoiceOverRunning && !UIAccessibility.isSwitchControlRunning &&
+            !UIAccessibility.isAssistiveTouchRunning && !UIResponder.isTyping
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        guard mayTuck else { stopSearchTravel(); return }
+        travel.begin(at: Double(scrollView.contentOffset.y + scrollView.adjustedContentInset.top),
+                     alreadyTucked: ShellChrome.shared.tuckedSearchOwner == scrollOwner)
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        stopSearchTravel()
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        if compactSearch && (scrollView.isDragging || scrollView.isDecelerating) {
+            let inset = scrollView.adjustedContentInset
+            let last = scrollView.contentSize.height + inset.top + inset.bottom - scrollView.bounds.height
+            if let tuck = travel.move(to: Double(top), maximum: Double(last)) {
+                if !tuck || mayTuck {
+                    ShellChrome.shared.setSearchTucked(tuck, owner: scrollOwner)
+                } else { stopSearchTravel() }
+            }
+        }
         let visible = collectionView.indexPathsForVisibleItems.filter {
             (collectionView.layoutAttributesForItem(at: $0)?.frame.maxY ?? -.infinity) > top
         }
@@ -277,6 +348,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     }
 
     private func scrollToTop() {
+        stopSearchTravel()
         collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
     }
 

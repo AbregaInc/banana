@@ -12,22 +12,17 @@ enum MailPlainText {
     }
 
     static func string(_ text: MailText) -> String {
-        var numbered = 0
+        var list = MailList()
         return text.blocks.map { block -> String in
             let line = MailAttributedText.plain(block.runs)
             switch block.kind {
             case .quote(let depth):
-                numbered = 0
+                list = MailList()
                 return String(repeating: ">", count: max(depth, 1)) + " " + line
-            case .item(let ordered, _, let number):
-                if ordered {
-                    numbered = number ?? (numbered + 1)
-                    return "\(numbered). " + line
-                }
-                numbered = 0
-                return "- " + line
+            case .item(let ordered, let depth, let number):
+                return list.marker(ordered: ordered, depth: depth, number: number) + line
             default:
-                numbered = 0
+                list = MailList()
                 return line
             }
         }.joined(separator: "\n")

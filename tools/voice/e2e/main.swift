@@ -285,7 +285,7 @@ enum VoiceE2EMain {
         let host = AppleRuntimeHost(
             databasePath: hostDB.path,
             toolHandler: toolHandler,
-            modelHandler: modelHandler,
+            modelHandler: { request, _ in try await modelHandler(request) },
             modelStatusHandler: modelStatusHandler,
             eventHandler: eventHandler,
             completion: { _, _ in }

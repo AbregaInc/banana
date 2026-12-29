@@ -14,7 +14,7 @@ extension MailRowRules {
         }
         let belongs = self.belongs(after: change, in: scope.place)
         if belongs == false { return .leaves(changed) }
-        guard passes(changed, scope.filters) else { return .leaves(changed) }
+        guard scope.acceptsRowFlags(changed) else { return .leaves(changed) }
         return belongs == true ? .stays(changed) : .unknown(changed)
     }
 
@@ -228,13 +228,6 @@ extension MailRowRules {
             case .search, .composed: return nil
             }
         }
-    }
-
-    private static func passes(_ row: MailRow, _ filters: Set<MailFilter>) -> Bool {
-        if filters.contains(.unread), !row.isUnread { return false }
-        if filters.contains(.starred), !row.isStarred { return false }
-        if filters.contains(.important), !row.isImportant { return false }
-        return true
     }
 }
 

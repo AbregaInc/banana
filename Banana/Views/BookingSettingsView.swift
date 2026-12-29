@@ -578,7 +578,7 @@ private struct BookingPlacesSection: View {
     }
 }
 
-private struct BookingZonePicker: View {
+struct BookingZonePicker: View {
     @Binding var selection: String
     let title: String
     @Environment(\.dismiss) private var dismiss

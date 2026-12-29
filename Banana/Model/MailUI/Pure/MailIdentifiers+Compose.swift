@@ -3,7 +3,10 @@ import Foundation
 
 extension MailID {
     static let composer = "mail.composer"
+    static let composerClose = "mail.composer.close"
     static let composerTo = "mail.composer.to"
+    static let composerRecipients = "mail.composer.recipients"
+    static let composerSignatureMenu = "mail.composer.signature.menu"
     static let composerSubject = "mail.composer.subject"
     static let composerBody = "mail.composer.body"
     static let composerQuote = "mail.composer.quote"
@@ -11,6 +14,8 @@ extension MailID {
     static let send = "mail.composer.send"
     static let sendAndDone = "mail.composer.sendAndDone"
     static let archiveOnSend = "mail.composer.archiveOnSend"
+    static let composerShortcuts = "mail.composer.shortcuts"
+
     static let discard = "mail.composer.discard"
     static let composerSampleNote = "mail.composer.sampleNote"
     static let composerLoadFailure = "mail.composer.loadFailure"

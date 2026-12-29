@@ -168,6 +168,69 @@ final class MailComposerTests: XCTestCase {
         XCTAssertTrue(quote.attribution.hasSuffix("Sam Lee wrote:"), quote.attribution)
     }
 
+    func testSendActionNamesMatchTheActualArchiveChoiceAndSchedulingDoesNotResetIt() async {
+        let h = Harness()
+        let reply = await h.reply()
+        for archive in [false, true] {
+            h.session.navigation.setArchiveOnSend(archive, persist: false)
+            let action = h.session.sendPresentation(reply)
+            XCTAssertTrue(action.offersArchive)
+            XCTAssertEqual(action.archives, h.session.sendWillArchive(reply))
+            XCTAssertEqual(action.buttonTitle, "Send")
+            XCTAssertEqual(action.actionTitle, archive ? "Send and archive" : "Send")
+            reply.schedule = .distantFuture
+            let later = h.session.sendPresentation(reply)
+            XCTAssertEqual(later.actionTitle, MailScheduleCopy.schedule)
+            XCTAssertFalse(later.archives)
+            XCTAssertFalse(later.offersArchive)
+            XCTAssertEqual(h.session.navigation.archiveOnSend, archive)
+            reply.schedule = nil
+            XCTAssertEqual(h.session.sendPresentation(reply), action)
+        }
+        XCTAssertTrue(h.composer === reply)
+    }
+
+    func testFoldingAndUnfoldingReusesTheReaderAndTheWholeReplyWithoutChangingPreferences() async throws {
+        let h = Harness()
+        let composer = await h.reply()
+        let reader = try XCTUnwrap(h.session.navigation.reader)
+        reader.scrollOffset = 376
+        composer.body = "Keep this unfinished"
+        let attachment = MailDraftAttachment(id: "file", name: "plan.pdf", bytes: 16, file: nil, isExecutable: false)
+        composer.files.adopt([attachment])
+        let caret = AttributedTextSelection(insertionPoint: composer.rich.startIndex)
+        composer.format.bodySelection = caret
+        composer.focusLanded(on: .body)
+        composer.hasFocus = true
+        let recipients = composer.to
+        let preference = h.session.navigation.showsPane
+        for width in [660.0, 659, 908, 659] {
+            let layout = MailArrangement.choose(width: width, controlColumn: false)
+            h.session.resizeReadingPane(visible: layout.showsPane)
+            let active = layout.showsPane ? h.session.pane.reader : h.session.navigation.reader
+            XCTAssertTrue(active === reader)
+            XCTAssertEqual(active?.scrollOffset, 376)
+            XCTAssertEqual(h.session.model.open?.id, layout.showsPane ? nil : reader.id)
+            XCTAssertEqual(h.session.model.cursor, reader.id)
+            XCTAssertTrue(h.composer === composer)
+            XCTAssertEqual(h.composer?.files.items, [attachment])
+            XCTAssertEqual(h.composer?.format.bodySelection, caret)
+            XCTAssertEqual(h.composer?.focusRequest?.field, .body)
+            XCTAssertEqual(h.composer?.to, recipients)
+            XCTAssertEqual(h.composer?.body, "Keep this unfinished")
+            XCTAssertEqual(h.session.navigation.showsPane, preference)
+        }
+    }
+
+    func testShrinkingAnAutomaticPreviewLeavesTheListVisible() {
+        let h = Harness()
+        h.session.resizeReadingPane(visible: true)
+        XCTAssertNotNil(h.session.pane.reader)
+        h.session.resizeReadingPane(visible: false)
+        XCTAssertNil(h.session.navigation.reader)
+        XCTAssertNil(h.session.model.open)
+    }
+
     func testWithAPaneShowingRRepliesToTheConversationItShowsAndOpensNothing() async {
         let h = Harness()
         h.session.setPaneVisible(true)
@@ -638,6 +701,20 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(retained?.format, .foreign)
     }
 
+    func testListDepthSurvivesDraftCloseAndResume() async throws {
+        let h = Harness()
+        let first = await h.reply()
+        first.rich = AttributedString("• Project\n  1. Review\n  2. Send\n• Done")
+        h.session.closeComposer()
+        h.session.begin(.continuing(try XCTUnwrap(first.draftID)))
+        let again = try XCTUnwrap(h.composer)
+        await again.waitForDraft()
+        XCTAssertEqual(String(again.rich.characters), "• Project\n  1. Review\n  2. Send\n• Done")
+        let draft = try XCTUnwrap(again.currentDraft())
+        XCTAssertEqual(MailBodyHTML.html(draft.body), "<ul><li>Project<ol><li>Review</li><li>Send</li></ol></li><li>Done</li></ul>")
+        h.session.closeComposer()
+    }
+
     func testAReopenedDraftPutsTheCaretAfterItsText() async throws {
         let h = Harness()
         let first = await h.reply()
@@ -794,6 +871,32 @@ final class MailComposerTests: XCTestCase {
         XCTAssertNotNil(kept)
     }
 
+    func testNavigatingAwayCannotLoseAnUnfinishedRecipient() async throws {
+        let h = Harness()
+        let composer = await h.reply()
+        composer.body = "Keep this"
+        composer.bccText = "unfinished@"
+        let host = try XCTUnwrap(h.session.openConversation)
+        let other = try XCTUnwrap(h.session.model.rows.first { $0.id != host }?.id)
+        h.session.close()
+        h.session.open(other)
+        h.session.select(other)
+        h.session.step(.older)
+        let scope = h.session.scope
+        h.session.show(.sent)
+        XCTAssertEqual(h.session.scope, scope)
+        XCTAssertEqual(h.session.openConversation, host)
+        XCTAssertTrue(h.composer === composer)
+        XCTAssertEqual(composer.focusRequest?.field, .bcc)
+        XCTAssertEqual(composer.bccText, "unfinished@")
+        composer.bccText = "noor@plan.example"
+        h.session.close()
+        XCTAssertNil(h.composer)
+        XCTAssertNil(h.session.openConversation)
+        let kept = await h.source.draft(try XCTUnwrap(composer.draftID))
+        XCTAssertEqual(kept?.bcc.map(\.address), ["noor@plan.example"])
+    }
+
     func testEarlyDiscardDoesNotApplyToTheVersionLoadedLater() async throws {
         let h = Harness()
         let composer = await h.reply()
@@ -887,6 +990,23 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(back?.draftID, draft, "Undo brings the draft back, and he is writing it again")
         XCTAssertEqual(back?.body, "Never mind")
         XCTAssertEqual(h.toasts.last, MailToast(text: "Undone", action: nil))
+    }
+
+    func testUndoOfDiscardRestoresTheOldDraftWithoutClosingTheNewOne() async throws {
+        let h = Harness()
+        let editor = await h.reply()
+        editor.body = "Original"
+        let old = try XCTUnwrap(editor.draftID)
+        h.session.discardComposer()
+        h.session.begin(.new)
+        let current = try XCTUnwrap(h.composer)
+        await current.waitForDraft()
+        current.ccText = "partial@"
+        h.session.undoTop()
+        XCTAssertTrue(h.composer === current)
+        XCTAssertEqual(current.ccText, "partial@")
+        let restored = await h.source.draft(old)
+        XCTAssertEqual(MailPlainText.string(try XCTUnwrap(restored).body), "Original")
     }
 
     func testAKeptDraftIsDiscardedFromItsMarkWithTheSameUndo() async throws {
@@ -1019,6 +1139,18 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(composer.body, "Beganing", "after the text the draft has")
     }
 
+    func testPuttingAwayBeforeTheCaretArrivesPreservesTheQueue() {
+        let h = Harness()
+        h.press("r")
+        let composer = h.composer!
+        h.type("Hello")
+        h.session.dock(.dragEnded(translation: 220))
+        XCTAssertTrue(h.composer === composer)
+        XCTAssertEqual(composer.typedAhead, "Hello")
+        composer.focusLanded(on: .body)
+        XCTAssertEqual(composer.body, "Hello")
+    }
+
     func testEscapeBeforeTheCaretCancelsTheComposerAndThrowsTheQueueAway() {
         let h = Harness()
         h.press("r")
@@ -1105,6 +1237,7 @@ final class MailComposerTests: XCTestCase {
         let request = composer.focusRequest!
         h.session.closeComposer()
         XCTAssertFalse(composer.isAsking(for: request))
+        XCTAssertTrue(composer.isEditingDisabled)
     }
 
     func testTheCaretIsStillAskedForAfterTheQueueWasThrownAway() {
@@ -1385,6 +1518,29 @@ final class MailComposerTests: XCTestCase {
         XCTAssertTrue(h.session.undoStack.isEmpty)
     }
 
+    func testUndoDoesNotStealANewComposerEvenWhenReversingArchive() async throws {
+        for archive in [false, true] {
+            let h = Harness()
+            let edited = await h.reply()
+            edited.body = "First reply"
+            let draft = try XCTUnwrap(edited.draftID)
+            h.session.sendComposer(thenDone: archive)
+            h.session.undoTop()
+            h.session.begin(.new)
+            let current = try XCTUnwrap(h.composer)
+            current.toText = "unfinished@"
+            await h.session.settle()
+            await current.waitForDraft()
+            XCTAssertTrue(h.composer === current)
+            XCTAssertEqual(current.toText, "unfinished@")
+            let thread = try await conversationOf(h, "q3")
+            XCTAssertEqual(thread.draft, draft)
+            XCTAssertEqual(thread.messages.count, 3)
+            XCTAssertFalse(h.source.hasUnfinishedSends)
+            XCTAssertTrue(h.session.model.rows.contains { $0.id == thread.id })
+        }
+    }
+
     func testTheToastsUndoDoesTheSameAsZ() async throws {
         let h = Harness()
         let composer = await h.reply()
@@ -1425,6 +1581,8 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(h.toasts.last, MailToastText.nothingToSend)
         XCTAssertNotNil(h.composer)
 
+        composer.subject = "Updated plans"
+        XCTAssertEqual(composer.sendProblem(), .nobody)
         composer.body = "Hello"
         h.session.sendComposer()
         XCTAssertEqual(h.toasts.last, MailToastText.addSomeone)
@@ -1532,6 +1690,54 @@ final class MailComposerTests: XCTestCase {
         XCTAssertTrue(h.session.perform(.recipient(.bcc)))
         XCTAssertEqual(composer.focusRequest?.field, .bcc)
         XCTAssertTrue(composer.shows(.bcc))
+    }
+
+    func testFoldingAndResumingKeepsAPendingLinkAndBlocksSendingUntilItIsResolved() async {
+        let h = Harness()
+        let editor = await h.reply()
+        editor.body = "See the report."
+        editor.format.linkText = "https://plan.example/report"
+        editor.editingLink = true
+        XCTAssertTrue(editor.requiresExplicitClose)
+        h.session.dock(.minimize)
+        XCTAssertFalse(editor.canAttemptSend)
+        XCTAssertTrue(h.session.perform(.send))
+        XCTAssertTrue(h.composer === editor)
+        XCTAssertEqual(h.session.navigation.dock?.mode, .docked)
+        XCTAssertEqual(editor.format.linkText, "https://plan.example/report")
+        XCTAssertTrue(h.session.handle(.escape))
+        XCTAssertFalse(editor.editingLink)
+        XCTAssertTrue(h.composer === editor)
+        XCTAssertTrue(editor.canAttemptSend)
+        XCTAssertEqual(editor.body, "See the report.")
+    }
+
+    func testAnOpenSendLaterPickerNeverFallsThroughToAnImmediateSend() async {
+        let h = Harness()
+        let editor = await h.reply()
+        editor.body = "For tomorrow"
+        XCTAssertTrue(h.session.perform(.sendLater))
+        let picker = editor.timePicker
+        XCTAssertNotNil(picker)
+        XCTAssertFalse(editor.canAttemptSend)
+        XCTAssertTrue(editor.requiresExplicitClose)
+        h.session.requestCloseComposer()
+        XCTAssertTrue(h.composer === editor)
+        XCTAssertTrue(editor.timePicker === picker)
+        h.session.dock(.minimize)
+        XCTAssertTrue(h.session.perform(.sendLater))
+        XCTAssertEqual(h.session.navigation.dock?.mode, .docked)
+        XCTAssertTrue(editor.timePicker === picker)
+        XCTAssertTrue(h.session.perform(.sendAndDone))
+        h.session.sendComposer()
+        XCTAssertTrue(h.composer === editor)
+        XCTAssertTrue(editor.timePicker === picker)
+        XCTAssertTrue(h.session.handle(.escape))
+        XCTAssertTrue(h.composer === editor)
+        XCTAssertNil(editor.timePicker)
+        XCTAssertTrue(editor.canAttemptSend)
+        XCTAssertFalse(editor.requiresExplicitClose)
+        XCTAssertEqual(editor.body, "For tomorrow")
     }
 
     func testTheSendLaterChordOpensAndShutsThePickerAndDiscardDiscards() async {
@@ -2105,6 +2311,28 @@ final class MailComposerTests: XCTestCase {
         XCTAssertNil(h.composer)
     }
 
+    func testAnUnsavedFailedDraftCannotBeSilentlyClosedByDragEscapeOrTrash() async throws {
+        let h = Harness()
+        h.source.threads[id("q3")] = nil
+        h.session.begin(.reply(id("q3")))
+        let composer = try XCTUnwrap(h.composer)
+        composer.body = "Still writing"
+        await composer.waitForDraft()
+        XCTAssertTrue(composer.failed)
+        h.session.dock(.minimize)
+        h.session.dock(.dragEnded(translation: 220))
+        XCTAssertEqual(h.session.navigation.dock?.mode, .docked)
+        XCTAssertTrue(composer.confirmingDiscard)
+        composer.confirmingDiscard = false
+        XCTAssertTrue(h.session.handle(.escape))
+        XCTAssertTrue(composer.confirmingDiscard)
+        composer.confirmingDiscard = false
+        h.session.discardComposer()
+        XCTAssertTrue(composer.confirmingDiscard)
+        XCTAssertTrue(h.composer === composer)
+        XCTAssertEqual(composer.body, "Still writing")
+    }
+
     func testTypingIsIgnoredWhenComposerLoadFailed() async throws {
         let h = Harness()
         h.source.threads[id("q3")] = nil
@@ -2124,6 +2352,55 @@ final class MailComposerTests: XCTestCase {
 
         XCTAssertTrue(h.session.handle(.escape))
         XCTAssertNil(h.composer)
+    }
+
+    func testTheFirstLoadKeepsEarlySubjectPeopleAndUnfinishedInput() async throws {
+        let h = Harness()
+        h.session.begin(.new)
+        let editor = try XCTUnwrap(h.composer)
+        XCTAssertFalse(editor.isReady)
+        editor.toText = "noor@plan.example,"
+        editor.ccText = "team@plan.example;"
+        editor.bccText = "still typing"
+        editor.subject = "Planning"
+        editor.body = "Thursday works."
+        await editor.waitForDraft()
+        XCTAssertEqual(editor.bccText, "still typing")
+        XCTAssertEqual(editor.sendProblem(), .notAnAddress("still typing"))
+        XCTAssertEqual(editor.problemField, .bcc)
+        editor.bccText = "private@plan.example"
+        editor.flush()
+        let draft = try XCTUnwrap(h.source.drafts[try XCTUnwrap(editor.draftID)])
+        XCTAssertEqual(draft.to.map(\.address), ["noor@plan.example"])
+        XCTAssertEqual(draft.cc.map(\.address), ["team@plan.example"])
+        XCTAssertEqual(draft.bcc.map(\.address), ["private@plan.example"])
+        XCTAssertEqual(draft.subject, "Planning")
+        XCTAssertEqual(MailPlainText.string(draft.body), "Thursday works.")
+    }
+
+    func testEarlyBlindCopyWinsOverAnAutomaticVisibleRecipient() async throws {
+        let h = Harness()
+        h.session.begin(.replyAll(id("q3")))
+        let editor = try XCTUnwrap(h.composer)
+        let person = MailFixtureConversations.jane
+        editor.accept(person, into: .bcc)
+        await editor.waitForDraft()
+        XCTAssertFalse((editor.to + editor.cc).contains { $0.address == person.address })
+        XCTAssertEqual(editor.bcc.map(\.address), [person.address])
+        XCTAssertTrue(editor.shows(.bcc))
+    }
+
+    func testOpeningFromAnAddressKeepsASecondAddressInProgress() async throws {
+        let h = Harness()
+        let person = MailFixtureConversations.jane
+        h.session.begin(.new, recipient: person)
+        let editor = try XCTUnwrap(h.composer)
+        editor.focusLanded(on: .to)
+        editor.toText = "one more"
+        await editor.waitForDraft()
+        XCTAssertEqual(editor.to.map(\.address), [person.address])
+        XCTAssertEqual(editor.toText, "one more")
+        XCTAssertEqual(editor.focusRequest?.field, .to)
     }
 
     func testRetryLoadRecoversPreservingTypedTextAndInitialRecipient() async throws {

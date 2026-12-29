@@ -151,6 +151,36 @@ final class MailRowDisplayTests: XCTestCase {
         XCTAssertFalse(quiet.isUnread || quiet.isStarred || quiet.hasAttachment || quiet.isInvitation)
     }
 
+    func testAccessibilityRowsKeepTheSenderAndUsePortraitSpaceForLargerText() {
+        let entry = display(row(people: [person("Noor")], messages: 12))
+        XCTAssertNotNil(entry.face)
+        XCTAssertNil(entry.listPortrait(accessibilityText: true, isChat: false))
+        XCTAssertEqual(entry.listPortrait(accessibilityText: false, isChat: false), entry.face)
+        XCTAssertEqual(entry.listPortrait(accessibilityText: true, isChat: true), entry.face)
+        XCTAssertEqual(entry.who, "Noor")
+        XCTAssertEqual(entry.count, 12)
+    }
+
+    func testOnlyPresentStatusesTakeSpaceWithoutChangingRowIdentityOrPreview() {
+        let subject = "التفاصيل · 会議 · final delivery at the south entrance"
+        var item = row(people: [person("Noor")], subject: subject, snippet: subject, messages: 12)
+        item.isUnread = true
+        let reference = display(item)
+        for mask in 0..<8 {
+            item.hasAttachment = mask & 1 != 0
+            item.isInvitation = mask & 2 != 0
+            item.isStarred = mask & 4 != 0
+            let shown = display(item)
+            XCTAssertEqual(shown.statusCount, mask.nonzeroBitCount)
+            XCTAssertEqual(shown.date, reference.date)
+            XCTAssertEqual(shown.who, reference.who)
+            XCTAssertEqual(shown.count, 12)
+            XCTAssertEqual(shown.subject, subject)
+            XCTAssertTrue(shown.snippet.isEmpty)
+            XCTAssertTrue(shown.isUnread)
+        }
+    }
+
     func testEqualRowsMakeEqualDisplays() {
         XCTAssertEqual(display(row(people: [person("Sam Lee")])), display(row(people: [person("Sam Lee")])))
         XCTAssertNotEqual(display(row(subject: "A")), display(row(subject: "B")))

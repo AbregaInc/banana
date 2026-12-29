@@ -117,9 +117,7 @@ private struct MailDraftMarker: View {
 
     private var recipientLine: String? {
         guard let loaded else { return nil }
-        let people = loaded.to + loaded.cc + loaded.bcc
-        guard !people.isEmpty else { return nil }
-        return "To " + people.map(\.chipLabel).joined(separator: ", ")
+        return MailRecipientSummary.preview(to: loaded.to, cc: loaded.cc.count, bcc: loaded.bcc.count)
     }
 
     private var preview: String? {
@@ -140,16 +138,43 @@ private struct MailDraftMarker: View {
 struct MailComposerSheet: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
+    @ObservedObject private var files: MailComposerFiles
     @StateObject private var assistant = MailComposerAssistantCoordinator()
 
+    init(session: MailSession, model: MailComposerModel) {
+        self.session = session
+        _model = ObservedObject(wrappedValue: model)
+        _files = ObservedObject(wrappedValue: model.files)
+    }
+
     var body: some View {
+        NavigationStack {
+            editor
+                .navigationTitle(model.title)
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    SheetClose(id: MailID.composerClose) {
+                        if session.composer === model { session.requestCloseComposer() }
+                    }
+                }
+        }
+        .interactiveDismissDisabled(model.requiresExplicitClose)
+        .toastHost(edge: .top)
+        #if os(macOS)
+        .frame(width: DS.Mail.composerSheetWidth, height: DS.Mail.composerSheetHeight)
+        #else
+        .presentationDetents([.large])
+        #endif
+    }
+
+    @ViewBuilder private var editor: some View {
         #if os(macOS)
         ScrollView {
             MailComposerView(session: session, model: model, frame: .sheet, sharedAssistant: assistant)
                 .padding(DS.Space.l)
         }
-        .toastHost(edge: .top)
-        .frame(width: DS.Mail.composerSheetWidth, height: DS.Mail.composerSheetHeight)
         #else
         ScrollViewReader { proxy in
             ScrollView {
@@ -169,8 +194,7 @@ struct MailComposerSheet: View {
                 MailComposerFooter(
                     session: session,
                     model: model,
-                    showsTools: false,
-                    onAsk: MailDraftAssistant.isAvailable ? { assistant.beginAsking() } : nil
+                    onAsk: MailDraftAssistant.isAvailable && !assistant.asking ? { assistant.beginAsking() } : nil
                 )
                     .disabled(model.isResolving)
                     .padding(.horizontal, DS.Space.l)
@@ -178,8 +202,6 @@ struct MailComposerSheet: View {
                     .background(.bar)
             }
         }
-        .toastHost(edge: .top)
-        .presentationDetents([.large])
         #endif
     }
 }

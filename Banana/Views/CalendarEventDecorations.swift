@@ -3,7 +3,6 @@ import SwiftUI
 struct EventRibbons: View {
     let colors: [Color]
     var opacity: Double = 1
-    var cornerRadius: CGFloat = 0
 
     var body: some View {
         if colors.count > 1 {
@@ -51,11 +50,14 @@ extension View {
     func eventReplyTreatment(tentative: Bool, needsAction: Bool, tint: Color,
                              cornerRadius: CGFloat = 4) -> some View {
         if tentative {
-            overlay {
+            overlay(alignment: .leading) {
                 TentativeStripes()
-                    .stroke(tint.opacity(DS.Tint.strong), lineWidth: 1.5)
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .stroke(tint, lineWidth: 1.5)
+                    .frame(width: 5)
+                    .clipped()
+                    .padding(.vertical, 3)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         } else if needsAction {
             overlay {
@@ -66,5 +68,28 @@ extension View {
         } else {
             self
         }
+    }
+}
+
+struct CalendarTimeRule: View {
+    let segments: [Range<CGFloat>]
+    let isToday: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let middle = size.height / 2
+            let ink = GraphicsContext.Shading.color(isToday ? Color.primary : Color.secondary.opacity(0.45))
+            var rule = Path()
+            for segment in segments {
+                rule.move(to: CGPoint(x: segment.lowerBound, y: middle))
+                rule.addLine(to: CGPoint(x: segment.upperBound, y: middle))
+            }
+            context.stroke(rule, with: ink, lineWidth: isToday ? 1.5 : 1)
+            if isToday, let first = segments.first, first.contains(0), first.upperBound >= 6 {
+                context.fill(Path(ellipseIn: CGRect(x: 0, y: middle - 3, width: 6, height: 6)), with: ink)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
