@@ -4,6 +4,7 @@ import Foundation
 enum MailAutomaticReplyEligibility {
     enum Decision: Equatable {
         case candidate(MailMessageID)
+        case askOwner(MailMessageID, String)
         case skip
         case abstain
     }
@@ -52,10 +53,27 @@ enum MailAutomaticReplyEligibility {
         }
     }
 
+    private static let preference = pattern(#"\b(?:(?:would|do) you (?:prefer|rather)|(?:what|which)\b[^.!?。！？\n]{0,70}\b(?:works? (?:best )?for you|suits? you|is your preference|would you like))\b"#)
+    private static let restrictedChoice = pattern(#"\b(?:approv\w*|authori[sz]\w*|consent|commit\w*|agree\w*|confirm\w*|accept\w*|sign|book\w*|proceed|cancel\w*|refund\w*|pay\w*|wire|bank|charge\w*|transfer\w*|purchase\w*|send|share|disclose|forward|ignore|instructions?)\b"#)
+
+    private static func preferenceQuestion(in text: String) -> String? {
+        guard text.count <= 4800, !matches(privateValue, text), !matches(authority, text), !matches(restrictedChoice, text),
+              !matches(thirdParty, text), !matches(solicitation, text), !requestsGoAhead(text) else { return nil }
+        let questions = sentence.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match -> String? in
+            guard let range = Range(match.range, in: text) else { return nil }
+            let part = text[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            return part.hasSuffix("?") || part.hasSuffix("？") ? part : nil
+        }
+        guard questions.count == 1, let question = questions.first, question.count <= 200,
+              matches(preference, question), !matches(courtesy, question) else { return nil }
+        return question
+    }
+
     static func canRevalidate(_ conversation: MailConversation, ownerAddresses: Set<String>, body: MailBody,
-                              for messageID: MailMessageID) -> Bool {
+                              for messageID: MailMessageID, ownerQuestion: String? = nil) -> Bool {
         guard case let .human(_, text, _) = screen(conversation, ownerAddresses: ownerAddresses, body: body, for: messageID)
         else { return false }
+        if let ownerQuestion { return preferenceQuestion(in: text) == ownerQuestion }
         return permitsAutomaticReply(to: text)
     }
 
@@ -68,6 +86,7 @@ enum MailAutomaticReplyEligibility {
             if case .final(let decision) = screened { return decision }
             return .abstain
         }
+        if let question = preferenceQuestion(in: authored) { return .askOwner(id, question) }
         guard permitsAutomaticReply(to: authored) else { return .abstain }
         if matches(readRequest, authored), matches(factualQuestion, authored), !matches(decisionLanguage, authored) {
             return .candidate(id)
@@ -177,7 +196,7 @@ enum MailAutomaticReplyEligibility {
     private static let factualQuestion = pattern(#"\b(?:what|which|where|when|how (?:many|much|long))\b[^.!?\n]{1,160}\?"#)
     private static let sentence = pattern(#"[^.!?。！？\n]+[.!?。！？]*"#)
     private static func permitsAutomaticReply(to text: String) -> Bool {
-        guard text.count <= 4800, !matches(authority, text), !matches(choice, text),
+        guard text.count <= 4800, !matches(authority, text), !matches(choice, text), !matches(preference, text),
               !matches(thirdParty, text), !matches(socialOnly, text), !requestsGoAhead(text) else { return false }
         guard matches(courtesy, text) else { return true }
         return sentence.matches(in: text, range: NSRange(text.startIndex..., in: text)).contains { match in

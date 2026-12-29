@@ -189,6 +189,9 @@ struct MailComposerFields: View {
             MailDivider(axis: .horizontal)
         }
         .disabled(model.isEditingDisabled)
+        if assistant.aiOvernight != nil, assistant.aiDisplay?.isDraft == false {
+            MailComposerAIOutcomeSection(session: session, model: model, assistant: assistant)
+        }
         MailComposerBodyArea(session: session, model: model, focused: focused,
                              linking: $model.editingLink, toolsBelow: toolsBelow).disabled(model.isEditingDisabled)
         if box == nil {
@@ -203,7 +206,9 @@ struct MailComposerFields: View {
         if box != .docked {
             if let quote = model.quote { MailQuotedBlock(part: quote) }
         }
-        MailComposerAIOutcomeSection(session: session, model: model, assistant: assistant)
+        if assistant.aiOvernight == nil || assistant.aiDisplay?.isDraft != false {
+            MailComposerAIOutcomeSection(session: session, model: model, assistant: assistant)
+        }
     }
 }
 

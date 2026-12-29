@@ -526,10 +526,69 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    func clearOvernightOutcome(scope: String, conversation: MailConversationID) async throws {
-        try await queue.write { db in
-            try db.execute(sql: "DELETE FROM overnight_outcome WHERE scope=? AND account=? AND conversation=?",
-                           arguments: [scope, conversation.account, conversation.thread])
+    private static let reviewable = """
+          CASE WHEN json_valid(CAST(o.payload AS TEXT))
+                   THEN json_extract(CAST(o.payload AS TEXT),'$.kind') END IN ('questions','note')
+          AND NOT EXISTS (
+            SELECT 1 FROM draft_outbox d INDEXED BY draft_outbox_conversation
+            WHERE d.scope=o.scope AND d.account=o.account AND d.conversation=o.conversation
+              AND (d.state NOT IN ('sent','deleted') OR
+                   json_extract(CAST(d.payload AS TEXT),'$.snapshot.replyToMessage.message')=o.anchor)
+              AND NOT (d.state IN ('editing','deleted') AND coalesce(json_extract(CAST(d.payload AS TEXT),'$.awaitingFirstEdit'),0)=1)
+          )
+        """
+
+    private static let reviewPageSQL = """
+        SELECT o.conversation,o.anchor,o.payload FROM overnight_outcome o
+        WHERE o.scope=? AND o.account=? AND o.conversation>? AND \(reviewable)
+        ORDER BY o.conversation LIMIT ?
+        """
+
+    private static let reviewCurrentSQL = """
+        SELECT 1 FROM overnight_outcome o
+        WHERE o.scope=? AND o.account=? AND o.conversation=? AND o.anchor=? AND o.payload=? AND \(reviewable)
+        """
+
+    private static let clearOutcomeSQL = """
+        DELETE FROM overnight_outcome WHERE scope=? AND account=? AND conversation=? AND anchor=? AND payload=?
+        """
+
+    func overnightReviewPage(scope: String, account: String, after: String, limit: Int) async throws -> [MailOvernightRecord] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: Self.reviewPageSQL, arguments: [scope, account, after, min(64, max(1, limit))]).map {
+                MailOvernightRecord(scope: scope, conversation: .init(account: account, thread: $0["conversation"]),
+                                    anchor: .init(account: account, message: $0["anchor"]), payload: $0["payload"])
+            }
+        }
+    }
+
+    func isCurrentOvernightReview(_ record: MailOvernightRecord) async throws -> Bool {
+        try await queue.read { db in
+            try Bool.fetchOne(db, sql: Self.reviewCurrentSQL, arguments: [record.scope, record.conversation.account,
+                record.conversation.thread, record.anchor.message, record.payload]) == true
+        }
+    }
+
+    func clearOvernightOutcome(scope: String, matching record: MailOvernightRecord) async throws -> Bool {
+        guard scope == record.scope, record.anchor.account == record.conversation.account else { return false }
+        return try await queue.write { db in
+            try db.execute(sql: Self.clearOutcomeSQL, arguments: [scope, record.conversation.account,
+                record.conversation.thread, record.anchor.message, record.payload])
+            return db.changesCount == 1
+        }
+    }
+
+    func explainOvernightReview() async throws -> [String] {
+        try await queue.read { db in
+            let queries: [(String, StatementArguments)] = [
+                (Self.reviewPageSQL, ["scope", "noor@plan.example", "", 32]),
+                (Self.reviewCurrentSQL, ["scope", "noor@plan.example", "thread", "message", Data()]),
+                (Self.clearOutcomeSQL, ["scope", "noor@plan.example", "thread", "message", Data()])
+            ]
+            return try queries.map { sql, args in
+                try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + sql, arguments: args)
+                    .map { $0["detail"] as String }.joined(separator: "\n")
+            }
         }
     }
 

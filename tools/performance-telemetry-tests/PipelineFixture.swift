@@ -15,7 +15,7 @@ import Foundation
         defer { collector.stop(); defaults.removePersistentDomain(forName: name) }
         let samples: [PerformanceTelemetry.Measurement] = PerformanceTelemetry.Feature.allCases.flatMap { kind -> [PerformanceTelemetry.Measurement] in
             switch kind {
-            case .mailComposer: return ["overnightDraftShown", "overnightQuestionsShown", "manualNoteShown", "dismissed"].map { .init(kind, outcome: $0) }
+            case .mailComposer: return ["overnightDraftShown", "overnightReviewOpened", "overnightQuestionsShown", "overnightAnswered", "manualNoteShown", "dismissed"].map { .init(kind, outcome: $0) }
             case .overnightDraft: return ["drafted", "skipped", "needsOwner", "memoryDeferred"].map { .init(kind, outcome: $0) }
             case .overnightPass: return [.init(kind, outcome: "memoryDeferred", durationMs: 25)]
             case .mailReply: return [.init(kind, outcome: "drafted", durationMs: 4020), .init(kind, outcome: "questions", durationMs: 3114)]

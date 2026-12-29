@@ -52,6 +52,10 @@ struct MailComposerAIOutcomeSection: View {
                 },
                 discard: { assistant.discardOvernight(session: session, model: model) }
             )
+            .onScrollVisibilityChange(threshold: 0.1) { visible in
+                if visible { assistant.reportPresentation(for: model) }
+            }
+            .id(assistant.presentationID)
         } else if model.showsReceivedOvernightDraft {
             MailDraftProvenance(overnight: true)
                 .onAppear { PerformanceTelemetry.shared.feature(.mailComposer, outcome: "overnightDraftShown") }

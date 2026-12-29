@@ -1,5 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
+import GRDB
 
 struct MailAIRun: Equatable {
     var outcome: MailAIOutcome
@@ -178,7 +179,8 @@ struct MailAIStoredOutcome: Codable, Equatable {
                     MailReplyPicker.Question(question: item.question, control: $0, options: item.options, quote: item.quote)
                 }
             }
-            guard !parsed.isEmpty else { return nil }
+            guard !parsed.isEmpty, parsed.count == questions.count, parsed.count <= MailReplyPicker.maxQuestions,
+                  parsed.allSatisfy({ !$0.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return nil }
             outcome = .questions(.init(reply: .needed, questions: parsed))
         }
         return MailAIRun(
@@ -192,6 +194,66 @@ struct MailAIStoredOutcome: Codable, Equatable {
 
     var data: Data? { try? JSONEncoder().encode(self) }
     static func decode(_ data: Data) -> MailAIStoredOutcome? { try? JSONDecoder().decode(Self.self, from: data) }
+}
+
+struct MailOvernightReview: Equatable, Identifiable, Sendable {
+    enum Kind: Sendable { case questions, note }
+    let record: MailOvernightRecord
+    let kind: Kind
+    let subject: String
+    let preview: String
+    let date: Int64
+
+    var id: MailConversationID { record.conversation }
+    var title: String { subject.isEmpty ? "(No subject)" : subject }
+
+    static func actionTitle(replies: Int, notes: Int) -> String {
+        if replies == 0 { return notes == 1 ? "Review note" : "Review \(notes) notes" }
+        return replies == 1 ? "Answer a question" : "Answer questions for \(replies) replies"
+    }
+
+    @MainActor
+    static func pending(in source: MailLiveSource, accounts: [String]) async throws -> [Self] {
+        guard let scope = source.draftContext else { return [] }
+        var items: [Self] = []
+        for account in Set(accounts).sorted() {
+            var cursor = ""
+            let size = 32
+            while source.canReviewOvernight(account: account, scope: scope) {
+                try Task.checkCancellation()
+                let page = try await source.overnightReviewPage(account: account, scope: scope, after: cursor, limit: size)
+                guard let last = page.last else { break }
+                let found = try await source.stores.index.read { db in
+                    try page.compactMap { record -> Self? in
+                        try Task.checkCancellation()
+                        guard let stored = MailAIStoredOutcome.decode(record.payload), stored.anchor == record.anchor.message,
+                              let run = stored.run,
+                              let header = try MailOvernightDrafts.latestInboundHeader(record.conversation, in: db),
+                              header.message == record.anchor.message else { return nil }
+                        let kind: Kind, text: String
+                        switch run.outcome {
+                        case .questions(let picker):
+                            guard let first = picker.questions.first else { return nil }
+                            kind = .questions
+                            text = first.question
+                        case .note(let note):
+                            kind = .note
+                            text = note
+                        default: return nil
+                        }
+                        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return nil }
+                        return Self(record: record, kind: kind, subject: header.subject, preview: String(trimmed.prefix(180)), date: header.date)
+                    }
+                }
+                items.append(contentsOf: found)
+                guard page.count == size else { break }
+                cursor = last.conversation.thread
+            }
+        }
+        let connected = Set(accounts.filter { source.canReviewOvernight(account: $0, scope: scope) })
+        return items.filter { connected.contains($0.id.account) }.sorted { $0.date > $1.date }
+    }
 }
 
 struct MailAIFeedback: Equatable {

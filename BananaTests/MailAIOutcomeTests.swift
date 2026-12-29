@@ -88,7 +88,9 @@ final class MailAIOutcomeTests: XCTestCase {
         XCTAssertEqual(found.flatMap { MailAIStoredOutcome.decode($0.payload) }?.run, run)
         let otherScope = try await reopened.overnightOutcome(scope: "other", conversation: thread)
         XCTAssertNil(otherScope)
-        try await reopened.clearOvernightOutcome(scope: "s", conversation: thread)
+        let clearedMatch = try await reopened.clearOvernightOutcome(scope: "s", matching: MailOvernightRecord(
+            scope: "s", conversation: thread, anchor: MailMessageID(account: thread.account, message: "m2"), payload: payload))
+        XCTAssertTrue(clearedMatch)
         let cleared = try await reopened.overnightOutcome(scope: "s", conversation: thread)
         XCTAssertNil(cleared)
     }
@@ -271,6 +273,51 @@ final class MailAIOutcomeTests: XCTestCase {
         XCTAssertFalse(draftComposer.canUndoAssistantDraft)
         assistant.discardOvernight(session: session, model: draftComposer)
         XCTAssertTrue(session.composer === draftComposer)
+    }
+
+    @MainActor
+    func testOvernightQuestionsNeverReplaceWritingOrResumeAfterDismissal() async throws {
+        for situation in ["already edited", "edited during generation", "dismissed during generation"] {
+            let source = MailFixtureSource()
+            let session = MailSession(source: source, now: source.now, deviceName: "Test", present: { _, _ in })
+            session.enter()
+            let id = try XCTUnwrap(session.model.rows.first?.id)
+            session.begin(.reply(id), requestFocus: false)
+            let model = try XCTUnwrap(session.composer)
+            await model.waitForDraft()
+            let anchor = try XCTUnwrap(model.replyToMessage)
+            let run = MailAIRun(outcome: .questions(picker), model: "fixture", thinking: .off)
+            let data = try XCTUnwrap(MailAIStoredOutcome(run, anchor: anchor.message).data)
+            let assistant = MailComposerAssistantCoordinator()
+            if situation == "already edited" { model.rich = AttributedString("My answer") }
+            await assistant.showOvernightOutcome(session: session, model: model) { _ in (anchor, data) }
+            if situation == "already edited" {
+                XCTAssertNil(assistant.aiDisplay)
+                XCTAssertEqual(model.body, "My answer")
+                continue
+            }
+            XCTAssertNotNil(assistant.aiForm)
+            assistant.aiForm?.choose("Yes", at: 0)
+            var called = false
+            assistant.writeFromPicker(session: session, model: model) { _, _, _, _ in
+                called = true
+                if situation == "edited during generation" { model.rich = AttributedString("My answer") }
+                else { assistant.dismissAIResult(session: session) }
+                return MailAIRun(outcome: .draft("Generated reply"), model: "fixture", thinking: .off)
+            }
+            await assistant.waitForAssistant()
+            XCTAssertTrue(called)
+            XCTAssertEqual(model.body, situation == "edited during generation" ? "My answer" : "")
+            XCTAssertNil(assistant.suggestion)
+            XCTAssertFalse(model.canUndoAssistantDraft)
+        }
+    }
+
+    func testMalformedStoredPickerCannotSilentlyDropPartOfAQuestionnaire() throws {
+        let run = MailAIRun(outcome: .questions(picker), model: "fixture", thinking: .off)
+        var record = MailAIStoredOutcome(run, anchor: "message")
+        record.questions[0].control = "unsupported"
+        XCTAssertNil(record.run)
     }
 
     @MainActor

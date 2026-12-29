@@ -1,5 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
+import Combine
 import CryptoKit
 import GRDB
 #if os(iOS)
@@ -152,6 +153,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var completed = Set<String>()
     private var failures = Set<String>()
     private var pagingFailures = Set<String>()
+    let overnightReviewChanges = PassthroughSubject<Set<MailConversationID>?, Never>()
     private var overnightSaves: [UUID: (account: String, permit: MailOvernightSavePermit)] = [:]
     private var firstPages: [MailScope: MailListSnapshot] = [:]
     private var firstPageOrder: [MailScope] = []
@@ -1900,6 +1902,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
     private func committed(_ change: MailStoreChange) {
+        if !change.conversations.isEmpty { overnightReviewChanges.send(change.conversations) }
         if change.labelsChanged { refreshLabelCatalog() }
         if active, !change.conversations.isEmpty { searchIndexer.kick() }
         guard !change.viewKeys.isEmpty || !change.conversations.isEmpty else { return }
@@ -3403,7 +3406,10 @@ extension MailLiveSource {
         durablePendingDraftSends = false
         status.value.questions.removeAll { $0.id.raw.hasPrefix("draft:") }
         for receipt in interrupted { emit(.notSaved(receipt, .unavailable)) }
-        if hadDriver { refreshDraftSubscriptions() }
+        if hadDriver {
+            overnightReviewChanges.send(nil)
+            refreshDraftSubscriptions()
+        }
     }
 
     private func refreshDraftSubscriptions() {
@@ -3444,6 +3450,7 @@ extension MailLiveSource {
         let records = try await driver.records()
         guard draftSession == session else { return }
         draftDriver = driver
+        overnightReviewChanges.send(nil)
         durablePendingDraftSends = pending
         for record in records { draftChanged(record, initial: true) }
         refreshDraftSubscriptions()
@@ -3504,6 +3511,9 @@ extension MailLiveSource {
         let previousConversation = draftCache[id]?.conversation
         let previousDraft = draftCache[id]
         if let generation = draftGenerations[id], generation > record.generation { return }
+        if !initial, previous != record.state || record.snapshot.isReply {
+            overnightReviewChanges.send([record.snapshot.conversation])
+        }
         draftGenerations[id] = record.generation
         draftCacheOrder.removeAll { $0 == id }; draftCacheOrder.append(id)
         while draftCacheOrder.count > 100 {
@@ -3688,15 +3698,18 @@ extension MailLiveSource {
         let permit = MailOvernightSavePermit(), token = UUID()
         overnightSaves[token] = (id.account, permit)
         defer { overnightSaves[token] = nil }
-        return try await withTaskCancellationHandler {
+        let saved = try await withTaskCancellationHandler {
             try await driver.insertOvernightOutcome(payload, conversation: id, anchor: anchor, rfcID: rfc, stores: stores,
                                                     isEnabled: { permit.valid && isEnabled() })
         } onCancel: { permit.invalidate() }
+        if saved { overnightReviewChanges.send(nil) }
+        return saved
     }
 
     func recordOvernightOutcome(_ payload: Data, for id: MailConversationID, anchor: MailMessageID) async throws {
         guard anchor.account == id.account, let driver = draftDriver else { return }
         try await driver.recordOvernightOutcome(payload, conversation: id, anchor: anchor.message)
+        overnightReviewChanges.send(nil)
     }
 
     func overnightOutcome(for id: MailConversationID) async -> (anchor: MailMessageID, payload: Data)? {
@@ -3705,8 +3718,35 @@ extension MailLiveSource {
         return (MailMessageID(account: id.account, message: found.anchor), found.payload)
     }
 
-    func clearOvernightOutcome(for id: MailConversationID) async {
-        try? await draftDriver?.clearOvernightOutcome(conversation: id)
+    func canReviewOvernight(account: String, scope: String) -> Bool {
+        draftContext == scope && deliveryAllowed(account) && accounts.contains { $0.id == account && $0.state == .connected }
+    }
+
+    func overnightReviewPage(account: String, scope: String, after: String, limit: Int) async throws -> [MailOvernightRecord] {
+        guard let driver = draftDriver, canReviewOvernight(account: account, scope: scope) else { return [] }
+        let records = try await driver.overnightReviewPage(account: account, after: after, limit: limit)
+        guard draftDriver === driver, canReviewOvernight(account: account, scope: scope) else { return [] }
+        return records
+    }
+
+    func isCurrentOvernightReview(_ record: MailOvernightRecord) async throws -> Bool {
+        let id = record.conversation
+        guard let driver = draftDriver, record.anchor.account == id.account,
+              canReviewOvernight(account: id.account, scope: record.scope),
+              try await driver.isCurrentOvernightReview(record),
+              try await stores.index.read({ try MailOvernightDrafts.latestInbound(id, in: $0) }) == record.anchor.message
+        else { return false }
+        try checkComposerEvidenceAccess(for: id)
+        return draftDriver === driver && canReviewOvernight(account: id.account, scope: record.scope)
+    }
+
+    func clearOvernightOutcome(matching record: MailOvernightRecord) async throws -> Bool {
+        guard let driver = draftDriver, canReviewOvernight(account: record.conversation.account, scope: record.scope) else {
+            return false
+        }
+        let removed = try await driver.clearOvernightOutcome(matching: record)
+        overnightReviewChanges.send(nil)
+        return removed
     }
 
     func freshDraft(_ kind: MailDraftKind) async -> MailDraft? {

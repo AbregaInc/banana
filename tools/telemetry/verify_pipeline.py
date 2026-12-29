@@ -65,7 +65,9 @@ def check(binary, platform, channel):
     assert sum(row['slow'] for row in rows if row['stage'] == 'dictationStop') == 2
     assert by_stage['overnightDraft', 'drafted'] == 2
     assert by_stage['overnightDraft', 'memoryDeferred'] == 2
+    assert by_stage['mailComposer', 'overnightReviewOpened'] == 2
     assert by_stage['mailComposer', 'overnightQuestionsShown'] == 2
+    assert by_stage['mailComposer', 'overnightAnswered'] == 2
     assert by_stage['mailComposer', 'overnightDraftShown'] == 2
     assert by_stage['voiceDelivery', 'reviewRequired'] == 2
     assert by_stage['voiceDelivery', 'failure'] == 2

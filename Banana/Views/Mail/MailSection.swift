@@ -213,10 +213,117 @@ private struct MailOvernightDraftToggle: View {
 }
 
 private struct MailOvernightRunNotice: View {
+    let source: MailLiveSource
+    let session: MailSession
+    let accounts: [MailAccount]
+    @ObservedObject var navigation: MailNavigation
     @ObservedObject private var drafts = MailOvernightDraftScheduler.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var reviews: [MailOvernightReview] = []
+    @State private var revision = 0
+    @State private var failed = false
+    @State private var showing = false
+    @State private var opening: MailOvernightReview?
+
+    private struct Request: Equatable {
+        let source: ObjectIdentifier
+        let scope: String?
+        let accounts: [String]
+        let revision: Int
+    }
 
     var body: some View {
-        if let summary = drafts.visibleRunSummary, let text = summary.statusText {
+        let enabled = MailHeaderStatus.scopedAccounts(from: accounts, scope: navigation.scope)
+            .filter { $0.state == .connected && drafts.isEnabled(for: $0.id) }.map(\.id)
+        let request = Request(source: ObjectIdentifier(source), scope: source.draftContext, accounts: enabled, revision: revision)
+        let current = reviews.filter { enabled.contains($0.id.account) && $0.record.scope == request.scope }
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            if let first = current.first {
+                let count = current.filter { $0.kind == .questions }.count
+                HStack(spacing: DS.Space.s) {
+                    Button {
+                        if current.count == 1 { opening = first } else { showing = true }
+                    } label: {
+                        Label(MailOvernightReview.actionTitle(replies: count, notes: current.count - count),
+                              systemImage: count == 0 ? "note.text" : "questionmark.bubble")
+                    }
+                    .disabled(opening != nil)
+                    .accessibilityIdentifier(MailID.overnightReview)
+                    .popover(isPresented: $showing) {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: DS.Space.s) {
+                                section("Needs your answer", items: current.filter { $0.kind == .questions })
+                                section("Notes", items: current.filter { $0.kind == .note })
+                            }
+                            .padding()
+                        }
+                        .frame(width: 400, height: 360)
+                    }
+                    if opening != nil { ProgressView().controlSize(.small) }
+                    if current.count == 1 {
+                        Text(first.preview).lineLimit(1).foregroundStyle(.secondary).help(first.title)
+                    } else if count > 0, count < current.count {
+                        Text(current.count - count == 1 ? "1 note" : "\(current.count - count) notes").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if failed {
+                Button("Couldn’t load overnight replies. Retry") { revision &+= 1 }
+            }
+            status
+        }
+        .task(id: request) {
+            do {
+                let loaded = try await MailOvernightReview.pending(in: source, accounts: enabled)
+                try Task.checkCancellation()
+                reviews = loaded
+                failed = false
+                if loaded.isEmpty { showing = false }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+        .onReceive(source.overnightReviewChanges) { changed in
+            if let changed, !reviews.contains(where: { changed.contains($0.id) }) { return }
+            revision &+= 1
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { revision &+= 1 }
+        }
+        .task(id: opening) {
+            guard let item = opening else { return }
+            await session.openOvernightReview(item)
+            opening = nil
+        }
+    }
+
+    @ViewBuilder private func section(_ title: String, items: [MailOvernightReview]) -> some View {
+        if !items.isEmpty {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            ForEach(items) { item in
+                Button {
+                    showing = false
+                    opening = item
+                } label: {
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        Text(item.title).fontWeight(.medium).lineLimit(1)
+                        Text(item.preview).lineLimit(3)
+                        Text(item.id.account).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(MailID.overnightReviewItem)
+                Divider()
+            }
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if let summary = drafts.visibleRunSummary, let text = summary.deliveryStatusText {
             HStack(spacing: DS.Space.s) {
                 Image(systemName: summary.hasFailures ? "exclamationmark.triangle.fill" : "sparkles")
                     .foregroundStyle(summary.hasFailures ? DS.Palette.warning : DS.Palette.accent)
@@ -269,7 +376,7 @@ private struct MailConnectionBar: View {
                 MailRemovalNotice(source: source, status: source.status)
                 MailDraftNotice(session: session, status: source.status)
                 #if os(macOS) && BANANA_AI
-                MailOvernightRunNotice()
+                MailOvernightRunNotice(source: source, session: session, accounts: accounts, navigation: session.navigation)
                 #endif
                 if actions.busy { ProgressView() }
                 if actions.failed { Text("Mail isn’t connected. Try Connect again.").font(.caption) }

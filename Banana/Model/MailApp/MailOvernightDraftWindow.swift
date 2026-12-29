@@ -138,6 +138,12 @@ struct MailOvernightRunSummary: Equatable, Codable, Sendable {
         failed > 0 || !errors.isEmpty
     }
 
+    var deliveryStatusText: String? {
+        var delivery = self
+        delivery.needsOwner = 0
+        return delivery.statusText
+    }
+
     var statusText: String? {
         var parts: [String] = []
         if drafted > 0 { parts.append(drafted == 1 ? "1 draft" : "\(drafted) drafts") }

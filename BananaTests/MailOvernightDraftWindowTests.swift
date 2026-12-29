@@ -186,6 +186,14 @@ final class MailOvernightDraftWindowTests: XCTestCase {
         XCTAssertNil(quiet.accumulating(paused).statusText)
     }
 
+    func testHistoricalReviewCountsDoNotMasqueradeAsPendingQuestions() {
+        var summary = MailOvernightRunSummary(finishedAt: at(5, 23), drafted: 0, notNeeded: 0, needsOwner: 5, failed: 0, errors: [])
+        XCTAssertNil(summary.deliveryStatusText)
+        summary.failed = 1
+        XCTAssertEqual(summary.deliveryStatusText, "Overnight drafting: 1 failed")
+        XCTAssertEqual(summary.needsOwner, 5)
+    }
+
     func testOvernightRunSummaryFormatsCountsAndFailures() throws {
         let finished = at(5, 2, 15)
         let quiet = MailOvernightRunSummary(finishedAt: finished, drafted: 0, notNeeded: 3, needsOwner: 0, failed: 0, errors: [])

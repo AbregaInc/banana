@@ -38,6 +38,9 @@ final class MailComposerAssistantCoordinator: ObservableObject {
     private var suggestionMeta: SuggestionMeta?
     private var dismissedOvernight = false
     private var overnightReview: MailComposerModel.AssistantReview?
+    private var overnightRecord: MailOvernightRecord?
+    private(set) var presentationID = UUID()
+    private var reportedPresentation = false
 
     func currentKey(for model: MailComposerModel) -> AIKey {
         let context = model.assistantDraftContext
@@ -89,7 +92,8 @@ final class MailComposerAssistantCoordinator: ObservableObject {
     }
 
     func show(_ run: MailAIRun, instruction: String?, answers: String?, overnight: Bool, for model: MailComposerModel) {
-        PerformanceTelemetry.shared.feature(.mailComposer, outcome: run.outcome.presentation(overnight: overnight))
+        presentationID = UUID()
+        reportedPresentation = false
         let display = MailAIDisplay(run.outcome)
         aiDisplay = display
         aiFeedback = MailAIFeedback(run: run, instruction: instruction, answers: answers, overnight: overnight)
@@ -98,7 +102,14 @@ final class MailComposerAssistantCoordinator: ObservableObject {
         aiKey = currentKey(for: model)
     }
 
+    func reportPresentation(for model: MailComposerModel) {
+        guard !reportedPresentation, isCurrent(for: model), let feedback = aiFeedback else { return }
+        reportedPresentation = true
+        PerformanceTelemetry.shared.feature(.mailComposer, outcome: feedback.run.outcome.presentation(overnight: feedback.overnight))
+    }
+
     func clearAIResult() {
+        overnightRecord = nil
         aiDisplay = nil
         aiFeedback = nil
         aiForm = nil
@@ -111,7 +122,16 @@ final class MailComposerAssistantCoordinator: ObservableObject {
         if aiDisplay != nil {
             PerformanceTelemetry.shared.feature(.mailComposer, outcome: aiOvernight != nil ? "overnightDismissed" : "dismissed")
         }
-        if let done = aiOvernight { clearStoredOvernight(done, session: session) }
+        stopAssistant()
+        if let record = overnightRecord, let source = session.source.liveMailSource {
+            Task {
+                do {
+                    _ = try await source.clearOvernightOutcome(matching: record)
+                } catch {
+                    session.showToast(MailToast(text: "Couldn’t dismiss this overnight reply.", action: nil))
+                }
+            }
+        }
         dismissedOvernight = true
         clearAIResult()
     }
@@ -158,6 +178,9 @@ final class MailComposerAssistantCoordinator: ObservableObject {
     func writeFromPicker(session: MailSession, model: MailComposerModel, reply: @escaping ReplyRunner) {
         guard session.composer === model, isCurrent(for: model), let form = aiForm, form.canWrite,
               !thinking, model.isReady, !model.isEditingDisabled else { return }
+        if aiOvernight != nil {
+            PerformanceTelemetry.shared.feature(.mailComposer, outcome: "overnightAnswered")
+        }
         startAssistant(
             task: form.instruction(),
             instruction: aiFeedback?.instruction,
@@ -184,6 +207,9 @@ final class MailComposerAssistantCoordinator: ObservableObject {
               aiDisplay == nil, !thinking, !dismissedOvernight, context.receivedOvernight == nil else { return }
         let review = model.assistantReview
         if let conversation = context.conversation {
+            let live = session.source.liveMailSource
+            let scope = live?.draftContext
+            guard live == nil || scope != nil else { return }
             let found: (anchor: MailMessageID, payload: Data)?
             if let fetchOvernightOutcome {
                 found = await fetchOvernightOutcome(conversation)
@@ -202,9 +228,20 @@ final class MailComposerAssistantCoordinator: ObservableObject {
                     matches = context.selectedMessageID == found.anchor && model.matchesOvernightReply(stored.text) &&
                         context.draftID == MailOvernightDrafts.draftID(for: conversation, anchor: found.anchor)
                 } else {
-                    matches = context.selectedMessageID == found.anchor
+                    matches = context.selectedMessageID == found.anchor && (stored.kind != .questions || model.canShowOvernightQuestion)
                 }
                 if matches {
+                    if let live, let scope {
+                        let record = MailOvernightRecord(scope: scope, conversation: conversation, anchor: found.anchor,
+                                                         payload: found.payload)
+                        if stored.kind == .questions || stored.kind == .note {
+                            guard (try? await live.isCurrentOvernightReview(record)) == true else { return }
+                        }
+                        guard !Task.isCancelled, !thinking, !dismissedOvernight, aiDisplay == nil,
+                              session.composer === model, model.assistantReview == review, !model.isEditingDisabled,
+                              !model.isResolving, live.draftContext == scope else { return }
+                        overnightRecord = record
+                    }
                     show(run, instruction: nil, answers: nil, overnight: true, for: model)
                     aiOvernight = conversation
                     if case .draft(let text) = run.outcome {
@@ -234,10 +271,11 @@ final class MailComposerAssistantCoordinator: ObservableObject {
         )
     }
 
-    private func clearStoredOvernight(_ conversation: MailConversationID, session: MailSession) {
-        aiOvernight = nil
-        guard let source = session.source.liveMailSource else { return }
-        Task { await source.clearOvernightOutcome(for: conversation) }
+    private func staleReview(session: MailSession, model: MailComposerModel) {
+        guard !Task.isCancelled, session.composer === model else { return }
+        clearAIResult()
+        session.source.liveMailSource?.overnightReviewChanges.send(nil)
+        session.showToast(MailToast(text: "The conversation changed. Review the latest message.", action: nil))
     }
 
     private func startAssistant(
@@ -252,6 +290,8 @@ final class MailComposerAssistantCoordinator: ObservableObject {
         let context = model.assistantDraftContext
         let version = model.openedVersion
         let original = model.rich
+        let reviewed = overnightReview
+        let record = overnightRecord
         let body = model.body
         clearAssistantSuggestion()
         thinking = true
@@ -263,15 +303,33 @@ final class MailComposerAssistantCoordinator: ObservableObject {
                 }
             }
             do {
-                let run = try await reply(task, context, body, session.source.liveMailSource)
+                let live = session.source.liveMailSource
+                if let record, let live, try await live.isCurrentOvernightReview(record) == false {
+                    self?.staleReview(session: session, model: model)
+                    return
+                }
+                guard !Task.isCancelled, session.composer === model, reviewed == nil || model.assistantReview == reviewed else { return }
+                let run = try await reply(task, context, body, live)
+                if let record, let live, try await live.isCurrentOvernightReview(record) == false {
+                    self?.staleReview(session: session, model: model)
+                    return
+                }
                 guard let self, !Task.isCancelled, session.composer === model else { return }
                 guard model.openedVersion == version, model.assistantDraftContext == context, !model.isEditingDisabled, !model.isResolving else {
                     session.showToast(MailToast(text: "Draft changed. Try again.", action: nil, lasts: nil))
                     return
                 }
                 if let fieldWords, self.instruction.trimmingCharacters(in: .whitespacesAndNewlines) != fieldWords { return }
-                if let done = self.aiOvernight { self.clearStoredOvernight(done, session: session) }
-                self.show(run, instruction: shown, answers: answers, overnight: false, for: model)
+                if let reviewed, model.assistantReview != reviewed {
+                    session.showToast(MailToast(text: "Draft changed. Try again.", action: nil, lasts: nil))
+                    return
+                }
+                let keepReview = self.aiOvernight != nil && !MailAIDisplay(run.outcome).isDraft
+                if !keepReview {
+                    self.aiOvernight = nil
+                    self.overnightRecord = nil
+                }
+                self.show(run, instruction: shown, answers: answers, overnight: keepReview, for: model)
                 if case .draft(let text) = run.outcome {
                     let account = context.conversation?.account ?? context.sender?.account ?? ""
                     let register = run.voiceRegister ?? MailVoiceRegister.external.rawValue

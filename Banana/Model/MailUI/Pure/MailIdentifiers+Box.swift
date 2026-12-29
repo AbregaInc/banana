@@ -19,6 +19,8 @@ extension MailID {
     static let composerAssistantFeedbackNote = "mail.composer.assistant.feedback.note"
     static let composerAssistantFeedbackSend = "mail.composer.assistant.feedback.send"
     static let overnightRunStatus = "mail.overnight.status"
+    static let overnightReview = "mail.overnight.review"
+    static let overnightReviewItem = "mail.overnight.reviewItem"
     static let overnightRunDismiss = "mail.overnight.dismiss"
     static let composerFolded = "mail.composer.folded"
     static let composerFoldedSend = "mail.composer.folded.send"

@@ -97,6 +97,38 @@ extension MailSession {
         begin(start, requestFocus: requestFocus, replyToMessage: message)
     }
 
+    func openOvernightReview(_ review: MailOvernightReview) async {
+        guard let live = source.liveMailSource, allowsComposing else { explainComposingUnavailable(); return }
+        guard composer == nil else {
+            showToast(MailToast(text: "Finish or close your current draft first.", action: nil))
+            return
+        }
+        let request = navigation.draftRequest
+        let previous = openConversation
+        let previousScope = scope
+        let id = review.id
+        guard MailHeaderStatus.scopedAccounts(from: live.accounts, scope: scope).contains(where: { $0.id == id.account }) else { return }
+        do {
+            guard try await live.isCurrentOvernightReview(review.record) else {
+                live.overnightReviewChanges.send(nil)
+                showToast(MailToast(text: "This reply is no longer waiting for review.", action: nil))
+                return
+            }
+            guard !Task.isCancelled, navigation.draftRequest == request, composer == nil, allowsComposing,
+                  openConversation == previous, scope == previousScope,
+                  !pendingDraftDiscards.values.contains(where: { $0.conversation == id }) else { return }
+            if scope.isWriting || scope.isDrafts { show(.inbox) }
+            send(.openExternal(id))
+            guard openConversation == id, composer == nil else { return }
+            begin(.reply(id), requestFocus: false, replyToMessage: review.record.anchor)
+            if composer != nil { PerformanceTelemetry.shared.feature(.mailComposer, outcome: "overnightReviewOpened") }
+        } catch is CancellationError {
+            return
+        } catch {
+            showToast(MailToast(text: "Couldn’t open this reply. Try again.", action: nil))
+        }
+    }
+
     func compose(requestFocus: Bool = true) {
         guard allowsComposing else { explainComposingUnavailable(); return }
         if composer != nil { focusComposer(); return }
