@@ -35,6 +35,8 @@ final class CalendarWriteBack: ObservableObject {
     #endif
     private var reserveTaskTime = true
     @Published private(set) var lastError: String?
+    @Published private(set) var unsettledError: String?
+    @Published private(set) var settledAt = Date()
     @Published private(set) var lastSyncDate: Date?
 
     @Published private(set) var heldRemovalCount = 0
@@ -137,6 +139,7 @@ final class CalendarWriteBack: ObservableObject {
         static let sweepRemovalGate = "calendarWriteBack.sweepRemovalGate.v1"
         static let lastSweep = "calendarWriteBack.lastSweep.v1"
         static let lastVariantSweep = "calendarWriteBack.lastVariantSweep.v1"
+        static let settledAt = "calendarWriteBack.settledAt.v1"
         static let adoption = "calendarWriteBack.legacyAdoption.v1"
         static let adoptionCalendars = "calendarWriteBack.legacyAdoption.calendars.v1"
         static let adoptionConfirmed = "calendarWriteBack.legacyAdoption.confirmed.v1"
@@ -154,6 +157,7 @@ final class CalendarWriteBack: ObservableObject {
             .flatMap { try? JSONDecoder().decode(BlockRemovalGate.self, from: $0) } ?? BlockRemovalGate()
         sweepRemovalGate = defaults.data(forKey: DefaultsKey.sweepRemovalGate)
             .flatMap { try? JSONDecoder().decode(BlockRemovalGate.self, from: $0) } ?? BlockRemovalGate()
+        if let stored = defaults.object(forKey: DefaultsKey.settledAt) as? Date { settledAt = stored } else { settled() }
         loadLedger()
         adoption = loadAdoptionState()
         refreshCalendars()
@@ -165,6 +169,16 @@ final class CalendarWriteBack: ObservableObject {
     var selectedCalendar: WritableCalendar? {
         guard let liveCalendarID else { return nil }
         return writableCalendars.first { $0.id == liveCalendarID }
+    }
+
+    private func settled() {
+        settledAt = Date()
+        defaults.set(settledAt, forKey: DefaultsKey.settledAt)
+    }
+
+    private func report(_ action: String, _ error: Error) {
+        guard let message = BusyCopyProblem.message(action, error) else { return }
+        if BusyCopyProblem.settlesItself(error) { unsettledError = message } else { lastError = message }
     }
 
     func refreshCalendars() {
@@ -633,6 +647,7 @@ final class CalendarWriteBack: ObservableObject {
             return 0
         }
         lastError = nil
+        unsettledError = nil
 
         let desired = desiredBlocks(
             from: occurrences,
@@ -649,14 +664,16 @@ final class CalendarWriteBack: ObservableObject {
             ])
         let written = await reconcile(desired, destinations: destinations,
                                       sourcesHealthy: sourcesHealthy)
+        let failure = lastError ?? unsettledError
         DiagnosticJournal.shared.finish(
             diagnostic,
-            status: lastError == nil ? .succeeded : .failed,
-            reason: lastError == nil ? (written > 0 ? "google_written" : "already_reconciled")
+            status: failure == nil ? .succeeded : .failed,
+            reason: failure == nil ? (written > 0 ? "google_written" : "already_reconciled")
                 : "write_back_failed",
-            attributes: ["written": String(written), "error": lastError ?? ""])
-        if lastError == nil { lastSyncDate = Date() }
-        if lastError == nil, sourcesHealthy, goLive, let sourceExcludedCalendarIDs {
+            attributes: ["written": String(written), "error": failure ?? ""])
+        if failure == nil { lastSyncDate = Date() }
+        if failure == nil, sourcesHealthy { settled() }
+        if failure == nil, sourcesHealthy, goLive, let sourceExcludedCalendarIDs {
             await sweepCopiesIfDue(sourceExcluding: sourceExcludedCalendarIDs)
         }
         return written
@@ -743,7 +760,7 @@ final class CalendarWriteBack: ObservableObject {
                     lastSelfCommit = Date()
                 } catch {
                     allGone = false
-                    lastError = BusyCopyProblem.message("Couldn’t remove a busy block from a Google calendar", error) ?? lastError
+                    report("Couldn’t remove a busy block from a Google calendar", error)
                 }
             }
             if allGone { ledger[key] = nil }
@@ -872,7 +889,7 @@ final class CalendarWriteBack: ObservableObject {
             } catch {
                 everyOwnedReadSucceeded = false
                 memory.disturbed(calendarID)
-                lastError = "Couldn’t read Banana’s blocks on a Google calendar: \(error.localizedDescription)"
+                report("Couldn’t read Banana’s blocks on a Google calendar", error)
                 continue
             }
             ownedTotal += Self.upcoming(ownedDetails, after: now)
@@ -885,7 +902,7 @@ final class CalendarWriteBack: ObservableObject {
                 do {
                     try await google.deleteBusyBlock(calendarID: raw, eventID: extra.eventID, expectedETag: extra.etag)
                 } catch {
-                    lastError = BusyCopyProblem.message("Couldn’t remove a duplicate busy block", error) ?? lastError
+                    report("Couldn’t remove a duplicate busy block", error)
                 }
             }
             for match in plan.matches {
@@ -936,7 +953,7 @@ final class CalendarWriteBack: ObservableObject {
                     if let status = GoogleCalendarService.refusalStatus(error), BusyCopyRefusals.isRefusal(status: status) {
                         refusals.refuse(refusalKey, fingerprint: fingerprint, etag: versionWritten, now: now)
                     }
-                    lastError = BusyCopyProblem.message("Couldn’t write a busy block to a Google calendar", error) ?? lastError
+                    report("Couldn’t write a busy block to a Google calendar", error)
                 }
             }
 
@@ -994,7 +1011,7 @@ final class CalendarWriteBack: ObservableObject {
                     lastSelfCommit = Date()
                 } catch {
                     allGone = false
-                    lastError = BusyCopyProblem.message("Couldn’t remove a busy block from a Google calendar", error) ?? lastError
+                    report("Couldn’t remove a busy block from a Google calendar", error)
                 }
             }
             if allGone {

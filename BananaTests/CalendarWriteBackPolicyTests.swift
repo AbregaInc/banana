@@ -145,7 +145,8 @@ final class BusyCopyNoticeTests: XCTestCase {
 
     func testEveryProblemSaysWhatItIsAndOffersOneWayOut() {
         let problems: [BusyCopyNotice?] = [
-            notice { $0.signInAgain = ["noor@plan.example"] }, notice { $0.hasDegradedSources = true },
+            notice { $0.signInAgain = ["noor@plan.example"] },
+            notice { $0.hasDegradedSources = true; $0.sinceSettled = BusyCopyNotice.patience },
             notice { $0.destinationCount = 0 }, notice { $0.heldRemovalCount = 42 }, notice { $0.lastError = "Google is down." },
             notice { $0.enabled = false; $0.cleanupPending = true }]
         for problem in problems {
@@ -155,6 +156,15 @@ final class BusyCopyNoticeTests: XCTestCase {
             XCTAssertNotEqual(problem?.summary, "Needs attention")
         }
         XCTAssertEqual(Set(problems.compactMap { $0?.text }).count, problems.count)
+    }
+
+    func testTroubleThatSettlesItselfIsOnlyShownAfterADay() {
+        for trouble in [{ $0.hasDegradedSources = true }, { $0.unsettledError = "Banana couldn\u{2019}t be reached." },
+                        { $0.hasDegradedSources = true; $0.destinationCount = 0 }] as [(inout BusyCopyNotice.Facts) -> Void] {
+            XCTAssertNil(notice { trouble(&$0); $0.sinceSettled = BusyCopyNotice.patience - 1 })
+            XCTAssertNotNil(notice { trouble(&$0); $0.sinceSettled = BusyCopyNotice.patience })
+        }
+        XCTAssertEqual(notice { $0.lastError = "Permission denied." }, .failed("Permission denied."))
     }
 
     func testAnExpiredSignInIsTheCauseShownBeforeItsEffects() {

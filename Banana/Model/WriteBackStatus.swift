@@ -26,10 +26,14 @@ enum BusyCopyNotice: Equatable, Sendable {
         var heldRemovalCount = 0
         var removingCount = 0
         var lastError: String?
+        var unsettledError: String?
+        var sinceSettled: TimeInterval = 0
         var rebuilding = false
         var cleanupRunning = false
         var cleanupPending = false
     }
+
+    static let patience: TimeInterval = 24 * 3600
 
     static func resolve(_ facts: Facts) -> BusyCopyNotice? {
         if facts.cleanupRunning { return .removing(nil) }
@@ -39,9 +43,10 @@ enum BusyCopyNotice: Equatable, Sendable {
         if facts.cleanupPending { return facts.lastError.map(BusyCopyNotice.failed) ?? .leftovers }
         guard facts.enabled else { return facts.lastError.map(BusyCopyNotice.failed) }
         if facts.rebuilding { return .rebuilding }
-        if facts.destinationCount <= 0 { return .chooseCalendars }
-        if facts.hasDegradedSources { return .unreadable }
-        if let error = facts.lastError { return .failed(error) }
+        let overdue = facts.sinceSettled >= patience
+        if facts.destinationCount <= 0, !facts.hasDegradedSources { return .chooseCalendars }
+        if facts.hasDegradedSources, overdue { return .unreadable }
+        if let error = facts.lastError ?? (overdue ? facts.unsettledError : nil) { return .failed(error) }
         if facts.heldRemovalCount > 0 { return .confirmRemoval(facts.heldRemovalCount) }
         return facts.removingCount > 0 ? .removing(facts.removingCount) : nil
     }

@@ -45,4 +45,6 @@ SQLite/D1 claims and the existing journal rather than relying on matching event 
   calendar still go through the mass-removal stop. A device with no known choice treats every removal
   as unexpected.
 - Settings shows `BusyCopyNotice` only when there is work or a problem: one sentence, one action. A
-  change the service is still finishing is not a problem.
+  change the service is still finishing is not a problem. Neither is a block another device
+  already wrote. Failures Banana retries, such as no network after waking, appear only when copying
+  has not worked for a day.
