@@ -1,4 +1,6 @@
 import SwiftUI
+import os
+import CryptoKit
 import FoundationModels
 import MLXLLM
 import MLXLMCommon
@@ -28,6 +30,21 @@ struct PiModelBenchApp: App {
         }
     }
 
+    private func sample() -> [String: Any] {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        var values: [String: Any] = ["thermal": ProcessInfo.processInfo.thermalState.rawValue,
+                                    "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                    "availableBytes": os_proc_available_memory()]
+        if result == KERN_SUCCESS { values["footprintBytes"] = info.phys_footprint }
+        return values
+    }
+
     @MainActor private func run() async {
         let args = ProcessInfo.processInfo.arguments
         func argument(_ name: String, _ fallback: String) -> String {
@@ -40,6 +57,16 @@ struct PiModelBenchApp: App {
         let output = documents.appendingPathComponent("results.json")
         var report: [String: Any] = ["run":runID,"backend":backend,"device":UIDevice.current.model,
             "os":ProcessInfo.processInfo.operatingSystemVersionString,"results":[],"complete":false]
+        var system = utsname()
+        uname(&system)
+        report["hardware"] = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        report["ramBytes"] = ProcessInfo.processInfo.physicalMemory
+        report["initial"] = sample()
+        #if targetEnvironment(simulator)
+        report["simulator"] = true
+        #else
+        report["simulator"] = false
+        #endif
         func persist() {
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted,.sortedKeys]) {
                 try? data.write(to: output, options: .atomic)
@@ -48,8 +75,10 @@ struct PiModelBenchApp: App {
         persist()
         do {
             guard let resource = Bundle.main.url(forResource: "requests", withExtension: "json"),
-                  let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf:resource)) as? [String:Any],
+                  let bytes = try? Data(contentsOf: resource),
+                  let fixture = try JSONSerialization.jsonObject(with: bytes) as? [String:Any],
                   let cases = fixture["cases"] as? [[String:Any]] else { throw CocoaError(.fileReadCorruptFile) }
+            report["fixtureSha256"] = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
             var factory: (([any FoundationModels.Tool], FoundationModels.Transcript) -> LanguageModelSession)?
             var mlx: MLXLanguageModel?
             if backend != "apple" {
@@ -83,6 +112,7 @@ struct PiModelBenchApp: App {
                         row["correct"] = matches(parsed,test["expected"] as! [String:Any])
                     } catch { row["error"] = String(describing:error); row["correct"] = false }
                     row["milliseconds"] = milliseconds(start)
+                    row["sample"] = sample()
                     rows.append(row)
                     report["results"] = rows
                     persist()

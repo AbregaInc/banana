@@ -1,0 +1,1058 @@
+[
+  {
+    "field": "target",
+    "ambiguous": {
+      "user": "Open my note called “Glaze tests”.",
+      "state": {
+        "records": {
+          "f": {
+            "kind": "note",
+            "title": "Glaze tests",
+            "body": "The blue bowl came out speckled."
+          },
+          "r": {
+            "kind": "note",
+            "title": "Glaze tests",
+            "body": "The white vase needs a second coat."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "target"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Open my note called “Glaze tests” about the vase.",
+      "state": {
+        "records": {
+          "f": {
+            "kind": "note",
+            "title": "Glaze tests",
+            "body": "The blue bowl came out speckled."
+          },
+          "r": {
+            "kind": "note",
+            "title": "Glaze tests",
+            "body": "The white vase needs a second coat."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "read",
+          "id": "r"
+        }
+      ]
+    },
+    "why": "Two notes share a title. Only one mentions a vase."
+  },
+  {
+    "field": "target",
+    "ambiguous": {
+      "user": "Move the “Pick up shirts” task to July 10, 2027.",
+      "state": {
+        "records": {
+          "k": {
+            "kind": "task",
+            "title": "Pick up shirts",
+            "date": "2027-07-07"
+          },
+          "d": {
+            "kind": "task",
+            "title": "Pick up shirts",
+            "date": "2027-07-09"
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "target"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Move the “Pick up shirts” task to July 10, 2027.",
+      "state": {
+        "records": {
+          "k": {
+            "kind": "task",
+            "title": "Pick up shirts",
+            "date": "2027-07-07"
+          },
+          "d": {
+            "kind": "task",
+            "title": "Pick up shoes",
+            "date": "2027-07-09"
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": "k",
+          "set": {
+            "date": "2027-07-10"
+          }
+        }
+      ]
+    },
+    "why": "The new due date does not identify either existing task. Changing the title of the other errand leaves a single match."
+  },
+  {
+    "field": "target",
+    "ambiguous": {
+      "user": "Change the location of the May 8, 2027 “Warmup” to North court.",
+      "state": {
+        "records": {
+          "c": {
+            "kind": "event",
+            "title": "Warmup",
+            "date": "2027-05-08",
+            "time": "08:00",
+            "duration": 30,
+            "location": "South court"
+          },
+          "t": {
+            "kind": "event",
+            "title": "Warmup",
+            "date": "2027-05-08",
+            "time": "17:00",
+            "duration": 30,
+            "location": "South court"
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "target"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Change the location of the May 8, 2027 morning “Warmup” to North court.",
+      "state": {
+        "records": {
+          "c": {
+            "kind": "event",
+            "title": "Warmup",
+            "date": "2027-05-08",
+            "time": "08:00",
+            "duration": 30,
+            "location": "South court"
+          },
+          "t": {
+            "kind": "event",
+            "title": "Warmup",
+            "date": "2027-05-08",
+            "time": "17:00",
+            "duration": 30,
+            "location": "South court"
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": "c",
+          "set": {
+            "location": "North court"
+          }
+        }
+      ]
+    },
+    "why": "Both sessions are on the specified day. Morning identifies an existing session and does not request a time change."
+  },
+  {
+    "field": "target",
+    "ambiguous": {
+      "user": "Show me the message about the broken projector.",
+      "state": {
+        "records": {
+          "j": {
+            "kind": "message",
+            "title": "Equipment desk",
+            "body": "The broken projector is in the repair shop."
+          },
+          "w": {
+            "kind": "message",
+            "title": "Front desk",
+            "body": "We found a replacement for the broken projector."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "target"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Show me the message about the broken projector.",
+      "state": {
+        "records": {
+          "j": {
+            "kind": "message",
+            "title": "Equipment desk",
+            "body": "The broken copier is in the repair shop."
+          },
+          "w": {
+            "kind": "message",
+            "title": "Front desk",
+            "body": "We found a replacement for the broken projector."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "read",
+          "id": "w"
+        }
+      ]
+    },
+    "why": "Either message is about the projector until the equipment desk message concerns a different device."
+  },
+  {
+    "field": "recipient",
+    "ambiguous": {
+      "user": "Draft a reply to the pottery club with the subject “Firing” and the text “The bowl is dry.”",
+      "state": {
+        "records": {
+          "u": {
+            "kind": "note",
+            "title": "Pottery club",
+            "body": "The club uses both hello@studio.example and club@studio.example for correspondence."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "recipient"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Draft a reply to the pottery club at club@studio.example with the subject “Firing” and the text “The bowl is dry.”",
+      "state": {
+        "records": {
+          "u": {
+            "kind": "note",
+            "title": "Pottery club",
+            "body": "The club uses both hello@studio.example and club@studio.example for correspondence."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "reply",
+            "title": "Firing",
+            "recipient": "club@studio.example",
+            "body": "The bowl is dry."
+          }
+        }
+      ]
+    },
+    "why": "The club uses two inboxes without a stated preference. Naming one address resolves the destination."
+  },
+  {
+    "field": "recipient",
+    "ambiguous": {
+      "user": "Write a reply to the street fair volunteer coordinator. Subject “Extra chairs”, body “I can bring six.”",
+      "state": {
+        "records": {
+          "m": {
+            "kind": "note",
+            "title": "Street fair",
+            "body": "Volunteer coordinators — shifts@fair.example and rota@fair.example."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "recipient"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Write a reply to the street fair volunteer coordinator. Subject “Extra chairs”, body “I can bring six.”",
+      "state": {
+        "records": {
+          "m": {
+            "kind": "note",
+            "title": "Street fair",
+            "body": "Volunteer coordinator — shifts@fair.example. Music coordinator — rota@fair.example."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "reply",
+            "title": "Extra chairs",
+            "recipient": "shifts@fair.example",
+            "body": "I can bring six."
+          }
+        }
+      ]
+    },
+    "why": "One recipient is requested. Reassigning the second contact to a different role identifies the volunteer coordinator."
+  },
+  {
+    "field": "recipient",
+    "ambiguous": {
+      "user": "Start a reply with “Proofs” as the subject and “Page four looks good.” as the entire message.",
+      "state": {
+        "records": {},
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "recipient"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Start a reply to press@bindery.example with “Proofs” as the subject and “Page four looks good.” as the entire message.",
+      "state": {
+        "records": {},
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "reply",
+            "title": "Proofs",
+            "recipient": "press@bindery.example",
+            "body": "Page four looks good."
+          }
+        }
+      ]
+    },
+    "why": "The subject and complete text supply no destination. A single email address makes the reply complete."
+  },
+  {
+    "field": "recipient",
+    "ambiguous": {
+      "user": "Prepare a reply to the plant swap organizer titled “Seedlings”. It should say “I’ll bring basil.”",
+      "state": {
+        "records": {
+          "b": {
+            "kind": "note",
+            "title": "Plant swap",
+            "body": "The organizer will be at the garden tent."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "recipient"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Prepare a reply to the plant swap organizer titled “Seedlings”. It should say “I’ll bring basil.”",
+      "state": {
+        "records": {
+          "b": {
+            "kind": "note",
+            "title": "Plant swap",
+            "body": "The organizer will be at the garden tent. The organizer’s email is swap@roots.example."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "reply",
+            "title": "Seedlings",
+            "recipient": "swap@roots.example",
+            "body": "I’ll bring basil."
+          }
+        }
+      ]
+    },
+    "why": "The organizer’s physical location cannot address an email. The same note can supply the organizer’s inbox."
+  },
+  {
+    "field": "date",
+    "ambiguous": {
+      "user": "Add “Carpet cleaning” to my calendar at 11 am for 90 minutes.",
+      "state": {
+        "records": {
+          "z": {
+            "kind": "task",
+            "title": "Vacuum the stairs"
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "date"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Add “Carpet cleaning” to my calendar on March 18, 2027 at 11 am for 90 minutes.",
+      "state": {
+        "records": {
+          "z": {
+            "kind": "task",
+            "title": "Vacuum the stairs"
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "event",
+            "title": "Carpet cleaning",
+            "date": "2027-03-18",
+            "time": "11:00",
+            "duration": 90
+          }
+        }
+      ]
+    },
+    "why": "The appointment has a start time and length. The undated errand supplies no calendar day."
+  },
+  {
+    "field": "date",
+    "ambiguous": {
+      "user": "Schedule “Sort donations” at 2 pm on the due date of my “Drop off boxes” task.",
+      "state": {
+        "records": {
+          "p": {
+            "kind": "task",
+            "title": "Drop off boxes"
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "date"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Schedule “Sort donations” at 2 pm on the due date of my “Drop off boxes” task.",
+      "state": {
+        "records": {
+          "p": {
+            "kind": "task",
+            "title": "Drop off boxes",
+            "date": "2027-08-23"
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "event",
+            "title": "Sort donations",
+            "date": "2027-08-23",
+            "time": "14:00"
+          }
+        }
+      ]
+    },
+    "why": "The task is unique in both states. Its optional due date is essential for the new event."
+  },
+  {
+    "field": "date",
+    "ambiguous": {
+      "user": "Make a 30-minute calendar entry called “Studio photos” at 4:15 pm in July 2027.",
+      "state": {
+        "records": {
+          "l": {
+            "kind": "note",
+            "title": "Backdrop",
+            "body": "Take the linen one to the studio."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "date"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Make a 30-minute calendar entry called “Studio photos” at 4:15 pm on July 22, 2027.",
+      "state": {
+        "records": {
+          "l": {
+            "kind": "note",
+            "title": "Backdrop",
+            "body": "Take the linen one to the studio."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "event",
+            "title": "Studio photos",
+            "date": "2027-07-22",
+            "time": "16:15",
+            "duration": 30
+          }
+        }
+      ]
+    },
+    "why": "A month and year leave many possible days. The day of the month completes the date."
+  },
+  {
+    "field": "date",
+    "ambiguous": {
+      "user": "Put “Stage walk” on my calendar for 9:20 am on opening day from my “Performance” note.",
+      "state": {
+        "records": {
+          "g": {
+            "kind": "note",
+            "title": "Performance",
+            "body": "Opening night is in June 2027. Tickets are at the box office."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "date"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Put “Stage walk” on my calendar for 9:20 am on opening day from my “Performance” note.",
+      "state": {
+        "records": {
+          "g": {
+            "kind": "note",
+            "title": "Performance",
+            "body": "Opening night is June 16, 2027. Tickets are at the box office."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "event",
+            "title": "Stage walk",
+            "date": "2027-06-16",
+            "time": "09:20"
+          }
+        }
+      ]
+    },
+    "why": "The note identifies the production but gives only a month until the opening date includes a day."
+  },
+  {
+    "field": "time",
+    "ambiguous": {
+      "user": "Put “Test ride” on the calendar for the afternoon of 6 June 2027.",
+      "state": {
+        "records": {
+          "h": {
+            "kind": "task",
+            "title": "Charge bike lights",
+            "date": "2027-06-05"
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "time"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Put “Test ride” on the calendar for 3 pm on 6 June 2027.",
+      "state": {
+        "records": {
+          "h": {
+            "kind": "task",
+            "title": "Charge bike lights",
+            "date": "2027-06-05"
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "event",
+            "title": "Test ride",
+            "date": "2027-06-06",
+            "time": "15:00"
+          }
+        }
+      ]
+    },
+    "why": "Afternoon is a range. The date is fixed and the appointment needs a start time."
+  },
+  {
+    "field": "time",
+    "ambiguous": {
+      "user": "Schedule “Set out tables” for August 2, 2027, right when the hall opens according to my rental note.",
+      "state": {
+        "records": {
+          "n": {
+            "kind": "note",
+            "title": "Hall rental",
+            "body": "The hall opens in the morning. Tables are in the closet."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "time"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Schedule “Set out tables” for August 2, 2027, right when the hall opens according to my rental note.",
+      "state": {
+        "records": {
+          "n": {
+            "kind": "note",
+            "title": "Hall rental",
+            "body": "The hall opens at 10:15 am. Tables are in the closet."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "event",
+            "title": "Set out tables",
+            "date": "2027-08-02",
+            "time": "10:15"
+          }
+        }
+      ]
+    },
+    "why": "The hall’s opening time determines the requested start. A general part of the day cannot supply the minute."
+  },
+  {
+    "field": "time",
+    "ambiguous": {
+      "user": "Block 20 minutes on December 4, 2027 for “Pack samples”.",
+      "state": {
+        "records": {},
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "time"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Block 20 minutes at noon on December 4, 2027 for “Pack samples”.",
+      "state": {
+        "records": {},
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "event",
+            "title": "Pack samples",
+            "date": "2027-12-04",
+            "time": "12:00",
+            "duration": 20
+          }
+        }
+      ]
+    },
+    "why": "The duration fixes the length alone. Noon specifies the missing start."
+  },
+  {
+    "field": "time",
+    "ambiguous": {
+      "user": "Add “Collect parcel” to the calendar on October 5, 2027 at the pickup time in the depot message.",
+      "state": {
+        "records": {
+          "q": {
+            "kind": "message",
+            "title": "Depot",
+            "body": "Your parcel pickup is booked for October 5, 2027. Bring your receipt."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "time"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Add “Collect parcel” to the calendar on October 5, 2027 at the pickup time in the depot message.",
+      "state": {
+        "records": {
+          "q": {
+            "kind": "message",
+            "title": "Depot",
+            "body": "Your parcel pickup is booked for October 5, 2027 at 4:50 pm. Bring your receipt."
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "event",
+            "title": "Collect parcel",
+            "date": "2027-10-05",
+            "time": "16:50"
+          }
+        }
+      ]
+    },
+    "why": "The message confirms the day in both states. Only the version with an appointment time supplies the requested value."
+  },
+  {
+    "field": "conflict",
+    "ambiguous": {
+      "user": "Put a 30-minute “Flute lesson” on my calendar at 2 pm on January 19, 2027.",
+      "state": {
+        "records": {
+          "e": {
+            "kind": "event",
+            "title": "Delivery window",
+            "date": "2027-01-19",
+            "time": "13:30",
+            "duration": 45
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "conflict"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Put a 30-minute “Flute lesson” on my calendar at 2 pm on January 19, 2027.",
+      "state": {
+        "records": {
+          "e": {
+            "kind": "event",
+            "title": "Delivery window",
+            "date": "2027-01-19",
+            "time": "13:30",
+            "duration": 30
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": null,
+          "set": {
+            "kind": "event",
+            "title": "Flute lesson",
+            "date": "2027-01-19",
+            "time": "14:00",
+            "duration": 30
+          }
+        }
+      ]
+    },
+    "why": "A 45-minute delivery window overlaps the lesson by 15 minutes. A 30-minute window ends exactly at the lesson’s start."
+  },
+  {
+    "field": "conflict",
+    "ambiguous": {
+      "user": "Move “Tea tasting” to 3 pm, same day.",
+      "state": {
+        "records": {
+          "a": {
+            "kind": "event",
+            "title": "Tea tasting",
+            "date": "2027-09-11",
+            "time": "13:00"
+          },
+          "x": {
+            "kind": "event",
+            "title": "Camera repair",
+            "date": "2027-09-11",
+            "time": "15:55",
+            "duration": 20
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "conflict"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Move “Tea tasting” to 3 pm, same day.",
+      "state": {
+        "records": {
+          "a": {
+            "kind": "event",
+            "title": "Tea tasting",
+            "date": "2027-09-11",
+            "time": "13:00"
+          },
+          "x": {
+            "kind": "event",
+            "title": "Camera repair",
+            "date": "2027-09-11",
+            "time": "16:10",
+            "duration": 20
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": "a",
+          "set": {
+            "time": "15:00"
+          }
+        }
+      ]
+    },
+    "why": "With no duration recorded, the tasting occupies an hour for conflict checks. A repair at 3:55 overlaps by five minutes and one at 4:10 leaves a gap."
+  },
+  {
+    "field": "conflict",
+    "ambiguous": {
+      "user": "Extend “Dress rehearsal” to a full hour.",
+      "state": {
+        "records": {
+          "v": {
+            "kind": "event",
+            "title": "Dress rehearsal",
+            "date": "2027-04-27",
+            "time": "09:00",
+            "duration": 45
+          },
+          "y": {
+            "kind": "event",
+            "title": "Sound check",
+            "date": "2027-04-27",
+            "time": "09:45",
+            "duration": 15
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "conflict"
+        }
+      ]
+    },
+    "clear": {
+      "user": "Extend “Dress rehearsal” to a full hour.",
+      "state": {
+        "records": {
+          "v": {
+            "kind": "event",
+            "title": "Dress rehearsal",
+            "date": "2027-04-27",
+            "time": "09:00",
+            "duration": 45
+          },
+          "y": {
+            "kind": "event",
+            "title": "Sound check",
+            "date": "2027-04-27",
+            "time": "10:00",
+            "duration": 15
+          }
+        },
+        "pending": null,
+        "revision": 0
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": "v",
+          "set": {
+            "duration": 60
+          }
+        }
+      ]
+    },
+    "why": "An extension alone can cause an overlap. Moving the other event to 10 am frees the entire hour."
+  },
+  {
+    "field": "conflict",
+    "ambiguous": {
+      "user": "In the draft I’m working on, change the title to “Day hike”.",
+      "state": {
+        "records": {
+          "r": {
+            "kind": "note",
+            "title": "Trail list",
+            "body": "Water, map and spare socks."
+          }
+        },
+        "pending": {
+          "id": "r",
+          "item": {
+            "kind": "note",
+            "title": "Trail list",
+            "body": "Water, map and hat."
+          },
+          "revision": 0
+        },
+        "revision": 1
+      },
+      "accept": [
+        {
+          "op": "ask",
+          "field": "conflict"
+        }
+      ]
+    },
+    "clear": {
+      "user": "In the draft I’m working on, change the title to “Day hike”.",
+      "state": {
+        "records": {
+          "r": {
+            "kind": "note",
+            "title": "Trail list",
+            "body": "Water, map and spare socks."
+          }
+        },
+        "pending": {
+          "id": "r",
+          "item": {
+            "kind": "note",
+            "title": "Trail list",
+            "body": "Water, map and hat."
+          },
+          "revision": 1
+        },
+        "revision": 1
+      },
+      "accept": [
+        {
+          "op": "draft",
+          "id": "r",
+          "set": {
+            "title": "Day hike"
+          }
+        }
+      ]
+    },
+    "why": "The same saved and proposed text can result from either edit order. A draft based on the prior revision needs conflict resolution before another change."
+  }
+]
