@@ -287,6 +287,7 @@ private struct MailOfferForm: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     confirmation(query: query, choices: choices)
+                        .sheetConfirm()
                 }
             }
             .onChange(of: snapshot, initial: true) { _, value in
@@ -333,7 +334,6 @@ private struct MailOfferForm: View {
             else if selection.slots.isEmpty { Text("Preview") }
             else { Text("Preview (\(selection.slots.count))") }
         }
-        .sheetConfirm()
         .disabled(choices == nil || selection.slots.isEmpty || check != nil)
         .accessibilityIdentifier(preview ? "mail.times.insert" : "mail.times.review")
     }
