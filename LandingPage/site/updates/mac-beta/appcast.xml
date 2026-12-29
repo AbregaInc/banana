@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.1.0 (268)</title>
-      <description>Busy blocks for your reminders stay put when one of your devices can't read Reminders.</description>
+      <title>Banana Beta 1.1.0 (269)</title>
+      <description>Events lasting a day or more now sit in the row above the hours, so they no longer hide your meetings.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-268/Banana.dmg" length="423799544" type="application/octet-stream" sparkle:version="268" sparkle:shortVersionString="1.1.0" sparkle:edSignature="oJ4Smt6AlJXNc6s3YjBhMUnJlKm4cswUKhAiOqv4TtZCdJKBQoOQkbmOPQVKWGO+N/xA0pfrBA4O40bw1AToCQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-269/Banana.dmg" length="423811331" type="application/octet-stream" sparkle:version="269" sparkle:shortVersionString="1.1.0" sparkle:edSignature="7oNHnr3Qz0rXCTTejceXkJ0RsK57lN2CpQqw1a6kcueWxSk99lcNrqft6/zjg8Vx8ed9taartCHgPaYGqFhHDQ==" />
     </item>
   </channel>
 </rss>
