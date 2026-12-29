@@ -55,7 +55,8 @@ enum BusyCopyPlanner {
     }
 
     static func plan(desired: [Desired], owned: [String: [Owned]], recorded: [String: Recorded],
-                     now: Date) -> CalendarPlan {
+                     now: Date, clearingPast: Bool = false,
+                     keeping isKept: (String) -> Bool = { _ in false }) -> CalendarPlan {
         var plan = CalendarPlan()
         var stillWanted = Set<String>()
         let desiredIDs = Set(desired.map(\.appItemID))
@@ -106,8 +107,8 @@ enum BusyCopyPlanner {
             if last?.fingerprint == block.fingerprint, last?.eventID == keep, last?.etag == etag { continue }
             plan.writes.append(.update(index: index, eventID: keep, etag: etag))
         }
-        for (itemID, copies) in owned where !stillWanted.contains(itemID) {
-            let current = copies.filter { $0.end > now && !protectedCopies.contains($0.eventID) }
+        for (itemID, copies) in owned where !stillWanted.contains(itemID) && !isKept(itemID) {
+            let current = copies.filter { (clearingPast || $0.end > now) && !protectedCopies.contains($0.eventID) }
             if !current.isEmpty { plan.unwanted[itemID] = current }
         }
         return plan

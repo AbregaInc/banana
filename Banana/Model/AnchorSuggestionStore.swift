@@ -144,7 +144,7 @@ final class AnchorSuggestionStore: ObservableObject {
             #endif
             let since = calendar.date(byAdding: .day, value: -historyDays,
                                       to: calendar.startOfDay(for: now)) ?? now
-            repeating = await service.dueTasks(within: 14).filter { $0.recurrence != .never && !$0.isCompleted }
+            repeating = (await service.dueTasks(within: 14) ?? []).filter { $0.recurrence != .never && !$0.isCompleted }
             ticks = await service.completedTasks(from: since, to: now)
         } else {
             repeating = []

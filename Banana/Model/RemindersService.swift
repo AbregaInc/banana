@@ -100,8 +100,8 @@ final class RemindersService {
         return after == .fullAccess
     }
 
-    func dueTasks(within days: Int = 14) async -> [TaskInfo] {
-        guard authorized else { return [] }
+    func dueTasks(within days: Int = 14) async -> [TaskInfo]? {
+        guard authorized else { return nil }
         let horizonEnd = Calendar.current.date(byAdding: .day, value: days, to: Date())
         let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: horizonEnd, calendars: nil)
         return await fetchTasks(matching: predicate)
@@ -114,14 +114,14 @@ final class RemindersService {
             ending: end,
             calendars: nil
         )
-        return await fetchTasks(matching: predicate)
+        return await fetchTasks(matching: predicate) ?? []
     }
 
-    private func fetchTasks(matching predicate: NSPredicate) async -> [TaskInfo] {
-        let reminders: [EKReminder] = await withCheckedContinuation { cont in
-            store.fetchReminders(matching: predicate) { cont.resume(returning: $0 ?? []) }
+    private func fetchTasks(matching predicate: NSPredicate) async -> [TaskInfo]? {
+        let reminders: [EKReminder]? = await withCheckedContinuation { cont in
+            store.fetchReminders(matching: predicate) { cont.resume(returning: $0) }
         }
-        return reminders.compactMap { r in
+        return reminders?.compactMap { r in
             guard let comps = r.dueDateComponents, let due = Calendar.current.date(from: comps) else { return nil }
             return TaskInfo(id: r.calendarItemIdentifier,
                             externalID: r.calendarItemExternalIdentifier,
@@ -132,16 +132,16 @@ final class RemindersService {
         }
     }
 
-    func completedTodayTasks() async -> [TaskInfo] {
-        guard authorized else { return [] }
+    func completedTodayTasks() async -> [TaskInfo]? {
+        guard authorized else { return nil }
         let cal = Calendar.current
         let start = cal.startOfDay(for: Date())
         let end = cal.date(byAdding: .day, value: 1, to: start)
         let predicate = store.predicateForCompletedReminders(withCompletionDateStarting: start, ending: end, calendars: nil)
-        let reminders: [EKReminder] = await withCheckedContinuation { cont in
-            store.fetchReminders(matching: predicate) { cont.resume(returning: $0 ?? []) }
+        let reminders: [EKReminder]? = await withCheckedContinuation { cont in
+            store.fetchReminders(matching: predicate) { cont.resume(returning: $0) }
         }
-        return reminders.compactMap { r in
+        return reminders?.compactMap { r in
             guard let comps = r.dueDateComponents, let due = cal.date(from: comps) else { return nil }
             return TaskInfo(id: r.calendarItemIdentifier,
                             externalID: r.calendarItemExternalIdentifier,

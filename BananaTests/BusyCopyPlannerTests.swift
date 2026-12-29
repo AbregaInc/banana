@@ -105,6 +105,34 @@ final class BusyCopyPlannerTests: XCTestCase {
         XCTAssertEqual(plan.removals, 1)
     }
 
+    func testADeviceThatCannotReadRemindersLeavesTheirBlocksOnChosenCalendars() {
+        let copies = ["task:walk": [owned("t")], "mirror-gone": [owned("m")]]
+        func removed(read: Bool, reserves: Bool = true, chosen: Set<String> = ["work"]) -> Set<String> {
+            let removals = BusyCopyRemovals(remindersWereRead: read, reservesTaskTime: reserves, chosenCalendars: chosen,
+                                          choiceIsKnown: true)
+            return Set(BusyCopyPlanner.plan(desired: [], owned: copies, recorded: [:], now: now,
+                                            keeping: { removals.keeps($0, on: "work") }).unwanted.keys)
+        }
+        XCTAssertEqual(removed(read: false), ["mirror-gone"])
+        XCTAssertEqual(removed(read: true), ["task:walk", "mirror-gone"], "a finished or deleted reminder frees its time")
+        XCTAssertEqual(removed(read: false, reserves: false), ["task:walk", "mirror-gone"], "turning task time off clears it anywhere")
+        XCTAssertEqual(removed(read: false, chosen: ["family"]), ["task:walk", "mirror-gone"], "leaving a calendar clears it from any device")
+    }
+
+    func testLeavingACalendarClearsItsPastBlocksToo() {
+        let copies = ["mirror-over": [owned("p", end: earlier)], "mirror-ahead": [owned("a")], "task:over": [owned("t", end: earlier)]]
+        func removed(chosen: Set<String>, known: Bool = true) -> Set<String> {
+            let removals = BusyCopyRemovals(remindersWereRead: false, reservesTaskTime: true, chosenCalendars: chosen,
+                                            choiceIsKnown: known)
+            return Set(BusyCopyPlanner.plan(desired: [], owned: copies, recorded: [:], now: now,
+                                            clearingPast: removals.clearsPast(on: "family"),
+                                            keeping: { removals.keeps($0, on: "family") }).unwanted.keys)
+        }
+        XCTAssertEqual(removed(chosen: ["work"]), ["mirror-over", "mirror-ahead", "task:over"])
+        XCTAssertEqual(removed(chosen: ["work", "family"]), ["mirror-ahead"], "history on a chosen calendar stays")
+        XCTAssertEqual(removed(chosen: [], known: false), ["mirror-ahead"], "a device that does not know the choice leaves history alone")
+    }
+
     private struct Server {
         var copies: [String: (eventID: String, etag: String, content: String)] = [:]
         var versions = 0

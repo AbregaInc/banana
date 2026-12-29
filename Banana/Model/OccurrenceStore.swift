@@ -367,6 +367,7 @@ final class OccurrenceStore: ObservableObject {
         let syncedTravelBlocks: [CalendarSyncedTravelBlock]
         let existingBusyIntervals: [CalendarBusyInterval]
         let calendarSourcesHealthy: Bool
+        let remindersWereRead: Bool
         let excludedCalendarIDs: Set<String>
         let horizonStart: Date
         let bypassForegroundGate: Bool
@@ -683,9 +684,12 @@ final class OccurrenceStore: ObservableObject {
                 Self.validSyncedTravelBlocks(window.syncedTravelBlocks, meetings: window.meetings))
         }
 
+        var remindersWereRead = false
         if reminders.authorized {
-            var tasks = rollMissedRepeats(await reminders.dueTasks(within: horizonDays), now: now)
-            tasks += await reminders.completedTodayTasks()
+            let due = await reminders.dueTasks(within: horizonDays)
+            let completed = await reminders.completedTodayTasks()
+            remindersWereRead = due != nil && completed != nil
+            let tasks = rollMissedRepeats(due ?? [], now: now) + (completed ?? [])
             let anchoring = reminderAnchoring(tasks, now: now)
             let missed = MissedRepeats.shared
             result += OccurrenceProducers.tasks(tasks, horizonDays: horizonDays, now: now, anchored: anchoring,
@@ -730,7 +734,8 @@ final class OccurrenceStore: ObservableObject {
             generation: generation, started: started, reasons: reasons, base: result, shown: shown,
             carriesTravel: !carried.isEmpty, travelMeetings: travelMeetings, travelEvents: travelEvents,
             syncedTravelBlocks: syncedTravelBlocks, existingBusyIntervals: existingBusyIntervals,
-            calendarSourcesHealthy: calendarSourcesHealthy, excludedCalendarIDs: excludedCalendarIDs,
+            calendarSourcesHealthy: calendarSourcesHealthy, remindersWereRead: remindersWereRead,
+            excludedCalendarIDs: excludedCalendarIDs,
             horizonStart: horizonStart, bypassForegroundGate: bypassForegroundGate, phases: phases)
     }
 
@@ -770,6 +775,7 @@ final class OccurrenceStore: ObservableObject {
             includingShared: effectiveSmart.settings.writeBackSharedCalendarIDs,
             reserveTaskTime: effectiveSmart.settings.reserveTaskTime,
             sourcesHealthy: tail.calendarSourcesHealthy,
+            remindersWereRead: tail.remindersWereRead,
             sourceExcluding: tail.excludedCalendarIDs
         )
         phases.mark("write-back")

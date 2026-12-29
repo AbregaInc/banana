@@ -222,6 +222,22 @@ enum WriteBackItemID {
     }
 }
 
+struct BusyCopyRemovals: Equatable {
+    let remindersWereRead: Bool
+    let reservesTaskTime: Bool
+    let chosenCalendars: Set<String>
+    let choiceIsKnown: Bool
+
+    func clearsPast(on calendarID: String) -> Bool {
+        choiceIsKnown && !chosenCalendars.contains(calendarID)
+    }
+
+    func keeps(_ itemID: String, on calendarID: String) -> Bool {
+        !remindersWereRead && reservesTaskTime
+            && itemID.hasPrefix("task:") && chosenCalendars.contains(calendarID)
+    }
+}
+
 enum BusyCopyPass {
     static let longest: TimeInterval = 10 * 60
 

@@ -85,9 +85,11 @@ enum OwnedBlockReads {
     static func sharedReadSettles(calendarID: String, desired: [BusyCopyPlanner.Desired],
                                   shared: [String: [BusyCopyPlanner.Owned]]?,
                                   recorded: [String: BusyCopyPlanner.Recorded],
-                                  memory: OwnedBlockReadMemory, now: Date) -> Bool {
+                                  memory: OwnedBlockReadMemory, now: Date, clearingPast: Bool = false,
+                                  keeping isKept: (String) -> Bool = { _ in false }) -> Bool {
         guard let shared, memory.trustsSharedRead(of: calendarID, now: now) else { return false }
-        return BusyCopyPlanner.plan(desired: desired, owned: shared, recorded: recorded, now: now)
+        return BusyCopyPlanner.plan(desired: desired, owned: shared, recorded: recorded, now: now,
+                                    clearingPast: clearingPast, keeping: isKept)
             .needsNothing(desired: desired, recorded: recorded)
     }
 

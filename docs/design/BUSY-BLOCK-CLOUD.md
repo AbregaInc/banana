@@ -41,9 +41,11 @@ SQLite/D1 claims and the existing journal rather than relying on matching event 
   Setups that already copied keep their calendars.
 - A pass checks the current choice before each write and starts again after ten minutes, so a pass
   that slept never writes an old plan.
-- Leaving a calendar removes its copies without a second question. Events that vanish from a chosen
+- Leaving a calendar removes its copies without a second question, including past ones from the last week. Events that vanish from a chosen
   calendar still go through the mass-removal stop. A device with no known choice treats every removal
   as unexpected.
+- A device that could not read Reminders leaves reminder blocks on chosen calendars alone; a device
+  that can read them removes finished ones. Leaving a calendar or turning task time off still clears them.
 - Settings shows `BusyCopyNotice` only when there is work or a problem: one sentence, one action. A
   change the service is still finishing is not a problem. Neither is a block another device
   already wrote. Failures Banana retries, such as no network after waking, appear only when copying
