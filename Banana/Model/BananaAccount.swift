@@ -54,6 +54,7 @@ final class BananaAccount: ObservableObject {
     private var retry: Task<Void, Never>?
     private var keeping: Task<Void, Never>?
     private var policyRefresh: Task<Void, Never>?
+    private var watchSyncTask: Task<Void, Never>?
     private var transportFailed = false
 
     private var sessionAccount: String {
@@ -170,9 +171,11 @@ final class BananaAccount: ObservableObject {
             if self.isSignedIn { await self.refreshShared() }
             await self.signInByIdentity()
             if self.isSignedIn {
-                await self.registerDevice()
-                await self.sendWatchLists()
-                await BookingCenter.shared.refreshIfUnknown()
+                await BananaService.finishSignedInPass(
+                    registerDevice: { await self.registerDevice() },
+                    sendWatchLists: { await self.sendWatchLists() },
+                    refreshBookings: { await BookingCenter.shared.refreshIfUnknown() }
+                )
             }
             guard self.transportFailed, attempt < Self.retryDelays.count else { return }
             let delay = Self.retryDelays[attempt]
@@ -235,31 +238,40 @@ final class BananaAccount: ObservableObject {
             PlaybackDiagnostics.shared.log("☁️ account", "Google gave no code for the service at a sign-in")
             return
         }
-        working = true
-        defer { working = false }
-        guard case let (data, status)? = await send(.signIn(code: code, device: device())) else { return }
-        switch status {
-        case 200:
-            staysSignedOut = false
-            guard let answer = try? JSONDecoder().decode(BananaService.SignInAnswer.self, from: data) else { return }
-            if let new = answer.session { keep(session: new) }
-            else if let current = session { ensureSessionPersisted(current, forceCheck: true) }
-            account = answer.account
-            lastError = nil
-            if answer.account.google.contains(where: { $0.access == false }) {
-                PlaybackDiagnostics.shared.log("☁️ account", "signed in with a code, but the service still lacks Google access for an account")
+        await BananaService.completeGoogleSignIn(
+            setWorking: { self.working = $0 },
+            signIn: {
+                guard case let (data, status)? = await self.send(.signIn(code: code, device: self.device())) else { return false }
+                switch status {
+                case 200:
+                    self.staysSignedOut = false
+                    guard let answer = try? JSONDecoder().decode(BananaService.SignInAnswer.self, from: data) else { return false }
+                    if let new = answer.session { self.keep(session: new) }
+                    else if let current = self.session { self.ensureSessionPersisted(current, forceCheck: true) }
+                    self.account = answer.account
+                    self.lastError = nil
+                    if answer.account.google.contains(where: { $0.access == false }) {
+                        PlaybackDiagnostics.shared.log("☁️ account", "signed in with a code, but the service still lacks Google access for an account")
+                    }
+                    return true
+                case 409 where BananaService.failure(in: data) == "device_taken":
+                    self.newDeviceIdentity()
+                    self.runPass(reason: "new device id")
+                case 409:
+                    self.lastError = "That Google account belongs to another Banana account."
+                case 403 where BananaService.failure(in: data) == "disconnected":
+                    self.lastError = Self.disconnectedMessage
+                default:
+                    PlaybackDiagnostics.shared.log("☁️ account", "sign-in with a code answered \(status)")
+                }
+                return false
+            },
+            startWatchSync: {
+                self.watchSyncTask = Task { [weak self] in
+                    await self?.sendWatchLists()
+                }
             }
-            await sendWatchLists()
-        case 409 where BananaService.failure(in: data) == "device_taken":
-            newDeviceIdentity()
-            runPass(reason: "new device id")
-        case 409:
-            lastError = "That Google account belongs to another Banana account."
-        case 403 where BananaService.failure(in: data) == "disconnected":
-            lastError = Self.disconnectedMessage
-        default:
-            PlaybackDiagnostics.shared.log("☁️ account", "sign-in with a code answered \(status)")
-        }
+        )
     }
 
     func googleDisconnected(email: String) async {
@@ -269,7 +281,8 @@ final class BananaAccount: ObservableObject {
         guard isSignedIn else { return }
         if case let (data, 200)? = await send(.channels),
            let channels = try? JSONDecoder().decode(BananaService.ChannelsAnswer.self, from: data).channels {
-            for channel in channels where channel.email.lowercased() == email.lowercased() { await close(channel) }
+            let matching = channels.filter { $0.email.lowercased() == email.lowercased() }
+            await close(matching)
         }
         _ = await send(.unlink(email: email))
         await refresh()
@@ -455,53 +468,83 @@ final class BananaAccount: ObservableObject {
             excluded: SmartScheduleStore.shared.settings.excludedCalendarIDs.union(unwatchable))
             .filter { linked.contains($0.key) }
         if FeatureAccessStore.shared.calendarReadContext != nil {
-            for (email, ids) in wanted { _ = await send(.serverCalendars(email: email, ids: ids)) }
+            await BananaService.syncServerCalendars(wanted) { email, ids in
+                _ = await self.send(.serverCalendars(email: email, ids: ids))
+            }
             return
         }
-        for email in wanted.keys {
-            if (try? await Self.requiresCloudCalendar(email: email)) != false { return }
+        if await BananaService.anyAccountRequiresCloudCalendar(Array(wanted.keys), check: { email in
+            try? await Self.requiresCloudCalendar(email: email)
+        }) {
+            return
         }
         guard case let (data, status)? = await send(.channels), status == 200,
               let channels = try? JSONDecoder().decode(BananaService.ChannelsAnswer.self, from: data).channels else { return }
         let plan = BananaService.watchPlan(wanted: wanted, channels: channels, now: Date())
-        var opened = 0, failed = 0, newlyUnwatchable = 0
-        for item in plan.open {
-            guard case let (openedData, made)? = await send(.openChannel(email: item.email, calendarID: item.calendarID)), made == 201,
-                  let channel = try? JSONDecoder().decode(BananaService.OpenedChannel.self, from: openedData) else { continue }
-            do {
-                let watch = try await google.openWatch(calendarID: item.calendarID, email: item.email, channelID: channel.id,
-                                                       token: channel.token, address: channel.address,
-                                                       ttlSeconds: channel.ttlSeconds)
-                _ = await send(.confirmChannel(id: channel.id, resourceID: watch.resourceID, expiration: watch.expiration))
-                opened += 1
-                for old in plan.replaced["\(item.email)\n\(item.calendarID)"] ?? [] { await close(old) }
-            } catch {
-                if error is CalendarWatchUnsupported {
-                    unwatchable.insert(item.calendarID)
-                    newlyUnwatchable += 1
-                } else {
-                    failed += 1
-                    Self.log.error("couldn't open a calendar watch: \(error.localizedDescription, privacy: .public)")
-                    PlaybackDiagnostics.shared.log("☁️ account", "a calendar watch didn't open: \(error.localizedDescription)")
+        let summary = await BananaService.executeWatchPlan(
+            open: plan.open,
+            close: plan.close,
+            replaced: plan.replaced,
+            openChannel: { email, calendarID in
+                guard case let (openedData, made)? = await self.send(.openChannel(email: email, calendarID: calendarID)),
+                      made == 201,
+                      let channel = try? JSONDecoder().decode(BananaService.OpenedChannel.self, from: openedData) else {
+                    return nil
                 }
-                _ = await send(.closeChannel(id: channel.id))
+                return channel
+            },
+            openWatch: { calendarID, email, channel in
+                do {
+                    let watch = try await google.openWatch(calendarID: calendarID, email: email, channelID: channel.id,
+                                                           token: channel.token, address: channel.address,
+                                                           ttlSeconds: channel.ttlSeconds)
+                    return .opened(resourceID: watch.resourceID, expiration: watch.expiration)
+                } catch is CalendarWatchUnsupported {
+                    return .unsupported
+                } catch {
+                    return .failed(error.localizedDescription)
+                }
+            },
+            confirmChannel: { id, resourceID, expiration in
+                guard case let (_, confirmed)? = await self.send(.confirmChannel(id: id, resourceID: resourceID, expiration: expiration)) else {
+                    return false
+                }
+                return (200..<300).contains(confirmed)
+            },
+            closeWatch: { channelID, resourceID, email in
+                await GoogleCalendarService.shared.closeWatch(channelID: channelID, resourceID: resourceID, email: email)
+            },
+            deleteChannel: { channelID in
+                _ = await self.send(.closeChannel(id: channelID))
             }
+        )
+        if !summary.newlyUnwatchable.isEmpty {
+            unwatchable.formUnion(summary.newlyUnwatchable)
         }
-        for old in plan.close { await close(old) }
-        if opened + failed + newlyUnwatchable + plan.close.count > 0 || account.google.allSatisfy({ $0.watching == 0 }) {
+        for description in summary.failedDescriptions {
+            Self.log.error("couldn't open a calendar watch: \(description, privacy: .public)")
+            PlaybackDiagnostics.shared.log("☁️ account", "a calendar watch didn't open: \(description)")
+        }
+        let newlyUnwatchable = summary.newlyUnwatchable.count
+        if summary.opened + summary.failed + newlyUnwatchable + plan.close.count > 0 || account.google.allSatisfy({ $0.watching == 0 }) {
             PlaybackDiagnostics.shared.log(
                 "☁️ account",
-                "watches: opened \(opened), closed \(plan.close.count), failed \(failed), unwatchable \(newlyUnwatchable) new; "
+                "watches: opened \(summary.opened), closed \(plan.close.count), failed \(summary.failed), unwatchable \(newlyUnwatchable) new; "
                 + "wanted \(wanted.values.map(\.count).reduce(0, +)) across \(wanted.count) Google account(s)")
             await refresh()
         }
     }
 
-    private func close(_ channel: BananaService.Channel) async {
-        if let resource = channel.resourceId {
-            await GoogleCalendarService.shared.closeWatch(channelID: channel.id, resourceID: resource, email: channel.email)
-        }
-        _ = await send(.closeChannel(id: channel.id))
+    private func close(_ channels: [BananaService.Channel]) async {
+        await BananaService.closeChannels(
+            channels,
+            closeWatch: { channelID, resourceID, email in
+                await GoogleCalendarService.shared.closeWatch(channelID: channelID, resourceID: resourceID, email: email)
+            },
+            deleteChannel: { channelID in
+                _ = await self.send(.closeChannel(id: channelID))
+            }
+        )
     }
 
     private var reportedHeld: BananaService.HeldReport?
@@ -884,6 +927,8 @@ final class BananaAccount: ObservableObject {
 
     private func signedOut(removing refused: Data? = nil, includeSynced: Bool = true) {
         let emails = account?.google.map(\.email) ?? []
+        watchSyncTask?.cancel()
+        watchSyncTask = nil
         session = nil
         FeatureAccessStore.shared.bind(session: nil, host: BananaService.host)
         account = nil

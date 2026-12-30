@@ -173,7 +173,7 @@ enum BananaService {
         var account: Account
     }
 
-    struct Channel: Codable, Equatable {
+    struct Channel: Codable, Equatable, Sendable {
         var id: String
         var email: String
         var calendarId: String
@@ -184,7 +184,7 @@ enum BananaService {
 
     struct ChannelsAnswer: Decodable { var channels: [Channel] }
 
-    struct OpenedChannel: Decodable, Equatable {
+    struct OpenedChannel: Decodable, Equatable, Sendable {
         var id: String
         var token: String
         var address: String
@@ -770,6 +770,209 @@ enum BananaService {
             self.calendars = calendars.map { Array(Set($0)).sorted() }
             self.quiet = Array(Set(quiet)).sorted().prefix(500).map { $0 }
         }
+    }
+
+    static let watchSyncConcurrency = 5
+
+    enum WatchOpenOutcome: Equatable, Sendable {
+        case opened(resourceID: String, expiration: Date)
+        case unsupported
+        case failed(String)
+    }
+
+    struct WatchSyncSummary: Equatable, Sendable {
+        var opened: Int
+        var failed: Int
+        var newlyUnwatchable: [String]
+        var failedDescriptions: [String]
+    }
+
+    @MainActor
+    private final class IndexedResults<Output> {
+        var values: [Output?]
+
+        init(count: Int) {
+            values = Array(repeating: nil, count: count)
+        }
+    }
+
+    @MainActor
+    static func mapBounded<Input, Output>(
+        _ items: [Input],
+        maxConcurrency: Int = watchSyncConcurrency,
+        transform: @escaping @MainActor (Input) async -> Output
+    ) async -> [Output] {
+        guard !items.isEmpty else { return [] }
+        let limit = max(1, min(maxConcurrency, items.count))
+        let results = IndexedResults<Output>(count: items.count)
+        var nextIndex = 0
+        await withTaskGroup(of: Void.self) { group in
+            while nextIndex < limit {
+                let index = nextIndex
+                let item = items[index]
+                nextIndex += 1
+                group.addTask { @MainActor in
+                    results.values[index] = await transform(item)
+                }
+            }
+            while await group.next() != nil {
+                if nextIndex < items.count {
+                    let index = nextIndex
+                    let item = items[index]
+                    nextIndex += 1
+                    group.addTask { @MainActor in
+                        results.values[index] = await transform(item)
+                    }
+                }
+            }
+        }
+        return results.values.compactMap { $0 }
+    }
+
+    @MainActor
+    static func forEachBounded<Input>(
+        _ items: [Input],
+        maxConcurrency: Int = watchSyncConcurrency,
+        operation: @escaping @MainActor (Input) async -> Void
+    ) async {
+        _ = await mapBounded(items, maxConcurrency: maxConcurrency, transform: operation)
+    }
+
+    @MainActor
+    static func closeChannel(
+        _ channel: Channel,
+        closeWatch: @escaping @MainActor (String, String, String) async -> Void,
+        deleteChannel: @escaping @MainActor (String) async -> Void
+    ) async {
+        if let resource = channel.resourceId {
+            async let google: Void = closeWatch(channel.id, resource, channel.email)
+            async let service: Void = deleteChannel(channel.id)
+            _ = await (google, service)
+        } else {
+            await deleteChannel(channel.id)
+        }
+    }
+
+    @MainActor
+    static func closeChannels(
+        _ channels: [Channel],
+        maxConcurrency: Int = watchSyncConcurrency,
+        closeWatch: @escaping @MainActor (String, String, String) async -> Void,
+        deleteChannel: @escaping @MainActor (String) async -> Void
+    ) async {
+        await forEachBounded(channels, maxConcurrency: maxConcurrency) { channel in
+            await closeChannel(channel, closeWatch: closeWatch, deleteChannel: deleteChannel)
+        }
+    }
+
+    @MainActor
+    static func syncServerCalendars(
+        _ wanted: [String: [String]],
+        maxConcurrency: Int = watchSyncConcurrency,
+        send: @escaping @MainActor (String, [String]) async -> Void
+    ) async {
+        let accounts = wanted.sorted { $0.key < $1.key }
+        await forEachBounded(accounts, maxConcurrency: maxConcurrency) { email, ids in
+            await send(email, ids)
+        }
+    }
+
+    @MainActor
+    static func anyAccountRequiresCloudCalendar(
+        _ emails: [String],
+        maxConcurrency: Int = watchSyncConcurrency,
+        check: @escaping @MainActor (String) async -> Bool?
+    ) async -> Bool {
+        let results = await mapBounded(emails.sorted(), maxConcurrency: maxConcurrency, transform: check)
+        return results.contains { $0 != false }
+    }
+
+    private enum OpenItemOutcome: Sendable {
+        case skipped
+        case opened
+        case unwatchable(String)
+        case failed(String?)
+    }
+
+    @MainActor
+    static func executeWatchPlan(
+        open: [(email: String, calendarID: String)],
+        close: [Channel],
+        replaced: [String: [Channel]],
+        maxConcurrency: Int = watchSyncConcurrency,
+        openChannel: @escaping @MainActor (String, String) async -> OpenedChannel?,
+        openWatch: @escaping @MainActor (String, String, OpenedChannel) async -> WatchOpenOutcome,
+        confirmChannel: @escaping @MainActor (String, String, Date) async -> Bool,
+        closeWatch: @escaping @MainActor (String, String, String) async -> Void,
+        deleteChannel: @escaping @MainActor (String) async -> Void
+    ) async -> WatchSyncSummary {
+        await closeChannels(close, maxConcurrency: maxConcurrency, closeWatch: closeWatch, deleteChannel: deleteChannel)
+        let activeWorkers = max(1, min(open.count, max(1, maxConcurrency)))
+        let replacedConcurrency = max(1, max(1, maxConcurrency) / activeWorkers)
+        let outcomes = await mapBounded(open, maxConcurrency: maxConcurrency) { item -> OpenItemOutcome in
+            guard let channel = await openChannel(item.email, item.calendarID) else { return .skipped }
+            switch await openWatch(item.calendarID, item.email, channel) {
+            case .opened(let resourceID, let expiration):
+                guard await confirmChannel(channel.id, resourceID, expiration) else { return .failed(nil) }
+                let oldChannels = replaced["\(item.email)\n\(item.calendarID)"] ?? []
+                await closeChannels(oldChannels, maxConcurrency: replacedConcurrency,
+                                    closeWatch: closeWatch, deleteChannel: deleteChannel)
+                return .opened
+            case .unsupported:
+                await deleteChannel(channel.id)
+                return .unwatchable(item.calendarID)
+            case .failed(let message):
+                await deleteChannel(channel.id)
+                return .failed(message)
+            }
+        }
+        var opened = 0
+        var failed = 0
+        var newlyUnwatchable: [String] = []
+        var failedDescriptions: [String] = []
+        for outcome in outcomes {
+            switch outcome {
+            case .skipped:
+                break
+            case .opened:
+                opened += 1
+            case .unwatchable(let calendarID):
+                newlyUnwatchable.append(calendarID)
+            case .failed(let message):
+                failed += 1
+                if let message { failedDescriptions.append(message) }
+            }
+        }
+        return WatchSyncSummary(
+            opened: opened,
+            failed: failed,
+            newlyUnwatchable: newlyUnwatchable,
+            failedDescriptions: failedDescriptions
+        )
+    }
+
+    @MainActor
+    static func finishSignedInPass(
+        registerDevice: @escaping @MainActor () async -> Void,
+        sendWatchLists: @escaping @MainActor () async -> Void,
+        refreshBookings: @escaping @MainActor () async -> Void
+    ) async {
+        await registerDevice()
+        async let watches: Void = sendWatchLists()
+        async let bookings: Void = refreshBookings()
+        _ = await (watches, bookings)
+    }
+
+    @MainActor
+    static func completeGoogleSignIn(
+        setWorking: @escaping @MainActor (Bool) -> Void,
+        signIn: @escaping @MainActor () async -> Bool,
+        startWatchSync: @escaping @MainActor () -> Void
+    ) async {
+        setWorking(true)
+        defer { setWorking(false) }
+        guard await signIn() else { return }
+        startWatchSync()
     }
 
     static func alertEvent(infoID: String) -> String? {
