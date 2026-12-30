@@ -199,6 +199,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     @Published private(set) var readRevision = 0
     @Published private(set) var readFailed = false
     private var process: Process?
+    private var syncSessionID = UUID()
+    private var warningWriter: WhatsAppWarningBatchWriter?
     private var helperRecovery = WhatsAppHelperRecovery()
     @Published private(set) var sendingThreads: Set<String> = []
     private var termination: NSObjectProtocol?
@@ -417,6 +419,11 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     private func stop() {
         cancelPreviewHydration()
+        syncSessionID = UUID()
+        if let writer = warningWriter {
+            warningWriter = nil
+            Task { await writer.finish(notifyChanges: false) }
+        }
         if let process, process.isRunning { process.terminate() }
         process = nil
         activeConnector = nil
@@ -439,6 +446,15 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             worker.standardOutput = FileHandle.nullDevice
             try worker.run()
             try? pipe.fileHandleForWriting.close()
+            let sessionID = UUID()
+            syncSessionID = sessionID
+            let sessionWriter = WhatsAppWarningBatchWriter(repair: WhatsAppHistoryRepair(store: root.appending(path: id))) { @MainActor [weak self] in
+                guard let self, self.syncSessionID == sessionID, self.accountID == id,
+                      self.process != nil, self.connection != .revoked else { return }
+                self.refreshID += 1
+                self.lastCheckpoint = nil
+            }
+            warningWriter = sessionWriter
             process = worker
             connection = .linking
             Task {
@@ -481,13 +497,12 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                             }
                         case "warning":
                             if accountID == id {
-                                let repair = WhatsAppHistoryRepair(store: root.appending(path: id))
-                                let recorded = await Task.detached(priority: .utility) { repair.record(event) }.value
-                                guard accountID == id, process === worker else { return }
-                                if recorded { refreshID += 1; lastCheckpoint = nil }
                                 var next = recovery
                                 next.observe(event, now: .now)
                                 if next != recovery { recovery = next }
+                                if let classification = WhatsAppHistoryRepair.classification(for: event) {
+                                    await sessionWriter.enqueue(classification)
+                                }
                             }
                         case "disconnected", "stream_replaced":
                             if event.event == "stream_replaced" { replaced = true }
@@ -501,6 +516,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                         }
                     }
                 } catch {}
+                await sessionWriter.finish(notifyChanges: process === worker && accountID == id && connection != .revoked)
+                if warningWriter === sessionWriter { warningWriter = nil }
                 if process === worker {
                     await Task.detached { worker.waitUntilExit() }.value
                     guard process === worker else { return }

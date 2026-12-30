@@ -248,14 +248,15 @@ async function snapshot() {
   if (healthSnapshot) return healthSnapshot;
   if (snapshotPromise) return snapshotPromise;
   const current = generation;
-  snapshotPromise = (async () => {
+  const work = (async () => {
     const rows = await records('health.snapshot');
     const r = rows.find((r) => r.fields.v?.$blob);
     const result = r ? await packed(r,'v',true) : null;
     if(current === generation) healthSnapshot = result;
     return result;
   })();
-  try { return await snapshotPromise; } finally { snapshotPromise = null; }
+  snapshotPromise = work;
+  try { return await work; } finally { if (snapshotPromise === work) snapshotPromise = null; }
 }
 function openAttr(r) { const i=detailRecords.push(r)-1; return `data-open="${i}"`; }
 function row(r, title, sub = '', stamp = '', meta = '', foot = '') {
@@ -290,7 +291,8 @@ function workoutRow(r) {const f=fields(r);return row(r,f.activity || f.name || '
 function activeDuration(f) { return f.durationSeconds ?? activeSeconds(f); }
 function listenRow(r) { const f=fields(r); return row(r,f.episodeTitle || 'Listening session',f.podcastTitle || f.place || '',date(f.date), f.endedAt ? duration((f.endedAt-f.date)/1000) : 'Listening',time(f.date)); }
 function noteRow(r) { const f=fields(r); return row(r,f.transcript?.slice(0,100) || human(f.kind) || 'Voice note',f.context?.podcastTitle || human(f.status),date(f.createdAt),f.archivedAt ? 'Archived' : '',time(f.createdAt)); }
-function routineRow(r, overrides = []) { const f=fields(r),day=view==='plans'?planDay:dayKey(Date.now()),done=overrides.some(o=>o.id===`${r.id}|main|${day}`&&fields(o).completed); return row(r,f.name || f.title || 'Routine', routineDescription(f), clock(f.hour,f.minute),done?'✓ Completed':f.enabled === false ? 'Off' : 'On'); }
+function completedOverrideKeys(overrides) { const keys=new Set(); for(const o of overrides)if(fields(o).completed)keys.add(o.id); return keys; }
+function routineRow(r, overrides = []) { const f=fields(r),day=view==='plans'?planDay:dayKey(Date.now()),key=`${r.id}|main|${day}`,done=overrides instanceof Set?overrides.has(key):overrides.some(o=>o.id===key&&fields(o).completed); return row(r,f.name || f.title || 'Routine', routineDescription(f), clock(f.hour,f.minute),done?'✓ Completed':f.enabled === false ? 'Off' : 'On'); }
 function routineDescription(f) { const trigger=f.triggerKind; return [trigger && trigger !== 'time' ? human(trigger) : days(f.weekdays), f.sourceLabel].filter(Boolean).join(' · '); }
 function days(a) { return !a?.length ? 'Every day' : a.map(n=>['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][n-1] || '').join(', '); }
 function listHTML(rows,renderer) { return `<div class="record-list">${rows.map(renderer).join('')}</div>`; }
@@ -317,7 +319,8 @@ async function overview() {
     ]);
     if(view!=='overview' || generation!==current) return;
     const recent=$('#overview-recent');if(!recent)return;
-    recent.innerHTML = `<div>${section('Your routines',routines.length ? listHTML(routines,r=>routineRow(r,overrides)) : empty('No routines','The routines you make in Banana will appear here.'),'<a href="#plans">All plans ↗</a>')}</div><div>${section(meals.length?'Latest meals':'Latest listening',meals.length?listHTML(meals,mealRow):listens.length?listHTML(listens,listenRow):empty('Nothing here yet','Open Banana on a device to sync your data.'),`<a href="#${meals.length?'nutrition':'podcasts'}">View all ↗</a>`)}</div>`;
+    const completedKeys=completedOverrideKeys(overrides);
+    recent.innerHTML = `<div>${section('Your routines',routines.length ? listHTML(routines,r=>routineRow(r,completedKeys)) : empty('No routines','The routines you make in Banana will appear here.'),'<a href="#plans">All plans ↗</a>')}</div><div>${section(meals.length?'Latest meals':'Latest listening',meals.length?listHTML(meals,mealRow):listens.length?listHTML(listens,listenRow):empty('Nothing here yet','Open Banana on a device to sync your data.'),`<a href="#${meals.length?'nutrition':'podcasts'}">View all ↗</a>`)}</div>`;
   } catch(e) { if(view==='overview' && generation===current && $('#overview-recent')) $('#overview-recent').innerHTML=`<p class="subtle">${escape(e.message)}</p>`; }
 }
 function dayStep(key,by){return stepDay(key,by);}
@@ -388,23 +391,33 @@ async function plans() {
   const [routines,alarms,extras,workoutPlans,calendar] = await Promise.all([...['plan.routine','plan.alarm','plan.extra','health.workoutPlan'].map(records),agenda()]);
   if(calendar===undefined||isStale())return undefined;
   const calendarHTML=calendar.html;
-  const all=liveFilter.terms.some(t=>t.field!=='text')?[]:[...routines,...alarms,...extras,...workoutPlans].filter(matches);
-  if(!all.length)return calendarHTML;
+  if(liveFilter.terms.some(t=>t.field!=='text'))return calendarHTML;
+  const matchedRoutines=routines.filter(matches);
+  const matchedAlarms=alarms.filter(matches);
+  const matchedExtras=extras.filter(matches);
+  const matchedWorkoutPlans=workoutPlans.filter(matches);
+  if(!matchedRoutines.length&&!matchedAlarms.length&&!matchedExtras.length&&!matchedWorkoutPlans.length)return calendarHTML;
   const overrides=await resolvePlanOverrides({
     liveFilter,
-    hasMatchingRows:all.length>0,
+    hasMatchingRows:true,
     planDay,
     overrideWindow:calendar.overrideWindow,
     agendaOverrides:calendar.overrides,
     fetchDayOverrides:(day)=>windowRecords('plan.override',{fromDay:day,toDay:day}),
   });
   if(isStale())return undefined;
-  const completed=new Set(overrides.filter(r=>fields(r).completed&&r.id.endsWith('|'+planDay)).map(r=>r.id.split('|')[0]));
-  const filtered=(rows)=>rows.filter(matches);
-  return calendarHTML+(filtered(routines).length ? section('Routines',listHTML(filtered(routines).sort((a,b)=>(fields(a).hour*60+fields(a).minute)-(fields(b).hour*60+fields(b).minute)),r=>completed.has(r.id)?row(r,fields(r).name||'Workout',routineDescription(fields(r)), '', '✓ Completed'):routineRow(r,overrides))) : '')
-    +(filtered(alarms).length?section('Alarms',listHTML(filtered(alarms),(r)=>{const f=fields(r);return row(r,f.label||'Alarm','One-off alarm',date(f.fire),time(f.fire));})): '')
-    +(filtered(extras).length?section('Day plans',listHTML(filtered(extras),(r)=>{const f=fields(r);const routine=routines.find(r=>r.id===f.seriesID);return row(r,routine?fields(routine).name:'Added routine','Added occurrence',date(f.start),time(f.start));})): '')
-    +(filtered(workoutPlans).length?section('Workout plans',listHTML(filtered(workoutPlans),(r)=>{const f=fields(r);return row(r,f.name||f.title||'Workout plan',f.notes||f.note||'', '', '↗');})): '');
+  const completed=new Set(),completedKeys=new Set(),daySuffix='|'+planDay;
+  for(const o of overrides){
+    if(!fields(o).completed)continue;
+    completedKeys.add(o.id);
+    if(o.id.endsWith(daySuffix))completed.add(o.id.split('|')[0]);
+  }
+  const routineByID=new Map();
+  if(matchedExtras.length)for(const r of routines)if(!routineByID.has(r.id))routineByID.set(r.id,r);
+  return calendarHTML+(matchedRoutines.length ? section('Routines',listHTML(matchedRoutines.sort((a,b)=>(fields(a).hour*60+fields(a).minute)-(fields(b).hour*60+fields(b).minute)),r=>completed.has(r.id)?row(r,fields(r).name||'Workout',routineDescription(fields(r)), '', '✓ Completed'):routineRow(r,completedKeys))) : '')
+    +(matchedAlarms.length?section('Alarms',listHTML(matchedAlarms,(r)=>{const f=fields(r);return row(r,f.label||'Alarm','One-off alarm',date(f.fire),time(f.fire));})): '')
+    +(matchedExtras.length?section('Day plans',listHTML(matchedExtras,(r)=>{const f=fields(r);const routine=routineByID.get(f.seriesID);return row(r,routine?fields(routine).name:'Added routine','Added occurrence',date(f.start),time(f.start));})): '')
+    +(matchedWorkoutPlans.length?section('Workout plans',listHTML(matchedWorkoutPlans,(r)=>{const f=fields(r);return row(r,f.name||f.title||'Workout plan',f.notes||f.note||'', '', '↗');})): '');
 }
 async function nutrition() {
   const window=healthWindow();
@@ -425,10 +438,14 @@ async function taken() {
 }
 async function combinedWorkouts(){
   const epoch=generation;
-  const summaries=await records('health.workout');
+  const summariesPromise=records('health.workout');
+  let historyError='';
+  const snapshotResult=account?.consents?.health
+    ? snapshot().catch(error=>{historyError=error.message;return null;})
+    : Promise.resolve(null);
+  const summaries=await summariesPromise;
   if(epoch!==generation||!account)return [];
-  let data=null,historyError='';
-  try{data=account.consents.health?await snapshot():null;}catch(error){historyError=error.message;}
+  const data=await snapshotResult;
   if(epoch!==generation||!account)return [];
   workoutHistoryError=historyError;
   const ownBundleID=account.preferences?.ownBundleID;
@@ -460,7 +477,11 @@ function spark(series, valueKey='value') {
 }
 async function health() {
   if(!account.consents.health)return empty('Health sync is off',account.shared?'The owner has not enabled Health sync. Ask them to enable it in Banana.':'Turn on Sync Health in Banana on your iPhone to see your trends here.');
-  const data=await snapshot();
+  const showWorkouts=canView('workouts')&&!hiddenMetrics.has('workoutLog');
+  const snapshotWork=snapshot();
+  const workoutsWork=showWorkouts?combinedWorkouts():null;
+  if(workoutsWork)workoutsWork.catch(()=>{});
+  const data=await snapshotWork;
   if(!data)return empty(account.shared?'Waiting for shared Health data':'Waiting for your iPhone',account.shared?'The owner’s Health snapshot has not synced yet. Ask them to open Banana on their iPhone.':'Your Health snapshot will appear once your iPhone finishes syncing.');
   const window=healthWindow();
   const choices=[...metrics.map(([key,label])=>[key,label]),['nights','Sleep timing & wake-ups'],['variation','Sleep consistency'],...(canView('workouts')?[['workoutLog','Workout log']]:[])];
@@ -484,8 +505,8 @@ async function health() {
       html+=section('Sleep consistency',v?`<dl class="detail-data">${stat('Sleep onset spread',duration(v.bedtime*60))}${stat('Wake-time spread',duration(v.wake*60))}${stat('Duration spread',duration(v.duration*60))}</dl><p class="subtle">Across ${v.count} recorded nights in this period.</p>`:'<p class="subtle">Choose a range with at least two recorded nights to compare timing and duration.</p>');
     }
   }
-  if(canView('workouts')&&!hiddenMetrics.has('workoutLog')){
-    const allWorkouts=await combinedWorkouts();
+  if(workoutsWork){
+    const allWorkouts=await workoutsWork;
     if(!healthWorkoutsMemo||healthWorkoutsMemo.entries!==allWorkouts||healthWorkoutsMemo.window!==window){
       healthWorkoutsMemo={entries:allWorkouts,window,rows:allWorkouts.filter(r=>inPeriod(fields(r).start,window))};
     }

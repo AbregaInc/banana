@@ -616,6 +616,7 @@ targets:
       - path: Banana/Model/ArtworkDisk.swift
       - path: Banana/Model/PublisherDownload.swift
       - path: Banana/Model/FeedParser.swift
+      - path: Banana/Model/FeedRefreshSweep.swift
       - path: Banana/Model/PodcastSearch.swift
       - path: Banana/Model/AddPodcastModel.swift
       - path: Banana/Model/VoiceNote.swift
@@ -719,6 +720,8 @@ targets:
       - path: Banana/Model/PortionScaling.swift
       - path: Banana/Model/HeartRateZones.swift
       - path: Banana/Model/WellnessCloudRecords.swift
+      - path: Banana/Model/WellnessPersistenceCoordinator.swift
+      - path: Banana/Model/MealRepeatPersistence.swift
       - path: Banana/Model/NutritionDays.swift
       - path: Banana/Model/EnergyBalance.swift
       - path: BananaTests/EnergyBalanceTests.swift

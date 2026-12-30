@@ -277,3 +277,321 @@ final class DistanceSplitDisplayTests: XCTestCase {
                       "kilometre splits must not be shown as miles")
     }
 }
+
+final class WorkoutReviewCoordinatorTests: XCTestCase {
+
+    private struct BenchmarkReport: Encodable {
+        var summaries: Int
+        var healthWorkouts: Int
+        var iterations: Int
+        var baselineNewestMS: Double
+        var optimizedNewestMS: Double
+        var baselinePeersMS: Double
+        var optimizedPeersMS: Double
+    }
+
+    private func summary(start: Date, end: Date?, activity: String = "Running",
+                         id: UUID = UUID()) -> FitnessSessionSummary {
+        let session = FitnessSession(id: id, start: start, end: end, activity: activity,
+                                     avgHeartRate: 145, totalEnergy: 400, totalDistance: 5_000, samples: [])
+        return FitnessSessionSummary(session: session)
+    }
+
+    private func healthWorkout(start: Date, end: Date, activity: String = "Running",
+                               id: UUID = UUID()) -> HealthWorkout {
+        HealthWorkout(id: id, activity: activity, start: start, end: end,
+                      duration: end.timeIntervalSince(start), energyKcal: 400,
+                      distanceMeters: 5_000, avgHeartRate: 145, source: "Apple Watch")
+    }
+
+    private func baselineNewestWorkout(summaries: [FitnessSessionSummary],
+                                       healthWorkouts: [HealthWorkout],
+                                       after: Date, now: Date) -> WorkoutReviewSubject? {
+        let oldest = now.addingTimeInterval(-WorkoutReviewCoordinator.freshness)
+        let tolerance = WorkoutReviewCoordinator.matchTolerance
+        func isNews(_ end: Date) -> Bool {
+            end.timeIntervalSince(after) > 0.001 && end <= now && end >= oldest
+        }
+
+        var subjects: [WorkoutReviewSubject] = []
+        for summary in summaries {
+            guard let end = summary.end, isNews(end) else { continue }
+            subjects.append(WorkoutReviewSubject(summary: summary, health: nil))
+        }
+        for workout in healthWorkouts {
+            if let i = subjects.firstIndex(where: { abs($0.start.timeIntervalSince(workout.start)) < tolerance }) {
+                if subjects[i].health == nil { subjects[i].health = workout }
+                continue
+            }
+            if summaries.contains(where: { abs($0.start.timeIntervalSince(workout.start)) < tolerance }) { continue }
+            guard isNews(workout.end) else { continue }
+            subjects.append(WorkoutReviewSubject(summary: nil, health: workout))
+        }
+        return subjects.max { $0.end < $1.end }
+    }
+
+    private func baselineRecentPeers(of subject: WorkoutReviewSubject,
+                                     summaries: [FitnessSessionSummary],
+                                     healthWorkouts: [HealthWorkout],
+                                     window: TimeInterval = 90 * 24 * 60 * 60) -> [WorkoutReviewSubject] {
+        let from = subject.start.addingTimeInterval(-window)
+        let tolerance = WorkoutReviewCoordinator.matchTolerance
+        let activity = subject.activity.lowercased()
+        func matches(_ a: String) -> Bool { a.lowercased() == activity }
+
+        var peers: [WorkoutReviewSubject] = []
+        for summary in summaries where matches(summary.activity) {
+            guard summary.start >= from, summary.start < subject.start,
+                  abs(summary.start.timeIntervalSince(subject.start)) >= tolerance else { continue }
+            peers.append(WorkoutReviewSubject(summary: summary, health: nil))
+        }
+        for workout in healthWorkouts where matches(workout.activity) {
+            guard workout.start >= from, workout.start < subject.start,
+                  abs(workout.start.timeIntervalSince(subject.start)) >= tolerance else { continue }
+            if let i = peers.firstIndex(where: { abs($0.start.timeIntervalSince(workout.start)) < tolerance }) {
+                if peers[i].health == nil { peers[i].health = workout }
+            } else if !summaries.contains(where: { abs($0.start.timeIntervalSince(workout.start)) < tolerance }) {
+                peers.append(WorkoutReviewSubject(summary: nil, health: workout))
+            }
+        }
+        return peers.sorted { $0.start > $1.start }
+    }
+
+    private func elapsedMilliseconds(_ work: () -> Void) -> Double {
+        let start = DispatchTime.now().uptimeNanoseconds
+        work()
+        return Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+    }
+
+    func testNewestWorkoutMatchesBaselineAtToleranceBoundaries() {
+        let now = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        let after = now.addingTimeInterval(-7_200)
+        let freshStart = now.addingTimeInterval(-3_600)
+        let freshEnd = now.addingTimeInterval(-1_800)
+        let oldStart = now.addingTimeInterval(-200_000)
+        let oldEnd = oldStart.addingTimeInterval(1_800)
+
+        for offset: TimeInterval in [-91, -90, -89, 0, 89, 90, 91] {
+            let freshSummary = summary(start: freshStart, end: freshEnd)
+            let nearbyHealth = healthWorkout(start: freshStart.addingTimeInterval(offset),
+                                             end: freshEnd.addingTimeInterval(offset + 60))
+            let actualWithFresh = WorkoutReviewCoordinator.newestWorkout(
+                summaries: [freshSummary], healthWorkouts: [nearbyHealth], after: after, now: now)
+            let expectedWithFresh = baselineNewestWorkout(
+                summaries: [freshSummary], healthWorkouts: [nearbyHealth], after: after, now: now)
+            XCTAssertEqual(actualWithFresh, expectedWithFresh, "mismatch at offset \(offset) with fresh summary")
+            if abs(offset) < 90 {
+                XCTAssertEqual(actualWithFresh?.summary?.id, freshSummary.id)
+                XCTAssertEqual(actualWithFresh?.health?.id, nearbyHealth.id)
+            } else if offset > 0 {
+                XCTAssertNil(actualWithFresh?.summary)
+                XCTAssertEqual(actualWithFresh?.health?.id, nearbyHealth.id)
+            } else {
+                XCTAssertEqual(actualWithFresh?.summary?.id, freshSummary.id, "the recorded workout ends later")
+                XCTAssertNil(actualWithFresh?.health)
+            }
+
+            let oldSummary = summary(start: oldStart, end: oldEnd)
+            let dedupCandidate = healthWorkout(start: oldStart.addingTimeInterval(offset),
+                                               end: now.addingTimeInterval(-600))
+            let actualWithOld = WorkoutReviewCoordinator.newestWorkout(
+                summaries: [oldSummary], healthWorkouts: [dedupCandidate], after: after, now: now)
+            let expectedWithOld = baselineNewestWorkout(
+                summaries: [oldSummary], healthWorkouts: [dedupCandidate], after: after, now: now)
+            XCTAssertEqual(actualWithOld, expectedWithOld, "mismatch at offset \(offset) with old summary")
+            if abs(offset) < 90 {
+                XCTAssertNil(actualWithOld)
+            } else {
+                XCTAssertEqual(actualWithOld?.health?.id, dedupCandidate.id)
+            }
+        }
+    }
+
+    func testNewestWorkoutMatchesBaselineWhenFreshnessWindowIsEmpty() {
+        let now = Date(timeIntervalSinceReferenceDate: 20_000_000)
+        let after = now.addingTimeInterval(-3_600)
+        let summaries = (0..<500).map { i -> FitnessSessionSummary in
+            let start = now.addingTimeInterval(-TimeInterval((i + 10) * 86_400))
+            return summary(start: start, end: start.addingTimeInterval(1_800))
+        }
+        let healthWorkouts = (0..<1_000).map { i -> HealthWorkout in
+            let start = now.addingTimeInterval(-TimeInterval((i + 10) * 43_200))
+            return healthWorkout(start: start, end: start.addingTimeInterval(1_800))
+        }
+
+        let actual = WorkoutReviewCoordinator.newestWorkout(
+            summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now)
+        let expected = baselineNewestWorkout(
+            summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now)
+
+        XCTAssertNil(actual)
+        XCTAssertEqual(actual, expected)
+    }
+
+    func testNewestWorkoutPreservesFirstMatchAttachmentAndDuplicateDeduplication() {
+        let now = Date(timeIntervalSinceReferenceDate: 5_000_000)
+        let after = now.addingTimeInterval(-7_200)
+        let firstStart = now.addingTimeInterval(-3_600)
+        let secondStart = firstStart.addingTimeInterval(40)
+        let firstSummary = summary(start: firstStart, end: now.addingTimeInterval(-1_200))
+        let secondSummary = summary(start: secondStart, end: now.addingTimeInterval(-1_800))
+        let firstHealth = healthWorkout(start: firstStart.addingTimeInterval(20), end: now.addingTimeInterval(-1_100))
+        let secondHealth = healthWorkout(start: firstStart.addingTimeInterval(30), end: now.addingTimeInterval(-1_000))
+        let standaloneStart = now.addingTimeInterval(-2_400)
+        let standaloneFirst = healthWorkout(start: standaloneStart, end: now.addingTimeInterval(-900))
+        let standaloneDuplicate = healthWorkout(start: standaloneStart.addingTimeInterval(45), end: now.addingTimeInterval(-300))
+        let staleEndForFreshSummary = healthWorkout(start: firstStart.addingTimeInterval(-10), end: after.addingTimeInterval(-60))
+
+        let summaries = [firstSummary, secondSummary]
+        let healthWorkouts = [staleEndForFreshSummary, firstHealth, secondHealth, standaloneFirst, standaloneDuplicate]
+
+        let actual = WorkoutReviewCoordinator.newestWorkout(
+            summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now)
+        let expected = baselineNewestWorkout(
+            summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now)
+
+        XCTAssertEqual(actual, expected)
+        XCTAssertEqual(actual?.health?.id, standaloneFirst.id)
+
+        let actualSummaryMatch = WorkoutReviewCoordinator.newestWorkout(
+            summaries: summaries, healthWorkouts: [staleEndForFreshSummary, firstHealth, secondHealth],
+            after: after, now: now)
+        let expectedSummaryMatch = baselineNewestWorkout(
+            summaries: summaries, healthWorkouts: [staleEndForFreshSummary, firstHealth, secondHealth],
+            after: after, now: now)
+        XCTAssertEqual(actualSummaryMatch, expectedSummaryMatch)
+        XCTAssertEqual(actualSummaryMatch?.summary?.id, firstSummary.id)
+        XCTAssertEqual(actualSummaryMatch?.health?.id, staleEndForFreshSummary.id)
+    }
+
+    func testRecentPeersMatchesBaselineAcrossBoundariesMixedCaseAndDuplicates() {
+        let base = Date(timeIntervalSinceReferenceDate: 15_000_000)
+        let window: TimeInterval = 90 * 24 * 60 * 60
+        let subjectSummary = summary(start: base, end: base.addingTimeInterval(1_800), activity: "Running")
+        let subject = WorkoutReviewSubject(summary: subjectSummary, health: nil)
+        let from = base.addingTimeInterval(-window)
+
+        let summaries = [
+            summary(start: base.addingTimeInterval(-89), end: base.addingTimeInterval(1_711), activity: "Running"),
+            summary(start: base.addingTimeInterval(-90), end: base.addingTimeInterval(1_710), activity: "RUNNING"),
+            summary(start: base.addingTimeInterval(-91), end: base.addingTimeInterval(1_709), activity: "running"),
+            summary(start: base.addingTimeInterval(-86_400), end: base.addingTimeInterval(-84_600), activity: "Running"),
+            summary(start: base.addingTimeInterval(-86_360), end: base.addingTimeInterval(-84_560), activity: "running"),
+            summary(start: base.addingTimeInterval(-172_800), end: base.addingTimeInterval(-171_000), activity: "Cycling"),
+            summary(start: from.addingTimeInterval(-30), end: from.addingTimeInterval(1_770), activity: "Running"),
+            summary(start: base.addingTimeInterval(-30), end: base.addingTimeInterval(1_770), activity: "Cycling"),
+        ]
+        let healthWorkouts = [
+            healthWorkout(start: base.addingTimeInterval(-89), end: base.addingTimeInterval(1_711), activity: "Running"),
+            healthWorkout(start: base.addingTimeInterval(-90), end: base.addingTimeInterval(1_710), activity: "Running"),
+            healthWorkout(start: base.addingTimeInterval(-91), end: base.addingTimeInterval(1_709), activity: "RUNNING"),
+            healthWorkout(start: base.addingTimeInterval(-86_380), end: base.addingTimeInterval(-84_580), activity: "rUnNiNg"),
+            healthWorkout(start: base.addingTimeInterval(-86_370), end: base.addingTimeInterval(-84_570), activity: "Running"),
+            healthWorkout(start: base.addingTimeInterval(-172_780), end: base.addingTimeInterval(-170_980), activity: "Running"),
+            healthWorkout(start: from, end: from.addingTimeInterval(1_800), activity: "Running"),
+            healthWorkout(start: base.addingTimeInterval(-259_200), end: base.addingTimeInterval(-257_400), activity: "RUNNING"),
+            healthWorkout(start: base.addingTimeInterval(-259_150), end: base.addingTimeInterval(-257_350), activity: "running"),
+            healthWorkout(start: from.addingTimeInterval(-86_400), end: from.addingTimeInterval(-84_600), activity: "Running"),
+        ]
+
+        let actual = WorkoutReviewCoordinator.recentPeers(
+            of: subject, summaries: summaries, healthWorkouts: healthWorkouts, window: window)
+        let expected = baselineRecentPeers(
+            of: subject, summaries: summaries, healthWorkouts: healthWorkouts, window: window)
+
+        XCTAssertEqual(actual, expected)
+        XCTAssertEqual(actual.map(\.start), actual.map(\.start).sorted(by: >))
+    }
+
+    func testComparisonViewsEvaluateRecentPeersOncePerRender() throws {
+        let files = [
+            "Banana/Views/PostWorkoutReviewView.swift",
+            "Banana/Views/Workouts/WorkoutComparisonCard.swift",
+        ]
+        for relativePath in files {
+            let url = SourceTree.root.appending(path: relativePath)
+            let source = try String(contentsOf: url, encoding: .utf8)
+            XCTAssertFalse(source.contains("private var comparisons: [WorkoutComparison]"),
+                           "\(relativePath) must not recompute peers through a computed comparisons property")
+            let recentPeersCalls = source.components(separatedBy: "WorkoutReviewCoordinator.recentPeers(").count - 1
+            XCTAssertEqual(recentPeersCalls, 1, "\(relativePath) should invoke recentPeers once")
+            XCTAssertTrue(source.contains("comparisons(against: peers)"),
+                          "\(relativePath) should pass its computed peers into comparisons")
+        }
+    }
+
+    func testSyntheticHistoryBenchmarkRecordsBaselineAndOptimizedScaling() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 50_000_000)
+        let after = now.addingTimeInterval(-30_000)
+        let activities = ["Running", "RUNNING", "Cycling", "Swimming", "Walking"]
+
+        let summaries = (0..<500).map { i -> FitnessSessionSummary in
+            let start = now.addingTimeInterval(-TimeInterval((i + 1) * 28_800))
+            return summary(start: start, end: start.addingTimeInterval(2_400),
+                           activity: activities[i % activities.count])
+        }
+        let healthWorkouts = (0..<1_000).map { i -> HealthWorkout in
+            let offset: TimeInterval = i % 3 == 0 ? 35 : 4_200
+            let start = now.addingTimeInterval(-TimeInterval((i / 2 + 1) * 28_800) + offset)
+            return healthWorkout(start: start, end: start.addingTimeInterval(2_400),
+                                 activity: activities[i % activities.count])
+        }
+        let subject = WorkoutReviewSubject(
+            summary: summary(start: now.addingTimeInterval(-3_600), end: now.addingTimeInterval(-1_200), activity: "Running"),
+            health: nil)
+
+        let expectedNewest = baselineNewestWorkout(
+            summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now)
+        let actualNewest = WorkoutReviewCoordinator.newestWorkout(
+            summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now)
+        XCTAssertEqual(actualNewest, expectedNewest)
+
+        let expectedPeers = baselineRecentPeers(
+            of: subject, summaries: summaries, healthWorkouts: healthWorkouts)
+        let actualPeers = WorkoutReviewCoordinator.recentPeers(
+            of: subject, summaries: summaries, healthWorkouts: healthWorkouts)
+        XCTAssertEqual(actualPeers, expectedPeers)
+
+        let iterations = 5
+        let baselineNewestMS = elapsedMilliseconds {
+            for _ in 0..<iterations {
+                _ = baselineNewestWorkout(summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now)
+            }
+        }
+        let optimizedNewestMS = elapsedMilliseconds {
+            for _ in 0..<iterations {
+                _ = WorkoutReviewCoordinator.newestWorkout(summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now)
+            }
+        }
+        let baselinePeersMS = elapsedMilliseconds {
+            for _ in 0..<iterations {
+                _ = baselineRecentPeers(of: subject, summaries: summaries, healthWorkouts: healthWorkouts)
+            }
+        }
+        let optimizedPeersMS = elapsedMilliseconds {
+            for _ in 0..<iterations {
+                _ = WorkoutReviewCoordinator.recentPeers(of: subject, summaries: summaries, healthWorkouts: healthWorkouts)
+            }
+        }
+
+        let report = BenchmarkReport(
+            summaries: summaries.count,
+            healthWorkouts: healthWorkouts.count,
+            iterations: iterations,
+            baselineNewestMS: baselineNewestMS,
+            optimizedNewestMS: optimizedNewestMS,
+            baselinePeersMS: baselinePeersMS,
+            optimizedPeersMS: optimizedPeersMS)
+        let data = try JSONEncoder().encode(report)
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        attachment.name = "workout-review-coordinator-benchmark"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        print("WORKOUT REVIEW BENCH: \(String(data: data, encoding: .utf8) ?? "")")
+
+        XCTAssertEqual(WorkoutReviewCoordinator.newestWorkout(summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now),
+                       baselineNewestWorkout(summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now))
+        XCTAssertEqual(WorkoutReviewCoordinator.recentPeers(of: subject, summaries: summaries, healthWorkouts: healthWorkouts),
+                       baselineRecentPeers(of: subject, summaries: summaries, healthWorkouts: healthWorkouts))
+    }
+}
