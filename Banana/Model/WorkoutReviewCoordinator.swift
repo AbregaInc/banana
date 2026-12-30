@@ -83,6 +83,40 @@ final class WorkoutReviewCoordinator: ObservableObject {
         return newest
     }
 
+    private nonisolated static func timeBucket(_ date: Date) -> Int {
+        Int(floor(date.timeIntervalSinceReferenceDate / matchTolerance))
+    }
+
+    private nonisolated static func firstMatchingIndex(near date: Date,
+                                                       in subjects: [WorkoutReviewSubject],
+                                                       buckets: [Int: [Int]]) -> Int? {
+        guard !subjects.isEmpty else { return nil }
+        let key = timeBucket(date)
+        var best: Int?
+        for bucket in (key - 1)...(key + 1) {
+            guard let indices = buckets[bucket] else { continue }
+            for index in indices {
+                if let current = best, index >= current { break }
+                if abs(subjects[index].start.timeIntervalSince(date)) < matchTolerance {
+                    best = index
+                    break
+                }
+            }
+        }
+        return best
+    }
+
+    private nonisolated static func containsTimestamp(near date: Date, in buckets: [Int: [Date]]) -> Bool {
+        let key = timeBucket(date)
+        for bucket in (key - 1)...(key + 1) {
+            guard let dates = buckets[bucket] else { continue }
+            if dates.contains(where: { abs($0.timeIntervalSince(date)) < matchTolerance }) {
+                return true
+            }
+        }
+        return false
+    }
+
     nonisolated static func newestWorkout(summaries: [FitnessSessionSummary], healthWorkouts: [HealthWorkout],
                                           after: Date, now: Date) -> WorkoutReviewSubject? {
         let oldest = now.addingTimeInterval(-freshness)
@@ -91,18 +125,38 @@ final class WorkoutReviewCoordinator: ObservableObject {
         }
 
         var subjects: [WorkoutReviewSubject] = []
+        var subjectBuckets: [Int: [Int]] = [:]
+        func appendSubject(_ subject: WorkoutReviewSubject) {
+            let index = subjects.count
+            subjects.append(subject)
+            subjectBuckets[timeBucket(subject.start), default: []].append(index)
+        }
+
         for summary in summaries {
             guard let end = summary.end, isNews(end) else { continue }
-            subjects.append(WorkoutReviewSubject(summary: summary, health: nil))
+            appendSubject(WorkoutReviewSubject(summary: summary, health: nil))
         }
+
+        var summaryStartsByBucket: [Int: [Date]]?
+        func hasMatchingSummary(near start: Date) -> Bool {
+            if summaryStartsByBucket == nil {
+                var indexed: [Int: [Date]] = [:]
+                for summary in summaries {
+                    indexed[timeBucket(summary.start), default: []].append(summary.start)
+                }
+                summaryStartsByBucket = indexed
+            }
+            return containsTimestamp(near: start, in: summaryStartsByBucket!)
+        }
+
         for workout in healthWorkouts {
-            if let i = subjects.firstIndex(where: { abs($0.start.timeIntervalSince(workout.start)) < matchTolerance }) {
+            if let i = firstMatchingIndex(near: workout.start, in: subjects, buckets: subjectBuckets) {
                 if subjects[i].health == nil { subjects[i].health = workout }
                 continue
             }
-            if summaries.contains(where: { abs($0.start.timeIntervalSince(workout.start)) < matchTolerance }) { continue }
             guard isNews(workout.end) else { continue }
-            subjects.append(WorkoutReviewSubject(summary: nil, health: workout))
+            if hasMatchingSummary(near: workout.start) { continue }
+            appendSubject(WorkoutReviewSubject(summary: nil, health: workout))
         }
         return subjects.max { $0.end < $1.end }
     }
@@ -111,22 +165,38 @@ final class WorkoutReviewCoordinator: ObservableObject {
                                         healthWorkouts: [HealthWorkout],
                                         window: TimeInterval = 90 * 24 * 60 * 60) -> [WorkoutReviewSubject] {
         let from = subject.start.addingTimeInterval(-window)
+        let summaryLowerBound = from.addingTimeInterval(-matchTolerance)
         let activity = subject.activity.lowercased()
         func matches(_ a: String) -> Bool { a.lowercased() == activity }
 
         var peers: [WorkoutReviewSubject] = []
-        for summary in summaries where matches(summary.activity) {
-            guard summary.start >= from, summary.start < subject.start,
-                  abs(summary.start.timeIntervalSince(subject.start)) >= matchTolerance else { continue }
-            peers.append(WorkoutReviewSubject(summary: summary, health: nil))
+        var peerBuckets: [Int: [Int]] = [:]
+        var summaryStartsByBucket: [Int: [Date]] = [:]
+        func appendPeer(_ peer: WorkoutReviewSubject) {
+            let index = peers.count
+            peers.append(peer)
+            peerBuckets[timeBucket(peer.start), default: []].append(index)
         }
-        for workout in healthWorkouts where matches(workout.activity) {
-            guard workout.start >= from, workout.start < subject.start,
-                  abs(workout.start.timeIntervalSince(subject.start)) >= matchTolerance else { continue }
-            if let i = peers.firstIndex(where: { abs($0.start.timeIntervalSince(workout.start)) < matchTolerance }) {
+
+        for summary in summaries {
+            let start = summary.start
+            if start >= summaryLowerBound, start <= subject.start {
+                summaryStartsByBucket[timeBucket(start), default: []].append(start)
+            }
+            guard start >= from, start < subject.start,
+                  abs(start.timeIntervalSince(subject.start)) >= matchTolerance,
+                  matches(summary.activity) else { continue }
+            appendPeer(WorkoutReviewSubject(summary: summary, health: nil))
+        }
+        for workout in healthWorkouts {
+            let start = workout.start
+            guard start >= from, start < subject.start,
+                  abs(start.timeIntervalSince(subject.start)) >= matchTolerance,
+                  matches(workout.activity) else { continue }
+            if let i = firstMatchingIndex(near: start, in: peers, buckets: peerBuckets) {
                 if peers[i].health == nil { peers[i].health = workout }
-            } else if !summaries.contains(where: { abs($0.start.timeIntervalSince(workout.start)) < matchTolerance }) {
-                peers.append(WorkoutReviewSubject(summary: nil, health: workout))
+            } else if !containsTimestamp(near: start, in: summaryStartsByBucket) {
+                appendPeer(WorkoutReviewSubject(summary: nil, health: workout))
             }
         }
         return peers.sorted { $0.start > $1.start }
