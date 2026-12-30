@@ -2,8 +2,8 @@
 import Foundation
 import SQLite3
 
-struct WhatsAppSyncEvent: Decodable {
-    struct Payload: Decodable {
+struct WhatsAppSyncEvent: Decodable, Sendable {
+    struct Payload: Decodable, Sendable {
         let state, media, sender_jid: String?
         let code, chat_jid, msg_id, recovery, unavailable_type, fail_mode, payload: String?
     }
@@ -85,8 +85,26 @@ struct WhatsAppHistoryRepair: Sendable {
     final class Metrics {
         var databaseOpens = 0
         var queries = 0
+        var transactions = 0
         var plistReads = 0
         var mediaRootResolutions = 0
+    }
+
+    struct ClassificationKey: Hashable, Sendable {
+        let chat: String
+        let id: String
+        let source: String
+    }
+
+    struct Classification: Equatable, Sendable {
+        let chat: String
+        let id: String
+        let source: String
+        let kind: String
+
+        var key: ClassificationKey {
+            ClassificationKey(chat: chat, id: id, source: source)
+        }
     }
 
     private struct MessageKey: Hashable {
@@ -250,26 +268,77 @@ struct WhatsAppHistoryRepair: Sendable {
         return true
     }
 
-    func record(_ event: WhatsAppSyncEvent) -> Bool {
+    static let upsertSQL = "INSERT INTO history_classification VALUES (?,?,?,?) ON CONFLICT(chat,id,source) DO UPDATE SET kind=excluded.kind WHERE kind!=excluded.kind"
+
+    static func classification(for event: WhatsAppSyncEvent) -> Classification? {
         guard event.event == "warning", let data = event.data, let chat = data.chat_jid,
-              let id = data.msg_id, !chat.isEmpty, !id.isEmpty else { return false }
-        let kind: String
-        let source: String
+              let id = data.msg_id, !chat.isEmpty, !id.isEmpty else { return nil }
         if data.code == "unhandled_message_payload", let payload = data.payload, !payload.isEmpty {
-            source = "payload"
-            kind = payload
-        } else if data.code == "undecryptable_message" && (data.unavailable_type == "view_once" || data.fail_mode == "hide") {
-            source = "restriction"
-            kind = data.fail_mode == "hide" ? "hidden" : "viewOnce"
-        } else { return false }
-        return withDatabase(store.appending(path: "banana-history.sqlite"), writable: true) { db in
+            return Classification(chat: chat, id: id, source: "payload", kind: payload)
+        }
+        if data.code == "undecryptable_message" && (data.unavailable_type == "view_once" || data.fail_mode == "hide") {
+            return Classification(chat: chat, id: id, source: "restriction", kind: data.fail_mode == "hide" ? "hidden" : "viewOnce")
+        }
+        return nil
+    }
+
+    static func deduplicated(_ items: [Classification]) -> [Classification] {
+        var order = [ClassificationKey]()
+        order.reserveCapacity(items.count)
+        var kinds = [ClassificationKey: String]()
+        kinds.reserveCapacity(items.count)
+        for item in items {
+            let key = item.key
+            if kinds[key] == nil {
+                order.append(key)
+            }
+            kinds[key] = item.kind
+        }
+        return order.compactMap { key in
+            kinds[key].map { Classification(chat: key.chat, id: key.id, source: key.source, kind: $0) }
+        }
+    }
+
+    func record(_ event: WhatsAppSyncEvent) -> Bool {
+        guard let item = Self.classification(for: event) else { return false }
+        return record(classifications: [item])
+    }
+
+    func record(_ events: [WhatsAppSyncEvent], metrics: Metrics? = nil) -> Bool {
+        record(classifications: events.compactMap(Self.classification(for:)), metrics: metrics)
+    }
+
+    func record(classifications: [Classification], metrics: Metrics? = nil) -> Bool {
+        let deduped = Self.deduplicated(classifications)
+        guard !deduped.isEmpty else { return false }
+        return withDatabase(store.appending(path: "banana-history.sqlite"), writable: true, metrics: metrics) { db in
+            guard sqlite3_exec(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;", nil, nil, nil) == SQLITE_OK else { return false }
+            var inTransaction = false
+            defer {
+                if inTransaction {
+                    _ = sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+                }
+            }
+            guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return false }
+            inTransaction = true
             guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else { return false }
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
-            let sql = "INSERT INTO history_classification VALUES (?,?,?,?) ON CONFLICT(chat,id,source) DO UPDATE SET kind=excluded.kind WHERE kind!=excluded.kind"
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement,
-                  bind([chat,id,source,kind], statement), sqlite3_step(statement) == SQLITE_DONE else { return false }
-            return sqlite3_changes(db) > 0
+            guard sqlite3_prepare_v2(db, Self.upsertSQL, -1, &statement, nil) == SQLITE_OK, let prepared = statement else { return false }
+            var changed = false
+            for item in deduped {
+                sqlite3_reset(prepared)
+                sqlite3_clear_bindings(prepared)
+                guard bind([item.chat, item.id, item.source, item.kind], prepared),
+                      sqlite3_step(prepared) == SQLITE_DONE else { return false }
+                if sqlite3_changes(db) > 0 { changed = true }
+            }
+            sqlite3_finalize(statement)
+            statement = nil
+            guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else { return false }
+            inTransaction = false
+            metrics?.transactions += 1
+            return changed
         } ?? false
     }
 
@@ -648,6 +717,170 @@ struct WhatsAppHistoryRepair: Sendable {
         page["messages"] = output
         envelope["data"] = page
         return (try? JSONSerialization.data(withJSONObject: envelope)) ?? data
+    }
+}
+
+actor WhatsAppWarningBatchWriter {
+    private let repair: WhatsAppHistoryRepair
+    private let debounce: Duration
+    private let maxBatchSize: Int
+    private let onChanged: (@Sendable () async -> Void)?
+    private var pendingOrder: [WhatsAppHistoryRepair.ClassificationKey] = []
+    private var pendingKinds: [WhatsAppHistoryRepair.ClassificationKey: String] = [:]
+    private var debounceTask: Task<Void, Never>?
+    private var debounceGeneration = 0
+    private var flushTask: Task<Bool, Never>?
+    private var drainCount = 0
+    private var notifyChanges = true
+    private var closed = false
+
+    init(
+        repair: WhatsAppHistoryRepair,
+        debounce: Duration = .milliseconds(150),
+        maxBatchSize: Int = 256,
+        onChanged: (@Sendable () async -> Void)? = nil
+    ) {
+        self.repair = repair
+        self.debounce = debounce
+        self.maxBatchSize = max(1, maxBatchSize)
+        self.onChanged = onChanged
+    }
+
+    deinit {
+        debounceTask?.cancel()
+    }
+
+    var pendingCount: Int {
+        pendingOrder.count
+    }
+
+    @discardableResult
+    func enqueue(_ event: WhatsAppSyncEvent) -> Bool {
+        guard !closed, let item = WhatsAppHistoryRepair.classification(for: event) else { return false }
+        enqueue(item)
+        return true
+    }
+
+    func enqueue(_ item: WhatsAppHistoryRepair.Classification) {
+        guard !closed else { return }
+        let key = item.key
+        if pendingKinds[key] == nil {
+            pendingOrder.append(key)
+        }
+        pendingKinds[key] = item.kind
+        if pendingOrder.count >= maxBatchSize {
+            cancelDebounce()
+            startFlushIfNeeded()
+        } else if debounceTask == nil && flushTask == nil {
+            scheduleDebounce()
+        }
+    }
+
+    func cancelCallbacks() {
+        notifyChanges = false
+    }
+
+    @discardableResult
+    func flush() async -> Bool {
+        cancelDebounce()
+        drainCount += 1
+        defer { drainCount -= 1 }
+        var anyChanged = false
+        while true {
+            if let task = flushTask ?? startFlushIfNeeded() {
+                if await task.value { anyChanged = true }
+            } else {
+                break
+            }
+        }
+        return anyChanged
+    }
+
+    @discardableResult
+    func finish(notifyChanges: Bool = true) async -> Bool {
+        closed = true
+        if !notifyChanges {
+            self.notifyChanges = false
+        }
+        return await flush()
+    }
+
+    private func cancelDebounce() {
+        debounceGeneration += 1
+        debounceTask?.cancel()
+        debounceTask = nil
+    }
+
+    private func scheduleDebounce() {
+        guard debounceTask == nil, !pendingOrder.isEmpty else { return }
+        debounceGeneration += 1
+        let generation = debounceGeneration
+        let delay = debounce
+        debounceTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            await self?.debounceFired(generation: generation)
+        }
+    }
+
+    private func debounceFired(generation: Int) {
+        guard generation == debounceGeneration else { return }
+        debounceTask = nil
+        guard !pendingOrder.isEmpty else { return }
+        startFlushIfNeeded()
+    }
+
+    private func takePending() -> [WhatsAppHistoryRepair.Classification] {
+        let order = pendingOrder
+        let kinds = pendingKinds
+        pendingOrder.removeAll(keepingCapacity: true)
+        pendingKinds.removeAll(keepingCapacity: true)
+        return order.compactMap { key in
+            kinds[key].map { WhatsAppHistoryRepair.Classification(chat: key.chat, id: key.id, source: key.source, kind: $0) }
+        }
+    }
+
+    @discardableResult
+    private func startFlushIfNeeded() -> Task<Bool, Never>? {
+        if let flushTask { return flushTask }
+        guard !pendingOrder.isEmpty else { return nil }
+        let task = Task<Bool, Never> {
+            await self.runFlushLoop()
+        }
+        flushTask = task
+        return task
+    }
+
+    private func runFlushLoop() async -> Bool {
+        var anyChanged = false
+        while !pendingOrder.isEmpty {
+            let batch = takePending()
+            let repair = self.repair
+            let changed = await Task.detached(priority: .utility) {
+                repair.record(classifications: batch)
+            }.value
+            if changed {
+                anyChanged = true
+                if notifyChanges, let onChanged {
+                    await onChanged()
+                }
+            }
+            if !pendingOrder.isEmpty && !closed && drainCount == 0 && pendingOrder.count < maxBatchSize {
+                break
+            }
+        }
+        flushTask = nil
+        if !pendingOrder.isEmpty {
+            if closed || drainCount > 0 || pendingOrder.count >= maxBatchSize {
+                startFlushIfNeeded()
+            } else {
+                scheduleDebounce()
+            }
+        }
+        return anyChanged
     }
 }
 
