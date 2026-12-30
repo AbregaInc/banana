@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.1.0 (270)</title>
-      <description>Mail lists replies waiting for your answer. Open one to see the original message and a draft reply.</description>
+      <title>Banana Beta 1.1.0 (272)</title>
+      <description>When you sign in on a new install, your own cues and settings replace the default ones. Cues you deleted stay deleted.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-270/Banana.dmg" length="423888598" type="application/octet-stream" sparkle:version="270" sparkle:shortVersionString="1.1.0" sparkle:edSignature="Xnsy97l7h/0YGB39TTpagHRiWFOvy4tKBgqdP/iNtohr/zcDCG/yp90gavBiO6xzY9fS1se2bYt3fcCIIGf7Ag==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-272/Banana.dmg" length="423962158" type="application/octet-stream" sparkle:version="272" sparkle:shortVersionString="1.1.0" sparkle:edSignature="S4aoFDhhjSAEuxsbq1LVMa0pYDBAGP+J7ELA8O84gm4XrAGCaHt6O4JKUUJ5i4RMDLxVwqioVBzQNuhriLTNDw==" />
     </item>
   </channel>
 </rss>
