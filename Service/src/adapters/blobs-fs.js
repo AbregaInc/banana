@@ -60,6 +60,9 @@ export function fsBlobs(dir) {
       utimesSync(target, now, now);
     },
     async delete(key) { rmSync(path(key), { force: true }); },
+    async deleteMany(keys) {
+      for (const key of keys) await this.delete(key);
+    },
     async expireTrash(through, after, limit) {
       const keys = await this.list("trash/",limit,after);
       for (const key of keys) {

@@ -1,3 +1,5 @@
+import { R2_DELETE_CHUNK } from "../pool.js";
+
 export function r2Blobs(bucket) {
   return {
     async put(key, body, { sha256, length }) {
@@ -32,6 +34,12 @@ export function r2Blobs(bucket) {
       await bucket.delete(from);
     },
     delete: (key) => bucket.delete(key),
+    async deleteMany(keys) {
+      const list = Array.isArray(keys) ? keys : [...keys];
+      for (let i = 0; i < list.length; i += R2_DELETE_CHUNK) {
+        await bucket.delete(list.slice(i, i + R2_DELETE_CHUNK));
+      }
+    },
     async list(prefix, limit = 200, after = "") {
       return (await bucket.list({ prefix, limit, ...(after ? {startAfter:after} : {}) })).objects.map((o) => o.key);
     },
