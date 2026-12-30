@@ -1,6 +1,16 @@
 import test from 'node:test';
 import {createHash} from 'node:crypto';
-import {sweepMailParts} from '../src/mail-uploads.js';
+import {
+ mailPartsReady,
+ removeMailParts,
+ sweepMailParts,
+ MAIL_PARTS_R2_CONCURRENCY,
+ MAIL_UPLOADS_READY_SQL,
+ MAIL_UPLOADS_MARK_DELETING_SQL,
+ MAIL_UPLOADS_DELETING_SQL,
+ MAIL_UPLOADS_DELETE_OPERATION_SQL,
+ MAIL_UPLOADS_DELETE_CHUNK_SQL,
+} from '../src/mail-uploads.js';
 import assert from 'node:assert/strict';
 import {setup,device} from './helpers.js';
 import {createVault} from '../src/crypto.js';
@@ -304,4 +314,229 @@ test('manual updates and a confirmed create keep distinct operation identities',
  assert.equal((await readDraft(t)).hint,null);
  assert.equal(t.counts().writes,2);
  assert.equal((await s.db.first('SELECT request_hash FROM provider_operations WHERE operation_id=?',first)).request_hash,before.request_hash);
+});
+
+test('mailPartsReady skips storage for empty attachments, rejects metadata mismatches before R2, deduplicates chunks, and stops early on R2 mismatch',async()=>{
+ const t=await ready();
+ const account=t.a.account.id;
+ let dbCalls=0,headCalls=0;
+ const wrapDb=method=>{
+  const original=t.s.db[method].bind(t.s.db);
+  t.s.db[method]=async(sql,...args)=>{
+   if(String(sql).includes('mail_uploads'))dbCalls++;
+   return original(sql,...args);
+  };
+ };
+ wrapDb('all');wrapDb('first');wrapDb('run');
+ const originalHead=t.s.deps.blobs.head.bind(t.s.deps.blobs);
+ t.s.deps.blobs.head=async key=>{
+  headCalls++;
+  return originalHead(key);
+ };
+
+ assert.equal(await mailPartsReady(t.s.deps,account,first,[]),true);
+ assert.equal(dbCalls,0);
+ assert.equal(headCalls,0);
+
+ const aBytes=Buffer.from('chunk-a'),bBytes=Buffer.from('chunk-b');
+ assert.equal((await upload(t,first,aBytes)).status,204);
+ assert.equal((await upload(t,first,bBytes)).status,204);
+
+ dbCalls=0;headCalls=0;
+ assert.equal(await mailPartsReady(t.s.deps,account,first,[
+  {name:'missing.txt',mimeType:'text/plain',bytes:aBytes.length+1,chunks:[hash(aBytes),'f'.repeat(64)]},
+ ]),false);
+ assert.equal(dbCalls,1);
+ assert.equal(headCalls,0);
+
+ dbCalls=0;headCalls=0;
+ assert.equal(await mailPartsReady(t.s.deps,account,first,[
+  {name:'wrong-size.txt',mimeType:'text/plain',bytes:aBytes.length+5,chunks:[hash(aBytes)]},
+ ]),false);
+ assert.equal(dbCalls,1);
+ assert.equal(headCalls,0);
+
+ dbCalls=0;headCalls=0;
+ assert.equal(await mailPartsReady(t.s.deps,account,first,[
+  {name:'one.txt',mimeType:'text/plain',bytes:aBytes.length+bBytes.length,chunks:[hash(aBytes),hash(bBytes)]},
+  {name:'two.txt',mimeType:'text/plain',bytes:aBytes.length,chunks:[hash(aBytes)]},
+ ]),true);
+ assert.equal(dbCalls,1);
+ assert.equal(headCalls,2);
+
+ const manyChunks=[];
+ for(let i=0;i<24;i++) {
+  const bytes=Buffer.from(`part-${i}`);
+  assert.equal((await upload(t,second,bytes)).status,204);
+  manyChunks.push({hash:hash(bytes),bytes:bytes.length});
+ }
+ const missingHash=manyChunks[0].hash;
+ t.s.deps.blobs.head=async key=>{
+  headCalls++;
+  await new Promise(resolve=>setTimeout(resolve,5));
+  if(key.endsWith('/'+missingHash))return null;
+  return originalHead(key);
+ };
+ dbCalls=0;headCalls=0;
+ const composition={
+  ...content(),
+  attachments:[{
+   name:'corrupt.bin',
+   mimeType:'application/octet-stream',
+   bytes:manyChunks.reduce((sum,c)=>sum+c.bytes,0),
+   chunks:manyChunks.map(c=>c.hash),
+  }],
+ };
+ assert.equal((await t.call('create',{operationID:second,content:composition})).status,409);
+ assert.equal(dbCalls,1);
+ assert.ok(headCalls<=MAIL_PARTS_R2_CONCURRENCY,`expected early stop on first R2 mismatch, got ${headCalls} head calls`);
+});
+
+test('removeMailParts marks deleting before R2 removal, batches confirmed deletes on partial failure, and leaves failed rows for sweepMailParts',async()=>{
+ const t=await ready();
+ const account=t.a.account.id;
+ const chunkHashes=[];
+ for(let i=0;i<60;i++) {
+  const bytes=Buffer.from(`cleanup-part-${i}`);
+  assert.equal((await upload(t,first,bytes)).status,204);
+  chunkHashes.push(hash(bytes));
+ }
+ const failing=new Set([chunkHashes[3],chunkHashes[27],chunkHashes[55]]);
+ const originalDelete=t.s.deps.blobs.delete.bind(t.s.deps.blobs);
+ const originalBatch=t.s.db.batch.bind(t.s.db);
+ let sawDeleteBeforeAllMarked=false;
+ let checkedMarkOrder=false;
+ let batchCalls=0;
+ t.s.db.batch=async list=>{
+  batchCalls++;
+  return originalBatch(list);
+ };
+ t.s.deps.blobs.delete=async key=>{
+  if(!checkedMarkOrder) {
+   checkedMarkOrder=true;
+   const notDeleting=await t.s.db.first("SELECT count(*) AS n FROM mail_uploads WHERE account_id=? AND operation_id=? AND state<>'deleting'",account,first);
+   if(notDeleting.n>0)sawDeleteBeforeAllMarked=true;
+  }
+  const chunkHash=key.split('/').pop();
+  if(failing.has(chunkHash))throw new Error('transient R2 error');
+  return originalDelete(key);
+ };
+
+ await assert.rejects(()=>removeMailParts(t.s.deps,account,first),/transient R2 error/);
+ assert.equal(sawDeleteBeforeAllMarked,false);
+ assert.equal(batchCalls,2);
+
+ const remaining=await t.s.db.all('SELECT chunk_hash, state FROM mail_uploads WHERE account_id=? AND operation_id=?',account,first);
+ assert.deepEqual(remaining.map(r=>r.chunk_hash).sort(),[...failing].sort());
+ assert.ok(remaining.every(r=>r.state==='deleting'));
+
+ t.s.deps.blobs.delete=originalDelete;
+ t.s.advance(2*24*60*60*1000);
+ await sweepMailParts(t.s.deps);
+ assert.equal((await t.s.db.first('SELECT count(*) AS n FROM mail_uploads')).n,0);
+ assert.equal((await t.s.deps.blobs.list('mail-pending/')).length,0);
+});
+
+test('POST /v1/mail/draft batches D1 queries and bounds R2 concurrency for 25-chunk and 100-chunk drafts',async()=>{
+ for(const [chunkCount,maxWaves] of [[25,12],[100,30]]) {
+  const t=await ready();
+  const op=chunkCount===25?first:second;
+  const chunks=[];
+  for(let i=0;i<chunkCount;i++) {
+   const bytes=Buffer.from(`draft-${chunkCount}-chunk-${i}`);
+   assert.equal((await upload(t,op,bytes)).status,204);
+   chunks.push({hash:hash(bytes),bytes:bytes.length});
+  }
+  const composition={
+   ...content(),
+   attachments:[{
+    name:`bundle-${chunkCount}.bin`,
+    mimeType:'application/octet-stream',
+    bytes:chunks.reduce((sum,c)=>sum+c.bytes,0),
+    chunks:chunks.map(c=>c.hash),
+   }],
+  };
+
+  let readyDbQueries=0,removeDbQueries=0;
+  let headCalls=0,deleteCalls=0;
+  let headInFlight=0,peakHeadConcurrency=0;
+  let deleteInFlight=0,peakDeleteConcurrency=0;
+  let completedWave=0;
+  const trackWave=async fn=>{
+   const myWave=completedWave+1;
+   const result=await fn();
+   if(myWave>completedWave)completedWave=myWave;
+   return result;
+  };
+
+  const wrapDb=method=>{
+   const original=t.s.db[method].bind(t.s.db);
+   t.s.db[method]=async(sql,...args)=>{
+    if(String(sql).includes('mail_uploads')) {
+     return trackWave(async()=>{
+      if(String(sql).includes("state='ready'"))readyDbQueries++;
+      else removeDbQueries++;
+      return original(sql,...args);
+     });
+    }
+    return original(sql,...args);
+   };
+  };
+  wrapDb('all');wrapDb('first');wrapDb('run');
+
+  const originalHead=t.s.deps.blobs.head.bind(t.s.deps.blobs);
+  t.s.deps.blobs.head=async key=>trackWave(async()=>{
+   headCalls++;
+   headInFlight++;
+   if(headInFlight>peakHeadConcurrency)peakHeadConcurrency=headInFlight;
+   try {
+    await new Promise(resolve=>setTimeout(resolve,5));
+    return await originalHead(key);
+   } finally {
+    headInFlight--;
+   }
+  });
+
+  const originalDelete=t.s.deps.blobs.delete.bind(t.s.deps.blobs);
+  t.s.deps.blobs.delete=async key=>trackWave(async()=>{
+   deleteCalls++;
+   deleteInFlight++;
+   if(deleteInFlight>peakDeleteConcurrency)peakDeleteConcurrency=deleteInFlight;
+   try {
+    await new Promise(resolve=>setTimeout(resolve,5));
+    return await originalDelete(key);
+   } finally {
+    deleteInFlight--;
+   }
+  });
+
+  const response=await t.call('create',{operationID:op,content:composition});
+  assert.equal(response.status,200);
+  assert.equal(readyDbQueries,1);
+  assert.equal(removeDbQueries,3);
+  assert.equal(headCalls,chunkCount);
+  assert.equal(deleteCalls,chunkCount);
+  assert.ok(peakHeadConcurrency>1&&peakHeadConcurrency<=MAIL_PARTS_R2_CONCURRENCY,
+   `expected bounded head concurrency in (1, ${MAIL_PARTS_R2_CONCURRENCY}], got ${peakHeadConcurrency}`);
+  assert.ok(peakDeleteConcurrency>1&&peakDeleteConcurrency<=MAIL_PARTS_R2_CONCURRENCY,
+   `expected bounded delete concurrency in (1, ${MAIL_PARTS_R2_CONCURRENCY}], got ${peakDeleteConcurrency}`);
+  assert.ok(completedWave<=maxWaves,`expected <= ${maxWaves} waves for ${chunkCount} chunks, got ${completedWave}`);
+  assert.equal((await t.s.db.first('SELECT count(*) AS n FROM mail_uploads')).n,0);
+  assert.equal((await t.s.deps.blobs.list('mail-pending/')).length,0);
+ }
+});
+
+test('mail upload batch queries use the mail_uploads primary key index with no table scans or temp B-trees',async()=>{
+ const {db}=setup();
+ for(const sql of [
+  MAIL_UPLOADS_READY_SQL,
+  MAIL_UPLOADS_MARK_DELETING_SQL,
+  MAIL_UPLOADS_DELETING_SQL,
+  MAIL_UPLOADS_DELETE_OPERATION_SQL,
+  MAIL_UPLOADS_DELETE_CHUNK_SQL,
+ ]) {
+  const plan=(await db.all('EXPLAIN QUERY PLAN '+sql,...Array(sql.split('?').length-1).fill('x'))).map(r=>r.detail).join('\n');
+  assert.match(plan,/SEARCH mail_uploads USING (?:COVERING )?INDEX sqlite_autoindex_mail_uploads_1 \(account_id=\? AND operation_id=\?/);
+  assert.doesNotMatch(plan,/SCAN mail_uploads|TEMP B-TREE/i);
+ }
 });
