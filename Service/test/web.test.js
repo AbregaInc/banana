@@ -9,6 +9,7 @@ import { createVault } from '../src/crypto.js';
 import { createSigner } from '../src/booking/sign.js';
 import { GoogleRefused } from '../src/google.js';
 import { lzfseDecompress } from '../public/app/assets/vendor/lzfse.js';
+import { decodePacked } from '../public/app/assets/packed-decode.js';
 import { page } from '../src/web/page.js';
 
 async function fixture() {
@@ -168,6 +169,26 @@ test('web: browser LZFSE decoder reads actual Apple-compressed snapshots and tra
   const transcript=JSON.parse(new TextDecoder().decode(lzfseDecompress(readFileSync(new URL('./fixtures/web-transcript.lzfse',import.meta.url)))));
   assert.equal(transcript.words.length,3000);assert.equal(transcript.words[2999].text,'word2999');
   assert.throws(()=>lzfseDecompress(new Uint8Array([1,2,3,4])));
+});
+
+test('web: decodePacked decodes marked LZFSE, raw LZFSE, plain JSON, and rejects corrupt input',()=>{
+  const healthBytes=readFileSync(new URL('./fixtures/web-health.lzfse',import.meta.url));
+  const healthBuffer=healthBytes.buffer.slice(healthBytes.byteOffset,healthBytes.byteOffset+healthBytes.byteLength);
+  const health=decodePacked(healthBuffer,true);
+  assert.equal(health.trends.restingHR.length,30);
+  assert.equal(health.trends.restingHR[0].value,55);
+  const transcriptBytes=readFileSync(new URL('./fixtures/web-transcript.lzfse',import.meta.url));
+  const transcriptBuffer=transcriptBytes.buffer.slice(transcriptBytes.byteOffset,transcriptBytes.byteOffset+transcriptBytes.byteLength);
+  const transcript=decodePacked(transcriptBuffer,false);
+  assert.equal(transcript.words.length,3000);
+  assert.equal(transcript.words[2999].text,'word2999');
+  const plain=new TextEncoder().encode(JSON.stringify({ok:true,items:[1,2,3]}));
+  assert.deepEqual(decodePacked(plain.buffer,true),{ok:true,items:[1,2,3]});
+  assert.throws(()=>decodePacked(new Uint8Array([1,2,3,4]).buffer,false));
+  const badMarked=new Uint8Array([...new TextEncoder().encode('LZFSE1'),1,2,3,4]);
+  assert.throws(()=>decodePacked(badMarked.buffer,true));
+  const badJson=new TextEncoder().encode('{not-json');
+  assert.throws(()=>decodePacked(badJson.buffer,true));
 });
 
 test('web: agenda reads only the signed-in account’s calendars, skips cancelled events, and retains no event data',async()=>{

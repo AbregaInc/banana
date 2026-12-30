@@ -2,7 +2,7 @@ import { shareFeedControls } from './share-feeds.js';
 import {healthTrend,trendSpans,trendChartHTML,matchBucketPoints} from './health-trends.js';
 import { CalendarWindowCache } from './calendar-window-cache.js';
 import {parseFilters,filterTitle,prepareFilters,dateLabels} from './live-filters.js';
-import { lzfseDecompress } from './vendor/lzfse.js';
+import { decodePacked } from './packed-decode.js';
 import { activeSeconds, mergeWorkouts } from './workout-model.js';
 import { workoutHTML, recordingHTML, distanceText, exactDuration } from './workout-view.js';
 import { eventOnDay, layoutEvents, stepDay, authoredEvents, calendarEventHeight, calendarEventStates, calendarEventLabel, allDayEventText } from './plan-model.js';
@@ -237,25 +237,68 @@ async function displayRecords(type, limit, after = '') {
   const page = await (await request(dataURL(`records?${params}`))).json();
   return { records:page.records.map(r => ({...r,type})), next:page.next };
 }
-async function packed(r, field, marker = false) {
-  const bytes = new Uint8Array(await (await request(blobURL(r,field))).arrayBuffer());
-  let data = bytes;
-  if(marker) { if(new TextDecoder().decode(bytes.subarray(0,6)) === 'LZFSE1') data = lzfseDecompress(bytes.subarray(6)); }
-  else data = lzfseDecompress(bytes);
-  return JSON.parse(new TextDecoder().decode(data));
+const packedWorkers = new Set();
+function terminatePackedWorkers(scope = null) {
+  for (const entry of [...packedWorkers]) {
+    if (scope && entry.scope !== scope) continue;
+    entry.cancel();
+  }
+}
+async function packed(r, field, marker = false, scope = 'general') {
+  const buffer = await (await request(blobURL(r, field))).arrayBuffer();
+  if (typeof Worker === 'undefined') return decodePacked(buffer, marker);
+  return new Promise((resolve, reject) => {
+    let worker;
+    try {
+      worker = new Worker(new URL('./packed-worker.js', import.meta.url), { type: 'module' });
+    } catch {
+      reject(new Error('Could not read this data. Please try again.'));
+      return;
+    }
+    let settled = false;
+    const cleanup = () => {
+      packedWorkers.delete(entry);
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
+      worker.terminate();
+    };
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn(value);
+    };
+    const entry = {
+      scope,
+      cancel: () => settle(reject, new Error('Cancelled.')),
+    };
+    packedWorkers.add(entry);
+    worker.onmessage = ({ data }) => {
+      if (data?.error) settle(reject, new Error(data.error));
+      else settle(resolve, data?.result);
+    };
+    worker.onerror = () => settle(reject, new Error('Could not read this data. Please try again.'));
+    worker.onmessageerror = () => settle(reject, new Error('Could not read this data. Please try again.'));
+    try {
+      worker.postMessage({ buffer, marker }, [buffer]);
+    } catch (error) {
+      settle(reject, error);
+    }
+  });
 }
 async function snapshot() {
   if (healthSnapshot) return healthSnapshot;
   if (snapshotPromise) return snapshotPromise;
   const current = generation;
-  snapshotPromise = (async () => {
+  const work = snapshotPromise = (async () => {
     const rows = await records('health.snapshot');
     const r = rows.find((r) => r.fields.v?.$blob);
     const result = r ? await packed(r,'v',true) : null;
     if(current === generation) healthSnapshot = result;
     return result;
   })();
-  try { return await snapshotPromise; } finally { snapshotPromise = null; }
+  try { return await work; } finally { if(snapshotPromise === work) snapshotPromise = null; }
 }
 function openAttr(r) { const i=detailRecords.push(r)-1; return `data-open="${i}"`; }
 function row(r, title, sub = '', stamp = '', meta = '', foot = '') {
@@ -605,7 +648,7 @@ function forgetSavedViews() {
 function signedOut() {
   sharing.clear(); receivedFeeds.clear(); podcastsController.clear();
   hiddenMetrics=new Set();$('#refresh').textContent='Refresh';$('#refresh').removeAttribute('aria-label');
-  generation++;detailGeneration++;account=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;filterStates.clear();clearTimeout(searchTimer);query='';liveFilter=parseFilters('','text');livePredicate=prepareFilters(liveFilter);cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;clearHealthCaches();detailRecords=[];agendas.clear();workoutEntries=[];workoutEntriesMemo=null;currentWorkout=null;recordingWorker?.terminate();recordingWorker=null;
+  generation++;detailGeneration++;account=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;filterStates.clear();clearTimeout(searchTimer);query='';liveFilter=parseFilters('','text');livePredicate=prepareFilters(liveFilter);cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;clearHealthCaches();detailRecords=[];agendas.clear();workoutEntries=[];workoutEntriesMemo=null;currentWorkout=null;recordingWorker?.terminate();recordingWorker=null;terminatePackedWorkers();
   $('#detail').close();$('#detail-content').replaceChildren();$('#content').replaceChildren();
   showNotice('');const status=$('#content-status');if(status)status.textContent='';const issues=$('#filter-issues');if(issues)issues.replaceChildren();const loginError=$('#login-error');if(loginError)loginError.textContent='';
   $('#workspace').hidden=true;$('#account-controls').hidden=true;$('#login').hidden=false;
@@ -644,7 +687,7 @@ async function refresh({quiet=false,focusFallback=null}={}) {
     if(quiet)next=applyPreferences(await(await request(dataURL('account'))).json());
     if(!account)return;
     account=next;loadMetricPreferences();if(!canView(view)){view="overview";location.hash="overview";}updateAccount();
-    generation++;detailGeneration++;podcastsController.clear();$('#detail').close();$('#detail-content').replaceChildren();cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;clearHealthCaches();agendas.clear();workoutEntries=[];workoutEntriesMemo=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;await render(false,focusFallback?{focusFallback}:{});
+    generation++;detailGeneration++;terminatePackedWorkers();podcastsController.clear();$('#detail').close();$('#detail-content').replaceChildren();cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;clearHealthCaches();agendas.clear();workoutEntries=[];workoutEntriesMemo=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;await render(false,focusFallback?{focusFallback}:{});
     $('#refresh').textContent='Refresh';$('#refresh').removeAttribute('aria-label');
     if(!quiet&&!focusFallback)showNotice(account.shared?'The shared view is up to date.':'Up to date. Changes made in Banana appear here after your devices sync.');
     return true;
@@ -656,7 +699,7 @@ async function showDetail(r) {
   if(!r)return;
   const current=++detailGeneration;const f=fields(r),dialog=$('#detail');
   currentHealthMetric=r.type==='health.metric'?f.key:null;
-  currentWorkout=r.type==='workout.entry'?r:null;recordingWorker?.terminate();recordingWorker=null;dialog.classList.toggle('workout-detail',r.type==='workout.entry');
+  currentWorkout=r.type==='workout.entry'?r:null;recordingWorker?.terminate();recordingWorker=null;terminatePackedWorkers('detail');dialog.classList.toggle('workout-detail',r.type==='workout.entry');
   $('#detail-kind').textContent=r.type==='workout.entry'?'WORKOUT':human(r.type.split('.').at(-1)).toUpperCase();
   const heading=(title,sub='')=>`<h2 id="detail-title">${escape(title)}</h2>${sub?`<p class="muted">${escape(sub)}</p>`:''}`;
   let html='';
@@ -752,7 +795,7 @@ async function showDetail(r) {
   }
   if(r.type==='podcast.transcript'){
     try{
-      const data=await packed(r,'body');
+      const data=await packed(r,'body',false,'detail');
       if(current!==detailGeneration || !account)return;
       const text=data.text || (data.segments??[]).map(s=>s.text||'').join('\n\n') || (data.words??[]).map(w=>w.text||w.word||'').join(' ');
       const body=$('#transcript-body');if(body)body.textContent=text||'The transcript has no readable text yet.';
@@ -849,7 +892,7 @@ $('#detail-content').addEventListener('click',async(e)=>{
   }catch(error){if(current===detailGeneration){button.disabled=false;button.textContent='Try loading again';const content=$('#recording-content');if(content)content.textContent=error.message;}}
 });
 $('#close-detail').addEventListener('click',()=>$('#detail').close());
-$('#detail').addEventListener('close',()=>{detailGeneration++;currentHealthMetric=null;currentWorkout=null;recordingWorker?.terminate();recordingWorker=null;$('#detail-content').replaceChildren();});
+$('#detail').addEventListener('close',()=>{detailGeneration++;currentHealthMetric=null;currentWorkout=null;recordingWorker?.terminate();recordingWorker=null;terminatePackedWorkers('detail');$('#detail-content').replaceChildren();});
 $('#detail').addEventListener('click',(e)=>{if(e.target===$('#detail')){const b=$('#detail').getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)$('#detail').close();}});
 $('#refresh').addEventListener('click',()=>refresh());
 $('#signout').addEventListener('click',async()=>{try{await request('/app/auth/logout',{method:'POST'});forgetSavedViews();signedOut();}catch(e){if(account)showNotice(e.message,true);}});
