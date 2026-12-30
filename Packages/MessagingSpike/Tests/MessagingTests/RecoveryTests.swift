@@ -709,3 +709,257 @@ import Testing
     #expect(detailMetrics.queries == 9)
     #expect(elapsed < .seconds(2))
 }
+
+private final class AtomicCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func increment() {
+        lock.lock()
+        count += 1
+        lock.unlock()
+    }
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+}
+
+private func makeWarningEvent(
+    event: String = "warning",
+    code: String = "unhandled_message_payload",
+    chat: String? = "1@g.us",
+    id: String? = "m1",
+    payload: String? = "invoiceMessage",
+    unavailableType: String? = nil,
+    failMode: String? = nil,
+    recovery: String? = nil
+) throws -> WhatsAppSyncEvent {
+    var data: [String: Any] = ["code": code]
+    if let chat { data["chat_jid"] = chat }
+    if let id { data["msg_id"] = id }
+    if let payload { data["payload"] = payload }
+    if let unavailableType { data["unavailable_type"] = unavailableType }
+    if let failMode { data["fail_mode"] = failMode }
+    if let recovery { data["recovery"] = recovery }
+    let json = try JSONSerialization.data(withJSONObject: ["event": event, "data": data])
+    return try JSONDecoder().decode(WhatsAppSyncEvent.self, from: json)
+}
+
+@Test func warningClassificationParsingSkipsNonRecordableEventsWithoutOpeningSQLite() throws {
+    let store = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    let opens = AtomicCounter()
+    let repair = WhatsAppHistoryRepair(store: store, onDatabaseOpen: { opens.increment() })
+
+    let payloadEvent = try makeWarningEvent(code: "unhandled_message_payload", chat: "1@g.us", id: "p1", payload: "invoiceMessage")
+    #expect(WhatsAppHistoryRepair.classification(for: payloadEvent) == .init(chat: "1@g.us", id: "p1", source: "payload", kind: "invoiceMessage"))
+
+    let viewOnceEvent = try makeWarningEvent(code: "undecryptable_message", chat: "1@g.us", id: "v1", payload: nil, unavailableType: "view_once")
+    #expect(WhatsAppHistoryRepair.classification(for: viewOnceEvent) == .init(chat: "1@g.us", id: "v1", source: "restriction", kind: "viewOnce"))
+
+    let hiddenEvent = try makeWarningEvent(code: "undecryptable_message", chat: "1@g.us", id: "h1", payload: nil, failMode: "hide")
+    #expect(WhatsAppHistoryRepair.classification(for: hiddenEvent) == .init(chat: "1@g.us", id: "h1", source: "restriction", kind: "hidden"))
+
+    let nonRecordable = [
+        try makeWarningEvent(code: "undecryptable_message", chat: "1@g.us", id: "w1", payload: nil, recovery: "requested"),
+        try makeWarningEvent(code: "unhandled_message_payload", chat: "1@g.us", id: "e1", payload: ""),
+        try makeWarningEvent(code: "unhandled_message_payload", chat: "", id: "e2", payload: "invoiceMessage"),
+        try makeWarningEvent(code: "unhandled_message_payload", chat: "1@g.us", id: "", payload: "invoiceMessage"),
+        try makeWarningEvent(event: "chat_presence", code: "unhandled_message_payload", chat: "1@g.us", id: "c1", payload: "invoiceMessage")
+    ]
+    for event in nonRecordable {
+        #expect(WhatsAppHistoryRepair.classification(for: event) == nil)
+        #expect(!repair.record(event))
+    }
+    let metrics = WhatsAppHistoryRepair.Metrics()
+    #expect(!repair.record(nonRecordable, metrics: metrics))
+    #expect(opens.value == 0)
+    #expect(metrics.databaseOpens == 0)
+    #expect(!FileManager.default.fileExists(atPath: store.appending(path: "banana-history.sqlite").path(percentEncoded: false)))
+}
+
+@Test func batchRecordingDeduplicatesUpsertsInSingleWALTransactionAndIgnoresDuplicateReplays() throws {
+    let store = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    let repair = WhatsAppHistoryRepair(store: store)
+    let events = [
+        try makeWarningEvent(id: "m1", payload: "pollResultSnapshotMessage"),
+        try makeWarningEvent(id: "m1", payload: "invoiceMessage"),
+        try makeWarningEvent(code: "undecryptable_message", id: "m2", payload: nil, unavailableType: "view_once"),
+        try makeWarningEvent(code: "undecryptable_message", id: "m3", payload: nil, failMode: "hide"),
+        try makeWarningEvent(code: "undecryptable_message", id: "skip", payload: nil, recovery: "requested")
+    ]
+    let firstMetrics = WhatsAppHistoryRepair.Metrics()
+    #expect(repair.record(events, metrics: firstMetrics))
+    #expect(firstMetrics.databaseOpens == 1)
+    #expect(firstMetrics.transactions == 1)
+
+    let replayMetrics = WhatsAppHistoryRepair.Metrics()
+    #expect(!repair.record(events, metrics: replayMetrics))
+    #expect(replayMetrics.databaseOpens == 1)
+    #expect(replayMetrics.transactions == 1)
+
+    var db: OpaquePointer?
+    defer { sqlite3_close(db) }
+    try #require(sqlite3_open(store.appending(path: "banana-history.sqlite").path(percentEncoded: false), &db) == SQLITE_OK)
+    var statement: OpaquePointer?
+    defer { sqlite3_finalize(statement) }
+    try #require(sqlite3_prepare_v2(db, "PRAGMA journal_mode", -1, &statement, nil) == SQLITE_OK)
+    try #require(sqlite3_step(statement) == SQLITE_ROW)
+    let mode = String(cString: sqlite3_column_text(statement, 0)).lowercased()
+    #expect(mode == "wal")
+
+    func blank(_ id: String) -> [String: Any] {
+        ["ChatJID": "1@g.us", "MsgID": id, "FromMe": false, "SenderJID": "2@lid", "SenderName": "",
+         "Text": "", "DisplayText": "(message)", "MediaType": "", "Revoked": false, "DeletedForMe": false]
+    }
+    let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [blank("m1"), blank("m2"), blank("m3")]]])
+    let records = try WhatsAppInbox.records(repair.applying(to: page, owner: nil))
+    let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+    #expect(byID["m1"]?.BananaNotice == "Shared invoice")
+    #expect(byID["m2"]?.BananaNotice?.contains("view-once") == true)
+    #expect(byID["m3"] == nil)
+}
+
+@Test func warningBatchWriterCoalescesDebouncesCapsAndDrainsCleanlyOnFinish() async throws {
+    let store = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    let opens = AtomicCounter()
+    let changes = AtomicCounter()
+    let repair = WhatsAppHistoryRepair(store: store, onDatabaseOpen: { opens.increment() })
+
+    let debouncedWriter = WhatsAppWarningBatchWriter(
+        repair: repair,
+        debounce: .milliseconds(40),
+        maxBatchSize: 256,
+        onChanged: { changes.increment() }
+    )
+    let initialEvents = try (0..<5).map { try makeWarningEvent(id: "d\($0)", payload: "invoiceMessage") }
+    for event in initialEvents {
+        #expect(await debouncedWriter.enqueue(event))
+    }
+    #expect(!(await debouncedWriter.enqueue(try makeWarningEvent(code: "undecryptable_message", id: "ignored", payload: nil, recovery: "requested"))))
+    for _ in 0..<50 where changes.value == 0 {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    _ = await debouncedWriter.flush()
+    #expect(opens.value == 1)
+    #expect(changes.value == 1)
+
+    for event in initialEvents {
+        #expect(await debouncedWriter.enqueue(event))
+    }
+    let replayChanged = await debouncedWriter.flush()
+    #expect(!replayChanged)
+    #expect(changes.value == 1)
+
+    let capChanges = AtomicCounter()
+    let capOpens = AtomicCounter()
+    let capRepair = WhatsAppHistoryRepair(store: store, onDatabaseOpen: { capOpens.increment() })
+    let cappedWriter = WhatsAppWarningBatchWriter(
+        repair: capRepair,
+        debounce: .seconds(30),
+        maxBatchSize: 4,
+        onChanged: { capChanges.increment() }
+    )
+    for i in 0..<4 {
+        #expect(await cappedWriter.enqueue(try makeWarningEvent(id: "cap\(i)", payload: "invoiceMessage")))
+    }
+    for _ in 0..<50 where capChanges.value == 0 {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    _ = await cappedWriter.flush()
+    #expect(capOpens.value == 1)
+    #expect(capChanges.value == 1)
+
+    let shutdownChanges = AtomicCounter()
+    let shutdownWriter = WhatsAppWarningBatchWriter(
+        repair: repair,
+        debounce: .seconds(30),
+        maxBatchSize: 256,
+        onChanged: { shutdownChanges.increment() }
+    )
+    for i in 0..<3 {
+        #expect(await shutdownWriter.enqueue(try makeWarningEvent(id: "end\(i)", payload: "invoiceMessage")))
+    }
+    let shutdownChanged = await shutdownWriter.finish(notifyChanges: false)
+    #expect(shutdownChanged)
+    #expect(shutdownChanges.value == 0)
+    #expect(!(await shutdownWriter.enqueue(try makeWarningEvent(id: "late", payload: "invoiceMessage"))))
+
+    let rows: [[String: Any]] = (0..<3).map { i in
+        ["ChatJID": "1@g.us", "MsgID": "end\(i)", "FromMe": false, "SenderJID": "2@lid", "SenderName": "",
+         "Text": "", "DisplayText": "(message)", "MediaType": "", "Revoked": false, "DeletedForMe": false]
+    }
+    let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    let records = try WhatsAppInbox.records(repair.applying(to: page, owner: nil))
+    #expect(records.count == 3)
+    #expect(records.allSatisfy { $0.BananaNotice == "Shared invoice" })
+}
+
+@Test func benchmark200WarningBurstUsesSingleDatabaseOpenAndWALTransaction() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let serialStore = root.appending(path: "serial")
+    let batchStore = root.appending(path: "batch")
+    let directBatchStore = root.appending(path: "direct")
+    try FileManager.default.createDirectory(at: serialStore, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: batchStore, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: directBatchStore, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let burst = try (0..<200).map { i in
+        try makeWarningEvent(chat: i % 2 == 0 ? "1@g.us" : "2@g.us", id: "burst\(i)", payload: "invoiceMessage")
+    }
+
+    let serialOpens = AtomicCounter()
+    let serialRepair = WhatsAppHistoryRepair(store: serialStore, onDatabaseOpen: { serialOpens.increment() })
+    let serialElapsed = ContinuousClock().measure {
+        for event in burst {
+            #expect(serialRepair.record(event))
+        }
+    }
+    #expect(serialOpens.value == 200)
+
+    let batchOpens = AtomicCounter()
+    let batchNotifications = AtomicCounter()
+    let batchRepair = WhatsAppHistoryRepair(store: batchStore, onDatabaseOpen: { batchOpens.increment() })
+    let writer = WhatsAppWarningBatchWriter(
+        repair: batchRepair,
+        debounce: .milliseconds(150),
+        maxBatchSize: 256,
+        onChanged: { batchNotifications.increment() }
+    )
+    let batchElapsed = await ContinuousClock().measure {
+        for event in burst {
+            _ = await writer.enqueue(event)
+        }
+        let changed = await writer.finish()
+        #expect(changed)
+    }
+    #expect(batchOpens.value == 1)
+    #expect(batchNotifications.value == 1)
+    #expect(batchOpens.value < serialOpens.value)
+    #expect(batchElapsed < .seconds(2))
+    #expect(serialElapsed >= .zero)
+
+    let directMetrics = WhatsAppHistoryRepair.Metrics()
+    let directRepair = WhatsAppHistoryRepair(store: directBatchStore)
+    #expect(directRepair.record(burst, metrics: directMetrics))
+    #expect(directMetrics.databaseOpens == 1)
+    #expect(directMetrics.transactions == 1)
+
+    let pageRows: [[String: Any]] = (0..<200).map { i in
+        ["ChatJID": i % 2 == 0 ? "1@g.us" : "2@g.us", "MsgID": "burst\(i)", "FromMe": false, "SenderJID": "2@lid", "SenderName": "",
+         "Text": "", "DisplayText": "(message)", "MediaType": "", "Revoked": false, "DeletedForMe": false]
+    }
+    let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": pageRows]])
+    let repaired = try WhatsAppInbox.records(batchRepair.applying(to: page, owner: nil))
+    #expect(repaired.count == 200)
+    #expect(repaired.allSatisfy { $0.BananaNotice == "Shared invoice" })
+}
