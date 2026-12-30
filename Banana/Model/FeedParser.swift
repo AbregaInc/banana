@@ -1,7 +1,7 @@
 #if BANANA_MODULE_PODCASTS
 import Foundation
 
-struct ParsedFeed {
+struct ParsedFeed: Sendable {
     var title: String
     var author: String?
     var artworkURL: URL?
@@ -26,7 +26,7 @@ enum FeedParser {
     static let maximumBytes = 16 * 1024 * 1024
     static let maximumItems = 20_000
 
-    enum FeedResult {
+    enum FeedResult: Sendable {
         case unchanged
         case fresh(ParsedFeed, etag: String?, lastModified: String?)
     }
@@ -83,6 +83,7 @@ private final class RSSDelegate: NSObject, XMLParserDelegate {
     fileprivate var overBudget = false
     private var remaining = FeedParser.maximumBytes
     private var items = 0
+    private let dateParser = DateParsing()
     private func admit(_ count: Int, _ parser: XMLParser) -> Bool {
         guard count <= remaining else { overBudget = true; parser.abortParsing(); return false }
         remaining -= count
@@ -208,7 +209,7 @@ private final class RSSDelegate: NSObject, XMLParserDelegate {
             id: id,
             title: itemTitle.nilIfEmpty ?? "Untitled Episode",
             audioURL: audioURL,
-            pubDate: itemPubDate.flatMap(DateParsing.rfc822),
+            pubDate: itemPubDate.flatMap(dateParser.rfc822),
             duration: itemDuration.flatMap(DateParsing.duration),
             season: itemSeason.flatMap { Int($0) },
             episodeNumber: itemEpisode.flatMap { Int($0) },
@@ -229,26 +230,25 @@ private final class RSSDelegate: NSObject, XMLParserDelegate {
     }
 }
 
-private enum DateParsing {
-    static let formatters: [DateFormatter] = {
-        let patterns = [
-            "EEE, dd MMM yyyy HH:mm:ss Z",
-            "EEE, dd MMM yyyy HH:mm:ss zzz",
-            "dd MMM yyyy HH:mm:ss Z",
-            "EEE, dd MMM yyyy HH:mm Z",
-        ]
-        return patterns.map { pattern in
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.dateFormat = pattern
-            return f
-        }
-    }()
+private final class DateParsing {
+    private static let patterns = [
+        "EEE, dd MMM yyyy HH:mm:ss Z",
+        "EEE, dd MMM yyyy HH:mm:ss zzz",
+        "dd MMM yyyy HH:mm:ss Z",
+        "EEE, dd MMM yyyy HH:mm Z",
+    ]
 
-    static func rfc822(_ string: String) -> Date? {
+    private lazy var formatters: [DateFormatter] = Self.patterns.map { pattern in
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = pattern
+        return formatter
+    }
+
+    func rfc822(_ string: String) -> Date? {
         let trimmed = string.trimmed
-        for f in formatters {
-            if let d = f.date(from: trimmed) { return d }
+        for formatter in formatters {
+            if let date = formatter.date(from: trimmed) { return date }
         }
         return nil
     }

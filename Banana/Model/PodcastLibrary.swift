@@ -23,6 +23,10 @@ final class PodcastLibrary: ObservableObject {
         }
     }
 
+    private func releaseEpisodes(_ claim: EpisodeReservations.Claim) {
+        reservations.release(claim)
+    }
+
     private var catalog: PodcastCatalog?
     @Published var isWorking = false
     @Published var errorMessage: String?
@@ -197,28 +201,38 @@ final class PodcastLibrary: ObservableObject {
             refreshingAll = false
             suppressFeedErrors = false
         }
-        var anySucceeded = false
-        var pendingUpdates: [FeedUpdate] = []
-        var completedSweep = true
-        for id in podcasts.map(\.id) {
-            #if os(iOS)
-            guard allowBackgroundExecution || AppVisibility.shared.isActive else {
-                completedSweep = false
-                break
-            }
-            #endif
-            switch await refreshOutcome(id, managesWorkingState: false) {
-            case .failed:
-                break
-            case .unchanged:
-                anySucceeded = true
-            case .changed(let update):
-                anySucceeded = true
-                pendingUpdates.append(update)
-            }
+        let targets = podcasts.map(FeedRefreshTarget.init)
+        let catalog = self.catalog
+        let visibility: AppVisibility?
+        #if os(iOS)
+        visibility = allowBackgroundExecution ? nil : AppVisibility.shared
+        #else
+        visibility = nil
+        #endif
+        let result = await FeedRefreshSweep.run(
+            targets: targets,
+            maxConcurrency: FeedRefreshSweep.defaultMaxConcurrency,
+            visibility: visibility
+        ) { target in
+            await FeedRefreshSweep.refreshFeed(
+                target,
+                catalog: catalog,
+                reserve: { episodes, feedURL in
+                    try await self.reserveEpisodes(episodes, for: feedURL)
+                },
+                release: { claim in
+                    await self.releaseEpisodes(claim)
+                },
+                onDroppedEpisodes: { dropped in
+                    Self.log.notice("refresh: \(dropped) episode ids already belong to another show, left out")
+                }
+            )
         }
-        if applyFeedUpdates(pendingUpdates) { save() }
-        if anySucceeded && completedSweep {
+        if !suppressFeedErrors, let error = result.firstError {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        if applyFeedUpdates(result.updates) { save() }
+        if result.anySucceeded && result.completedSweep {
             UserDefaults.standard.set(Date(), forKey: Self.lastFullRefreshKey)
         }
     }
@@ -226,7 +240,7 @@ final class PodcastLibrary: ObservableObject {
     @discardableResult
     func refresh(_ id: UUID) async -> Bool {
         switch await refreshOutcome(id, managesWorkingState: true) {
-        case .failed:
+        case .failed, .cancelled:
             return false
         case .unchanged:
             return true
@@ -236,59 +250,36 @@ final class PodcastLibrary: ObservableObject {
         }
     }
 
-    private struct FeedUpdate {
-        let claim: EpisodeReservations.Claim
-        let id: UUID
-        let feed: Podcast
-        let etag: String?
-        let lastModified: String?
-    }
-
-    private enum RefreshOutcome {
-        case failed, unchanged, changed(FeedUpdate)
-    }
-
     private func refreshOutcome(
         _ id: UUID,
         managesWorkingState: Bool
-    ) async -> RefreshOutcome {
-        guard let requested = podcasts.first(where: { $0.id == id }) else { return .failed }
+    ) async -> FeedRefreshOutcome {
+        guard let requested = podcasts.first(where: { $0.id == id }) else { return .cancelled }
         if managesWorkingState { isWorking = true }
         defer { if managesWorkingState { isWorking = false } }
-        do {
-            let result = try await FeedParser.load(requested.feedURL,
-                                                   etag: requested.etag,
-                                                   lastModified: requested.lastModified)
-            guard case .fresh(let feed, let etag, let lastModified) = result else {
-                return .unchanged
+        let target = FeedRefreshTarget(requested)
+        let catalog = self.catalog
+        let outcome = await FeedRefreshSweep.refreshFeed(
+            target,
+            catalog: catalog,
+            reserve: { episodes, feedURL in
+                try await self.reserveEpisodes(episodes, for: feedURL)
+            },
+            release: { claim in
+                await self.releaseEpisodes(claim)
+            },
+            onDroppedEpisodes: { dropped in
+                Self.log.notice("refresh: \(dropped) episode ids already belong to another show, left out")
             }
-            let owned = try await reserveEpisodes(feed.episodes, for: requested.feedURL)
-            var staged = false
-            defer { if !staged { reservations.release(owned.claim) } }
-            if owned.kept.count < feed.episodes.count { Self.log.notice("refresh: \(feed.episodes.count - owned.kept.count) episode ids already belong to another show, left out") }
-            let incoming = Podcast(id: id, feedURL: requested.feedURL, title: feed.title,
-                                   author: feed.author, artworkURL: feed.artworkURL, episodes: owned.kept)
-            let stored: Podcast
-            if let catalog {
-                stored = try await Task.detached(priority: .utility) { try catalog.stage(incoming) }.value
-            } else { stored = incoming }
-            staged = true
-            return .changed(FeedUpdate(
-                claim: owned.claim, id: id,
-                feed: stored,
-                etag: etag,
-                lastModified: lastModified
-            ))
-        } catch {
-            if !suppressFeedErrors {
-                errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            }
-            return .failed
+        )
+        if case .failed(let error) = outcome, !suppressFeedErrors {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
+        return outcome
     }
 
     @discardableResult
-    private func applyFeedUpdates(_ updates: [FeedUpdate]) -> Bool {
+    private func applyFeedUpdates(_ updates: [FeedRefreshUpdate]) -> Bool {
         guard !updates.isEmpty else { return false }
         var updatedPodcasts = podcasts
         var changed = false

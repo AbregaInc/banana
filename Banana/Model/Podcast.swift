@@ -50,7 +50,7 @@ struct EpisodeTranscriptSource: Codable, Hashable, Sendable {
     var language: String?
 }
 
-struct Episode: Codable, Identifiable, Hashable {
+struct Episode: Codable, Identifiable, Hashable, Sendable {
     var id: String
     var title: String
     var audioURL: URL
