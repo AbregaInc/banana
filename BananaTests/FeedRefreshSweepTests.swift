@@ -61,7 +61,7 @@ final class FeedRefreshSweepTests: XCTestCase {
         }
         DelayedFeedURLProtocol.configure(routes: routes)
 
-        let store = ReservationBox()
+        let store = await ReservationBox()
         let result = await FeedRefreshSweep.run(
             targets: targets,
             maxConcurrency: FeedRefreshSweep.defaultMaxConcurrency
@@ -136,7 +136,7 @@ final class FeedRefreshSweepTests: XCTestCase {
         }
         DelayedFeedURLProtocol.configure(routes: routes)
 
-        let store = ReservationBox()
+        let store = await ReservationBox()
         let completionRecorder = CompletionRecorder()
         let result = await FeedRefreshSweep.run(
             targets: targets,
@@ -203,7 +203,7 @@ final class FeedRefreshSweepTests: XCTestCase {
             ),
         ])
 
-        let store = ReservationBox()
+        let store = await ReservationBox()
         let result = await FeedRefreshSweep.run(targets: targets, maxConcurrency: 4) { target in
             await FeedRefreshSweep.refreshFeed(
                 target,
