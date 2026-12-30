@@ -358,11 +358,11 @@ test("contacts Google refuses are tried again in a day, not on every lookup", as
   await ask(s, noor, ["a@gmail.com"]);
   await ask(s, noor, ["b@gmail.com"]);
   await s.settle();
-  assert.equal(s.google.contactCalls.length, 1);
+  assert.equal(s.google.contactCalls.length, 2);
   s.advance(TTL.contacts + 1);
   await ask(s, noor, ["c@gmail.com"]);
   await s.settle();
-  assert.equal(s.google.contactCalls.length, 2);
+  assert.equal(s.google.contactCalls.length, 4);
 });
 
 test("a page of unclosed link tags is read once, not once per tag", () => {
@@ -770,4 +770,200 @@ test("aborting an outbound request interrupts a pending DNS lookup", async () =>
     await result.catch(() => {});
   }
   assert.equal(requested, false);
+});
+
+test("contactLinks and syncContacts batch D1 queries to one query each for multi-account users and use indexes", async () => {
+  const { s } = world();
+  const primary = await owner(s, "c1", "sub-one", "one@plan.example", CONTACTS);
+  for (const [code, sub, email] of [
+    ["c2", "sub-two", "two@plan.example"],
+    ["c3", "sub-three", "three@plan.example"],
+  ]) {
+    s.google.person(code, sub, email, `refresh-${sub}`, { scopes: CONTACTS });
+    assert.equal((await s.signIn(code, device(`device-${sub}`), primary.session)).status, 200);
+  }
+  const { createVault } = await import("../src/crypto.js");
+  const googleLinksQueries = [];
+  const syncQueries = [];
+  const origAll = s.db.all.bind(s.db);
+  const origFirst = s.db.first.bind(s.db);
+  const record = (sql) => {
+    if (/FROM google_links\b/i.test(sql) && !/EXISTS/i.test(sql)) googleLinksQueries.push(sql);
+    if (/SELECT.*FROM sender_contact_syncs\b/i.test(sql)) syncQueries.push(sql);
+  };
+  const db = {
+    ...s.db,
+    all(sql, ...args) { record(sql); return origAll(sql, ...args); },
+    first(sql, ...args) { record(sql); return origFirst(sql, ...args); },
+  };
+  const images = senderImages({ ...s.deps, db }, createVault(s.deps.config.tokenKey, s.deps.random));
+  await images.syncContacts(primary.account.id);
+  assert.equal(googleLinksQueries.length, 1);
+  assert.equal(syncQueries.length, 1);
+
+  const linkPlan = (await s.db.all(
+    "EXPLAIN QUERY PLAN SELECT sub, refresh_token, scopes, contact_epoch FROM google_links WHERE account_id = ? AND status = 'ok' AND refresh_token IS NOT NULL",
+    primary.account.id,
+  )).map((r) => r.detail).join("\n");
+  assert.match(linkPlan, /USING INDEX google_links_account/);
+
+  const syncPlan = (await s.db.all(
+    "EXPLAIN QUERY PLAN SELECT google_sub, synced_at FROM sender_contact_syncs WHERE account_id = ?",
+    primary.account.id,
+  )).map((r) => r.detail).join("\n");
+  assert.match(syncPlan, /SEARCH sender_contact_syncs USING .*INDEX.*\(account_id=\?\)/);
+});
+
+test("syncContacts runs linked accounts and People API kinds concurrently with connections-first precedence and per-account error isolation", async () => {
+  const { s } = world();
+  const primary = await owner(s, "c1", "sub-one", "one@plan.example", CONTACTS);
+  for (const [code, sub, email] of [
+    ["c2", "sub-two", "two@plan.example"],
+    ["c3", "sub-three", "three@plan.example"],
+  ]) {
+    s.google.person(code, sub, email, `refresh-${sub}`, { scopes: CONTACTS });
+    assert.equal((await s.signIn(code, device(`device-${sub}`), primary.session)).status, 200);
+  }
+  const { createVault } = await import("../src/crypto.js");
+  const { GoogleRefused } = await import("../src/google.js");
+  const images = senderImages(s.deps, createVault(s.deps.config.tokenKey, s.deps.random));
+
+  let inFlight = 0;
+  let peak = 0;
+  const bothKinds = new Map();
+  let releaseAll;
+  const barrier = new Promise((resolve) => { releaseAll = resolve; });
+
+  s.google.contacts = async (access, kind) => {
+    inFlight++;
+    peak = Math.max(peak, inFlight);
+    const seen = bothKinds.get(access) ?? new Set();
+    seen.add(kind);
+    bothKinds.set(access, seen);
+    if (peak >= 6) releaseAll();
+    try {
+      await Promise.race([barrier, new Promise((resolve) => setTimeout(resolve, 100))]);
+      if (access === "access-refresh-sub-two") throw new GoogleRefused("contacts");
+      if (kind === "connections") {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return {
+          people: [{
+            emailAddresses: [{ value: "shared@plan.example" }],
+            photos: [{ url: `https://lh3.googleusercontent.com/conn-${access}`, metadata: { source: { type: "CONTACT" } } }],
+          }],
+          next: null,
+        };
+      }
+      return {
+        people: [{
+          emailAddresses: [{ value: "shared@plan.example" }],
+          photos: [{ url: `https://lh3.googleusercontent.com/other-${access}`, metadata: { source: { type: "CONTACT" } } }],
+        }],
+        next: null,
+      };
+    } finally {
+      inFlight--;
+    }
+  };
+
+  await images.syncContacts(primary.account.id);
+  assert.ok(peak > 1, `expected concurrent People API calls, got peak ${peak}`);
+  assert.equal(peak, 6);
+
+  const hash = await sha256Hex("shared@plan.example");
+  const rows = await s.db.all(
+    "SELECT google_sub, photo_url FROM sender_contacts WHERE account_id = ? AND address_hash = ? ORDER BY google_sub",
+    primary.account.id, hash,
+  );
+  assert.deepEqual(rows.map((r) => [r.google_sub, r.photo_url]), [
+    ["sub-one", "https://lh3.googleusercontent.com/conn-access-refresh-sub-one"],
+    ["sub-three", "https://lh3.googleusercontent.com/conn-access-refresh-sub-three"],
+  ]);
+});
+
+test("knownSenders fans out mailbox RPCs concurrently, overlaps with D1 reads in answer, and isolates single-mailbox failures", async () => {
+  const { s, w } = world();
+  const primary = await owner(s, "c1", "sub-one", "one@plan.example");
+  for (const [code, sub, email] of [
+    ["c2", "sub-two", "two@plan.example"],
+    ["c3", "sub-three", "three@plan.example"],
+  ]) {
+    s.google.person(code, sub, email, `refresh-${sub}`, { scopes: MAIL });
+    assert.equal((await s.signIn(code, device(`device-${sub}`), primary.session)).status, 200);
+  }
+  const h2 = await sha256Hex("from-two@gmail.com");
+  const h3 = await sha256Hex("from-three@gmail.com");
+  w.routes.set(`https://gravatar.com/avatar/${h2}?d=404&s=128`, w.image(png(128, 128, "two")));
+  w.routes.set(`https://gravatar.com/avatar/${h3}?d=404&s=128`, w.image(png(128, 128, "three")));
+
+  for (const [sub, email] of [
+    ["sub-one", "one@plan.example"],
+    ["sub-two", "two@plan.example"],
+    ["sub-three", "three@plan.example"],
+  ]) {
+    await s.mailboxes.get(sub).ensure({ sub, email, account: primary.account.id });
+  }
+  await mailFrom(s, { sub: "sub-two", email: "two@plan.example", account: primary.account }, ["from-two@gmail.com"]);
+  await mailFrom(s, { sub: "sub-three", email: "three@plan.example", account: primary.account }, ["from-three@gmail.com"]);
+  await s.db.run("INSERT INTO sender_contact_syncs (account_id, google_sub, synced_at) VALUES (?, ?, ?)", primary.account.id, "sub-one", s.now());
+
+  let boxInFlight = 0;
+  let boxPeak = 0;
+  let overlapInFlight = 0;
+  let overlapPeak = 0;
+  let releaseBoxes;
+  const boxBarrier = new Promise((resolve) => { releaseBoxes = resolve; });
+
+  const origAll = s.db.all.bind(s.db);
+  s.db.all = async (sql, ...args) => {
+    const isAnswerRead = /FROM sender_contacts\b|FROM sender_images\b/.test(sql);
+    if (isAnswerRead) {
+      overlapInFlight++;
+      overlapPeak = Math.max(overlapPeak, overlapInFlight);
+    }
+    try {
+      if (isAnswerRead) await new Promise((resolve) => setTimeout(resolve, 25));
+      return await origAll(sql, ...args);
+    } finally {
+      if (isAnswerRead) overlapInFlight--;
+    }
+  };
+
+  const origGet = s.mailboxes.get.bind(s.mailboxes);
+  s.mailboxes.get = (sub) => {
+    const target = origGet(sub);
+    return new Proxy(target, {
+      get(obj, prop, receiver) {
+        if (prop === "knownSenders") {
+          return async (hashes) => {
+            boxInFlight++;
+            boxPeak = Math.max(boxPeak, boxInFlight);
+            overlapInFlight++;
+            overlapPeak = Math.max(overlapPeak, overlapInFlight);
+            if (boxPeak >= 3) releaseBoxes();
+            try {
+              await Promise.race([boxBarrier, new Promise((resolve) => setTimeout(resolve, 100))]);
+              if (sub === "sub-one") throw new Error("mailbox offline");
+              return await obj.knownSenders(hashes);
+            } finally {
+              boxInFlight--;
+              overlapInFlight--;
+            }
+          };
+        }
+        return Reflect.get(obj, prop, receiver);
+      },
+    });
+  };
+
+  const response = await s.call("POST", "/v1/mail/senders", {
+    session: primary.session,
+    body: { addresses: ["from-two@gmail.com", "from-three@gmail.com"] },
+  });
+  await s.settle();
+  assert.equal(response.status, 200);
+  assert.equal(boxPeak, 3);
+  assert.ok(overlapPeak > 3, `expected D1 reads and mailbox RPCs to overlap, got peak ${overlapPeak}`);
+  assert.equal(response.json.senders[0].image, await sha256Hex(png(128, 128, "two")));
+  assert.equal(response.json.senders[1].image, await sha256Hex(png(128, 128, "three")));
 });
