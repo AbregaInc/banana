@@ -248,14 +248,15 @@ async function snapshot() {
   if (healthSnapshot) return healthSnapshot;
   if (snapshotPromise) return snapshotPromise;
   const current = generation;
-  snapshotPromise = (async () => {
+  const work = (async () => {
     const rows = await records('health.snapshot');
     const r = rows.find((r) => r.fields.v?.$blob);
     const result = r ? await packed(r,'v',true) : null;
     if(current === generation) healthSnapshot = result;
     return result;
   })();
-  try { return await snapshotPromise; } finally { snapshotPromise = null; }
+  snapshotPromise = work;
+  try { return await work; } finally { if (snapshotPromise === work) snapshotPromise = null; }
 }
 function openAttr(r) { const i=detailRecords.push(r)-1; return `data-open="${i}"`; }
 function row(r, title, sub = '', stamp = '', meta = '', foot = '') {
@@ -425,10 +426,14 @@ async function taken() {
 }
 async function combinedWorkouts(){
   const epoch=generation;
-  const summaries=await records('health.workout');
+  const summariesPromise=records('health.workout');
+  let historyError='';
+  const snapshotResult=account?.consents?.health
+    ? snapshot().catch(error=>{historyError=error.message;return null;})
+    : Promise.resolve(null);
+  const summaries=await summariesPromise;
   if(epoch!==generation||!account)return [];
-  let data=null,historyError='';
-  try{data=account.consents.health?await snapshot():null;}catch(error){historyError=error.message;}
+  const data=await snapshotResult;
   if(epoch!==generation||!account)return [];
   workoutHistoryError=historyError;
   const ownBundleID=account.preferences?.ownBundleID;
@@ -460,7 +465,11 @@ function spark(series, valueKey='value') {
 }
 async function health() {
   if(!account.consents.health)return empty('Health sync is off',account.shared?'The owner has not enabled Health sync. Ask them to enable it in Banana.':'Turn on Sync Health in Banana on your iPhone to see your trends here.');
-  const data=await snapshot();
+  const showWorkouts=canView('workouts')&&!hiddenMetrics.has('workoutLog');
+  const snapshotWork=snapshot();
+  const workoutsWork=showWorkouts?combinedWorkouts():null;
+  if(workoutsWork)workoutsWork.catch(()=>{});
+  const data=await snapshotWork;
   if(!data)return empty(account.shared?'Waiting for shared Health data':'Waiting for your iPhone',account.shared?'The owner’s Health snapshot has not synced yet. Ask them to open Banana on their iPhone.':'Your Health snapshot will appear once your iPhone finishes syncing.');
   const window=healthWindow();
   const choices=[...metrics.map(([key,label])=>[key,label]),['nights','Sleep timing & wake-ups'],['variation','Sleep consistency'],...(canView('workouts')?[['workoutLog','Workout log']]:[])];
@@ -484,8 +493,8 @@ async function health() {
       html+=section('Sleep consistency',v?`<dl class="detail-data">${stat('Sleep onset spread',duration(v.bedtime*60))}${stat('Wake-time spread',duration(v.wake*60))}${stat('Duration spread',duration(v.duration*60))}</dl><p class="subtle">Across ${v.count} recorded nights in this period.</p>`:'<p class="subtle">Choose a range with at least two recorded nights to compare timing and duration.</p>');
     }
   }
-  if(canView('workouts')&&!hiddenMetrics.has('workoutLog')){
-    const allWorkouts=await combinedWorkouts();
+  if(workoutsWork){
+    const allWorkouts=await workoutsWork;
     if(!healthWorkoutsMemo||healthWorkoutsMemo.entries!==allWorkouts||healthWorkoutsMemo.window!==window){
       healthWorkoutsMemo={entries:allWorkouts,window,rows:allWorkouts.filter(r=>inPeriod(fields(r).start,window))};
     }

@@ -196,3 +196,423 @@ test('pool lap table renders a visible Fastest pill badge on the fastest lap and
   assert.match(tiedHTML,/<tr ><td>2<\/td>/);
   assert.match(tiedHTML,/<tr class="fastest-lap"><td>3 <span class="pill">Fastest<\/span><\/td>/);
 });
+
+let appTestNonce=0;
+function deferred(){
+  let resolve,reject;
+  const promise=new Promise((res,rej)=>{resolve=res;reject=rej;});
+  return {promise,resolve,reject};
+}
+function jsonResponse(body,status=200){
+  return {
+    ok:status>=200&&status<300,
+    status,
+    async json(){return body;},
+    async arrayBuffer(){return new TextEncoder().encode(JSON.stringify(body)).buffer;},
+  };
+}
+function blobResponse(payload,status=200){
+  const bytes=new TextEncoder().encode(JSON.stringify(payload));
+  return {
+    ok:status>=200&&status<300,
+    status,
+    async json(){return payload;},
+    async arrayBuffer(){return bytes.buffer.slice(0);},
+  };
+}
+async function flushTurns(count=8){
+  for(let i=0;i<count;i++)await new Promise(resolve=>setImmediate(resolve));
+}
+async function withAppHarness({hash,storageEntries=[],fetchHandler},run){
+  const docListeners=new Map(),winListeners=new Map();
+  const makeEl=(id='')=>{
+    const elListeners=new Map();
+    return {
+      id,
+      content:'/app/',
+      hidden:false,
+      inert:false,
+      disabled:false,
+      open:false,
+      value:'',
+      placeholder:'',
+      href:'',
+      textContent:'',
+      innerHTML:'',
+      dataset:{},
+      classList:{toggle(){},add(){},contains(){return false;}},
+      style:{setProperty(){}},
+      attrs:new Map(),
+      setAttribute(k,v){this.attrs.set(k,String(v));},
+      getAttribute(k){return this.attrs.get(k)??null;},
+      removeAttribute(k){this.attrs.delete(k);},
+      hasAttribute(k){return this.attrs.has(k);},
+      replaceChildren(){this.innerHTML='';},
+      contains(){return false;},
+      querySelector(){return null;},
+      querySelectorAll(){return [];},
+      close(){this.open=false;},
+      showModal(){this.open=true;},
+      focus(){},
+      addEventListener(type,fn){
+        if(!elListeners.has(type))elListeners.set(type,[]);
+        elListeners.get(type).push(fn);
+      },
+      click(){
+        for(const fn of elListeners.get('click')??[])fn({target:this});
+      },
+    };
+  };
+  const elements=new Map();
+  const getEl=selector=>{
+    if(!elements.has(selector))elements.set(selector,makeEl(selector));
+    return elements.get(selector);
+  };
+  const storage=new Map(storageEntries);
+  const doc={
+    hidden:false,
+    title:'',
+    activeElement:null,
+    querySelector:getEl,
+    querySelectorAll:()=>[],
+    addEventListener(type,fn){
+      if(!docListeners.has(type))docListeners.set(type,[]);
+      docListeners.get(type).push(fn);
+    },
+    createElement:tag=>makeEl(tag),
+  };
+  const win={
+    addEventListener(type,fn){
+      if(!winListeners.has(type))winListeners.set(type,[]);
+      winListeners.get(type).push(fn);
+    },
+    dispatch(type){
+      for(const fn of winListeners.get(type)??[])fn();
+    },
+  };
+  const loc={
+    pathname:'/app/',
+    origin:'https://banana.example',
+    hash,
+    get href(){return `https://banana.example/app/${this.hash}`;},
+    assign(){},
+    reload(){},
+  };
+  const ls={
+    get length(){return storage.size;},
+    key:i=>[...storage.keys()][i]??null,
+    getItem:k=>storage.has(k)?storage.get(k):null,
+    setItem:(k,v)=>{storage.set(k,String(v));},
+    removeItem:k=>{storage.delete(k);},
+  };
+  const saved={
+    document:globalThis.document,
+    window:globalThis.window,
+    location:globalThis.location,
+    localStorage:globalThis.localStorage,
+    requestAnimationFrame:globalThis.requestAnimationFrame,
+    fetch:globalThis.fetch,
+    setInterval:globalThis.setInterval,
+    HTMLImageElement:globalThis.HTMLImageElement,
+  };
+  const unhandled=[];
+  const onUnhandled=reason=>{unhandled.push(reason);};
+  process.on('unhandledRejection',onUnhandled);
+  Object.assign(globalThis,{
+    document:doc,
+    window:win,
+    location:loc,
+    localStorage:ls,
+    requestAnimationFrame:()=>0,
+    fetch:fetchHandler,
+    setInterval:()=>0,
+    HTMLImageElement:class HTMLImageElement {},
+  });
+  try{
+    await import(`../public/app/assets/app.js?case=${++appTestNonce}`);
+    await run({getEl,loc,win,unhandled});
+    await flushTurns();
+    assert.deepEqual(unhandled,[]);
+  }finally{
+    process.off('unhandledRejection',onUnhandled);
+    Object.assign(globalThis,saved);
+  }
+}
+
+const sampleAccount=(overrides={})=>({
+  email:'noor@plan.example',
+  name:'Noor Haddad',
+  shared:false,
+  consents:{health:true},
+  counts:{},
+  preferences:{distanceUnit:'kilometers'},
+  contentVersion:'v1',
+  ...overrides,
+});
+
+test('workouts view starts health.workout and health.snapshot concurrently before either resolves',async()=>{
+  const now=Date.now(),yesterday=now-86_400_000;
+  const workoutGate=deferred(),snapshotGate=deferred(),blobGate=deferred();
+  const requested=[];
+  await withAppHarness({
+    hash:'#workouts',
+    fetchHandler:async url=>{
+      const u=new URL(url,'https://banana.example');
+      requested.push(u.pathname+u.search);
+      if(u.pathname==='/app/api/account')return jsonResponse(sampleAccount());
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.workout'){
+        await workoutGate.promise;
+        return jsonResponse({records:[{id:'w1',fields:{activity:'Outdoor run',start:yesterday,end:yesterday+1_800_000,totalDistance:5000}}],next:null});
+      }
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.snapshot'){
+        await snapshotGate.promise;
+        return jsonResponse({records:[{id:'snap1',fields:{v:{$blob:'snap-hash'}}}],next:null});
+      }
+      if(u.pathname==='/app/api/blob'){
+        await blobGate.promise;
+        return blobResponse({trends:{},workouts:[{id:'h1',activity:'Outdoor run',start:swift(yesterday),end:swift(yesterday+1_800_000),duration:1800,distanceMeters:5200,source:'Apple Watch'}]});
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  },async({getEl})=>{
+    await flushTurns();
+    assert.ok(requested.some(r=>r.includes('type=health.workout')));
+    assert.ok(requested.some(r=>r.includes('type=health.snapshot')));
+    workoutGate.resolve();
+    snapshotGate.resolve();
+    blobGate.resolve();
+    await flushTurns();
+    const html=getEl('#content').innerHTML;
+    assert.match(html,/Outdoor run/);
+    assert.match(html,/Apple Watch/);
+  });
+});
+
+test('health view prefetches health.workout alongside health.snapshot, deduplicates snapshot, and preserves section order',async()=>{
+  const now=Date.now(),yesterday=now-86_400_000;
+  const workoutGate=deferred(),snapshotGate=deferred(),blobGate=deferred();
+  const requested=[];
+  await withAppHarness({
+    hash:'#health',
+    fetchHandler:async url=>{
+      const u=new URL(url,'https://banana.example');
+      requested.push(u.pathname+u.search);
+      if(u.pathname==='/app/api/account')return jsonResponse(sampleAccount());
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.snapshot'){
+        await snapshotGate.promise;
+        return jsonResponse({records:[{id:'snap1',fields:{v:{$blob:'snap-hash'}}}],next:null});
+      }
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.workout'){
+        await workoutGate.promise;
+        return jsonResponse({records:[{id:'w1',fields:{activity:'Tempo run',start:yesterday,end:yesterday+1_800_000,totalDistance:6000}}],next:null});
+      }
+      if(u.pathname==='/app/api/blob'){
+        await blobGate.promise;
+        return blobResponse({
+          trends:{steps:[{date:swift(yesterday),value:9000}],nights:[]},
+          workouts:[{id:'h1',activity:'Tempo run',start:swift(yesterday),end:swift(yesterday+1_800_000),duration:1800,distanceMeters:6000,source:'Apple Watch'}],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  },async({getEl})=>{
+    await flushTurns();
+    assert.equal(requested.filter(r=>r.includes('type=health.snapshot')).length,1);
+    assert.equal(requested.filter(r=>r.includes('type=health.workout')).length,1);
+    snapshotGate.resolve();
+    blobGate.resolve();
+    workoutGate.resolve();
+    await flushTurns();
+    const html=getEl('#content').innerHTML;
+    assert.match(html,/Steps/);
+    assert.match(html,/Tempo run/);
+    assert.ok(html.indexOf('measure-grid')<html.indexOf('<h2>Workouts</h2>'));
+  });
+});
+
+test('workouts view falls back to available recordings when snapshot fails',async()=>{
+  const now=Date.now(),yesterday=now-86_400_000;
+  await withAppHarness({
+    hash:'#workouts',
+    fetchHandler:async url=>{
+      const u=new URL(url,'https://banana.example');
+      if(u.pathname==='/app/api/account')return jsonResponse(sampleAccount());
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.workout'){
+        return jsonResponse({records:[{id:'w1',fields:{activity:'Trail run',start:yesterday,end:yesterday+1_800_000,totalDistance:4000}}],next:null});
+      }
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.snapshot'){
+        return jsonResponse({error:'Snapshot unavailable right now.'},503);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  },async({getEl})=>{
+    await flushTurns();
+    const html=getEl('#content').innerHTML;
+    assert.match(html,/Apple Health history could not be loaded\. Showing available recordings\. Snapshot unavailable right now\./);
+    assert.match(html,/Trail run/);
+  });
+});
+
+test('records(health.workout) failure propagates to error view without unhandled snapshot rejection',async()=>{
+  await withAppHarness({
+    hash:'#workouts',
+    fetchHandler:async url=>{
+      const u=new URL(url,'https://banana.example');
+      if(u.pathname==='/app/api/account')return jsonResponse(sampleAccount());
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.workout'){
+        return jsonResponse({error:'Workout history failed.'},500);
+      }
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.snapshot'){
+        return jsonResponse({error:'Snapshot failed too.'},500);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  },async({getEl})=>{
+    await flushTurns();
+    const html=getEl('#content').innerHTML;
+    assert.match(html,/Could not load this view/);
+    assert.match(html,/Workout history failed\./);
+  });
+});
+
+test('health view propagates snapshot or workout errors without unhandled rejections',async()=>{
+  const now=Date.now(),yesterday=now-86_400_000;
+  await withAppHarness({
+    hash:'#health',
+    fetchHandler:async url=>{
+      const u=new URL(url,'https://banana.example');
+      if(u.pathname==='/app/api/account')return jsonResponse(sampleAccount());
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.snapshot'){
+        return jsonResponse({records:[{id:'snap1',fields:{v:{$blob:'snap-hash'}}}],next:null});
+      }
+      if(u.pathname==='/app/api/blob'){
+        return blobResponse({trends:{steps:[{date:swift(yesterday),value:8000}],nights:[]},workouts:[]});
+      }
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.workout'){
+        return jsonResponse({error:'Workout feed failed.'},500);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  },async({getEl})=>{
+    await flushTurns();
+    const html=getEl('#content').innerHTML;
+    assert.match(html,/Could not load this view/);
+    assert.match(html,/Workout feed failed\./);
+  });
+
+  const workoutGate=deferred();
+  await withAppHarness({
+    hash:'#health',
+    fetchHandler:async url=>{
+      const u=new URL(url,'https://banana.example');
+      if(u.pathname==='/app/api/account')return jsonResponse(sampleAccount());
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.snapshot'){
+        return jsonResponse({error:'Snapshot fetch failed.'},500);
+      }
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.workout'){
+        await workoutGate.promise;
+        return jsonResponse({error:'Background workout failed.'},500);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  },async({getEl})=>{
+    await flushTurns();
+    const html=getEl('#content').innerHTML;
+    assert.match(html,/Could not load this view/);
+    assert.match(html,/Snapshot fetch failed\./);
+    workoutGate.resolve();
+    await flushTurns();
+  });
+});
+
+test('health view skips health.workout fetch when workoutLog metric is hidden',async()=>{
+  const now=Date.now(),yesterday=now-86_400_000;
+  const requested=[];
+  const prefKey=JSON.stringify(['banana.health.metrics','noor@plan.example','own']);
+  await withAppHarness({
+    hash:'#health',
+    storageEntries:[[prefKey,JSON.stringify(['heightMeters','workoutLog'])]],
+    fetchHandler:async url=>{
+      const u=new URL(url,'https://banana.example');
+      requested.push(u.pathname+u.search);
+      if(u.pathname==='/app/api/account')return jsonResponse(sampleAccount());
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.snapshot'){
+        return jsonResponse({records:[{id:'snap1',fields:{v:{$blob:'snap-hash'}}}],next:null});
+      }
+      if(u.pathname==='/app/api/blob'){
+        return blobResponse({trends:{steps:[{date:swift(yesterday),value:7500}],nights:[]},workouts:[]});
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  },async({getEl})=>{
+    await flushTurns();
+    assert.equal(requested.filter(r=>r.includes('type=health.workout')).length,0);
+    assert.match(getEl('#content').innerHTML,/Steps/);
+    assert.doesNotMatch(getEl('#content').innerHTML,/<h2>Workouts<\/h2>/);
+  });
+});
+
+test('health view returns waiting state on empty snapshot without unhandled workout rejection',async()=>{
+  const workoutGate=deferred();
+  await withAppHarness({
+    hash:'#health',
+    fetchHandler:async url=>{
+      const u=new URL(url,'https://banana.example');
+      if(u.pathname==='/app/api/account')return jsonResponse(sampleAccount());
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.snapshot'){
+        return jsonResponse({records:[],next:null});
+      }
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.workout'){
+        await workoutGate.promise;
+        return jsonResponse({error:'Background workout fetch failed.'},500);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  },async({getEl})=>{
+    await flushTurns();
+    assert.match(getEl('#content').innerHTML,/Waiting for your iPhone/);
+    workoutGate.resolve();
+    await flushTurns();
+  });
+});
+
+test('obsolete snapshot settling after refresh does not clear the newer in-flight snapshotPromise',async()=>{
+  const snapGates=[deferred(),deferred()];
+  const workoutGates=[deferred(),deferred()];
+  let snapCount=0,workoutCount=0;
+  await withAppHarness({
+    hash:'#health',
+    fetchHandler:async url=>{
+      const u=new URL(url,'https://banana.example');
+      if(u.pathname==='/app/api/account')return jsonResponse(sampleAccount());
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.snapshot'){
+        const gate=snapGates[snapCount++];
+        if(gate)await gate.promise;
+        return jsonResponse({records:[],next:null});
+      }
+      if(u.pathname==='/app/api/records'&&u.searchParams.get('type')==='health.workout'){
+        const gate=workoutGates[workoutCount++];
+        if(gate)await gate.promise;
+        return jsonResponse({records:[],next:null});
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  },async({getEl,loc,win})=>{
+    await flushTurns();
+    assert.equal(snapCount,1);
+    getEl('#refresh').click();
+    await flushTurns();
+    assert.equal(snapCount,2);
+    snapGates[0].resolve();
+    workoutGates[0].resolve();
+    await flushTurns();
+    loc.hash='#workouts';
+    win.dispatch('hashchange');
+    await flushTurns();
+    assert.equal(snapCount,2);
+    snapGates[1].resolve();
+    workoutGates[1].resolve();
+    await flushTurns();
+  });
+});
+
