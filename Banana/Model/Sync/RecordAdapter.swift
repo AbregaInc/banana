@@ -17,6 +17,7 @@ import Foundation
     func refused(type: String, id: String, reason: String)
     func keptOwn(_ type: String) -> Set<String>
     func pullCompleted(_ type: String)
+    func joinAccount(_ type: String, records: [AccountRecord], deletedHere: Set<String>) -> Set<String>
 }
 
 extension RecordAdapter {
@@ -33,4 +34,5 @@ extension RecordAdapter {
     }
     func refused(type: String, id: String, reason: String) {}
     func pullCompleted(_ type: String) {}
+    func joinAccount(_ type: String, records: [AccountRecord], deletedHere: Set<String>) -> Set<String> { [] }
 }

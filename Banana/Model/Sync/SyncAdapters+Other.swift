@@ -18,6 +18,9 @@ extension SyncAdapters {
                 }))
             }
         }
+        routines.joinAccount = { records, deletedHere in
+            Set(routineStore.joinAccount(records, deletedHere: Set(deletedHere.compactMap(UUID.init(uuidString:)))).map(\.uuidString))
+        }
         var adapters: [any RecordAdapter] = [
             BoundAdapter("routines, alarms and wake sounds", [
                 routines,

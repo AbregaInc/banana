@@ -4,6 +4,19 @@ enum SettingsAdapters {
     @MainActor
     static func adapter(_ stores: SyncStores) -> BoundAdapter {
         let settings = stores.settings, modules = stores.modules, smart = stores.smart, hub = stores.hubStatus
+        var smartSettings = SyncBinding.stamped(
+            SmartScheduleStore.syncSettingsType, id: SmartScheduleStore.syncSettingsID,
+            value: { [weak smart] in smart?.syncSettingsSnapshot },
+            stamp: { (value: SmartScheduleStore.CloudSettingsSnapshot) in value.updatedAt },
+            ownStamp: { [weak smart] in smart?.syncSettingsUpdatedAt },
+            adopt: { [weak smart] value in smart?.adoptSyncedSettings(value) })
+        smartSettings.joinAccount = { [weak smart] records, _ in
+            if let record = records.first(where: { $0.id == SmartScheduleStore.syncSettingsID && !$0.isDeleted }),
+               let held = try? SyncShape.wrapped.decode(SmartScheduleStore.CloudSettingsSnapshot.self, from: record.fields) {
+                smart?.joinAccount(held)
+            }
+            return []
+        }
         return BoundAdapter("settings", [
             .single(AppSettings.syncType, id: AppSettings.syncID, shape: .fields,
                     value: { [weak settings] in settings?.syncSnapshot },
@@ -19,11 +32,7 @@ enum SettingsAdapters {
                         return .taken
                     },
                     defaultValue: { ModuleChoice.everything }),
-            .stamped(SmartScheduleStore.syncSettingsType, id: SmartScheduleStore.syncSettingsID,
-                     value: { [weak smart] in smart?.syncSettingsSnapshot },
-                     stamp: { (value: SmartScheduleStore.CloudSettingsSnapshot) in value.updatedAt },
-                     ownStamp: { [weak smart] in smart?.syncSettingsUpdatedAt },
-                     adopt: { [weak smart] value in smart?.adoptSyncedSettings(value) }),
+            smartSettings,
             .single(SmartScheduleStore.syncWakePlanType, id: SmartScheduleStore.syncWakePlanID, shape: .wrapped,
                     value: { [weak smart] in smart?.syncWakePlan },
                     apply: { [weak smart] (value: SmartScheduleStore.CloudWakePlanSnapshot, _) in

@@ -930,6 +930,7 @@ targets:
       - path: Banana/Model/Sync/DataCatalog.swift
       - path: Banana/Model/Sync/RecordMirror.swift
       - path: Banana/Model/Sync/RecordAdapter.swift
+      - path: Banana/Model/Sync/AccountJoin.swift
       - path: Banana/Model/Sync/SyncTransport.swift
       - path: Banana/Model/Sync/SpaceSync.swift
       - path: Banana/Model/Sync/LocalEditJournal.swift

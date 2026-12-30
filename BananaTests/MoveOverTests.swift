@@ -242,23 +242,70 @@ final class MoveOverTests: XCTestCase {
         XCTAssertEqual(phone.state.personal.phase, .flipped)
     }
 
-    func testNothingMovesWithoutAdaptersForEveryTypeAChannelCarries() async throws {
-        let store = TestStore(types: [extra])
-        let phoneModes = modes("phone")
-        let channel = FakeLegacyChannel("controls", tier: .personal, types: [extra, "plan.override"], modes: phoneModes, events: events)
-        let phone = move("phone", hub: true, engine: try await engine("phone", hub: true, store: store),
-                         channels: [channel], adapters: [store], modes: phoneModes)
-        await phone.start(listening: false)
-        XCTAssertEqual(channel.drains, 0, "plan.override has no adapter: the channel keeps going as today")
-        XCTAssertEqual(phoneModes.mode(.personal), .readWrite)
-        XCTAssertNil(server.syncStates["phone"])
+    func testABuildWithoutEveryModuleRestoresWhatItCarriesAndNeverSaysItMovedWhole() async throws {
+        let full = TestStore(types: [extra, "plan.override"])
+        full.items[extra] = ["a": item("Account")]
+        let first = try await engine("phone", hub: true, store: full)
+        await first.seed(types: [extra, "plan.override"])
 
-        store.items[extra] = ["late": item("Late")]
-        LegacyCloud.applyingFromCloud { MoveOver.changed(type: extra, ids: ["late"]) }
-        await Task.yield()
-        let engine = phone.deps.engine
-        await engine.syncNow(reason: "test")
-        XCTAssertTrue(server.visible(type: extra).isEmpty)
+        let store = TestStore(types: [extra])
+        store.items[extra] = ["b": item("Here")]
+        devices = ["phone", "new"]
+        server.hubDevices = ["phone", "new"]
+        let newModes = modes("new")
+        let channel = FakeLegacyChannel("controls", tier: .personal, types: [extra, "plan.override"], modes: newModes, events: events)
+        let joined = try await engine("new", hub: true, store: store)
+        let move = move("new", hub: true, engine: joined, channels: [channel], adapters: [store], modes: newModes)
+        await move.start(listening: false)
+
+        XCTAssertEqual(store.items[extra]?["a"], item("Account"))
+        XCTAssertEqual(server.visible(type: extra)["b"], item("Here"))
+        XCTAssertEqual(move.state.personal.phase, .flipped)
+        XCTAssertEqual(server.syncStates["new"]?.seeded, [extra])
+        XCTAssertNil(server.syncStates["new"]?.flippedAt)
+        XCTAssertNil(server.syncStates["new"]?.seededAt)
+    }
+
+    func testAFullerBuildLaterRestoresTheTypesItAdds() async throws {
+        let full = TestStore(types: [extra, "plan.override"])
+        full.items["plan.override"] = ["o": item("Override")]
+        let first = try await engine("phone", hub: true, store: full)
+        await first.seed(types: [extra, "plan.override"])
+
+        devices = ["phone", "new"]
+        server.hubDevices = ["phone", "new"]
+        let newModes = modes("new"), file = mirrorFile("new")
+        let channel = FakeLegacyChannel("controls", tier: .personal, types: [extra, "plan.override"], modes: newModes, events: events)
+        let small = TestStore(types: [extra])
+        let before = move("new", hub: true, engine: try await engine("new", hub: true, store: small, file: file),
+                          channels: [channel], adapters: [small], modes: newModes)
+        await before.start(listening: false)
+        await before.deps.engine.stop()
+
+        let larger = TestStore(types: [extra, "plan.override"])
+        let after = move("new", hub: true, engine: try await engine("new", hub: true, store: larger, file: file),
+                         channels: [channel], adapters: [larger], modes: newModes)
+        await after.start(listening: false)
+        XCTAssertEqual(larger.items["plan.override"]?["o"], item("Override"))
+        XCTAssertEqual(after.state.personal.phase, .flipped)
+        XCTAssertNil(server.syncStates["new"]?.flippedAt, "iCloud was never read for the added type")
+    }
+
+    func testAnAccountRecordRetiredWhileJoiningIsDeletedAndNeverShown() async throws {
+        let phone = TestStore(types: [extra])
+        phone.items[extra] = ["a": item("Default"), "b": item("Kept")]
+        await (try await engine("phone", hub: true, store: phone)).seed(types: [extra])
+        let store = TestStore(types: [extra])
+        store.retireOnJoin = ["a"]
+        devices = ["phone", "new"]
+        server.hubDevices = ["phone", "new"]
+        let newModes = modes("new")
+        let channel = FakeLegacyChannel("controls", tier: .personal, types: [extra], modes: newModes, events: events)
+        let move = move("new", hub: true, engine: try await engine("new", hub: true, store: store),
+                        channels: [channel], adapters: [store], modes: newModes)
+        await move.start(listening: false)
+        XCTAssertEqual(store.items[extra], ["b": item("Kept")])
+        XCTAssertEqual(server.visible(type: extra), ["b": item("Kept")])
     }
 
     func testWithoutTheConsentHealthLeavesICloudAndStaysOnTheDevice() async throws {

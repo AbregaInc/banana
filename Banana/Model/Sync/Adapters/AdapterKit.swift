@@ -67,6 +67,7 @@ struct SyncBinding {
     var blobFile: @MainActor (_ id: String, _ field: String) -> URL? = { _, _ in nil }
     var storeBlob: @MainActor (_ id: String, _ field: String, _ file: URL) -> Void = { _, _, _ in }
     var pullCompleted: @MainActor () -> Void = {}
+    var joinAccount: @MainActor (_ records: [AccountRecord], _ deletedHere: Set<String>) -> Set<String> = { _, _ in [] }
 
     init(type: String,
          snapshot: @escaping @MainActor () -> [String: any Encodable & Sendable],
@@ -117,6 +118,10 @@ final class BoundAdapter: RecordAdapter {
     func keptOwn(_ type: String) -> Set<String> { kept.removeValue(forKey: type) ?? [] }
 
     func pullCompleted(_ type: String) { bindings[type]?.pullCompleted() }
+
+    func joinAccount(_ type: String, records: [AccountRecord], deletedHere: Set<String>) -> Set<String> {
+        bindings[type]?.joinAccount(records, deletedHere) ?? []
+    }
 
     func remove(_ type: String, ids: [String]) {
         guard !ids.isEmpty else { return }
