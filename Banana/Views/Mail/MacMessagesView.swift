@@ -820,8 +820,8 @@ struct WhatsAppConversationView: View {
             }.padding().frame(width: 360)
             .task(id: PageRequest(refresh: account.refreshID, cursor: originalID, limit: nil)) {
                 do {
-                    let data = try await account.read(.context(chat: chat.id, message: originalID), account: accountID)
-                    let records = try WhatsAppInbox.messages(data, in: chat.id, names: account.names)
+                    let page = try await account.readMessages(.context(chat: chat.id, message: originalID), account: accountID)
+                    let records = WhatsAppInbox.messages(page.records, in: chat.id, names: account.names)
                     guard let poll = records.first(where: { $0.id == originalID && !$0.DeletedForMe }) else {
                         throw WhatsAppInbox.Failure.invalidResponse
                     }
@@ -1022,14 +1022,13 @@ struct WhatsAppConversationView: View {
         let kind: WhatsAppThreadLoadState.LoadKind = page != nil ? .earlierPage : (threadLoad.hasLoadedHistory ? .refresh : .initial)
         threadLoad.beginLoad(hasExistingMessages: !messages.isEmpty)
         do {
-            let data = try await account.read(page.map { .earlier(chat.id, $0) } ?? .history(chat.id, limit: historyLimit), account: accountID)
-            let records = try WhatsAppInbox.records(data)
+            let response = try await account.readMessages(page.map { .earlier(chat.id, $0) } ?? .history(chat.id, limit: historyLimit), account: accountID)
+            let records = response.records
             await account.resolveNames(WhatsAppInbox.identities(records), account: accountID)
             guard account.accountID == accountID, !Task.isCancelled else { return }
             account.rememberHistory(records)
             guard page == earlierPage else { return }
-            let next = try WhatsAppInbox.cursor(data)
-            let history = WhatsAppInbox.timeline(records: newerRecords + records, cursor: next, in: chat.id, names: account.names)
+            let history = WhatsAppInbox.timeline(records: newerRecords + records, cursor: response.cursor, in: chat.id, names: account.names)
             pageRecords = records
             guard !Task.isCancelled else { return }
             cursor = history.cursor
@@ -1080,8 +1079,8 @@ struct WhatsAppConversationView: View {
                         throw WhatsAppInbox.Failure.invalidResponse
                     }
                     if sheet == .original, originalID == message.id {
-                        let data = try await account.read(.context(chat: chat.id, message: originalID), account: accountID)
-                        target = try WhatsAppInbox.messages(data, in: chat.id, names: account.names).first { $0.id == originalID }
+                        let page = try await account.readMessages(.context(chat: chat.id, message: originalID), account: accountID)
+                        target = WhatsAppInbox.messages(page.records, in: chat.id, names: account.names).first { $0.id == originalID }
                     }
                     await load(page: earlierPage)
                 })
@@ -1299,11 +1298,10 @@ struct WhatsAppConversationView: View {
     private func suggest() async {
         defer { drafting = false }
         do {
-            let data = try await account.read(.history(chat.id), account: accountID)
-            let records = try WhatsAppInbox.records(data)
+            let records = try await account.readMessages(.history(chat.id), account: accountID).records
             await account.resolveNames(WhatsAppInbox.identities(records), account: accountID)
             guard account.accountID == accountID else { return }
-            let suggestion = try await DraftContext(source: .whatsApp, thread: chat.id, data: data, names: account.names).draft()
+            let suggestion = try await DraftContext(thread: chat.id, records: records, names: account.names).draft()
             draftController.applySuggestion(suggestion)
         } catch { notice = "The on-device model couldn’t prepare a reply." }
     }

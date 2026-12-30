@@ -755,45 +755,60 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         }
     }
 
+    private static func readPriority(for action: WhatsAppAction, background: Bool) -> TaskPriority {
+        switch action {
+        case _ where background:
+            return .utility
+        case .changes, .archivedChats, .inboxChats, .recentTexts, .contacts, .groups, .linkedAccount, .identities, .profilePreview, .conversations:
+            return .utility
+        default:
+            return .userInitiated
+        }
+    }
+
+    nonisolated private static func runProcess(_ command: Process) throws -> Data {
+        let pipe = Pipe()
+        command.standardOutput = pipe
+        command.standardError = FileHandle.nullDevice
+        try command.run()
+        let data = (try pipe.fileHandleForReading.readToEnd()) ?? Data()
+        command.waitUntilExit()
+        guard command.terminationStatus == 0 else {
+            if let message = WhatsAppInbox.errorMessage(from: data) {
+                throw WhatsAppRejectedError(message: message)
+            }
+            throw WhatsAppInbox.Failure.invalidResponse
+        }
+        return data
+    }
+
     func read(_ action: WhatsAppAction, account: String, background: Bool = false) async throws -> Data {
+        guard isAccessAllowed, accountID == account, let activeConnector, activeConnector.account == account else { throw WhatsAppInbox.Failure.invalidResponse }
+        let command = try activeConnector.module.process(for: action)
+        let priority = Self.readPriority(for: action, background: background)
+        return try await Task.detached(priority: priority) {
+            try Self.runProcess(command)
+        }.value
+    }
+
+    func readMessages(_ action: WhatsAppAction, account: String, background: Bool = false) async throws -> WhatsAppInbox.HistoryPage {
         guard isAccessAllowed, accountID == account, let activeConnector, activeConnector.account == account else { throw WhatsAppInbox.Failure.invalidResponse }
         let command = try activeConnector.module.process(for: action)
         let repair = WhatsAppHistoryRepair(store: root.appending(path: account))
         let directory = names
         let owner = names.linkedJID
-        let priority: TaskPriority
-        switch action {
-        case _ where background:
-            priority = .utility
-        case .changes, .archivedChats, .inboxChats, .recentTexts, .contacts, .groups, .linkedAccount, .identities, .profilePreview, .conversations:
-            priority = .utility
-        default:
-            priority = .userInitiated
-        }
+        let priority = Self.readPriority(for: action, background: background)
         return try await Task.detached(priority: priority) {
-            let pipe = Pipe()
-            command.standardOutput = pipe
-            command.standardError = FileHandle.nullDevice
-            try command.run()
-            let data = (try pipe.fileHandleForReading.readToEnd()) ?? Data()
-            command.waitUntilExit()
-            guard command.terminationStatus == 0 else {
-                if let message = WhatsAppInbox.errorMessage(from: data) {
-                    throw WhatsAppRejectedError(message: message)
-                }
-                throw WhatsAppInbox.Failure.invalidResponse
-            }
+            let data = try Self.runProcess(command)
             switch action {
             case let .context(chat, message):
-                guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      envelope["success"] as? Bool == true, let rows = envelope["data"] as? [[String: Any]],
-                      let row = rows.first(where: { ($0["ChatJID"] as? String).map { $0 == chat || directory.key($0) == directory.key(chat) } == true && $0["MsgID"] as? String == message }) else {
-                    throw WhatsAppInbox.Failure.invalidResponse
-                }
-                let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]])
-                return repair.withMessageDetails(repair.applying(to: page, owner: owner), names: directory)
-            case .history, .earlier, .recentTexts, .search: return repair.withMessageDetails(repair.applying(to: data, owner: owner), names: directory)
-            default: return data
+                let row = try WhatsAppInbox.contextMessage(data, chat: chat, message: message, names: directory)
+                return WhatsAppInbox.HistoryPage(records: repair.repairing([row], owner: owner, names: directory), cursor: nil)
+            case .history, .earlier, .recentTexts, .search:
+                let page = try WhatsAppInbox.historyPage(data)
+                return WhatsAppInbox.HistoryPage(records: repair.repairing(page.records, owner: owner, names: directory), cursor: page.cursor)
+            default:
+                throw WhatsAppInbox.Failure.invalidResponse
             }
         }.value
     }
@@ -1112,8 +1127,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             if updated != chats { chats = updated }
             else if pagingChanged || firstRead { chatsSubject.send() }
             if force || checkpoint == nil || !(page.changes ?? []).isEmpty || readFailed {
-                let recentData = try await read(.recentTexts(Self.recentPage), account: account)
-                let records = try WhatsAppInbox.records(recentData)
+                let records = try await readMessages(.recentTexts(Self.recentPage), account: account).records
                 let ids = WhatsAppInbox.identities(records).union(updated.map(\.jid)).union(unread.map(\.jid))
                 await resolveNames(ids, account: account)
                 guard accountID == account, !Task.isCancelled else { return }
@@ -1157,7 +1171,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         let task = Task { [weak self] in
             await snapshot.histories(chats, names: directory) { [weak self] chat in
                 guard let self else { throw CancellationError() }
-                return try WhatsAppInbox.records(await self.read(.history(chat.jid), account: account, background: true))
+                return try await self.readMessages(.history(chat.jid), account: account, background: true).records
             } onBatch: { @MainActor [weak self] batch in
                 guard let self, self.accountID == account, !Task.isCancelled else { return }
                 var book = self.previewBook
@@ -1256,9 +1270,8 @@ extension MacWhatsAppAccount: MessagesChatFeed {
         guard accountID == account, !Task.isCancelled else { return [] }
         var result = archived.map { summary(for: $0, isDraft: false) }
         do {
-            let data = try await read(.search(query, limit: min(limit, 100), cursor: nil), account: account)
+            let records = try await readMessages(.search(query, limit: min(limit, 100), cursor: nil), account: account).records
             guard accountID == account, !Task.isCancelled else { return [] }
-            let records = try WhatsAppInbox.records(data)
             let chatsByJID = Dictionary(chats.map { ($0.jid, $0) }, uniquingKeysWith: { first, _ in first })
             var seen = Set(archived.map(\.jid))
             for record in records where seen.insert(record.ChatJID).inserted {

@@ -31,3 +31,19 @@ import Testing
     let data = Data(#"{"data":{"messages":[{"ChatJID":"1@g.us","SenderJID":"456@s.whatsapp.net","FromMe":true,"Text":"Hello","Revoked":false,"DeletedForMe":false}]}}"#.utf8)
     #expect(try DraftContext(source: .whatsApp, thread: "1@g.us", data: data, names: names).transcript == "456@s.whatsapp.net: Hello")
 }
+
+@Test func typedDraftMatchesDecodedWhatsAppDataTranscript() throws {
+    var names = WhatsAppNames()
+    try names.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"123@s.whatsapp.net"}}"#.utf8))
+    let rows: [[String: Any]] = [
+        ["ChatJID": "1@g.us", "MsgID": "m1", "SenderName": "", "SenderJID": "456@s.whatsapp.net", "FromMe": true, "Text": "Newest", "DisplayText": "Newest", "MediaType": "", "Revoked": false, "DeletedForMe": false],
+        ["ChatJID": "1@g.us", "MsgID": "m2", "SenderName": "", "SenderJID": "456@s.whatsapp.net", "FromMe": false, "Text": "Hidden", "DisplayText": "Hidden", "MediaType": "", "Revoked": false, "DeletedForMe": false, "PayloadKind": "viewOnce"],
+        ["ChatJID": "2@g.us", "MsgID": "m3", "SenderName": "", "SenderJID": "456@s.whatsapp.net", "FromMe": false, "Text": "Other", "DisplayText": "Other", "MediaType": "", "Revoked": false, "DeletedForMe": false],
+        ["ChatJID": "1@g.us", "MsgID": "m4", "SenderName": "", "SenderJID": "123@s.whatsapp.net", "FromMe": true, "Text": "First", "DisplayText": "First", "MediaType": "", "Revoked": false, "DeletedForMe": false]
+    ]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    let fromData = try DraftContext(source: .whatsApp, thread: "1@g.us", data: data, names: names)
+    let fromRecords = try DraftContext(thread: "1@g.us", records: WhatsAppInbox.historyPage(data).records, names: names)
+    #expect(fromRecords.transcript == fromData.transcript)
+    #expect(fromRecords.transcript == "Me: First\n456@s.whatsapp.net: Newest")
+}

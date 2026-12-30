@@ -64,11 +64,11 @@ public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
             return components?.url
         }
     }
-    public let BananaLocation: Location?
-    public let BananaPollTarget: String?
-    public let BananaPoll: WhatsAppPoll?
-    public let BananaArchiveNotice: String?
-    public let PayloadKind: String?
+    public internal(set) var BananaLocation: Location?
+    public internal(set) var BananaPollTarget: String?
+    public internal(set) var BananaPoll: WhatsAppPoll?
+    public internal(set) var BananaArchiveNotice: String?
+    public internal(set) var PayloadKind: String?
 
     var hasMissingPayload: Bool {
         !Revoked && !DeletedForMe && Text.isEmpty && MediaType.isEmpty && (MediaCaption ?? "").isEmpty &&
@@ -141,7 +141,7 @@ public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
         default: return "Unsupported WhatsApp message"
         }
     }
-    public let BananaMediaFile: String?
+    public internal(set) var BananaMediaFile: String?
     public let MsgID: String
     public struct ButtonChoice: Codable, Equatable, Sendable {
         public let type, display_text: String
@@ -182,15 +182,15 @@ public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
     public let ChatName: String?
     public let quoted_msg_id: String?
     public let quoted_sender_jid: String?
-    public fileprivate(set) var MediaCaption: String?
+    public internal(set) var MediaCaption: String?
     public let Filename: String?
     public let ReactionToID: String?
     public let ReactionEmoji: String?
     public fileprivate(set) var FromMe: Bool
-    public fileprivate(set) var DisplayText: String
-    public fileprivate(set) var Text: String
-    public let MediaType: String
-    public let Revoked: Bool
+    public internal(set) var DisplayText: String
+    public internal(set) var Text: String
+    public internal(set) var MediaType: String
+    public internal(set) var Revoked: Bool
     public let DeletedForMe: Bool
     public fileprivate(set) var mentions: [WhatsAppMention]?
 
@@ -594,9 +594,36 @@ public enum WhatsAppInbox {
         return result
     }
 
+    public struct HistoryPage: Equatable, Sendable {
+        public let records: [WhatsAppText]
+        public let cursor: String?
+
+        public init(records: [WhatsAppText], cursor: String?) {
+            self.records = records
+            self.cursor = cursor
+        }
+    }
+
+    public static func historyPage(_ data: Data) throws -> HistoryPage {
+        guard let page = try decode(History.self, data) else { throw Failure.invalidResponse }
+        return HistoryPage(records: page.messages ?? [], cursor: page.page?.next_cursor)
+    }
+
+    public static func contextMessage(_ data: Data, chat: String, message: String, names: WhatsAppNames) throws -> WhatsAppText {
+        guard let rows = try decode([WhatsAppText].self, data),
+              let row = rows.first(where: { ($0.ChatJID == chat || names.key($0.ChatJID) == names.key(chat)) && $0.MsgID == message }) else {
+            throw Failure.invalidResponse
+        }
+        return row
+    }
+
     public static func messages(_ data: Data, in jid: String, names: WhatsAppNames = .init()) throws -> [WhatsAppText] {
         guard let page = try decode(History.self, data) else { throw Failure.invalidResponse }
-        return (page.messages ?? []).reversed().filter {
+        return messages(page.messages ?? [], in: jid, names: names)
+    }
+
+    public static func messages(_ records: [WhatsAppText], in jid: String, names: WhatsAppNames = .init()) -> [WhatsAppText] {
+        records.reversed().filter {
             ($0.ChatJID == jid || names.key($0.ChatJID) == names.key(jid)) && !$0.DeletedForMe && !$0.isProtocolOnly
         }
     }
@@ -670,16 +697,16 @@ public enum WhatsAppInbox {
             let resolved = try resolve(&directory, identities(rows))
             directory.rememberSenders(rows, history: true)
             let needsRepair = rows.contains(where: WhatsAppHistoryRepair.needsLookup)
-            let result: Timeline
+            let repairedRows: [WhatsAppText]
             let fingerprint: WhatsAppHistoryRepair.Fingerprint?
             if needsRepair {
                 fingerprint = repair.fingerprint()
-                let classified = repair.applying(to: data, owner: names.linkedJID)
-                result = try timeline(repair.withMessageDetails(classified, names: directory), in: chat, names: directory)
+                repairedRows = repair.repairing(rows, owner: names.linkedJID, names: directory)
             } else {
                 fingerprint = nil
-                result = timeline(records: rows, cursor: page.page?.next_cursor, in: chat, names: directory)
+                repairedRows = rows
             }
+            let result = timeline(records: repairedRows, cursor: page.page?.next_cursor, in: chat, names: directory)
             if resolved, data.count <= 1_048_576, !needsRepair || fingerprint != nil {
                 last = Cache(data: data, names: names, time: now, repair: fingerprint, timeline: result)
             }

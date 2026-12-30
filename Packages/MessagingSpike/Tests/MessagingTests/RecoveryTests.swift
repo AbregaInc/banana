@@ -709,3 +709,303 @@ import Testing
     #expect(detailMetrics.queries == 9)
     #expect(elapsed < .seconds(2))
 }
+
+@Test func typedRepairMatchesLegacyTwoPassDataPipelineAcrossAllSourcesAndMetrics() throws {
+    let store = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    let owner = "1@s.whatsapp.net"
+    let prefs = store.appending(path: "Library/Preferences")
+    let mediaDir = store.appending(path: "Message/Media")
+    try FileManager.default.createDirectory(at: prefs, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: mediaDir, withIntermediateDirectories: true)
+    let plist = try PropertyListSerialization.data(fromPropertyList: ["OwnJabberID": owner], format: .binary, options: 0)
+    try plist.write(to: prefs.appending(path: "group.net.whatsapp.WhatsApp.shared.plist"))
+    try Data("img".utf8).write(to: mediaDir.appending(path: "photo.jpg"))
+    try Data("stk".utf8).write(to: mediaDir.appending(path: "sticker.webp"))
+    let outside = store.appending(path: "outside.jpg")
+    try Data("secret".utf8).write(to: outside)
+    try FileManager.default.createSymbolicLink(at: mediaDir.appending(path: "escape.jpg"), withDestinationURL: outside)
+    func execute(_ name: String, _ sql: String) throws {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        try #require(sqlite3_open(store.appending(path: name).path(percentEncoded: false), &db) == SQLITE_OK)
+        try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+    }
+    try execute("ChatStorage.sqlite", """
+    CREATE TABLE ZWACHATSESSION(Z_PK INTEGER PRIMARY KEY,ZCONTACTJID TEXT);
+    CREATE TABLE ZWAMESSAGE(ZCHATSESSION INTEGER,ZSTANZAID TEXT,ZMESSAGETYPE INTEGER,ZTEXT TEXT,ZMEDIAITEM INTEGER);
+    CREATE INDEX stanza ON ZWAMESSAGE(ZSTANZAID);
+    CREATE TABLE ZWAMEDIAITEM(Z_PK INTEGER PRIMARY KEY,ZMEDIALOCALPATH TEXT,ZTITLE TEXT);
+    INSERT INTO ZWACHATSESSION VALUES (1,'1@g.us'),(2,'2@g.us');
+    INSERT INTO ZWAMEDIAITEM VALUES (10,'Media/photo.jpg','Sunset'),(11,'Media/sticker.webp',''),(12,'Media/escape.jpg','Nope');
+    INSERT INTO ZWAMESSAGE VALUES
+      (1,'shared',0,'Chat 1 text',NULL),
+      (2,'shared',0,'Chat 2 text',NULL),
+      (1,'dup',0,'First',NULL),
+      (1,'dup',0,'Second',NULL),
+      (1,'photo',1,'',10),
+      (2,'sticker',15,'',11),
+      (1,'escape',1,'',12),
+      (1,'restricted',0,'Should not show',NULL),
+      (1,'payloadWins',0,'Desktop fallback',NULL);
+    """)
+    try execute("banana-history.sqlite", """
+    CREATE TABLE history_classification(chat TEXT NOT NULL,id TEXT NOT NULL,source TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(chat,id,source)) WITHOUT ROWID;
+    INSERT INTO history_classification VALUES
+      ('1@g.us','shared','desktop','desktopText'),
+      ('2@g.us','shared','desktop','desktopText'),
+      ('1@g.us','dup','desktop','desktopText'),
+      ('1@g.us','photo','desktop','desktopPhoto'),
+      ('2@g.us','sticker','desktop','desktopSticker'),
+      ('1@g.us','escape','desktop','desktopPhoto'),
+      ('1@g.us','restricted','restriction','viewOnce'),
+      ('1@g.us','restricted','desktop','desktopText'),
+      ('1@g.us','hidden','restriction','hidden'),
+      ('1@g.us','deleted','desktop','deleted'),
+      ('1@g.us','edit','appliedEdit','shared'),
+      ('1@g.us','group','desktop','group:rename'),
+      ('1@g.us','history','desktop','historyNotice'),
+      ('1@g.us','notice','desktop','notice'),
+      ('1@g.us','control','payload','senderKeyDistributionMessage'),
+      ('1@g.us','payloadWins','payload','invoiceMessage'),
+      ('1@g.us','payloadWins','desktop','desktopText'),
+      ('2@g.us','classifiedVote','payload','pollVote:offpage');
+    """)
+    try execute("wacli.db", """
+    CREATE TABLE message_payload_purges(chat_jid TEXT,msg_id TEXT,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE message_locations(chat_jid TEXT,msg_id TEXT,latitude REAL,longitude REAL,name TEXT,address TEXT,is_live INTEGER,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE polls(chat_jid TEXT,msg_id TEXT,question TEXT,options_json TEXT,selectable_count INTEGER,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE poll_votes(chat_jid TEXT,poll_msg_id TEXT,voter_jid TEXT,vote_msg_id TEXT,ts INTEGER,selected_options_json TEXT,PRIMARY KEY(chat_jid,poll_msg_id,voter_jid));
+    CREATE INDEX idx_banana_vote_message ON poll_votes(chat_jid,vote_msg_id);
+    INSERT INTO message_locations VALUES
+      ('1@g.us','loc1',37.77,-122.41,'SF','',0),
+      ('2@g.us','loc2',40.71,-74.00,'NYC','',1),
+      ('1@g.us','locPurged',10.0,20.0,'Purged','',0);
+    INSERT INTO message_payload_purges VALUES ('1@g.us','locPurged'),('2@g.us','purgedPoll');
+    INSERT INTO polls VALUES
+      ('1@g.us','p1','Lunch?','["Sushi","Tacos"]',1),
+      ('2@g.us','offpage','Offpage?','["Yes","No"]',1),
+      ('2@g.us','purgedPoll','Gone?','["A","B"]',1);
+    INSERT INTO poll_votes VALUES
+      ('1@g.us','p1','2@lid','vOld',10,'{"selected":["Sushi"],"unknown_hashes":["x"]}'),
+      ('1@g.us','p1','2@s.whatsapp.net','vNew',20,'["Tacos"]'),
+      ('1@g.us','p1','3@lid','vShown',30,'["Sushi"]'),
+      ('2@g.us','offpage','4@lid','u1',1,'["Yes"]');
+    """)
+    var names = WhatsAppNames()
+    let pairs = try JSONSerialization.data(withJSONObject: ["success": true, "data": [["input": "2@lid", "lid": "2@lid", "jid": "2@s.whatsapp.net", "resolved": true]]])
+    _ = try names.mergePairs(pairs)
+    func row(_ chat: String, _ id: String, text: String = "", display: String = "(message)", media: String = "", kind: String = "") -> [String: Any] {
+        ["ChatJID": chat, "MsgID": id, "FromMe": false, "SenderJID": "2@lid", "SenderName": "",
+         "Text": text, "DisplayText": display, "MediaType": media, "Revoked": false, "DeletedForMe": false, "PayloadKind": kind]
+    }
+    let pageRows: [[String: Any]] = [
+        row("1@g.us", "shared"),
+        row("2@g.us", "shared"),
+        row("1@g.us", "dup"),
+        row("1@g.us", "photo"),
+        row("2@g.us", "sticker"),
+        row("1@g.us", "escape"),
+        row("1@g.us", "restricted"),
+        row("1@g.us", "hidden"),
+        row("1@g.us", "deleted"),
+        row("1@g.us", "edit"),
+        row("1@g.us", "group"),
+        row("1@g.us", "history"),
+        row("1@g.us", "notice"),
+        row("1@g.us", "control"),
+        row("1@g.us", "payloadWins"),
+        row("2@g.us", "classifiedVote"),
+        row("1@g.us", "loc1", display: "", media: "location"),
+        row("2@g.us", "loc2", display: "", media: "live_location"),
+        row("1@g.us", "locPurged", display: "", media: "location"),
+        row("1@g.us", "p1", text: "Poll: Lunch?", display: "Poll: Lunch?"),
+        row("1@g.us", "vShown", text: "Poll vote", display: "Poll vote"),
+        row("2@g.us", "u1", text: "Poll vote", display: "Poll vote"),
+        row("2@g.us", "uPurged", text: "Poll vote", display: "Poll vote", kind: "pollVote:purgedPoll"),
+        row("1@g.us", "plain", text: "Hello", display: "Hello")
+    ]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": pageRows, "page": ["next_cursor": "cursor-2"]]])
+    let repair = WhatsAppHistoryRepair(store: store, desktop: store)
+
+    let legacyApplyMetrics = WhatsAppHistoryRepair.Metrics()
+    let legacyDetailMetrics = WhatsAppHistoryRepair.Metrics()
+    let legacyApplied = repair.applying(to: data, owner: owner, metrics: legacyApplyMetrics)
+    let legacyDetailed = repair.withMessageDetails(legacyApplied, names: names, metrics: legacyDetailMetrics)
+    let legacyRecords = try WhatsAppInbox.records(legacyDetailed)
+
+    let typedMetrics = WhatsAppHistoryRepair.Metrics()
+    let decodedPage = try WhatsAppInbox.historyPage(data)
+    let typedRecords = repair.repairing(decodedPage.records, owner: owner, names: names, metrics: typedMetrics)
+
+    #expect(decodedPage.cursor == "cursor-2")
+    #expect(typedRecords == legacyRecords)
+    #expect(typedMetrics.databaseOpens == legacyApplyMetrics.databaseOpens + legacyDetailMetrics.databaseOpens)
+    #expect(typedMetrics.queries == legacyApplyMetrics.queries + legacyDetailMetrics.queries)
+    #expect(typedMetrics.plistReads == legacyApplyMetrics.plistReads + legacyDetailMetrics.plistReads)
+    #expect(typedMetrics.mediaRootResolutions == legacyApplyMetrics.mediaRootResolutions + legacyDetailMetrics.mediaRootResolutions)
+
+    let contextData = try JSONSerialization.data(withJSONObject: ["success": true, "data": [row("1@g.us", "p1", text: "Poll: Lunch?", display: "Poll: Lunch?")]])
+    let contextRow = try WhatsAppInbox.contextMessage(contextData, chat: "1@g.us", message: "p1", names: names)
+    let repairedContext = repair.repairing([contextRow], owner: owner, names: names)
+    #expect(repairedContext.first?.BananaPoll?.question == "Lunch?")
+
+    let plainData = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row("1@g.us", "plain", text: "Hello", display: "Hello")]]])
+    let plainMetrics = WhatsAppHistoryRepair.Metrics()
+    let plainPage = try WhatsAppInbox.historyPage(plainData)
+    let repairedPlain = repair.repairing(plainPage.records, owner: owner, names: names, metrics: plainMetrics)
+    #expect(repairedPlain == plainPage.records)
+    #expect(plainMetrics.databaseOpens == 0 && plainMetrics.queries == 0 && plainMetrics.plistReads == 0 && plainMetrics.mediaRootResolutions == 0)
+}
+
+@Test func benchmarkTypedRepairOutperformsLegacyTwoPassOnMixedAndPlain250MessagePages() throws {
+    let store = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    let owner = "1@s.whatsapp.net"
+    let prefs = store.appending(path: "Library/Preferences")
+    let mediaDir = store.appending(path: "Message/Media")
+    try FileManager.default.createDirectory(at: prefs, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: mediaDir, withIntermediateDirectories: true)
+    let plist = try PropertyListSerialization.data(fromPropertyList: ["OwnJabberID": owner], format: .binary, options: 0)
+    try plist.write(to: prefs.appending(path: "group.net.whatsapp.WhatsApp.shared.plist"))
+    try Data("photo".utf8).write(to: mediaDir.appending(path: "pic.jpg"))
+    func execute(_ name: String, _ sql: String) throws {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        try #require(sqlite3_open(store.appending(path: name).path(percentEncoded: false), &db) == SQLITE_OK)
+        try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+    }
+    var historyRows = [String]()
+    var desktopRows = [String]()
+    var locationRows = [String]()
+    var pollRows = [String]()
+    var ballotRows = [String]()
+    var mixedRows = [[String: Any]]()
+    func baseRow(_ chat: String, _ id: String, text: String = "", display: String = "(message)", media: String = "", kind: String = "") -> [String: Any] {
+        ["ChatJID": chat, "MsgID": id, "FromMe": false, "SenderJID": "2@lid", "SenderName": "",
+         "Text": text, "DisplayText": display, "MediaType": media, "Revoked": false, "DeletedForMe": false, "PayloadKind": kind]
+    }
+    for i in 0..<80 {
+        let chat = i % 2 == 0 ? "1@g.us" : "2@g.us"
+        let session = i % 2 == 0 ? 1 : 2
+        let id = "d\(i)"
+        if i < 60 {
+            historyRows.append("('\(chat)','\(id)','desktop','desktopText')")
+            desktopRows.append("(\(session),'\(id)',0,'Recovered \(i)',NULL)")
+        } else {
+            historyRows.append("('\(chat)','\(id)','desktop','desktopPhoto')")
+            desktopRows.append("(\(session),'\(id)',1,'',10)")
+        }
+        mixedRows.append(baseRow(chat, id))
+    }
+    for i in 0..<40 {
+        let chat = i % 2 == 0 ? "1@g.us" : "2@g.us"
+        let id = "c\(i)"
+        historyRows.append("('\(chat)','\(id)','desktop','notice')")
+        mixedRows.append(baseRow(chat, id))
+    }
+    for i in 0..<40 {
+        let chat = i % 2 == 0 ? "1@g.us" : "2@g.us"
+        let id = "loc\(i)"
+        locationRows.append("('\(chat)','\(id)',37.77,-122.41,'Place \(i)','',0)")
+        mixedRows.append(baseRow(chat, id, display: "", media: "location"))
+    }
+    for i in 0..<15 {
+        let chat = i % 2 == 0 ? "1@g.us" : "2@g.us"
+        let id = "poll\(i)"
+        pollRows.append("('\(chat)','\(id)','Q\(i)?','[\"A\",\"B\"]',1)")
+        for v in 0..<3 {
+            ballotRows.append("('\(chat)','\(id)','v\(v)@lid','pv\(i)_\(v)',\(v + 1),'[\"A\"]')")
+        }
+        mixedRows.append(baseRow(chat, id, text: "Poll: Q\(i)?", display: "Poll: Q\(i)?"))
+    }
+    for i in 0..<3 {
+        pollRows.append("('1@g.us','off\(i)','Off \(i)?','[\"X\",\"Y\"]',1)")
+    }
+    for i in 0..<15 {
+        let chat = i % 2 == 0 ? "1@g.us" : "2@g.us"
+        let id = "pv\(i)_0"
+        mixedRows.append(baseRow(chat, id, text: "Poll vote", display: "Poll vote"))
+    }
+    for i in 0..<15 {
+        let target = "off\(i % 3)"
+        mixedRows.append(baseRow("1@g.us", "uv\(i)", text: "Poll vote", display: "Poll vote", kind: "pollVote:\(target)"))
+    }
+    for i in 0..<45 {
+        let chat = i % 2 == 0 ? "1@g.us" : "2@g.us"
+        mixedRows.append(baseRow(chat, "plain\(i)", text: "Hello \(i)", display: "Hello \(i)"))
+    }
+    let plainRows: [[String: Any]] = (0..<250).map { i in
+        baseRow(i % 2 == 0 ? "1@g.us" : "2@g.us", "text\(i)", text: "Plain message \(i)", display: "Plain message \(i)")
+    }
+    #expect(mixedRows.count == 250)
+    #expect(plainRows.count == 250)
+    try execute("banana-history.sqlite", """
+    CREATE TABLE history_classification(chat TEXT NOT NULL,id TEXT NOT NULL,source TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(chat,id,source)) WITHOUT ROWID;
+    INSERT INTO history_classification VALUES \(historyRows.joined(separator: ","));
+    """)
+    try execute("ChatStorage.sqlite", """
+    CREATE TABLE ZWACHATSESSION(Z_PK INTEGER PRIMARY KEY,ZCONTACTJID TEXT);
+    CREATE TABLE ZWAMESSAGE(ZCHATSESSION INTEGER,ZSTANZAID TEXT,ZMESSAGETYPE INTEGER,ZTEXT TEXT,ZMEDIAITEM INTEGER);
+    CREATE INDEX stanza ON ZWAMESSAGE(ZSTANZAID);
+    CREATE TABLE ZWAMEDIAITEM(Z_PK INTEGER PRIMARY KEY,ZMEDIALOCALPATH TEXT,ZTITLE TEXT);
+    INSERT INTO ZWACHATSESSION VALUES (1,'1@g.us'),(2,'2@g.us');
+    INSERT INTO ZWAMEDIAITEM VALUES (10,'Media/pic.jpg','Cap');
+    INSERT INTO ZWAMESSAGE VALUES \(desktopRows.joined(separator: ","));
+    """)
+    try execute("wacli.db", """
+    CREATE TABLE message_payload_purges(chat_jid TEXT,msg_id TEXT,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE message_locations(chat_jid TEXT,msg_id TEXT,latitude REAL,longitude REAL,name TEXT,address TEXT,is_live INTEGER,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE polls(chat_jid TEXT,msg_id TEXT,question TEXT,options_json TEXT,selectable_count INTEGER,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE poll_votes(chat_jid TEXT,poll_msg_id TEXT,voter_jid TEXT,vote_msg_id TEXT,ts INTEGER,selected_options_json TEXT,PRIMARY KEY(chat_jid,poll_msg_id,voter_jid));
+    CREATE INDEX idx_banana_vote_message ON poll_votes(chat_jid,vote_msg_id);
+    INSERT INTO message_locations VALUES \(locationRows.joined(separator: ","));
+    INSERT INTO polls VALUES \(pollRows.joined(separator: ","));
+    INSERT INTO poll_votes VALUES \(ballotRows.joined(separator: ","));
+    """)
+    let mixedData = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": mixedRows]])
+    let plainData = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": plainRows]])
+    let repair = WhatsAppHistoryRepair(store: store, desktop: store)
+    let names = WhatsAppNames()
+    let iterations = 15
+
+    var legacyMixed = [WhatsAppText]()
+    var typedMixed = [WhatsAppText]()
+    let legacyMixedElapsed = try ContinuousClock().measure {
+        for _ in 0..<iterations {
+            let applied = repair.applying(to: mixedData, owner: owner)
+            let detailed = repair.withMessageDetails(applied, names: names)
+            legacyMixed = try WhatsAppInbox.records(detailed)
+        }
+    }
+    let typedMixedElapsed = try ContinuousClock().measure {
+        for _ in 0..<iterations {
+            let page = try WhatsAppInbox.historyPage(mixedData)
+            typedMixed = repair.repairing(page.records, owner: owner, names: names)
+        }
+    }
+    #expect(typedMixed == legacyMixed)
+    #expect(typedMixedElapsed < legacyMixedElapsed)
+
+    var legacyPlain = [WhatsAppText]()
+    var typedPlain = [WhatsAppText]()
+    let plainMetrics = WhatsAppHistoryRepair.Metrics()
+    let legacyPlainElapsed = try ContinuousClock().measure {
+        for _ in 0..<iterations {
+            let applied = repair.applying(to: plainData, owner: owner)
+            let detailed = repair.withMessageDetails(applied, names: names)
+            legacyPlain = try WhatsAppInbox.records(detailed)
+        }
+    }
+    let typedPlainElapsed = try ContinuousClock().measure {
+        for _ in 0..<iterations {
+            let page = try WhatsAppInbox.historyPage(plainData)
+            typedPlain = repair.repairing(page.records, owner: owner, names: names, metrics: plainMetrics)
+        }
+    }
+    #expect(typedPlain == legacyPlain)
+    #expect(plainMetrics.databaseOpens == 0 && plainMetrics.queries == 0)
+    #expect(typedPlainElapsed < legacyPlainElapsed)
+}

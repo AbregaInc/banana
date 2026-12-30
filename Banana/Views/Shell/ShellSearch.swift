@@ -338,10 +338,10 @@ final class ShellSearch: ObservableObject {
             guard account.ownerAccount == owner else { return }
             #else
             account.resume()
-            let data = try await account.read(.search(query, limit: ShellSearchGroups<ShellSearchHit>.shownPerGroup, cursor: cursor), account: owner)
+            let page = try await account.readMessages(.search(query, limit: ShellSearchGroups<ShellSearchHit>.shownPerGroup, cursor: cursor), account: owner)
             guard account.accountID == owner else { return }
-            rows = try WhatsAppInbox.records(data)
-            nextCursor = try WhatsAppInbox.cursor(data)
+            rows = page.records
+            nextCursor = page.cursor
             #endif
             guard !Task.isCancelled, request.isCurrent(whatsAppRequest, answered: answered, text: text) else { return }
             let hits: [ShellSearchHit] = rows.compactMap { row in

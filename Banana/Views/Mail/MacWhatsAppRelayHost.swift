@@ -225,12 +225,12 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         let accountID = try Self.linkedAccount()
 
         let desiredLimit = max(50, min(query.limit, 250))
-        let firstData = try await account.read(.history(query.chatJID), account: accountID)
+        let firstPage = try await account.readMessages(.history(query.chatJID), account: accountID)
         var byID: [String: WhatsAppText] = [:]
-        for row in try WhatsAppInbox.records(firstData) {
+        for row in firstPage.records {
             byID[row.MsgID] = row
         }
-        var cursor = try WhatsAppInbox.cursor(firstData)
+        var cursor = firstPage.cursor
         var pages = 0
 
         while let nextCursor = cursor, pages < 8 {
@@ -238,17 +238,16 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             let needMoreForAnchor = query.anchor.map { byID[$0] == nil } ?? false
             guard needMoreForLimit || needMoreForAnchor else { break }
             pages += 1
-            let pageData = try await account.read(.earlier(query.chatJID, nextCursor), account: accountID)
-            for row in try WhatsAppInbox.records(pageData) {
+            let page = try await account.readMessages(.earlier(query.chatJID, nextCursor), account: accountID)
+            for row in page.records {
                 byID[row.MsgID] = row
             }
-            cursor = try WhatsAppInbox.cursor(pageData)
+            cursor = page.cursor
         }
 
         if let anchor = query.anchor, !anchor.isEmpty, byID[anchor] == nil,
-           let contextData = try? await account.read(.context(chat: query.chatJID, message: anchor), account: accountID),
-           let contextRows = try? WhatsAppInbox.records(contextData) {
-            for row in contextRows {
+           let contextPage = try? await account.readMessages(.context(chat: query.chatJID, message: anchor), account: accountID) {
+            for row in contextPage.records {
                 byID[row.MsgID] = row
             }
         }
@@ -297,10 +296,10 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             let results = chats.map { MessagingRelayChat($0, title: account.names.title($0), preview: nil) }
             return MessagingRelaySearchResponse(archivedChats: results, messages: [], nextCursor: nil, ownerJID: owner)
         }
-        let data = try await account.read(.search(query.query, limit: max(1, min(query.limit, 100)), cursor: query.cursor), account: accountID)
-        let rows = try WhatsAppInbox.records(data)
+        let page = try await account.readMessages(.search(query.query, limit: max(1, min(query.limit, 100)), cursor: query.cursor), account: accountID)
+        let rows = page.records
         await account.resolveNames(WhatsAppInbox.identities(rows), account: accountID)
-        let nextCursor = try WhatsAppInbox.cursor(data)
+        let nextCursor = page.cursor
         let owner = await resolvedOwnerJID(accountID: accountID)
         guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
         return MessagingRelaySearchResponse(messages: rows.map(MessagingRelayMessage.init), nextCursor: nextCursor, ownerJID: owner)
@@ -663,10 +662,10 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                 continue
             }
             guard !Task.isCancelled, cloudUpdate() == .publish(accountID) else { return }
-            guard let data = try? await account.read(.history(chat.jid), account: accountID),
-                  let records = try? WhatsAppInbox.records(data) else {
+            guard let page = try? await account.readMessages(.history(chat.jid), account: accountID) else {
                 continue
             }
+            let records = page.records
             let sorted = records.sorted { lhs, rhs in
                 let lDate = lhs.Timestamp ?? .distantPast
                 let rDate = rhs.Timestamp ?? .distantPast
@@ -675,7 +674,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             }
             let recent = Array(sorted.suffix(MessagingRelayThread.maxMessages))
             await account.resolveNames(WhatsAppInbox.identities(recent), account: accountID)
-            let cursor = (try? WhatsAppInbox.cursor(data)) ?? nil
+            let cursor = page.cursor
             let thread = MessagingRelayThread(
                 ownerJID: state.ownerJID,
                 chatJID: chat.jid,
@@ -868,12 +867,12 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
 
     private func findMessage(chatJID: String, messageID: String, accountID: String) async throws -> WhatsAppText {
         let account = MacWhatsAppAccount.shared
-        if let contextData = try? await account.read(.context(chat: chatJID, message: messageID), account: accountID),
-           let row = (try? WhatsAppInbox.messages(contextData, in: chatJID, names: account.names))?.first(where: { $0.id == messageID }) {
+        if let contextPage = try? await account.readMessages(.context(chat: chatJID, message: messageID), account: accountID),
+           let row = WhatsAppInbox.messages(contextPage.records, in: chatJID, names: account.names).first(where: { $0.id == messageID }) {
             return row
         }
-        let historyData = try await account.read(.history(chatJID), account: accountID)
-        if let row = try WhatsAppInbox.messages(historyData, in: chatJID, names: account.names).first(where: { $0.id == messageID }) {
+        let historyPage = try await account.readMessages(.history(chatJID), account: accountID)
+        if let row = WhatsAppInbox.messages(historyPage.records, in: chatJID, names: account.names).first(where: { $0.id == messageID }) {
             return row
         }
         throw WhatsAppRelayHostError.invalidMessage

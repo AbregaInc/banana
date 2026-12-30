@@ -64,6 +64,18 @@ public struct DraftContext {
         transcript = lines.joined(separator: "\n")
     }
 
+    public init(thread: String, records: [WhatsAppText], names: WhatsAppNames = .init()) throws {
+        let turns: [(String, String)] = records.reversed().compactMap { row in
+            guard row.ChatJID == thread, row.PayloadKind != "viewOnce", !row.Revoked, !row.DeletedForMe else { return nil }
+            let outgoing = names.isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
+            return (outgoing ? "Me" : row.SenderJID, row.Text)
+        }
+        let lines = turns.filter { !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .suffix(12).map { "\($0.0): \($0.1.prefix(480))" }
+        guard !lines.isEmpty else { throw DraftFailure.noText }
+        transcript = lines.joined(separator: "\n")
+    }
+
     public func draft() async throws -> String {
         if #available(macOS 26, *), SystemLanguageModel.default.availability == .available {
             let session = LanguageModelSession(instructions: """
