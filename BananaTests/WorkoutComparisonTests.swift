@@ -383,9 +383,12 @@ final class WorkoutReviewCoordinatorTests: XCTestCase {
             if abs(offset) < 90 {
                 XCTAssertEqual(actualWithFresh?.summary?.id, freshSummary.id)
                 XCTAssertEqual(actualWithFresh?.health?.id, nearbyHealth.id)
-            } else {
+            } else if offset > 0 {
                 XCTAssertNil(actualWithFresh?.summary)
                 XCTAssertEqual(actualWithFresh?.health?.id, nearbyHealth.id)
+            } else {
+                XCTAssertEqual(actualWithFresh?.summary?.id, freshSummary.id, "the recorded workout ends later")
+                XCTAssertNil(actualWithFresh?.health)
             }
 
             let oldSummary = summary(start: oldStart, end: oldEnd)

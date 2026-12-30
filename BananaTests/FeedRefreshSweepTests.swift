@@ -308,6 +308,9 @@ final class FeedRefreshSweepTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(result.updates.count, 2)
         XCTAssertLessThan(result.updates.count, targets.count)
 
+        for _ in 0..<500 where DelayedFeedURLProtocol.snapshot().cancelledCount == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         let stats = DelayedFeedURLProtocol.snapshot()
         XCTAssertGreaterThan(stats.cancelledCount, 0, "In-flight URL tasks must be cancelled on backgrounding")
 
