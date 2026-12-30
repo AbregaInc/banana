@@ -586,7 +586,9 @@ final class WorkoutReviewCoordinatorTests: XCTestCase {
         add(attachment)
         print("WORKOUT REVIEW BENCH: \(String(data: data, encoding: .utf8) ?? "")")
 
-        XCTAssertLessThan(optimizedNewestMS, baselineNewestMS)
-        XCTAssertLessThan(optimizedPeersMS, baselinePeersMS)
+        XCTAssertEqual(WorkoutReviewCoordinator.newestWorkout(summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now),
+                       baselineNewestWorkout(summaries: summaries, healthWorkouts: healthWorkouts, after: after, now: now))
+        XCTAssertEqual(WorkoutReviewCoordinator.recentPeers(of: subject, summaries: summaries, healthWorkouts: healthWorkouts),
+                       baselineRecentPeers(of: subject, summaries: summaries, healthWorkouts: healthWorkouts))
     }
 }

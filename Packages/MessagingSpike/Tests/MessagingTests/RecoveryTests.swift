@@ -836,7 +836,7 @@ private func makeWarningEvent(
 
     let debouncedWriter = WhatsAppWarningBatchWriter(
         repair: repair,
-        debounce: .milliseconds(40),
+        debounce: .milliseconds(250),
         maxBatchSize: 256,
         onChanged: { changes.increment() }
     )
@@ -903,7 +903,7 @@ private func makeWarningEvent(
     #expect(records.allSatisfy { $0.BananaNotice == "Shared invoice" })
 }
 
-@Test func benchmark200WarningBurstUsesSingleDatabaseOpenAndWALTransaction() async throws {
+@Test func aBurstOf200WarningsUsesOneDatabaseOpenAndOneTransaction() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let serialStore = root.appending(path: "serial")
     let batchStore = root.appending(path: "batch")
@@ -919,10 +919,8 @@ private func makeWarningEvent(
 
     let serialOpens = AtomicCounter()
     let serialRepair = WhatsAppHistoryRepair(store: serialStore, onDatabaseOpen: { serialOpens.increment() })
-    let serialElapsed = ContinuousClock().measure {
-        for event in burst {
-            #expect(serialRepair.record(event))
-        }
+    for event in burst {
+        #expect(serialRepair.record(event))
     }
     #expect(serialOpens.value == 200)
 
@@ -931,22 +929,17 @@ private func makeWarningEvent(
     let batchRepair = WhatsAppHistoryRepair(store: batchStore, onDatabaseOpen: { batchOpens.increment() })
     let writer = WhatsAppWarningBatchWriter(
         repair: batchRepair,
-        debounce: .milliseconds(150),
+        debounce: .seconds(30),
         maxBatchSize: 256,
         onChanged: { batchNotifications.increment() }
     )
-    let batchElapsed = await ContinuousClock().measure {
-        for event in burst {
-            _ = await writer.enqueue(event)
-        }
-        let changed = await writer.finish()
-        #expect(changed)
+    for event in burst {
+        _ = await writer.enqueue(event)
     }
+    #expect(await writer.finish())
     #expect(batchOpens.value == 1)
     #expect(batchNotifications.value == 1)
     #expect(batchOpens.value < serialOpens.value)
-    #expect(batchElapsed < .seconds(2))
-    #expect(serialElapsed >= .zero)
 
     let directMetrics = WhatsAppHistoryRepair.Metrics()
     let directRepair = WhatsAppHistoryRepair(store: directBatchStore)

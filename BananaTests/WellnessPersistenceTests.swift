@@ -42,20 +42,26 @@ final class WellnessPersistenceTests: XCTestCase {
     }
 
     @MainActor
-    func testScheduleSaveReturnsUnderOneMillisecondOnLargeDataset() async throws {
+    func testScheduleSaveReturnsBeforeALargeDatasetIsWrittenOffTheMainThread() async throws {
         let dir = try makeTempDirectory("WellnessPersistenceBenchmark")
         defer { try? FileManager.default.removeItem(at: dir) }
         let fileURL = dir.appending(path: "wellness.json")
-        let coordinator = WellnessPersistenceCoordinator(fileURL: fileURL)
+        let mayWrite = DispatchSemaphore(value: 0)
+        let wroteOnMainThread = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+        let coordinator = WellnessPersistenceCoordinator(fileURL: fileURL, writeSnapshot: { snapshot, url in
+            mayWrite.wait()
+            let onMain = Thread.isMainThread
+            wroteOnMainThread.withLock { $0 = onMain }
+            try JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
+        })
         let large = makeLargeSnapshot(mealCount: 1_000, logCount: 2_000)
 
-        let started = ContinuousClock.now
         coordinator.scheduleSave(large, revision: 1)
-        let elapsed = ContinuousClock.now - started
-
-        XCTAssertLessThan(elapsed, .milliseconds(1))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)))
+        mayWrite.signal()
 
         await coordinator.flush()
+        XCTAssertEqual(wroteOnMainThread.withLock { $0 }, false)
 
         let decoded = try JSONDecoder().decode(WellnessSnapshot.self, from: Data(contentsOf: fileURL))
         XCTAssertEqual(decoded.meals.count, 1_000)
