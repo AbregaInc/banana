@@ -1087,7 +1087,7 @@ final class VoiceNoteStore: ObservableObject {
             attributes: ["source": "watchOS"])
         var saved: (id: UUID, playable: Bool, attributes: [String: String], excerpt: Task<String?, Never>?)?
         let delivery = Self.watchInbox.deliver(item, into: Self.audioDirectory, known: { note($0) != nil }) { id, audio in
-            let inspection = VoiceCaptureResult.inspect(
+            let inspection = NoteRecordingResult.inspect(
                 url: audio,
                 reportedDuration: meta["reportedDuration"] as? TimeInterval ?? 0)
             var context: VoiceNote.Context?
