@@ -46,35 +46,35 @@ final class VoiceCaptureAndProgressTests: XCTestCase {
         }
     }
 
-    func testVoiceCaptureResultEmptyAndPlayableThresholds() {
-        XCTAssertEqual(VoiceCaptureResult.empty.reportedDuration, 0)
-        XCTAssertEqual(VoiceCaptureResult.empty.playableDuration, 0)
-        XCTAssertEqual(VoiceCaptureResult.empty.fileBytes, 0)
-        XCTAssertEqual(VoiceCaptureResult.empty.audioFrames, 0)
-        XCTAssertFalse(VoiceCaptureResult.empty.containsPlayableAudio)
+    func testNoteRecordingResultEmptyAndPlayableThresholds() {
+        XCTAssertEqual(NoteRecordingResult.empty.reportedDuration, 0)
+        XCTAssertEqual(NoteRecordingResult.empty.playableDuration, 0)
+        XCTAssertEqual(NoteRecordingResult.empty.fileBytes, 0)
+        XCTAssertEqual(NoteRecordingResult.empty.audioFrames, 0)
+        XCTAssertFalse(NoteRecordingResult.empty.containsPlayableAudio)
 
-        let boundary = VoiceCaptureResult(
+        let boundary = NoteRecordingResult(
             reportedDuration: 0.05,
             playableDuration: 0.05,
             fileBytes: 512,
             audioFrames: 800)
         XCTAssertFalse(boundary.containsPlayableAudio)
 
-        let zeroBytes = VoiceCaptureResult(
+        let zeroBytes = NoteRecordingResult(
             reportedDuration: 1.0,
             playableDuration: 1.0,
             fileBytes: 0,
             audioFrames: 16_000)
         XCTAssertFalse(zeroBytes.containsPlayableAudio)
 
-        let zeroFrames = VoiceCaptureResult(
+        let zeroFrames = NoteRecordingResult(
             reportedDuration: 1.0,
             playableDuration: 1.0,
             fileBytes: 1_024,
             audioFrames: 0)
         XCTAssertFalse(zeroFrames.containsPlayableAudio)
 
-        let valid = VoiceCaptureResult(
+        let valid = NoteRecordingResult(
             reportedDuration: 1.25,
             playableDuration: 1.1,
             fileBytes: 2_048,
@@ -88,9 +88,9 @@ final class VoiceCaptureAndProgressTests: XCTestCase {
         ])
     }
 
-    func testVoiceCaptureResultInspectsAudioMissingAndCorruptFiles() throws {
+    func testNoteRecordingResultInspectsAudioMissingAndCorruptFiles() throws {
         let missingURL = root.appending(path: "missing.wav")
-        let missing = VoiceCaptureResult.inspect(url: missingURL, reportedDuration: 2.5)
+        let missing = NoteRecordingResult.inspect(url: missingURL, reportedDuration: 2.5)
         XCTAssertEqual(missing.reportedDuration, 2.5)
         XCTAssertEqual(missing.playableDuration, 0)
         XCTAssertEqual(missing.fileBytes, 0)
@@ -99,7 +99,7 @@ final class VoiceCaptureAndProgressTests: XCTestCase {
 
         let corruptURL = root.appending(path: "corrupt.m4a")
         try Data("not audio".utf8).write(to: corruptURL)
-        let corrupt = VoiceCaptureResult.inspect(url: corruptURL, reportedDuration: 1.5)
+        let corrupt = NoteRecordingResult.inspect(url: corruptURL, reportedDuration: 1.5)
         XCTAssertEqual(corrupt.reportedDuration, 1.5)
         XCTAssertEqual(corrupt.playableDuration, 0)
         XCTAssertEqual(corrupt.fileBytes, 9)
@@ -108,14 +108,14 @@ final class VoiceCaptureAndProgressTests: XCTestCase {
 
         let shortURL = root.appending(path: "short.wav")
         try writePCM(to: shortURL, durationSeconds: 0.02)
-        let shortResult = VoiceCaptureResult.inspect(url: shortURL, reportedDuration: 0.02)
+        let shortResult = NoteRecordingResult.inspect(url: shortURL, reportedDuration: 0.02)
         XCTAssertGreaterThan(shortResult.fileBytes, 0)
         XCTAssertGreaterThan(shortResult.audioFrames, 0)
         XCTAssertFalse(shortResult.containsPlayableAudio)
 
         let validURL = root.appending(path: "valid.wav")
         try writePCM(to: validURL, durationSeconds: 0.5)
-        let validResult = VoiceCaptureResult.inspect(url: validURL, reportedDuration: 0.52)
+        let validResult = NoteRecordingResult.inspect(url: validURL, reportedDuration: 0.52)
         XCTAssertEqual(validResult.reportedDuration, 0.52)
         XCTAssertEqual(validResult.playableDuration, 0.5, accuracy: 0.01)
         XCTAssertGreaterThan(validResult.fileBytes, 0)
@@ -127,15 +127,15 @@ final class VoiceCaptureAndProgressTests: XCTestCase {
         XCTAssertEqual(validResult.diagnosticAttributes["audio_frames"], "8000")
     }
 
-    func testVoiceCaptureAudioAACSettingsAndRouteAttributes() {
-        let settings = VoiceCaptureAudio.aacRecorderSettings
+    func testNoteRecordingAudioAACSettingsAndRouteAttributes() {
+        let settings = NoteRecordingAudio.aacRecorderSettings
         XCTAssertEqual(settings.count, 4)
         XCTAssertEqual(settings[AVFormatIDKey] as? Int, Int(kAudioFormatMPEG4AAC))
         XCTAssertEqual(settings[AVSampleRateKey] as? Int, 44_100)
         XCTAssertEqual(settings[AVNumberOfChannelsKey] as? Int, 1)
         XCTAssertEqual(settings[AVEncoderAudioQualityKey] as? Int, AVAudioQuality.high.rawValue)
 
-        let route = VoiceCaptureAudio.audioRouteAttributes()
+        let route = NoteRecordingAudio.audioRouteAttributes()
         #if os(iOS) || os(watchOS)
         XCTAssertNotNil(route["audio_inputs"])
         XCTAssertNotNil(route["audio_outputs"])
@@ -158,13 +158,13 @@ final class VoiceCaptureAndProgressTests: XCTestCase {
     }
 
     @MainActor
-    func testVoiceRecorderDiagnosticDelegateDeliversCheckpoints() async throws {
+    func testNoteRecorderDiagnosticDelegateDeliversCheckpoints() async throws {
         let journal = DiagnosticJournal(directory: root.appending(path: "diag", directoryHint: .isDirectory))
         var activeSpan: DiagnosticSpan? = journal.startSpan("voiceNote.audioRecord")
-        let delegate = VoiceRecorderDiagnosticDelegate(journal: journal) { activeSpan }
+        let delegate = NoteRecorderDiagnosticDelegate(journal: journal) { activeSpan }
         let recorder = try AVAudioRecorder(
             url: root.appending(path: "capture.m4a"),
-            settings: VoiceCaptureAudio.aacRecorderSettings)
+            settings: NoteRecordingAudio.aacRecorderSettings)
 
         delegate.audioRecorderDidFinishRecording(recorder, successfully: true)
         var checkpoints = await waitForCheckpointCount(in: journal, count: 1)

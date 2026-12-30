@@ -33,13 +33,38 @@ final class RoutineStore: ObservableObject {
     private static let seedVersionKey = "routinesSeedVersion"
 
     init() {
-        load()
+        let loaded = load()
         let stored = UserDefaults.standard.integer(forKey: Self.seedVersionKey)
-        if routines.isEmpty || stored < Self.seedVersion {
+        if RedundantDefaults.startsWithDefaults(loaded: loaded, version: stored, current: Self.seedVersion) {
             routines = Self.seed()
             UserDefaults.standard.set(Self.seedVersion, forKey: Self.seedVersionKey)
             save()
         }
+    }
+
+    func resetForAccountChange() {
+        routines = Self.seed()
+        UserDefaults.standard.removeObject(forKey: Self.answeredKey)
+        save()
+    }
+
+    func joinAccount(_ records: [AccountRecord], deletedHere: Set<UUID>) -> Set<UUID> {
+        let templates = Self.seed()
+        let account = records.compactMap { record in
+            (try? SyncShape.fields.decode(Routine.self, from: record.fields)).map {
+                RedundantDefaults.AccountCue(id: $0.id, kind: $0.defaultKind, untouched: $0.isUntouchedApartFromSwitch(among: templates),
+                                             isDeleted: record.isDeleted)
+            }
+        }
+        let answered = Set((UserDefaults.standard.stringArray(forKey: Self.answeredKey) ?? []).compactMap(UUID.init(uuidString:)))
+        let device = routines.map {
+            RedundantDefaults.Candidate(id: $0.id, kind: $0.defaultKind, untouched: $0.isUntouchedDefault(among: templates), order: nil,
+                                        answeredSignedOut: answered.contains($0.id) && $0.isUntouchedApartFromTime(among: templates))
+        }
+        let plan = RedundantDefaults.join(device: device, account: account, defaultKinds: Set(templates.map(\.defaultKind)),
+                                          deletedHere: deletedHere)
+        for id in plan.dropHere.sorted(by: { $0.uuidString < $1.uuidString }) { delete(id) }
+        return plan.deleteFromAccount
     }
 
     func setEnabled(_ id: UUID, _ enabled: Bool) {
@@ -150,11 +175,11 @@ final class RoutineStore: ObservableObject {
         if let data = try? JSONEncoder().encode(routines) { try? data.write(to: fileURL, options: .atomic) }
         onChange?()
     }
-    private func load() {
+    private func load() -> Bool {
         var decoded: [Routine]
         switch SnapshotLoader.load(from: fileURL, as: LossyArray<Routine>.self) {
         case .empty:
-            return
+            return false
         case let .loaded(lossy):
             if lossy.droppedCount > 0 {
                 Self.log.error("routines.json: dropped \(lossy.droppedCount, privacy: .public) corrupt routine(s) on load; everything else loaded normally")
@@ -167,13 +192,14 @@ final class RoutineStore: ObservableObject {
                 saveIsUnsafe = true
                 Self.log.fault("routines.json failed to decode (\(String(describing: error), privacy: .public)) AND could not be quarantined — no backup exists. Refusing to save until this is resolved by hand; the original is still at routines.json, untouched.")
             }
-            return
+            return false
         }
         routines = decoded
         if let original = try? Data(contentsOf: fileURL),
            let reencoded = try? JSONEncoder().encode(routines), reencoded != original {
             save()
         }
+        return true
     }
 
     static func seed() -> [Routine] {

@@ -17,7 +17,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
     private var meter: Timer?
     private var startedAt: Date?
     private var diagnosticSpan: DiagnosticSpan?
-    private lazy var recorderDelegate = VoiceRecorderDiagnosticDelegate { [weak self] in
+    private lazy var recorderDelegate = NoteRecorderDiagnosticDelegate { [weak self] in
         self?.diagnosticSpan
     }
     #if os(macOS) && BANANA_FEATURE_VOICE
@@ -67,7 +67,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         let diagnostic = DiagnosticJournal.shared.startSpan(
             "voiceNote.audioRecord",
             parent: parent,
-            attributes: VoiceCaptureAudio.audioRouteAttributes())
+            attributes: NoteRecordingAudio.audioRouteAttributes())
         diagnosticSpan = diagnostic
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
@@ -88,7 +88,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         DiagnosticJournal.shared.checkpoint(
             diagnostic,
             "audio_session_active",
-            attributes: VoiceCaptureAudio.audioRouteAttributes())
+            attributes: NoteRecordingAudio.audioRouteAttributes())
         #endif
 
         let filename = "\(UUID().uuidString).m4a"
@@ -238,7 +238,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
 
     private func startMonoRecorder(url: URL, filename: String, diagnostic: DiagnosticSpan?) -> String? {
         do {
-            let r = try AVAudioRecorder(url: url, settings: VoiceCaptureAudio.aacRecorderSettings)
+            let r = try AVAudioRecorder(url: url, settings: NoteRecordingAudio.aacRecorderSettings)
             r.isMeteringEnabled = true
             r.delegate = recorderDelegate
             guard r.record() else {
@@ -250,7 +250,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
                         diagnostic,
                         status: .failed,
                         reason: "record_returned_false",
-                        attributes: VoiceCaptureAudio.audioRouteAttributes())
+                        attributes: NoteRecordingAudio.audioRouteAttributes())
                 }
                 diagnosticSpan = nil
                 return nil
@@ -279,7 +279,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
     }
 
     @discardableResult
-    func stop() -> VoiceCaptureResult {
+    func stop() -> NoteRecordingResult {
         #if os(macOS) && BANANA_FEATURE_VOICE
         if let engine = dualEngine, let m4aURL = dualM4AURL, let micURL = dualMicURL {
             engine.inputNode.removeTap(onBus: 0)
@@ -306,7 +306,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
             startedAt = nil
             try? MeetingNeuralAEC.writeMixedM4A(fromMonoCAF: micURL, to: m4aURL)
 
-            let result = VoiceCaptureResult.inspect(url: m4aURL, reportedDuration: reportedDuration)
+            let result = NoteRecordingResult.inspect(url: m4aURL, reportedDuration: reportedDuration)
             PlaybackDiagnostics.shared.log(
                 "voice note: dual stopped",
                 "reported=\(Int(reportedDuration))s playable=\(String(format: "%.2f", result.playableDuration))s frames=\(result.audioFrames) sys=\(writtenSysURL != nil)")
@@ -333,7 +333,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         #endif
-        let result = VoiceCaptureResult.inspect(
+        let result = NoteRecordingResult.inspect(
             url: url,
             reportedDuration: reportedDuration)
         PlaybackDiagnostics.shared.log(
@@ -345,7 +345,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
                 status: result.containsPlayableAudio ? .succeeded : .failed,
                 reason: result.containsPlayableAudio ? "audio_validated" : "audio_validation_failed",
                 attributes: result.diagnosticAttributes.merging(
-                    VoiceCaptureAudio.audioRouteAttributes()) { _, route in route })
+                    NoteRecordingAudio.audioRouteAttributes()) { _, route in route })
         }
         diagnosticSpan = nil
         return result
@@ -411,7 +411,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
                 diagnosticSpan,
                 status: .cancelled,
                 reason: "capture_cancelled",
-                attributes: VoiceCaptureAudio.audioRouteAttributes())
+                attributes: NoteRecordingAudio.audioRouteAttributes())
         }
         diagnosticSpan = nil
     }

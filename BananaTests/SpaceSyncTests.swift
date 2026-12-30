@@ -17,6 +17,11 @@ final class TestStore: RecordAdapter {
     var needsParent: [String: String] = [:]
     var engine: SpaceSync?
     var viaMoveOver = false
+    var retireOnJoin: Set<String> = []
+
+    func joinAccount(_ type: String, records: [AccountRecord], deletedHere: Set<String>) -> Set<String> {
+        retireOnJoin.intersection(records.map(\.id))
+    }
 
     private func reportChanged(_ type: String, _ ids: [String]) {
         if viaMoveOver { MoveOver.changed(type: type, ids: ids) } else { engine?.changed(type: type, ids: ids) }
