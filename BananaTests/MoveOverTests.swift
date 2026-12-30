@@ -266,6 +266,37 @@ final class MoveOverTests: XCTestCase {
         XCTAssertNil(server.syncStates["new"]?.seededAt)
     }
 
+    func testTheAppStoreModulesRestoreCuesAndSettingsFromAnAccountThatUsedEveryModule() async throws {
+        let inventory: [(String, LegacyTier, Set<String>)] = [
+            ("controls", .personal, LegacyInventory.controls), ("settings", .personal, LegacyInventory.settings),
+            ("keys", .personal, LegacyInventory.kvs), ("progress", .personal, LegacyInventory.progress),
+            ("controls health", .health, LegacyInventory.controlsHealth), ("meals", .health, LegacyInventory.meals),
+            ("wellness", .health, LegacyInventory.wellness), ("fitness", .health, LegacyInventory.fitness),
+        ]
+        let every = inventory.reduce(into: Set<String>()) { $0.formUnion($1.2) }
+        let left = ["podcast.", "notes.", "food.", "health."]
+        let carried = every.filter { type in !left.contains { type.hasPrefix($0) } }
+        XCTAssertTrue(carried.isSuperset(of: ["plan.routine", "core.smartSettings"]))
+
+        let owner = TestStore(types: every.sorted())
+        owner.items["plan.routine"] = ["cue": item("PT")]
+        owner.items["core.smartSettings"] = ["smart-settings": item("Off")]
+        await (try await engine("phone", hub: true, store: owner)).seed(types: carried.sorted())
+
+        devices = ["phone", "new"]
+        server.hubDevices = ["phone", "new"]
+        let store = TestStore(types: carried.sorted()), newModes = modes("new")
+        let channels = inventory.map { FakeLegacyChannel($0.0, tier: $0.1, types: $0.2, modes: newModes, events: events) }
+        let move = move("new", hub: true, engine: try await engine("new", hub: true, store: store),
+                        channels: channels, adapters: [store], modes: newModes)
+        await move.start(listening: false)
+        XCTAssertEqual(store.items["plan.routine"]?["cue"], item("PT"))
+        XCTAssertEqual(store.items["core.smartSettings"]?["smart-settings"], item("Off"))
+        XCTAssertEqual(move.state.personal.phase, .flipped)
+        XCTAssertEqual(move.state.health.phase, .waiting)
+        XCTAssertNil(server.syncStates["new"]?.flippedAt)
+    }
+
     func testAFullerBuildLaterRestoresTheTypesItAdds() async throws {
         let full = TestStore(types: [extra, "plan.override"])
         full.items["plan.override"] = ["o": item("Override")]
