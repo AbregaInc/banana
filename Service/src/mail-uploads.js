@@ -1,9 +1,18 @@
 import {mailWriteLink} from './mail-grant.js';
 import {sha256Hex} from './crypto.js';
+import {batchInChunks,clampConcurrency,DEFAULT_MAILBOX_ARM_CONCURRENCY,runPool} from './pool.js';
 const UUID=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SHA=/^[0-9a-f]{64}$/;
 const CHUNK=1024*1024, QUOTA=100*CHUNK, DAY=24*60*60*1000;
-const key=async(account,operation,hash)=>`mail-pending/${await sha256Hex(account)}/${operation}/${hash}`;
+export const MAIL_PARTS_R2_CONCURRENCY=DEFAULT_MAILBOX_ARM_CONCURRENCY;
+export const MAIL_UPLOADS_READY_SQL="SELECT chunk_hash, bytes FROM mail_uploads WHERE account_id=? AND operation_id=? AND state='ready'";
+export const MAIL_UPLOADS_MARK_DELETING_SQL="UPDATE mail_uploads SET state='deleting' WHERE account_id=? AND operation_id=?";
+export const MAIL_UPLOADS_DELETING_SQL="SELECT chunk_hash FROM mail_uploads WHERE account_id=? AND operation_id=? AND state='deleting'";
+export const MAIL_UPLOADS_DELETE_OPERATION_SQL="DELETE FROM mail_uploads WHERE account_id=? AND operation_id=? AND state='deleting'";
+export const MAIL_UPLOADS_DELETE_CHUNK_SQL="DELETE FROM mail_uploads WHERE account_id=? AND operation_id=? AND chunk_hash=? AND state='deleting'";
+const mailPartsConcurrency=deps=>clampConcurrency(deps.config?.mailPartsConcurrency,MAIL_PARTS_R2_CONCURRENCY);
+const keyPrefix=async(account,operation)=>`mail-pending/${await sha256Hex(account)}/${operation}/`;
+const key=async(account,operation,hash)=>`${await keyPrefix(account,operation)}${hash}`;
 
 export async function uploadMailPart(deps,account,email,operation,hash,body) {
  if(typeof email!=='string'||email.length>320||!UUID.test(operation)||!SHA.test(hash))return 400;
@@ -46,16 +55,31 @@ export async function uploadMailPart(deps,account,email,operation,hash,body) {
 }
 
 export async function mailPartsReady(deps,account,operation,attachments) {
+ if(!attachments.length)return true;
+ const rows=await deps.db.all(MAIL_UPLOADS_READY_SQL,account,operation);
+ const rowsByHash=new Map(rows.map(row=>[row.chunk_hash,row.bytes]));
+ const uniqueHashes=new Set();
  for(const attachment of attachments) {
   let bytes=0;
   for(const hash of attachment.chunks) {
-   const row=await deps.db.first("SELECT bytes FROM mail_uploads WHERE account_id=? AND operation_id=? AND chunk_hash=? AND state='ready'",account,operation,hash);
-   if(!row)return false;
-   const object=await deps.blobs.head(await key(account,operation,hash));
-   if(!object||object.size!==row.bytes)return false;
-   bytes+=row.bytes;
+   const chunkBytes=rowsByHash.get(hash);
+   if(chunkBytes===undefined)return false;
+   bytes+=chunkBytes;
+   uniqueHashes.add(hash);
   }
   if(bytes!==attachment.bytes)return false;
+ }
+ if(!uniqueHashes.size)return true;
+ const prefix=await keyPrefix(account,operation);
+ const mismatch=new Error('mail part mismatch');
+ try {
+  await runPool(uniqueHashes,mailPartsConcurrency(deps),async hash=>{
+   const object=await deps.blobs.head(`${prefix}${hash}`);
+   if(!object||object.size!==rowsByHash.get(hash))throw mismatch;
+  });
+ } catch(error) {
+  if(error===mismatch)return false;
+  throw error;
  }
  return true;
 }
@@ -74,12 +98,29 @@ export async function* mailAttachment(deps,account,operation,attachment) {
 }
 
 export async function removeMailParts(deps,account,operation) {
- const rows=await deps.db.all('SELECT * FROM mail_uploads WHERE account_id=? AND operation_id=?',account,operation);
- for(const row of rows) {
-  await deps.db.run("UPDATE mail_uploads SET state='deleting' WHERE account_id=? AND operation_id=? AND chunk_hash=?",account,operation,row.chunk_hash);
-  await deps.blobs.delete(await key(account,operation,row.chunk_hash));
-  await deps.db.run('DELETE FROM mail_uploads WHERE account_id=? AND operation_id=? AND chunk_hash=?',account,operation,row.chunk_hash);
+ const marked=await deps.db.run(MAIL_UPLOADS_MARK_DELETING_SQL,account,operation);
+ if(!marked.changes)return;
+ const rows=await deps.db.all(MAIL_UPLOADS_DELETING_SQL,account,operation);
+ if(!rows.length)return;
+ const prefix=await keyPrefix(account,operation);
+ const deleted=[];
+ let firstError=null;
+ await runPool(rows,mailPartsConcurrency(deps),async row=>{
+  try {
+   await deps.blobs.delete(`${prefix}${row.chunk_hash}`);
+   deleted.push(row.chunk_hash);
+  } catch(error) {
+   if(!firstError)firstError=error;
+  }
+ });
+ if(!firstError) {
+  await deps.db.run(MAIL_UPLOADS_DELETE_OPERATION_SQL,account,operation);
+  return;
  }
+ if(deleted.length) {
+  await batchInChunks(deps.db,deleted.map(hash=>({sql:MAIL_UPLOADS_DELETE_CHUNK_SQL,params:[account,operation,hash]})));
+ }
+ throw firstError;
 }
 
 export async function sweepMailParts(deps) {
