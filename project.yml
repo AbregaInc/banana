@@ -719,6 +719,8 @@ targets:
       - path: Banana/Model/PortionScaling.swift
       - path: Banana/Model/HeartRateZones.swift
       - path: Banana/Model/WellnessCloudRecords.swift
+      - path: Banana/Model/WellnessPersistenceCoordinator.swift
+      - path: Banana/Model/MealRepeatPersistence.swift
       - path: Banana/Model/NutritionDays.swift
       - path: Banana/Model/EnergyBalance.swift
       - path: BananaTests/EnergyBalanceTests.swift

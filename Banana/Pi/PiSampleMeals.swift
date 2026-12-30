@@ -75,7 +75,7 @@ enum PiSampleMeals {
 
     static func setLoaded(_ loaded: Bool) async throws {
         await WellnessStore.shared.whenLoaded()
-        try WellnessStore.shared.setPiSampleMeals(loaded: loaded)
+        try await WellnessStore.shared.setPiSampleMeals(loaded: loaded)
         UserDefaults.standard.set(true, forKey: initialized)
     }
 }

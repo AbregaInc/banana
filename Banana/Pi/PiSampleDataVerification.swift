@@ -12,7 +12,7 @@ import Foundation
             try await PiSampleData.setLoaded(false)
             let baseline = store.meals
             let real = MealEntry(items: [MealItem(name: "Sample test personal food", serving: "1", macros: .init(proteinGrams: 10))], name: "Personal test meal")
-            owned.append(real.id); try store.addAssistantMeal(real)
+            owned.append(real.id); try await store.addAssistantMeal(real)
             try await PiSampleData.setLoaded(true)
             let count = store.meals.filter(PiSampleMeals.contains).count
             guard count == 249 else { throw AssistantFailure(message: "Expected 249 sample meals; found \(count)") }
@@ -20,7 +20,7 @@ import Foundation
             guard store.meals.filter(PiSampleMeals.contains).count == count else { throw AssistantFailure(message: "Reload duplicated samples") }
             let source = store.meals.first(where: PiSampleMeals.contains)!
             let copy = MealEntry(items: source.items, name: source.name)
-            owned.append(copy.id); try store.addAssistantMeal(copy)
+            owned.append(copy.id); try await store.addAssistantMeal(copy)
             try await PiSampleData.setLoaded(false)
             guard !store.meals.contains(where: PiSampleMeals.contains),
                   (baseline + [real, copy]).allSatisfy({ store.meals.contains($0) }) else {
@@ -38,6 +38,7 @@ import Foundation
             report["passed"] = true
         } catch { report["error"] = error.localizedDescription }
         for id in owned { store.deleteMeal(id) }
+        await store.flush()
         do {
             try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
                 .write(to: AssistantVerification.reportURL("pi-app-integration.json"), options: .atomic)

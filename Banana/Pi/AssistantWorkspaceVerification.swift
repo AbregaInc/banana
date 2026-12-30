@@ -106,7 +106,7 @@ import Foundation
             guard let operation = UUID(uuidString: meal.id) else { throw AssistantFailure(message: "Missing meal identity") }
             mealID = operation
             let saved = MealEntry(id: operation, date: try AssistantLocalDay.date(meal.day!), items: resolved.map { $0.asMealItem() }, source: .manual, name: meal.title)
-            try wellness.addAssistantMeal(saved); try wellness.addAssistantMeal(saved)
+            try await wellness.addAssistantMeal(saved); try await wellness.addAssistantMeal(saved)
             guard wellness.meals.filter({ $0.id == operation }).count == 1 else { throw AssistantFailure(message: "Meal save duplicated") }
             report["newMealSaveDeduplicated"] = true
             let stored = try JSONDecoder().decode(WellnessSnapshot.self, from: Data(contentsOf: AppSupport.directory.appending(path: "wellness.json")))
@@ -308,6 +308,7 @@ import Foundation
         } catch { report["error"] = error.localizedDescription; report["assistantError"] = assistant.error ?? "" }
         if let noteID { VoiceNoteStore.shared.delete(noteID) }
         if let mealID { wellness.deleteMeal(mealID) }
+        await wellness.flush()
         do { try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: AssistantVerification.reportURL("pi-app-integration.json"), options: .atomic) }
         catch { print("Could not save workspace report: \(error)") }
         AssistantVerification.finishHeadless(passed: report["passed"] as? Bool == true)
