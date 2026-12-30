@@ -1,6 +1,6 @@
 import {mailWriteLink} from './mail-grant.js';
 import {sha256Hex} from './crypto.js';
-import {batchInChunks,clampConcurrency,DEFAULT_MAILBOX_ARM_CONCURRENCY,runPool} from './pool.js';
+import {batchInChunks,clampConcurrency,DB_BATCH_CHUNK,DEFAULT_MAILBOX_ARM_CONCURRENCY,deleteBlobs,runPool} from './pool.js';
 const UUID=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SHA=/^[0-9a-f]{64}$/;
 const CHUNK=1024*1024, QUOTA=100*CHUNK, DAY=24*60*60*1000;
@@ -127,12 +127,26 @@ export async function sweepMailParts(deps) {
  const rows=await deps.db.all(`SELECT u.* FROM mail_uploads u WHERE u.updated_at<?
   AND NOT EXISTS(SELECT 1 FROM provider_operations p WHERE p.account_id=u.account_id AND p.operation_id=u.operation_id AND p.state<>'done')
   ORDER BY u.updated_at LIMIT 100`,deps.now()-DAY);
- for(const row of rows) {
-  const claimed=await deps.db.run(`UPDATE mail_uploads SET state='deleting' WHERE account_id=? AND operation_id=? AND chunk_hash=? AND updated_at=?
-   AND NOT EXISTS(SELECT 1 FROM provider_operations p WHERE p.account_id=? AND p.operation_id=? AND p.state<>'done')`,
-   row.account_id,row.operation_id,row.chunk_hash,row.updated_at,row.account_id,row.operation_id);
-  if(!claimed.changes)continue;
-  await deps.blobs.delete(await key(row.account_id,row.operation_id,row.chunk_hash));
-  await deps.db.run("DELETE FROM mail_uploads WHERE account_id=? AND operation_id=? AND chunk_hash=? AND state='deleting'",row.account_id,row.operation_id,row.chunk_hash);
- }
+ if(!rows.length)return;
+ const claimResults=await batchInChunks(
+  deps.db,
+  rows.map((row)=>({
+   sql:`UPDATE mail_uploads SET state='deleting' WHERE account_id=? AND operation_id=? AND chunk_hash=? AND updated_at=?
+    AND NOT EXISTS(SELECT 1 FROM provider_operations p WHERE p.account_id=? AND p.operation_id=? AND p.state<>'done')`,
+   params:[row.account_id,row.operation_id,row.chunk_hash,row.updated_at,row.account_id,row.operation_id],
+  })),
+  DB_BATCH_CHUNK,
+ );
+ const claimed=rows.filter((_,index)=>claimResults[index]?.changes>0);
+ if(!claimed.length)return;
+ const keys=await Promise.all(claimed.map((row)=>key(row.account_id,row.operation_id,row.chunk_hash)));
+ await deleteBlobs(deps.blobs,keys);
+ await batchInChunks(
+  deps.db,
+  claimed.map((row)=>({
+   sql:"DELETE FROM mail_uploads WHERE account_id=? AND operation_id=? AND chunk_hash=? AND state='deleting'",
+   params:[row.account_id,row.operation_id,row.chunk_hash],
+  })),
+  DB_BATCH_CHUNK,
+ );
 }

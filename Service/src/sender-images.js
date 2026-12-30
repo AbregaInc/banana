@@ -1,6 +1,7 @@
 import { featureAllowed } from "./feature-access.js";
 import { mailLink } from "./mail-grant.js";
 import { GoogleRefused } from "./google.js";
+import { deleteBlobs } from "./pool.js";
 import {
   addressParts, isProvider, isAutomated, sha256Hex, bimiLogo, gravatar, siteIcon, googlePhoto, sniff,
 } from "./sender-sources.js";
@@ -349,10 +350,9 @@ async function removeUnused(deps, account, images) {
       account,JSON.stringify(distinct.slice(i,i+200)));
     immediate.push(...old.slice(0,200-immediate.length).map(row=>row.object_key));
   }
-  for (let i=0; i<immediate.length; i+=AT_ONCE) {
-    const keys=immediate.slice(i,i+AT_ONCE);
-    await Promise.all(keys.map(key=>deps.blobs.delete(key)));
-    await deps.db.run("DELETE FROM sender_object_trash WHERE object_key IN (SELECT value FROM json_each(?))",JSON.stringify(keys));
+  if (immediate.length) {
+    await deleteBlobs(deps.blobs, immediate);
+    await deps.db.run("DELETE FROM sender_object_trash WHERE object_key IN (SELECT value FROM json_each(?))", JSON.stringify(immediate));
   }
 }
 
@@ -454,18 +454,29 @@ export async function sweepSenderImages(deps, limit = 200) {
   await db.run("DELETE FROM sender_images WHERE key IN (SELECT key FROM sender_images WHERE expires_at<=? ORDER BY expires_at,key LIMIT ?)",t,limit);
   await retireUnusedObjects(deps,"sender_objects",limit);
   await retireUnusedObjects(deps,"sender_private_objects",limit);
-  for (const {object_key} of await db.all("SELECT object_key FROM sender_object_trash ORDER BY object_key LIMIT ?",limit)) {
-    await deleteRetired(deps,object_key);
+  const trash = (await db.all("SELECT object_key FROM sender_object_trash ORDER BY object_key LIMIT ?", limit)).map((r) => r.object_key);
+  if (trash.length) {
+    await deleteBlobs(blobs, trash);
+    await db.run("DELETE FROM sender_object_trash WHERE object_key IN (SELECT value FROM json_each(?))", JSON.stringify(trash));
   }
-  for (const [name,prefix,table] of [
-    ["legacy-sender-objects","senders/shared/","sender_objects"],
-    ["legacy-private-sender-objects","senders/u/","sender_private_objects"],
+  for (const [name, prefix, table] of [
+    ["legacy-sender-objects", "senders/shared/", "sender_objects"],
+    ["legacy-private-sender-objects", "senders/u/", "sender_private_objects"],
   ]) {
-    const cursor = await db.first("SELECT account_id FROM job_cursors WHERE name=?",name);
+    const cursor = await db.first("SELECT account_id FROM job_cursors WHERE name=?", name);
     if (cursor?.account_id === "~") continue;
-    const keys = await blobs.list(prefix,limit,cursor?.account_id ?? "");
-    for (const key of keys) if (!await db.first(`SELECT 1 FROM ${table} WHERE object_key=?`,key)) await blobs.delete(key);
+    const keys = await blobs.list(prefix, limit, cursor?.account_id ?? "");
+    if (keys.length) {
+      const existing = new Set(
+        (await db.all(
+          `SELECT object_key FROM ${table} WHERE object_key IN (SELECT value FROM json_each(?))`,
+          JSON.stringify(keys),
+        )).map((r) => r.object_key),
+      );
+      const stale = keys.filter((key) => !existing.has(key));
+      await deleteBlobs(blobs, stale);
+    }
     await db.run(`INSERT INTO job_cursors(name,account_id) VALUES (?,?)
-      ON CONFLICT(name) DO UPDATE SET account_id=excluded.account_id`, name,keys.length < limit ? "~" : keys.at(-1));
+      ON CONFLICT(name) DO UPDATE SET account_id=excluded.account_id`, name, keys.length < limit ? "~" : keys.at(-1));
   }
 }
