@@ -8,14 +8,12 @@ struct WorkoutIdentityRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            ZStack {
-                Circle().fill(Color.secondary.opacity(DS.Tint.soft))
-                Image(systemName: WorkoutActivityKind(activity: activity).systemImage)
-                    .font(.system(size: WorkoutMetrics.heroGlyphSize * 0.45, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: WorkoutMetrics.heroGlyphSize, height: WorkoutMetrics.heroGlyphSize)
-            .accessibilityHidden(true)
+            IconTile(
+                systemImage: WorkoutActivityKind(activity: activity).systemImage,
+                tint: DS.Palette.Feature.workouts,
+                style: .soft,
+                size: WorkoutMetrics.heroGlyphSize
+            )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(activity)
@@ -60,31 +58,38 @@ struct WorkoutHeroHeader: View {
     private var stats: [(label: String, value: String)] {
         var out: [(label: String, value: String)] = []
         out.append(("Active time", durationText(workout.activeDuration)))
+        if !workout.stayedInOnePlace,
+           let moving = workout.insights?.movingDuration,
+           moving > 0, moving <= workout.activeDuration {
+            out.append(("Moving time", durationText(moving)))
+        }
         if let s = distanceOrLaps { out.append(s) }
         if let s = paceOrSpeed { out.append(s) }
+        if !workout.stayedInOnePlace,
+           let maxSpeed = workout.insights?.maxSpeed,
+           maxSpeed > 0 {
+            let avgMps = (workout.totalDistance ?? 0) / max(1, workout.activeDuration)
+            if workout.totalDistance == nil || maxSpeed >= avgMps {
+                out.append(("Max speed", speedText(mps: maxSpeed)))
+            }
+        }
         if let hr = workout.avgHeartRate, hr > 0 {
-            out.append(("Avg BPM", "\(Int(hr.rounded()))"))
+            out.append(("Avg heart rate", "\(Int(hr.rounded())) bpm"))
         }
         if let energy = workout.totalEnergy, energy > 0 {
-            out.append(("Calories", Int(energy.rounded()).formatted()))
-        }
-        if !workout.stayedInOnePlace, let moving = workout.insights?.movingDuration {
-            out.append(("Moving time", durationText(moving)))
+            out.append(("Calories", "\(Int(energy.rounded()).formatted()) kcal"))
         }
         if let power = workout.insights?.averagePower {
             out.append(("Avg power", "\(Int(power.rounded())) W"))
         }
         if activityKind == .cycling, let cadence = workout.insights?.averageCadence {
-            out.append(("Avg cadence", "\(Int(cadence.rounded()))"))
+            out.append(("Avg cadence", "\(Int(cadence.rounded())) rpm"))
         }
         if !workout.stayedInOnePlace, let gain = workout.insights?.elevationGain {
             out.append(("Elevation gain", "\(Int(gain.rounded())) m"))
         }
         if !workout.stayedInOnePlace, let loss = workout.insights?.elevationLoss {
             out.append(("Elevation loss", "\(Int(loss.rounded())) m"))
-        }
-        if !workout.stayedInOnePlace, let maxSpeed = workout.insights?.maxSpeed {
-            out.append(("Max speed", speedText(mps: maxSpeed)))
         }
         if let weather = workout.outdoorConditions {
             out.append(("Weather", "\(Int(weather.temperatureF.rounded()))°"))

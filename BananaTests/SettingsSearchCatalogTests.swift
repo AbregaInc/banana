@@ -54,21 +54,42 @@ final class SettingsSearchCatalogTests: XCTestCase {
         XCTAssertEqual(pages.count, allPages.count)
         XCTAssertEqual(Set(pages), allPages)
         let visible: Set<SettingsPage> = [.permissions, .accounts, .about, .travel, .mail]
-        XCTAssertEqual(SettingsGroup.allCases.flatMap { $0.pages(in: visible) }, [.accounts, .travel, .mail, .permissions, .about])
+        XCTAssertEqual(SettingsGroup.allCases.flatMap { $0.pages(in: visible) }, [.accounts, .mail, .travel, .permissions, .about])
         XCTAssertTrue(SettingsGroup.devices.pages(in: visible).isEmpty)
     }
 
     func testActivityRowsShareOneUnlabelledListInNavigationOrder() {
         XCTAssertEqual(SettingsGroup.allCases.compactMap(\.heading), ["Devices", "General"])
         XCTAssertNil(SettingsGroup.activities.heading)
-        let plan: [SettingsPage] = [.calendar, .booking, .travel, .wake]
+        let expectedOrder: [SettingsPage] = [.calendar, .mail, .travel, .booking, .wake, .workouts, .food, .podcasts]
         let optional: [SettingsPage] = [.mail, .workouts, .food, .podcasts]
-        XCTAssertEqual(SettingsGroup.activities.pages, plan + optional)
+        XCTAssertEqual(SettingsGroup.activities.pages, expectedOrder)
         for mask in 0..<(1 << optional.count) {
             let enabled = optional.indices.filter { mask & (1 << $0) != 0 }.map { optional[$0] }
-            let shown = Set(plan + enabled + [.accounts, .about])
-            XCTAssertEqual(SettingsGroup.activities.pages(in: shown), plan + enabled)
+            let shown = Set([.calendar, .booking, .travel, .wake] + enabled + [.accounts, .about])
+            let expectedTopLevel: [SettingsPage] = [.calendar] + enabled
+            XCTAssertEqual(SettingsGroup.activities.topLevelPages(in: shown), expectedTopLevel)
         }
+    }
+
+    func testMacAIDestinationAndDesktopLinkAreSeparateSearchablePages() {
+        XCTAssertEqual(SettingsPage.ai.title(isMac: true), "AI")
+        XCTAssertEqual(SettingsPage.desktopLink.title(isMac: true), "Desktop Link")
+        XCTAssertEqual(SettingsPage.desktopLink.title(isMac: false), "Desktop Link")
+        let mac = fullMacContext()
+        for query in ["AI", "Claude", "Codex", "Antigravity", "reasoning", "Local model"] {
+            let first = SettingsSearchCatalog.destinations(for: query, in: mac).first
+            XCTAssertEqual(first?.page, .ai, query)
+        }
+        for query in ["Desktop Link", "Tailscale", "QR"] {
+            let first = SettingsSearchCatalog.destinations(for: query, in: mac).first
+            XCTAssertEqual(first?.page, .desktopLink, query)
+        }
+        let ios = iosContext()
+        XCTAssertTrue(SettingsSearchCatalog.destinations(for: "Claude", in: ios).isEmpty)
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "Desktop Link", in: ios).first?.page, .desktopLink)
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "booking", in: mac).first?.page, .booking)
+        XCTAssertEqual(SettingsSearchCatalog.destinations(for: "wake", in: mac).first?.page, .wake)
     }
 
     func testOfflinePreparationSearchRespectsVoiceAvailability() {
@@ -167,7 +188,7 @@ final class SettingsSearchCatalogTests: XCTestCase {
         let context = fullMacContext()
 
         let googleHits = SettingsSearchCatalog.results(for: "google reconnect", in: context)
-        XCTAssertTrue(googleHits.contains { $0.title == "Google Calendar" && $0.page == .accounts })
+        XCTAssertTrue(googleHits.contains { $0.title == "Google" && $0.page == .accounts })
 
         let privacyHits = SettingsSearchCatalog.results(for: "privacy policy", in: context)
         XCTAssertTrue(privacyHits.contains { $0.title == "Privacy Policy" && $0.page == .about })
@@ -189,7 +210,7 @@ final class SettingsSearchCatalogTests: XCTestCase {
         XCTAssertTrue(SettingsSearchCatalog.results(for: "   \t\n ", in: context).isEmpty)
 
         let upperHits = SettingsSearchCatalog.results(for: "  GOOGLE   RECONNECT  ", in: context)
-        XCTAssertTrue(upperHits.contains { $0.title == "Google Calendar" })
+        XCTAssertTrue(upperHits.contains { $0.title == "Google" })
 
         let diacriticHits = SettingsSearchCatalog.results(for: "Pr\u{00ED}vacy P\u{00F3}licy", in: context)
         XCTAssertTrue(diacriticHits.contains { $0.title == "Privacy Policy" })

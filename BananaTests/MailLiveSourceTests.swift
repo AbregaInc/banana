@@ -3396,6 +3396,196 @@ import CoreText
         } catch MailAccessError.notGranted {}
     }
 
+    func testAssistantFindsUndownloadedAttachmentsFromMIMEStructureAndExtractsOfficeXML() async throws {
+        let stores = try await stores()
+        let writer = MailWriter(stores: stores, sink: nil)
+        let access = Access()
+        let owner = try XCTUnwrap(access.connectedAccountIDs.first)
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+
+        let payload = GmailPart(
+            partId: "0",
+            mimeType: "multipart/mixed",
+            headers: [
+                GmailHeader(name: "Subject", value: "Clinic - Appointments"),
+                GmailHeader(name: "From", value: "Care Coordinator <care@clinic.example>"),
+                GmailHeader(name: "To", value: owner),
+            ],
+            parts: [
+                GmailPart(
+                    partId: "0.1",
+                    mimeType: "multipart/related",
+                    parts: [
+                        GmailPart(partId: "0.1.0", mimeType: "text/html", body: GmailPartBody(size: 16, data: Data("<p>Attached</p>".utf8).base64EncodedString())),
+                        GmailPart(
+                            partId: "0.1.1",
+                            mimeType: "image/png",
+                            filename: "logo.png",
+                            headers: [
+                                GmailHeader(name: "Content-ID", value: "<logo@clinic.example>"),
+                                GmailHeader(name: "Content-Disposition", value: "inline; filename=\"logo.png\""),
+                            ],
+                            body: GmailPartBody(attachmentId: "att-inline-logo", size: 4096)
+                        ),
+                    ]
+                ),
+                GmailPart(
+                    partId: "1",
+                    mimeType: "application/pdf",
+                    filename: "Noor Schedule.pdf",
+                    headers: [GmailHeader(name: "Content-Disposition", value: "attachment; filename=\"Noor Schedule.pdf\"")],
+                    body: GmailPartBody(attachmentId: "att-pdf-1", size: 186_687)
+                ),
+            ]
+        )
+        let extracted = MIMEStructure.extract(payload)
+        let message = GmailMessage(
+            id: "struct-msg-1",
+            threadId: "struct-thread-1",
+            labelIds: ["INBOX"],
+            snippet: "Attached is your upcoming appointment schedule.",
+            historyId: 200,
+            internalDate: now,
+            sizeEstimate: 204_800,
+            payload: payload
+        )
+        _ = try await writer.transact { db in
+            try MailMessageImporter.apply(
+                FetchedMessage(wire: message, floor: 2, headers: MessageHeaders(payload: payload), structure: extracted.structure),
+                account: owner,
+                myAddresses: [owner],
+                in: db
+            )
+        }
+        let encodedStructure = try MailBlobCodec.encode(try JSONEncoder().encode(extracted.structure))
+        let encodedHeaders = try MailBlobCodec.encode(try JSONEncoder().encode(payload.headers ?? []))
+        try await stores.blobs.write { db in
+            try db.execute(sql: """
+                INSERT INTO content(account, gmail_id, thread_id, internal_date, size_estimate, snippet, fts_rowid, headers, structure, level, bytes, stored_at, content_rev)
+                VALUES (?, 'struct-msg-1', 'struct-thread-1', ?, 204800, ?, 1, ?, ?, 2, 1024, ?, 1)
+                """, arguments: [owner, now, "Attached is your upcoming appointment schedule.", encodedHeaders, encodedStructure, now])
+        }
+
+        let source = MailLiveSource(stores: stores, access: access, api: GmailPageLoaderTests.Provider(count: 0))
+
+        let threadEvidence = try await source.assistantThreadEvidence(try AssistantMailQuery.ThreadRequest.parse(["query": "Clinic Appointments"]))
+        XCTAssertEqual(threadEvidence.attachments.count, 1)
+        XCTAssertEqual(threadEvidence.attachments.first?.filename, "Noor Schedule.pdf")
+        XCTAssertEqual(threadEvidence.attachments.first?.mimeType, "application/pdf")
+        XCTAssertEqual(threadEvidence.attachments.first?.cached, false)
+        XCTAssertEqual(threadEvidence.attachments.first?.extractable, true)
+        XCTAssertEqual(threadEvidence.attachments.first?.sizeBytes, 186_687)
+
+        let byQuery = try await source.assistantAttachmentEvidence(try AssistantMailQuery.AttachmentRequest.parse([
+            "query": "Clinic Appointments",
+            "filename": ".pdf",
+        ]))
+        XCTAssertEqual(byQuery.matches, ["Clinic - Appointments"])
+        XCTAssertEqual(byQuery.attachments.count, 1)
+        XCTAssertEqual(byQuery.attachments.first?.filename, "Noor Schedule.pdf")
+        XCTAssertEqual(byQuery.attachments.first?.status, "not_downloaded")
+        XCTAssertEqual(byQuery.attachments.first?.sizeBytes, 186_687)
+
+        let byFilenameOnly = try await source.assistantAttachmentEvidence(try AssistantMailQuery.AttachmentRequest.parse([
+            "filename": "Noor Schedule.pdf",
+        ]))
+        XCTAssertEqual(byFilenameOnly.matches, ["Clinic - Appointments"])
+        XCTAssertEqual(byFilenameOnly.attachments.count, 1)
+        XCTAssertEqual(byFilenameOnly.attachments.first?.filename, "Noor Schedule.pdf")
+
+        XCTAssertEqual(
+            MailComposerEvidenceReader.effectiveAttachmentMime(filename: "report.pdf", mime: "application/octet-stream"),
+            "application/pdf"
+        )
+        let docxData = makeStoredZip(entries: [
+            ("word/document.xml", Data("<w:document><w:body><w:p><w:r><w:t>PT Session Tuesday 10:00 AM</w:t></w:r></w:p></w:body></w:document>".utf8)),
+        ])
+        let docxText = MailComposerEvidenceReader.extractText(
+            from: docxData,
+            mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            maxChars: 2000,
+            maxPages: 6
+        )
+        XCTAssertEqual(docxText, "PT Session Tuesday 10:00 AM")
+
+        let xlsxData = makeStoredZip(entries: [
+            ("xl/sharedStrings.xml", Data("<sst><si><t>Date</t></si><si><t>Therapist</t></si><si><t>Jan 5</t></si></sst>".utf8)),
+            ("xl/worksheets/sheet1.xml", Data("<worksheet><sheetData><row><c t=\"s\"><v>0</v></c><c t=\"s\"><v>1</v></c></row><row><c t=\"s\"><v>2</v></c><c><v>45</v></c></row></sheetData></worksheet>".utf8)),
+        ])
+        let xlsxText = MailComposerEvidenceReader.extractText(
+            from: xlsxData,
+            mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            maxChars: 2000,
+            maxPages: 6
+        )
+        XCTAssertTrue(xlsxText?.contains("Date\tTherapist") == true)
+        XCTAssertTrue(xlsxText?.contains("Jan 5\t45") == true)
+    }
+
+    private func makeStoredZip(entries: [(String, Data)]) -> Data {
+        func appendU16(_ out: inout Data, _ v: UInt16) {
+            out.append(UInt8(v & 0xFF))
+            out.append(UInt8((v >> 8) & 0xFF))
+        }
+        func appendU32(_ out: inout Data, _ v: UInt32) {
+            out.append(UInt8(v & 0xFF))
+            out.append(UInt8((v >> 8) & 0xFF))
+            out.append(UInt8((v >> 16) & 0xFF))
+            out.append(UInt8((v >> 24) & 0xFF))
+        }
+        var body = Data()
+        var central = Data()
+        for (name, payload) in entries {
+            let nameData = Data(name.utf8)
+            let localOffset = UInt32(body.count)
+            body.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
+            appendU16(&body, 20)
+            appendU16(&body, 0)
+            appendU16(&body, 0)
+            appendU16(&body, 0)
+            appendU16(&body, 0)
+            appendU32(&body, 0)
+            appendU32(&body, UInt32(payload.count))
+            appendU32(&body, UInt32(payload.count))
+            appendU16(&body, UInt16(nameData.count))
+            appendU16(&body, 0)
+            body.append(nameData)
+            body.append(payload)
+
+            central.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
+            appendU16(&central, 20)
+            appendU16(&central, 20)
+            appendU16(&central, 0)
+            appendU16(&central, 0)
+            appendU16(&central, 0)
+            appendU16(&central, 0)
+            appendU32(&central, 0)
+            appendU32(&central, UInt32(payload.count))
+            appendU32(&central, UInt32(payload.count))
+            appendU16(&central, UInt16(nameData.count))
+            appendU16(&central, 0)
+            appendU16(&central, 0)
+            appendU16(&central, 0)
+            appendU16(&central, 0)
+            appendU32(&central, 0)
+            appendU32(&central, localOffset)
+            central.append(nameData)
+        }
+        let cdOffset = UInt32(body.count)
+        let cdSize = UInt32(central.count)
+        var out = body
+        out.append(central)
+        out.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
+        appendU16(&out, 0)
+        appendU16(&out, 0)
+        appendU16(&out, UInt16(entries.count))
+        appendU16(&out, UInt16(entries.count))
+        appendU32(&out, cdSize)
+        appendU32(&out, cdOffset)
+        appendU16(&out, 0)
+        return out
+    }
+
     private actor OnDemandProvider: GmailAPI {
         var profileEmail: String
         var threads: [String: GmailThread] = [:]

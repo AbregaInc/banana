@@ -366,7 +366,7 @@ enum MacCommandRegistry {
                 title: "Copy Booking Link",
                 symbol: "link",
                 menuShortcut: MacShortcut(key: .character("l"), modifiers: [.command, .shift]),
-                menuGroup: .create,
+                menuGroup: .events,
                 shortcutsGroup: .anywhere,
                 surfaces: context.canShareBookingLink ? [.menuBar, .commandMenu, .shortcutsSheet] : [.menuBar, .shortcutsSheet],
                 action: .copyBookingLink,
@@ -375,7 +375,7 @@ enum MacCommandRegistry {
             MacCommandDescriptor(
                 id: "join",
                 title: "Join Next Meeting",
-                symbol: "video.fill",
+                symbol: "video",
                 commandMenuShortcut: "⌃⌘J",
                 shortcutsDisplay: "⌃⌘J",
                 menuGroup: .events,
@@ -416,7 +416,7 @@ enum MacCommandRegistry {
         entries.append(contentsOf: [
             MacCommandDescriptor(
                 id: "today",
-                title: "Go to today",
+                title: "Go to Today",
                 symbol: "calendar",
                 commandMenuShortcut: "T",
                 menuGroup: .goTo,
@@ -426,8 +426,8 @@ enum MacCommandRegistry {
             ),
             MacCommandDescriptor(
                 id: "next",
-                title: "Next week",
-                symbol: "chevron.right",
+                title: "Next Week",
+                symbol: "arrow.right",
                 commandMenuShortcut: "J",
                 menuGroup: .goTo,
                 shortcutsGroup: .calendar,
@@ -436,8 +436,8 @@ enum MacCommandRegistry {
             ),
             MacCommandDescriptor(
                 id: "previous",
-                title: "Previous week",
-                symbol: "chevron.left",
+                title: "Previous Week",
+                symbol: "arrow.left",
                 commandMenuShortcut: "K",
                 menuGroup: .goTo,
                 shortcutsGroup: .calendar,
@@ -446,7 +446,7 @@ enum MacCommandRegistry {
             ),
             MacCommandDescriptor(
                 id: "day",
-                title: "Day view",
+                title: "Day View",
                 symbol: "rectangle",
                 commandMenuShortcut: "D",
                 menuGroup: .view,
@@ -456,7 +456,7 @@ enum MacCommandRegistry {
             ),
             MacCommandDescriptor(
                 id: "week",
-                title: "Week view",
+                title: "Week View",
                 symbol: "rectangle.split.3x1",
                 commandMenuShortcut: "W",
                 menuGroup: .view,
@@ -466,7 +466,7 @@ enum MacCommandRegistry {
             ),
             MacCommandDescriptor(
                 id: "span-range",
-                title: "Number of days shown",
+                title: "Number of Days Shown",
                 symbol: "calendar.day.timeline.left",
                 shortcutsDisplay: "1 – 7",
                 shortcutsGroup: .calendar,
@@ -475,7 +475,7 @@ enum MacCommandRegistry {
             ),
             MacCommandDescriptor(
                 id: "new-event",
-                title: "New event",
+                title: "New Event",
                 symbol: "plus",
                 commandMenuShortcut: "C",
                 menuGroup: .create,
@@ -499,7 +499,7 @@ enum MacCommandRegistry {
             entries.append(
                 MacCommandDescriptor(
                     id: "span-\(days)",
-                    title: "Show \(days) days",
+                    title: "Show \(days) Days",
                     symbol: "calendar.day.timeline.left",
                     commandMenuShortcut: "\(days)",
                     menuGroup: .view,
@@ -516,7 +516,7 @@ enum MacCommandRegistry {
         entries.append(contentsOf: [
             MacCommandDescriptor(
                 id: "next-event",
-                title: "Next event",
+                title: "Next Event",
                 symbol: "arrow.down",
                 commandMenuShortcut: "N",
                 menuGroup: .events,
@@ -526,7 +526,7 @@ enum MacCommandRegistry {
             ),
             MacCommandDescriptor(
                 id: "previous-event",
-                title: "Previous event",
+                title: "Previous Event",
                 symbol: "arrow.up",
                 commandMenuShortcut: "B",
                 menuGroup: .events,
@@ -536,7 +536,7 @@ enum MacCommandRegistry {
             ),
             MacCommandDescriptor(
                 id: "accept",
-                title: "Reply Yes to this invitation",
+                title: "Reply Yes to Invitation",
                 symbol: "checkmark.circle",
                 commandMenuShortcut: "E Y",
                 shortcutsDisplay: "E then Y",
@@ -547,7 +547,7 @@ enum MacCommandRegistry {
             ),
             MacCommandDescriptor(
                 id: "decline",
-                title: "Reply No to this invitation",
+                title: "Reply No to Invitation",
                 symbol: "xmark.circle",
                 commandMenuShortcut: "E N",
                 shortcutsDisplay: "E then N",
@@ -558,7 +558,7 @@ enum MacCommandRegistry {
             ),
             MacCommandDescriptor(
                 id: "maybe",
-                title: "Reply Maybe to this invitation",
+                title: "Reply Maybe to Invitation",
                 symbol: "questionmark.circle",
                 commandMenuShortcut: "E M",
                 shortcutsDisplay: "E then M",
@@ -569,7 +569,7 @@ enum MacCommandRegistry {
             ),
             MacCommandDescriptor(
                 id: "close-inspector",
-                title: "Close the event panel",
+                title: "Close Event Panel",
                 symbol: "xmark",
                 shortcutsDisplay: "Esc",
                 shortcutsGroup: .events,

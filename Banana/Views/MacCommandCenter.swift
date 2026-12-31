@@ -353,11 +353,12 @@ struct MacCommandMenu: View {
     var body: some View {
         let items = ordered(matches)
         VStack(spacing: 0) {
-            HStack(spacing: DS.Space.s) {
+            HStack(spacing: DS.Space.m) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 14, weight: .medium))
+                    .frame(width: 18)
                     .foregroundStyle(.secondary)
-                TextField("Type a command or a date…", text: $query)
+                TextField("Type a command or date\u{2026}", text: $query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 15))
                     .focused($focused)
@@ -365,22 +366,31 @@ struct MacCommandMenu: View {
                     .onKeyPress(.downArrow) { selection = min(selection + 1, max(items.count - 1, 0)); return .handled }
                     .onKeyPress(.upArrow) { selection = max(selection - 1, 0); return .handled }
                     .onKeyPress(.escape) { center.showsCommandMenu = false; return .handled }
-                KeyCap(key: "Esc")
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        PaletteDismissIcon(size: 14)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
             }
-            .padding(.horizontal, DS.Space.l)
+            .padding(.horizontal, DS.Space.s + DS.Space.m)
             .frame(height: 48)
-            Divider()
+            Rectangle()
+                .fill(Color.primary.opacity(0.12))
+                .frame(height: 0.5)
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(grouped(items).enumerated()), id: \.offset) { _, group in
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(grouped(items).enumerated()), id: \.offset) { groupIndex, group in
                             if let title = group.title {
-                                Text(title.uppercased())
-                                    .font(DS.Typeface.eyebrow)
-                                    .tracking(DS.Typeface.eyebrowTracking)
-                                    .foregroundStyle(DS.Palette.quietText)
+                                Text(title)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
                                     .padding(.horizontal, DS.Space.m)
-                                    .padding(.top, DS.Space.m)
+                                    .padding(.top, groupIndex == 0 ? DS.Space.s : DS.Space.m)
                                     .padding(.bottom, DS.Space.xs)
                             }
                             ForEach(group.rows, id: \.command.id) { row in
@@ -392,37 +402,43 @@ struct MacCommandMenu: View {
                             }
                         }
                         if items.isEmpty {
-                            Text("No matching command")
+                            Text("No matching commands")
+                                .font(.system(size: 13))
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
-                                .padding(DS.Space.xl)
+                                .padding(.vertical, DS.Space.xxl)
                         }
                     }
-                    .padding(DS.Space.xs + 2)
+                    .padding(.horizontal, DS.Space.s)
+                    .padding(.top, DS.Space.xs)
+                    .padding(.bottom, DS.Space.m)
                 }
                 .onChange(of: selection) { _, new in proxy.scrollTo(new) }
             }
-            .frame(height: 340)
-            Divider()
-            HStack(spacing: DS.Space.m) {
-                hint(["↑", "↓"], "Navigate")
-                hint(["↵"], "Run")
+            .frame(height: 334)
+            .clipped()
+            Rectangle()
+                .fill(Color.primary.opacity(0.10))
+                .frame(height: 0.5)
+            HStack(spacing: DS.Space.l) {
+                Text("\u{2191}\u{2193} Navigate")
+                Text("\u{21A9} Run")
+                Text("Esc Close")
                 Spacer()
-                Text(items.count == 1 ? "1 command" : "\(items.count) commands")
-                    .font(.caption)
-                    .foregroundStyle(DS.Palette.quietText)
-                    .monospacedDigit()
+                Text("\(items.count) commands")
             }
-            .padding(.horizontal, DS.Space.l)
-            .frame(height: 36)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, DS.Space.s + DS.Space.m)
+            .frame(height: 28)
         }
-        .frame(width: 560)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
+        .frame(width: 540)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
-                .strokeBorder(Color.primary.opacity(DS.Tint.subtle), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
         }
-        .shadow(color: .black.opacity(DS.Tint.strong), radius: 30, y: 12)
+        .shadow(color: .black.opacity(0.20), radius: 22, y: 10)
         .onAppear { query = ""; selection = 0; focused = true }
         .onChange(of: query) { selection = 0 }
     }
@@ -432,27 +448,22 @@ struct MacCommandMenu: View {
             Image(systemName: command.symbol)
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: 18)
-                .foregroundStyle(selected ? DS.Palette.accent : .secondary)
+                .foregroundStyle(selected ? Color.white : .secondary)
             Text(command.title)
-                .font(.system(size: 13))
-                .foregroundStyle(.primary)
+                .font(.system(size: 13, weight: selected ? .medium : .regular))
+                .foregroundStyle(selected ? Color.white : .primary)
             Spacer(minLength: DS.Space.s)
             if let shortcut = command.commandMenuShortcut {
-                KeyCombo(combo: shortcut)
+                KeyCombo(combo: shortcut, emphasized: selected)
             }
         }
-        .padding(.horizontal, DS.Space.m - 2)
+        .padding(.horizontal, DS.Space.m)
         .frame(height: 32)
-        .background(selected ? DS.Palette.selection : .clear,
-                    in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
+        .background(
+            selected ? DS.Palette.accent : Color.clear,
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
         .contentShape(Rectangle())
-    }
-
-    private func hint(_ keys: [String], _ label: String) -> some View {
-        HStack(spacing: DS.Space.xs) {
-            ForEach(keys, id: \.self) { KeyCap(key: $0) }
-            Text(label).font(.caption).foregroundStyle(.secondary)
-        }
     }
 
     private func run(_ items: [MacCommandDescriptor]) {
@@ -472,44 +483,84 @@ struct MacShortcutsSheet: View {
         MacCommandRegistry.shortcutsGroups(for: MacCommandContext.live(nav: nav, modules: modules, booking: booking))
     }
 
+    private var leftColumnGroups: [MacShortcutsGroupSection] {
+        let preferred: Set<MacShortcutsGroup> = [.anywhere, .navigation, .go]
+        return groups.filter { preferred.contains($0.group) }
+    }
+
+    private var rightColumnGroups: [MacShortcutsGroupSection] {
+        let preferred: Set<MacShortcutsGroup> = [.anywhere, .navigation, .go]
+        return groups.filter { !preferred.contains($0.group) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Keyboard shortcuts").font(.system(size: 15, weight: .semibold))
+                Text("Keyboard Shortcuts")
+                    .font(.system(size: 15, weight: .semibold))
                 Spacer()
             }
             .padding(.horizontal, DS.Space.xl)
-            .frame(height: 52)
+            .frame(height: 46)
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: DS.Space.l) {
-                    ForEach(groups) { group in
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(group.group.rawValue.uppercased())
-                                .font(DS.Typeface.eyebrow)
-                                .tracking(DS.Typeface.eyebrowTracking)
-                                .foregroundStyle(DS.Palette.quietText)
-                                .padding(.bottom, DS.Space.xs)
-                            ForEach(group.entries) { entry in
-                                HStack {
-                                    Text(entry.title).font(.system(size: 13))
-                                    Spacer(minLength: DS.Space.m)
-                                    if let shortcut = entry.shortcutsDisplay {
-                                        KeyCombo(combo: shortcut)
-                                    }
+                HStack(alignment: .top, spacing: DS.Space.l) {
+                    column(leftColumnGroups)
+                    column(rightColumnGroups)
+                }
+                .padding(.horizontal, DS.Space.l)
+                .padding(.vertical, DS.Space.m)
+            }
+            MacSheetFooter {
+                Button("Done") { center.showsShortcuts = false }
+                    .buttonStyle(.primary)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("sheet.close")
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(width: 700, height: 744)
+    }
+
+    private func column(_ sections: [MacShortcutsGroupSection]) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+            ForEach(sections) { section in
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Text(section.group.rawValue)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, DS.Space.xs)
+                    VStack(spacing: 0) {
+                        ForEach(section.entries) { entry in
+                            HStack(spacing: DS.Space.m) {
+                                Text(entry.title)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: DS.Space.s)
+                                if let shortcut = entry.shortcutsDisplay {
+                                    KeyCombo(combo: shortcut)
                                 }
-                                .frame(height: 30)
-                                if entry.id != group.entries.last?.id { Divider().opacity(0.6) }
+                            }
+                            .padding(.horizontal, DS.Space.m)
+                            .frame(height: 26)
+                            if entry.id != section.entries.last?.id {
+                                Divider().padding(.leading, DS.Space.m)
                             }
                         }
                     }
+                    .background(
+                        Color.primary.opacity(0.04),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    }
                 }
-                .padding(DS.Space.xl)
             }
         }
-        .frame(width: 440)
-        .frame(minHeight: 360, idealHeight: 540, maxHeight: 680)
-        .toolbar { SheetClose { center.showsShortcuts = false } }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 #endif

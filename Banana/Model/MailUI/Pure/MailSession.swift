@@ -2,6 +2,15 @@
 import Foundation
 import Combine
 
+struct MailPendingOvernightAnswer {
+    let conversation: MailConversationID
+    let anchor: MailMessageID
+    let run: MailAIRun
+    let record: MailOvernightRecord?
+    let task: String
+    let answersSummary: String
+}
+
 struct MailSenderBlockAsk {
     let message: MailMessageDisplay
     let sender: String
@@ -31,6 +40,7 @@ final class MailNavigation: ObservableObject {
     @Published fileprivate(set) var snoozeAsk: MailSnoozeAsk?
     @Published fileprivate(set) var senderBlockAsk: MailSenderBlockAsk?
     @Published fileprivate(set) var senderBlockFailed = false
+    var pendingOvernightAnswer: MailPendingOvernightAnswer?
 
     private let defaults: UserDefaults?
 

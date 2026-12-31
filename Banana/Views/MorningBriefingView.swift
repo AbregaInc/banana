@@ -16,42 +16,47 @@ struct MorningBriefingView: View {
     @ObservedObject private var modules = ModuleStore.shared
 
     #if BANANA_MODULE_WORKOUTS
+    var previewSleep: [MetricPoint]? = nil
+    var previewWorkout: WorkoutEntry? = nil
+    var previewVitals: (rhr: Double?, hrv: Double?)? = nil
+    #endif
+    var previewNextMeeting: Occurrence? = nil
+    var previewGreeting: String? = nil
+    var previewNow: Date? = nil
+
+    #if BANANA_MODULE_WORKOUTS
     @State private var sleepWeek: [MetricPoint] = []
     #endif
 
     var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            MacSheetHeader("Morning Briefing")
+            ScrollView {
+                briefingBody
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            MacSheetFooter {
+                Button("Done") { dismiss() }
+                    .buttonStyle(.primary)
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("sheet.close")
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(minWidth: 440, idealWidth: 480, maxWidth: .infinity,
+               minHeight: 280, idealHeight: hasRichBriefingContent ? 720 : 300, maxHeight: .infinity)
+        #if BANANA_MODULE_WORKOUTS
+        .task {
+            async let night: Void = health.refreshIfStale()
+            await loadSleepWeek()
+            await night
+        }
+        #endif
+        #else
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    header
-                    #if BANANA_MODULE_WORKOUTS
-                    if modules.includes(.workouts) {
-                        if !cards.isEmpty {
-                            VStack(spacing: 12) { ForEach(cards.indices, id: \.self) { cards[$0] } }
-                        }
-                        LastNightCard()
-                        if !sleepWeek.isEmpty { SleepWeekCard(sleep: sleepWeek) }
-                        if let workout = yesterdaysWorkout { yesterdaysWorkoutLink(workout) }
-                    }
-                    #endif
-                    if let meeting = nextMeetingToday {
-                        meetingCard(meeting)
-                    } else {
-                        Text("No upcoming timed events shown for today.")
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("briefing.noUpcomingEvents")
-                    }
-                    #if BANANA_MODULE_PODCASTS
-                    if modules.includes(.podcasts), player.currentEpisode != nil {
-                        nowPlayingCard
-                    } else if music.wakePlaying != nil {
-                        musicWakeCard
-                    }
-                    #endif
-                }
-                .padding(DS.Space.l)
-                .frame(maxWidth: 640)
-                .frame(maxWidth: .infinity)
+                briefingBody
             }
             .groupedPage()
             .navigationBarTitleDisplayMode(.inline)
@@ -66,6 +71,59 @@ struct MorningBriefingView: View {
             await night
         }
         #endif
+        #endif
+    }
+
+    private var briefingBody: some View {
+        #if os(macOS)
+        let sectionSpacing: CGFloat = 14
+        #else
+        let sectionSpacing: CGFloat = 20
+        #endif
+        return VStack(alignment: .leading, spacing: sectionSpacing) {
+            header
+            if let meeting = previewNextMeeting ?? nextMeetingToday {
+                meetingCard(meeting)
+            } else {
+                HStack(spacing: DS.Space.m) {
+                    IconTile(systemImage: "calendar", tint: DS.Palette.Feature.calendar, style: .soft, size: DS.Row.glyphTile)
+                    Text("Nothing else on your schedule today.")
+                        .font(.subheadline)
+                        .foregroundStyle(DS.Palette.quietText)
+                    Spacer(minLength: 0)
+                }
+                .padding(DS.Space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .dsCard()
+                .accessibilityIdentifier("briefing.noUpcomingEvents")
+            }
+            #if BANANA_MODULE_WORKOUTS
+            if modules.includes(.workouts) || previewSleep != nil || previewWorkout != nil || previewVitals != nil {
+                if !cards.isEmpty {
+                    VStack(spacing: 12) { ForEach(cards.indices, id: \.self) { cards[$0] } }
+                }
+                LastNightCard()
+                let displayedSleep = previewSleep ?? sleepWeek
+                if !displayedSleep.isEmpty { SleepWeekCard(sleep: displayedSleep) }
+                if let workout = previewWorkout ?? yesterdaysWorkout { yesterdaysWorkoutLink(workout) }
+            }
+            #endif
+            #if BANANA_MODULE_PODCASTS
+            if modules.includes(.podcasts), player.currentEpisode != nil {
+                nowPlayingCard
+            } else if music.wakePlaying != nil {
+                musicWakeCard
+            }
+            #endif
+        }
+        #if os(macOS)
+        .padding(.horizontal, DS.Space.xl)
+        .padding(.vertical, DS.Space.l)
+        #else
+        .padding(DS.Space.xl)
+        #endif
+        .frame(maxWidth: 640, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     #if BANANA_MODULE_WORKOUTS
@@ -83,19 +141,19 @@ struct MorningBriefingView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(TodayText.greeting()).font(.largeTitle.bold())
-            Text(Date(), format: .dateTime.weekday(.wide).month(.wide).day())
-                .font(.title3).foregroundStyle(.secondary)
+            Text(previewGreeting ?? TodayText.greeting()).font(.largeTitle.bold())
+            Text(previewNow ?? Date(), format: .dateTime.weekday(.wide).month(.wide).day())
+                .font(.title3).foregroundStyle(DS.Palette.quietText)
         }
     }
 
     #if BANANA_MODULE_WORKOUTS
     private var cards: [AnyView] {
         var rows: [(title: String, value: String, icon: String, tint: Color)] = []
-        if let rhr = health.trends.restingHR.last?.value {
+        if let rhr = previewVitals?.rhr ?? health.trends.restingHR.last?.value {
             rows.append(("Resting HR", "\(Int(rhr)) bpm", "heart.fill", DS.Palette.danger))
         }
-        if let hrv = health.trends.hrv.last?.value {
+        if let hrv = previewVitals?.hrv ?? health.trends.hrv.last?.value {
             rows.append(("HRV", "\(Int(hrv)) ms", "waveform.path.ecg", DS.Palette.success))
         }
         guard !rows.isEmpty else { return [] }
@@ -128,12 +186,14 @@ struct MorningBriefingView: View {
             IconTile(systemImage: "calendar", tint: DS.Palette.Feature.calendar, style: .soft, size: DS.Row.glyphTile)
             VStack(alignment: .leading, spacing: 2) {
                 Text(meeting.title).font(.headline).lineLimit(2)
-                Text("\(TimeRangeText.time(meeting.start)) \u{00B7} \(TodayText.countdown(to: meeting.start))")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                Text("\(TimeRangeText.time(meeting.start)) \u{00B7} \(TodayText.countdown(to: meeting.start, now: previewNow ?? Date()))")
+                    .font(.subheadline).foregroundStyle(DS.Palette.quietText)
             }
             Spacer()
         }
-        .groupedCard()
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dsCard()
     }
 
     #if BANANA_MODULE_PODCASTS
@@ -147,15 +207,42 @@ struct MorningBriefingView: View {
             }
             Spacer()
             Button { player.togglePlayPause() } label: {
-                Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.largeTitle)
-            }.tint(DS.Palette.accent)
+                Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.largeTitle)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Color.white, DS.Palette.accent)
+            }
+            .buttonStyle(.plain)
         }
-        .groupedCard()
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dsCard()
     }
     #endif
 
     #if BANANA_MODULE_WORKOUTS
     private func yesterdaysWorkoutLink(_ entry: WorkoutEntry) -> some View {
+        #if os(macOS)
+        Button {
+            MacNavigator.shared.section = .workouts
+            dismiss()
+        } label: {
+            HStack(spacing: DS.Space.m) {
+                IconTile(systemImage: WorkoutActivityKind(activity: entry.activity).systemImage,
+                         tint: DS.Palette.Feature.workouts, style: .soft, size: DS.Row.glyphTile)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Yesterday\u{2019}s workout").font(.headline).foregroundStyle(.primary)
+                    Text(workoutLine(entry)).font(.subheadline).foregroundStyle(DS.Palette.quietText)
+                }
+                Spacer()
+            }
+            .padding(DS.Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .dsCard()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        #else
         NavigationLink {
             PostWorkoutReviewView(subject: WorkoutReviewSubject(summary: entry.summary, health: entry.health))
         } label: {
@@ -163,15 +250,18 @@ struct MorningBriefingView: View {
                 IconTile(systemImage: WorkoutActivityKind(activity: entry.activity).systemImage,
                          tint: DS.Palette.Feature.workouts, style: .soft, size: DS.Row.glyphTile)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Yesterday's workout").font(.headline)
+                    Text("Yesterday\u{2019}s workout").font(.headline)
                     Text(workoutLine(entry)).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
             }
-            .groupedCard()
+            .padding(DS.Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .dsCard()
         }
         .buttonStyle(.plain)
+        #endif
     }
     #endif
 
@@ -193,12 +283,32 @@ struct MorningBriefingView: View {
             }
             Spacer()
             Button { music.stopWake() } label: {
-                Image(systemName: "stop.circle.fill").font(.largeTitle)
-            }.tint(DS.Palette.accent)
+                Image(systemName: "stop.circle.fill")
+                    .font(.largeTitle)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Color.white, DS.Palette.accent)
+            }
+            .buttonStyle(.plain)
         }
-        .groupedCard()
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dsCard()
     }
     #endif
+
+    private var hasRichBriefingContent: Bool {
+        #if BANANA_MODULE_WORKOUTS
+        if modules.includes(.workouts), !cards.isEmpty || !(previewSleep ?? sleepWeek).isEmpty || (previewWorkout ?? yesterdaysWorkout) != nil {
+            return true
+        }
+        #endif
+        #if BANANA_MODULE_PODCASTS
+        if modules.includes(.podcasts), player.currentEpisode != nil || music.wakePlaying != nil {
+            return true
+        }
+        #endif
+        return (previewNextMeeting ?? nextMeetingToday) != nil
+    }
 
     private var nextMeetingToday: Occurrence? {
         Self.nextMeeting(on: Date())

@@ -6,8 +6,8 @@ How-to for builds, worktrees, simulators, UI tests and traces: [docs/agents/OPER
 
 - Cut taglines, helper text and secondary labels; if a screen needs them, fix the layout.
 - Decide for the user, developer and agent experience together, without breaking anything.
-- UI changes follow [UX principles](docs/design/UX-PRINCIPLES.md): native conventions, accessibility,
-  truthful feedback; verify the states you touched.
+- UI changes follow [DESIGN.md](DESIGN.md) and [UX principles](docs/design/UX-PRINCIPLES.md):
+  native conventions, accessibility, truthful feedback; verify the states you touched.
 
 ## Every fix is general
 

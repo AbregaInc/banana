@@ -58,9 +58,7 @@ struct MealPhotoScanSettingsSection: View {
         } header: {
             Text("Meal photos")
         } footer: {
-            Text(isMac
-                 ? "Photos of food and drinks taken since the start date become meals to log, each asking what it was. The Mac does most of the looking, on power; with iCloud Photos it sees your iPhone\u{2019}s photos too."
-                 : "Photos of food and drinks taken since the start date become meals to log, each asking what it was. Screenshots are skipped. While your Mac keeps up, this \(onHub ? "iPhone" : "iPad") looks only at recent photos.")
+            Text("Finds food and drink photos since the start date so you can log them.")
         }
         .onAppear { scanner.refreshAccess() }
         #if os(iOS)

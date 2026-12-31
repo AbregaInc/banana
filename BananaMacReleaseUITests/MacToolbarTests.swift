@@ -76,13 +76,13 @@ final class MacToolbarTests: XCTestCase {
             sidebar.exists && desktopLink.isEnabled && desktopLink.isHittable
         }
         desktopLink.click()
-        let pair = app.buttons["Enable desktop link"]
-        let qrCode = app.descendants(matching: .any)["Pairing QR code"].firstMatch
-        wait("Desktop Link opens its pairing settings") { pair.exists || qrCode.exists }
+        let share = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR title == %@ OR value == %@", "Share this Mac", "Share this Mac", "Share this Mac")).firstMatch
+        let qrCode = app.buttons["Show QR Code…"]
+        wait("Desktop Link opens its pairing settings") { share.exists || qrCode.exists }
 
         wait("About is selectable in the Settings sidebar") { about.isEnabled && about.isHittable }
         about.click()
-        let version = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "This Mac")).firstMatch
+        let version = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Version ", "Version ")).firstMatch
         wait("About opens its version settings") { version.exists }
         XCTAssertGreaterThan(version.frame.minX, sidebar.frame.midX)
         let settings = app.windows.containing(.any, identifier: "settings.sidebar").firstMatch

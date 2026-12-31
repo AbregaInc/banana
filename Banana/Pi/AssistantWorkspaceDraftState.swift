@@ -78,6 +78,7 @@ struct AssistantAction: Codable, Equatable, Identifiable {
     var mailSnoozeUntil: String? = nil
     var mailUnsubscribeURL: String? = nil
     var mailTargets: [MailTargetSummary]? = nil
+    var saved: Bool? = nil
 }
 
 struct AssistantWorkspaceState: Decodable {

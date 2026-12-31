@@ -83,6 +83,8 @@ final class FiveMinuteGridTests: XCTestCase {
         XCTAssertEqual(FiveMinuteGrid.stepped(from: at(9, 55), to: at(9, 56), calendar: utc), at(10, 0))
         XCTAssertEqual(FiveMinuteGrid.stepped(from: at(9, 59), to: at(9, 0), calendar: utc), at(10, 5))
         XCTAssertEqual(FiveMinuteGrid.stepped(from: at(9, 0), to: at(9, 59), calendar: utc), at(8, 55))
+        XCTAssertEqual(FiveMinuteGrid.stepped(from: at(9, 0), to: at(8, 59), calendar: utc), at(8, 55))
+        XCTAssertEqual(FiveMinuteGrid.stepped(from: at(0, 0, day: 11), to: at(23, 59, day: 10), calendar: utc), at(23, 55, day: 10))
     }
 
     func testATypedTimeOrAnotherHourLandsOnTheNearestMark() {

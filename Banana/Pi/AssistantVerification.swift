@@ -83,9 +83,11 @@ enum AssistantVerification {
             guard VoiceNoteStore.shared.notes.filter({ $0.id == note.id }).count == 1 else {
                 throw AssistantFailure(message: "Native operation was duplicated")
             }
-            let storeFile = VoiceNoteStore.audioDirectory.appending(path: "notes.json")
-            let saved = try JSONDecoder().decode([VoiceNote].self, from: Data(contentsOf: storeFile))
-            guard saved.filter({ $0.id == note.id }).count == 1 else { throw AssistantFailure(message: "Native note was not durably saved") }
+            let reopened = try NoteRepository(
+                url: VoiceNoteStore.audioDirectory.appending(path: "notes.sqlite"),
+                legacyURL: VoiceNoteStore.audioDirectory.appending(path: "notes.json")
+            )
+            guard try reopened.note(note.id) != nil else { throw AssistantFailure(message: "Native note was not durably saved") }
             let conversation = assistant.selected
             let originalMessages = assistant.messages
             try await assistant.verifyColdReopen()

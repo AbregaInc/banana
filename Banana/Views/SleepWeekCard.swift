@@ -5,9 +5,20 @@ import Charts
 struct SleepWeekCard: View {
     let sleep: [MetricPoint]
     var bucket: Calendar.Component = .day
+    var showsTitle = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(showsTitle ? "Sleep" : "Last 7 nights")
+                    .font(.headline)
+                Spacer()
+                if let avg = average {
+                    Text("Avg \(DS.duration(minutes: avg * 60))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(DS.Palette.quietText)
+                }
+            }
             Chart {
                 ForEach(sleep, id: \.date) { point in
                     BarMark(
@@ -19,38 +30,45 @@ struct SleepWeekCard: View {
                 }
                 if let avg = average {
                     RuleMark(y: .value("Average", avg))
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(Color.secondary.opacity(0.75))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                        .annotation(position: .top, alignment: .trailing, spacing: 2) {
-                            Text("avg \(DS.duration(minutes: avg * 60))")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
                 }
             }
             .chartYAxis {
                 AxisMarks(position: .trailing, values: [0, yTop]) { value in
                     AxisGridLine().foregroundStyle(Color.secondary.opacity(DS.Tint.fill))
-                    AxisValueLabel { if let h = value.as(Double.self) { Text("\(Int(h))h") } }
+                    AxisValueLabel {
+                        if let h = value.as(Double.self) {
+                            Text("\(Int(h))h").foregroundStyle(DS.Palette.quietText)
+                        }
+                    }
                 }
             }
             .chartYScale(domain: 0...yTop)
-            .chartXAxis { AxisMarks { AxisValueLabel(format: xAxisFormat) } }
-            .frame(height: 140)
+            .chartXAxis {
+                AxisMarks(values: .stride(by: bucket)) {
+                    AxisValueLabel(format: xAxisFormat, centered: true)
+                        .foregroundStyle(DS.Palette.quietText)
+                }
+            }
+            .padding(.top, DS.Space.xs)
+            .frame(height: 146)
             if !weekendVsWeekday.isEmpty {
-                Text(weekendVsWeekday).font(.caption).foregroundStyle(.secondary)
+                Text(weekendVsWeekday).font(.caption).foregroundStyle(DS.Palette.quietText)
             }
         }
-        .groupedCard()
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dsCard()
     }
 
     private func isWeekend(_ d: Date) -> Bool { Calendar.current.isDateInWeekend(d) }
 
     private var xAxisFormat: Date.FormatStyle {
         switch bucket {
-        case .day:          return .dateTime.weekday(.narrow)
+        case .day:          return .dateTime.weekday(.abbreviated)
         case .weekOfYear:   return .dateTime.month(.abbreviated).day()
-        default:            return .dateTime.month(.narrow)
+        default:            return .dateTime.month(.abbreviated)
         }
     }
 

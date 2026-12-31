@@ -153,7 +153,7 @@ final class MacPermissionGuide: NSObject, NSWindowDelegate {
         self.model = model
         model.openSettings = { [weak self] entry in self?.open(entry) }
         model.prepareRequest = { NSApp.activate() }
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 330, height: min(340 + CGFloat(entries.count) * 54, NSScreen.main?.visibleFrame.height ?? 700)),
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 340, height: min(140 + CGFloat(entries.count) * 44, NSScreen.main?.visibleFrame.height ?? 700)),
                             styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Permissions"
         panel.isReleasedWhenClosed = false
@@ -303,80 +303,75 @@ struct MacPermissionGuideView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 14) {
-                Image(nsImage: appIcon)
-                    .resizable().frame(width: 48, height: 48).accessibilityHidden(true)
-                ForEach(model.entries) { entry in
-                    HStack(spacing: 12) {
-                        Image(systemName: entry.symbol).frame(width: 22)
-                        Text(entry.title)
-                        Spacer(minLength: 8)
-                        let status = model.states[entry.id]
-                        if status == .allowed {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                                .accessibilityLabel("Allowed")
-                        } else if status == .restricted {
-                            Text("Restricted").foregroundStyle(.secondary)
-                        } else if status == nil || status == .checking || model.busy == entry.id {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Button(status == .settings ? "Open Settings" : "Allow") {
-                                Task { await model.activate(entry) }
+            VStack(spacing: DS.Space.l) {
+                VStack(spacing: DS.Space.s) {
+                    Image(nsImage: appIcon)
+                        .resizable()
+                        .frame(width: 48, height: 48)
+                        .accessibilityHidden(true)
+                    Text("Permissions")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                .padding(.top, DS.Space.xs)
+
+                VStack(spacing: 0) {
+                    ForEach(Array(model.entries.enumerated()), id: \.element.id) { index, entry in
+                        HStack(spacing: DS.Space.m) {
+                            Image(systemName: entry.symbol)
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 20)
+                            Text(entry.title)
+                                .font(.system(size: 13))
+                            Spacer(minLength: 8)
+                            let status = model.states[entry.id]
+                            if status == .allowed {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 15))
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, DS.Palette.success)
+                                    .accessibilityLabel("Allowed")
+                            } else if status == .restricted {
+                                Text("Restricted")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            } else if status == nil || status == .checking || model.busy == entry.id {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Button(status == .settings ? "Open Settings" : "Allow") {
+                                    Task { await model.activate(entry) }
+                                }
+                                .buttonStyle(.secondarySmall)
+                                .disabled(model.busy != nil)
+                                .accessibilityIdentifier("mac.permissions.allow.\(entry.title)")
                             }
-                            .disabled(model.busy != nil)
-                            .accessibilityIdentifier("mac.permissions.allow.\(entry.title)")
+                        }
+                        .padding(.horizontal, DS.Space.m)
+                        .frame(minHeight: 40)
+                        if index + 1 < model.entries.count {
+                            Divider().padding(.horizontal, DS.Space.m)
                         }
                     }
-                    .padding(10)
-                    .background(model.selected == entry.id ? Color.accentColor.opacity(0.08) : .clear, in: .rect(cornerRadius: 10))
                 }
-                if let entry = model.entries.first(where: { $0.id == model.selected }), model.states[entry.id] == .settings {
-                    Text(entry.id == .photos ? "Choose Full Access for \(appName) in Photos." : "Turn on \(appName) in \(entry.title).")
-                        .font(.callout).multilineTextAlignment(.center)
-                    MacPermissionExample(appName: appName, permission: entry.id, visible: model.visible)
+                .background(Color.primary.opacity(0.04))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
                 }
-                if let error = model.error { Text(error).font(.callout).foregroundStyle(.red) }
+
+                if let error = model.error {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(DS.Palette.danger)
+                }
             }
-            .padding(20)
+            .padding(DS.Space.l)
         }
-        .frame(width: 330)
+        .frame(width: 340)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(.background)
+        .background(Color(nsColor: .windowBackgroundColor))
         .accessibilityIdentifier("mac.permissions.guide")
-    }
-}
-
-private struct MacPermissionExample: View {
-    let appName: String
-    let permission: SystemSettingsLink
-    let visible: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Group {
-            if visible && !reduceMotion {
-                PhaseAnimator([false, true]) { on in row(on: on) }
-                    animation: { on in .easeInOut(duration: on ? 1.2 : 1) }
-            } else { row(on: true) }
-        }
-        .padding(12)
-        .background(.quaternary, in: .rect(cornerRadius: 8))
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private func row(on: Bool) -> some View {
-        HStack {
-            Text(appName)
-            Spacer()
-            Image(systemName: "cursorarrow.click").scaleEffect(on ? 0.9 : 1)
-            if permission == .photos {
-                Text(on ? "Full Access" : "No Access").font(.caption)
-                Image(systemName: "chevron.up.chevron.down").font(.caption)
-            } else {
-                Toggle(appName, isOn: .constant(on)).labelsHidden().toggleStyle(.switch)
-            }
-        }
     }
 }
 #endif

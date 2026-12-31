@@ -6,6 +6,7 @@ struct TimingFields: View {
     var others: [TimingAnchor.Moment] = []
     var showsOwnTime = true
     var dateOnly = false
+    var modeLabel = "When"
 
     private enum Mode: String, CaseIterable, Identifiable {
         case time = "At a time", around = "Relative"
@@ -20,12 +21,16 @@ struct TimingFields: View {
     }
 
     private var moments: [TimingAnchor.Moment] {
-        [.workout, .wake, .meal(MealTextPart.breakfast.rawValue), .meal(MealTextPart.lunch.rawValue),
-         .meal(MealTextPart.dinner.rawValue), .meal(nil)] + others
+        var list: [TimingAnchor.Moment] = [.workout, .wake, .meal(MealTextPart.breakfast.rawValue), .meal(MealTextPart.lunch.rawValue),
+                                           .meal(MealTextPart.dinner.rawValue), .meal(nil)] + others
+        if let current = anchor?.moment, !list.contains(current) {
+            list.append(current)
+        }
+        return list
     }
 
     var body: some View {
-        Picker("When", selection: mode) {
+        Picker(modeLabel, selection: mode) {
             ForEach(Mode.allCases) { Text(dateOnly && $0 == .time ? "Date only" : $0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
@@ -36,12 +41,24 @@ struct TimingFields: View {
             }
             .tint(.secondary)
             .accessibilityIdentifier("timing.moment")
-            Picker("Before or after", selection: Binding(get: { current.relation }, set: { anchor?.relation = $0 })) {
+            #if os(macOS)
+            Picker("Timing", selection: Binding(get: { current.relation }, set: { anchor?.relation = $0 })) {
                 Text("After").tag(TimingAnchor.Relation.after)
                 Text("Before").tag(TimingAnchor.Relation.before)
             }
             .pickerStyle(.segmented)
-            Picker(current.relation == .before ? "How long before" : "How long after",
+            #else
+            LabeledContent("Timing") {
+                Picker("Before or after", selection: Binding(get: { current.relation }, set: { anchor?.relation = $0 })) {
+                    Text("After").tag(TimingAnchor.Relation.after)
+                    Text("Before").tag(TimingAnchor.Relation.before)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 180)
+            }
+            #endif
+            Picker(current.relation == .before ? "Before by" : "After by",
                    selection: Binding(get: { current.minutes }, set: { anchor?.minutes = $0 })) {
                 ForEach(Self.minuteChoices, id: \.self) { minutes in
                     Text(minutes == 0 ? (current.relation == .before ? "Just before" : "Right away")
@@ -50,7 +67,7 @@ struct TimingFields: View {
             }
             .tint(.secondary)
             .accessibilityIdentifier("timing.minutes")
-            Toggle(dateOnly ? "Fall back to the due date" : "Use the usual time if it doesn’t happen",
+            Toggle(dateOnly ? "Fallback to due date" : "Fallback to usual time",
                    isOn: Binding(get: { current.fallback == .usualTime }, set: { anchor?.fallback = $0 ? .usualTime : .skip }))
             if current.fallback == .usualTime, showsOwnTime {
                 TimeField("Usual time", selection: $time)

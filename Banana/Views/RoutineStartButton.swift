@@ -14,10 +14,14 @@ struct RoutineStartButton: View {
         if compact {
             if summary != nil {
                 Button(action: start) {
-                    Image(systemName: "play.circle.fill").font(.title2)
+                    Image(systemName: "play.circle.fill")
+                        .font(.title2)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.white, DS.Palette.accent)
+                        .frame(width: 34, height: DS.Row.controlTarget)
+                        .contentShape(Rectangle())
                 }
-                .iconButton()
-                .tint(DS.Palette.accent)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Start \(routine.name)")
                 .help(summary ?? "")
             }

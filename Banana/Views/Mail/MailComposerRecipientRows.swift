@@ -203,9 +203,11 @@ private struct MailRecipientSummaryRow: View {
                             if !summary.counts.isEmpty { counts.fixedSize(horizontal: false, vertical: true) }
                         }
                     }
+                    #if !os(macOS)
                     Image(systemName: "chevron.forward")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(DS.Palette.quietText)
+                    #endif
                 }
                 .frame(maxWidth: .infinity, minHeight: DS.Mail.controlTarget, alignment: .leading)
                 .contentShape(Rectangle())
@@ -404,9 +406,10 @@ struct MailReplyStyleMenu: View {
     }
 
     private func choice(_ title: String, _ value: MailReplyStyle, current: MailReplyStyle) -> some View {
-        Button { model.switchReply(to: value) } label: {
-            if value == current { Label(title, systemImage: "checkmark") } else { Text(title) }
-        }
+        Toggle(title, isOn: Binding(
+            get: { value == current },
+            set: { if $0 { model.switchReply(to: value) } }
+        ))
         .accessibilityIdentifier(MailID.composerReplyStyleChoice(title))
     }
 }
@@ -603,9 +606,9 @@ private struct MailFromRow: View {
                         if let from = model.from {
                             MailAddressLabel(lines: .init(name: from.name, address: from.address))
                         }
+                        Spacer(minLength: 0)
                         Image(systemName: model.isChoosingFrom ? "chevron.up" : "chevron.down")
                             .font(.caption).foregroundStyle(DS.Palette.quietText)
-                        Spacer(minLength: 0)
                     }
                     .padding(.vertical, DS.Space.xs)
                     .fixedSize(horizontal: false, vertical: true)

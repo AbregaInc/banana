@@ -11,6 +11,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        LaunchClock.mark("mac.didFinishLaunching.start")
         PlatformAppIcon.restoreDockIcon()
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -18,31 +19,41 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         #endif
         MainActor.assumeIsolated {
             AppNotificationDelegate.register()
-            CalendarChanges.shared.start()
         }
-        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        MainActor.assumeIsolated {
+        if BananaService.isAvailable {
+            NSApplication.shared.registerForRemoteNotifications()
+        }
+        LaunchClock.mark("mac.didFinishLaunching.done")
+        Task { @MainActor in
+            await Task.yield()
+            LaunchClock.mark("mac.backgroundServices.start")
+            CalendarChanges.shared.start()
+            if BananaService.isAvailable {
+                BananaAccount.shared.start()
+                SpaceSyncLaunch.startIfAsked()
+            }
+            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            DesktopAssistantLink.shared.start()
+            #endif
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
             MacWhatsAppAccount.shared.resume()
             MacWhatsAppRelayHost.shared.start()
-        }
-        #endif
-        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-        MainActor.assumeIsolated {
-            DesktopAssistantLink.shared.start()
-        }
-        #endif
-        #if BANANA_DIRECT
-        MainActor.assumeIsolated { DirectMacUpdater.shared.start() }
-        #endif
-        guard BananaService.isAvailable else { return }
-        NSApplication.shared.registerForRemoteNotifications()
-        MainActor.assumeIsolated {
-            BananaAccount.shared.start()
-            SpaceSyncLaunch.startIfAsked()
+            #endif
+            LaunchClock.mark("mac.backgroundServices.done")
+            #if BANANA_DIRECT
+            try? await Task.sleep(for: .seconds(2))
+            DirectMacUpdater.shared.start()
+            #endif
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        #if BANANA_AI
+        MainActor.assumeIsolated {
+            MacSubscriptionInference.shared.stopAll()
+            MacSandboxRunner.shared.stopIfRunning()
+        }
+        #endif
         DiagnosticJournal.shared.flush()
     }
 

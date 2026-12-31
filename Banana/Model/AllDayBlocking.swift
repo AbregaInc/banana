@@ -45,9 +45,11 @@ enum AllDayHiding {
         guard !store.settings.allDayHiddenTitles.contains(key) else { return }
         OccurrenceStore.shared.hideAllDay(titleKey: key)
         store.settings.allDayHiddenTitles.insert(key)
+        store.settings.allDayHiddenDisplayTitles[key] = meeting.title
         Task { @MainActor in
             await ToastCenter.shared.offerUndo("Hidden \u{201C}\(meeting.title)\u{201D}") { @MainActor in
                 SmartScheduleStore.shared.settings.allDayHiddenTitles.remove(key)
+                SmartScheduleStore.shared.settings.allDayHiddenDisplayTitles.removeValue(forKey: key)
                 return nil
             }
         }

@@ -3,6 +3,10 @@ import SwiftUI
 import UIKit
 #else
 import AppKit
+import ApplicationServices
+import AVFoundation
+import CoreGraphics
+import ServiceManagement
 #endif
 
 struct CloudHistoryNotice: View {
@@ -39,6 +43,10 @@ private struct MigrationProgressLine: View {
 struct SettingsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var showsDoneButton = false
+    #if DEBUG && os(macOS)
+    var debugSubpage: (() -> AnyView)? = nil
+    var debugForcePage: SettingsPage? = nil
+    #endif
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -46,7 +54,7 @@ struct SettingsView: View {
     @EnvironmentObject var settings: AppSettings
 
     private static func eventReminderFooter(leads: [Int]) -> String? {
-        leads.isEmpty ? nil : "Your calendar app may alert you too."
+        leads.isEmpty ? nil : "Apple Calendar and Google Calendar may send their own alerts."
     }
 
     private static func eventLeadLabel(_ lead: Int) -> String {
@@ -119,6 +127,12 @@ struct SettingsView: View {
     @AppStorage(MenuBarAgendaSetting.key) private var showsMenuBarAgenda = true
     @AppStorage(TripTimeZone.enabledKey) private var showsTripTimeZone = true
     @AppStorage(TripTimeZone.homeKey) private var homeTimeZoneID = ""
+    @AppStorage("meetingDetectionEnabled") private var meetingDetectionEnabled = true
+    @AppStorage("meetingSystemAudioEnabled") private var meetingSystemAudioEnabled = true
+    @State private var macMicrophoneStatus: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+    @State private var macAccessibilityGranted = AXIsProcessTrusted()
+    @State private var macSystemAudioGranted = CGPreflightScreenCaptureAccess()
+    @State private var watchTransferRequested = false
     #endif
 
     @Environment(\.layoutClass) private var layoutClass
@@ -151,11 +165,16 @@ struct SettingsView: View {
     }
 
     #if os(macOS)
-    @State private var columns: NavigationSplitViewVisibility = .all
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("macSettingsPage") private var storedMacPage: SettingsPage = .accounts
 
     private var selectedPage: SettingsPage? {
-        get { isShown(storedMacPage) ? storedMacPage : .accounts }
+        get {
+            #if DEBUG && os(macOS)
+            if let debugForcePage { return debugForcePage }
+            #endif
+            return isShown(storedMacPage) ? storedMacPage : .accounts
+        }
         nonmutating set { if let newValue { storedMacPage = newValue } }
     }
     #else
@@ -194,7 +213,7 @@ struct SettingsView: View {
         } else {
             let visible = visiblePages
             ForEach(SettingsGroup.allCases) { group in
-                let pages = group.pages(in: visible)
+                let pages = group.topLevelPages(in: visible)
                 if !pages.isEmpty {
                     Section {
                         ForEach(pages, id: \.self) { destination in
@@ -217,9 +236,17 @@ struct SettingsView: View {
 
     private var pagePane: some View {
         NavigationStack {
+            #if DEBUG && os(macOS)
+            if let debugSubpage {
+                debugSubpage()
+            } else if let selectedPage {
+                linkedPage(selectedPage)
+            }
+            #else
             if let selectedPage {
                 linkedPage(selectedPage)
             }
+            #endif
         }
         .id("\(selectedPage?.rawValue ?? "")-\(searchSelection)")
     }
@@ -240,13 +267,14 @@ struct SettingsView: View {
     private var padBody: some View {
         NavigationSplitView {
             List(selection: sidebarSelection) { pageRows }
-                .listStyle(.insetGrouped)
+                .listStyle(.sidebar)
                 .accessibilityIdentifier("settings.sidebar")
-                .pageNavigationTitle("Settings", presented: showsDoneButton)
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
                 .searchable(text: $settingsSearch, isPresented: $searchPresented,
                             placement: .navigationBarDrawer(displayMode: .always), prompt: "Search settings")
                 .onSubmit(of: .search) { openFirstResult() }
-                .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 370)
+                .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 350)
         } detail: {
             pagePane
         }
@@ -256,35 +284,163 @@ struct SettingsView: View {
 
     #if os(macOS)
     private var macBody: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            List(selection: sidebarSelection) { pageRows }
-                .listStyle(.sidebar)
-                .accessibilityIdentifier("settings.sidebar")
-                .navigationSplitViewColumnWidth(min: 220, ideal: 242, max: 290)
-        } detail: {
+        HStack(spacing: 0) {
+            macSidebar
+                .frame(width: 228)
+                .frame(maxHeight: .infinity)
+                .background(colorScheme == .dark ? Color(nsColor: .controlBackgroundColor).opacity(0.45) : Color(nsColor: .underPageBackgroundColor))
+            Divider()
             pagePane
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
         }
-        .navigationSplitViewStyle(.balanced)
-        .searchable(text: $settingsSearch, isPresented: $searchPresented, placement: .toolbar, prompt: "Search settings")
-        .onSubmit(of: .search) { openFirstResult() }
-        .onChange(of: searching) { _, active in
-            if active { columns = .all }
+        .background(MacSettingsWindowChrome())
+        .frame(minWidth: 760, idealWidth: 880, maxWidth: .infinity, minHeight: 520, idealHeight: 680, maxHeight: .infinity)
+    }
+
+    private var macSidebar: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                TextField("Search", text: $settingsSearch)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .onSubmit { openFirstResult() }
+                if !settingsSearch.isEmpty {
+                    Button { settingsSearch = "" } label: {
+                        PaletteDismissIcon(size: 12)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(
+                colorScheme == .dark ? Color.white.opacity(0.07) : Color.primary.opacity(0.055),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09), lineWidth: 0.5)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if searching {
+                        let results = destinations
+                        if results.isEmpty {
+                            Text("No matches")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 24)
+                        } else {
+                            ForEach(results) { result in
+                                Button { openSearchResult(result) } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(result.page.title)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(.primary)
+                                        if !result.preview.isEmpty {
+                                            Text(result.preview)
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("settings.result." + result.page.rawValue)
+                            }
+                        }
+                    } else {
+                        let visible = visiblePages
+                        let shownGroups = SettingsGroup.allCases.filter { !$0.topLevelPages(in: visible).isEmpty }
+                        ForEach(Array(shownGroups.enumerated()), id: \.element.id) { index, group in
+                            let pages = group.topLevelPages(in: visible)
+                            if let heading = group.heading {
+                                Text(heading)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.top, index == 0 ? 4 : 12)
+                                    .padding(.bottom, 3)
+                            } else if index > 0 {
+                                Divider()
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                            }
+                            ForEach(pages, id: \.self) { destination in
+                                macSidebarButton(destination)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 12)
+            }
+            .accessibilityIdentifier("settings.sidebar")
         }
-        .frame(minWidth: 760, idealWidth: 880, minHeight: 520, idealHeight: 680)
+    }
+
+    private func macSidebarButton(_ destination: SettingsPage) -> some View {
+        let isSelected = !searching && selectedPage == destination
+        return Button {
+            searchAnchor = nil
+            selectedPage = destination
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: destination.symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isSelected ? DS.Palette.accent : Color.secondary)
+                    .frame(width: 18)
+                Text(destination.title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(
+                isSelected ? DS.Palette.accent.opacity(colorScheme == .dark ? 0.24 : 0.14) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier(destination == .accounts ? "settings.accounts" : "settings.page." + destination.rawValue)
     }
     #endif
 
     private func isShown(_ page: SettingsPage) -> Bool {
         if page == .appIcon { return PlatformAppIcon.isSupported }
+        #if !(os(macOS) && BANANA_AI)
+        if page == .ai { return false }
+        #endif
         #if !BANANA_FEATURE_VOICE
         if page == .dictation { return false }
         #endif
-        if page == .modules, modules.selectable.isEmpty { return false }
+        if page == .modules, !modules.selectable.contains(where: \.isAvailable) { return false }
         #if BANANA_PUBLIC
         if page == .mail { return false }
         #endif
         #if !(BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT)
         if page == .desktopLink { return false }
+        #endif
+        #if os(macOS)
+        if page == .watch, !modules.includes(.podcasts) { return false }
         #endif
         guard page.isCarried(by: AppModule.carried) else { return false }
         return page.module.map(modules.includes) ?? true
@@ -308,11 +464,12 @@ struct SettingsView: View {
     private var phoneBody: some View {
         NavigationStack(path: $phonePath) {
             Form { pageRows }
-                .searchable(text: $settingsSearch, isPresented: $searchPresented, prompt: "Search settings")
+                .searchable(text: $settingsSearch, isPresented: $searchPresented,
+                            placement: .navigationBarDrawer(displayMode: .always), prompt: "Search settings")
                 .onSubmit(of: .search) { openFirstResult() }
                 .settingsFormStyle()
                 .shellBottomBarClearance()
-                .pageNavigationTitle("Settings", presented: showsDoneButton)
+                .pageNavigationTitle("Settings", presented: true)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if showsDoneButton {
@@ -353,13 +510,48 @@ struct SettingsView: View {
     }
 
     private func pageForm(_ page: SettingsPage) -> some View {
+        #if os(macOS)
+        Group {
+            if page == .about {
+                VStack(spacing: 0) {
+                    macAboutHeader
+                        .padding(.top, 20)
+                        .padding(.bottom, 4)
+                    Form { pageSections(page) }
+                        .settingsFormStyle()
+                }
+            } else {
+                Form { pageSections(page) }
+                    .settingsFormStyle()
+            }
+        }
+        .navigationTitle(page.title)
+        .sheet(isPresented: $choosingBusyCalendars) {
+            NavigationStack {
+                Form { WriteBackCalendarPicker() }
+                    .settingsFormStyle()
+                    .navigationTitle("Calendars")
+                    .toolbar {
+                        SheetClose { choosingBusyCalendars = false }
+                    }
+            }
+            .frame(width: 420, height: 420)
+        }
+        #else
         Form { pageSections(page) }
             .settingsFormStyle()
-            .shellBottomBarClearance()
             .navigationTitle(page.title)
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .sheet(isPresented: $choosingBusyCalendars) {
+                NavigationStack {
+                    Form { WriteBackCalendarPicker() }
+                        .settingsFormStyle()
+                        .navigationTitle("Calendars")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { SheetClose { choosingBusyCalendars = false } }
+                }
+            }
+        #endif
     }
 
     private func pageSections(_ page: SettingsPage) -> AnyView {
@@ -367,11 +559,6 @@ struct SettingsView: View {
         case .accounts:
             AnyView(Group {
                 googleCalendarSection
-                Section {
-                    if !usesTwoPanes { NavigationLink("Calendar settings") { pageForm(.calendar) } }
-                    NavigationLink("Calendar diagnostics") { CalendarDiagnosticsView() }
-                        .id("accounts.diagnostics")
-                }
                 #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
                 WhatsAppSettingsSection(showsHistoryNotice: false)
                     .id("accounts.whatsapp")
@@ -388,11 +575,17 @@ struct SettingsView: View {
                 }
                 plannerSection
                 calendarCoverageSection
-                eventRemindersSection.id("calendar.reminders")
-                availabilitySection.id("calendar.busy")
-                macMenuBarSection.id("calendar.menu")
-                tripTimeZoneSection.id("calendar.zone")
+                calendarSchedulingSection
+                #if os(macOS) && BANANA_MODULE_NOTES
+                macMeetingsSection.id("voice.meetings")
+                #endif
             })
+        case .ai:
+            #if os(macOS) && BANANA_AI
+            AnyView(LocalModelSettingsSection().id("ai.model"))
+            #else
+            AnyView(EmptyView())
+            #endif
         case .appIcon:
             AnyView(AppIconChoices())
         case .modules:
@@ -456,16 +649,8 @@ struct SettingsView: View {
                 #if os(macOS) && BANANA_DIRECT
                 DirectMacUpdateSettings().id("about.updates")
                 #endif
-                privacySection.id("about.privacy")
                 diagnosticsSection.id("about.diagnostics")
-                Section {
-                    NavigationLink("Credits") {
-                        Form { creditsSection }
-                            .settingsFormStyle()
-                            .navigationTitle("Credits")
-                    }
-                    .id("about.credits")
-                }
+                privacySection.id("about.privacy")
             })
         case .wake, .booking, .desktopLink, .travel:
             AnyView(EmptyView())
@@ -648,6 +833,9 @@ struct SettingsView: View {
                     }
                     .settingsFormStyle()
                     .navigationTitle("WhatsApp")
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
                 }
             }
         }
@@ -656,34 +844,25 @@ struct SettingsView: View {
     #endif
 
     @ViewBuilder private var modulesSection: some View {
-        Section("Always on") {
-            Label("Plan", systemImage: AppSection.plan.symbol)
-                .accessibilityValue("Always on")
-            if modules.emailAlwaysOn {
-                Label(AppModule.email.title, systemImage: AppModule.email.symbol)
-                    .accessibilityValue("Always on")
-                    .accessibilityIdentifier("settings.module.email.alwaysOn")
-            }
-        }
-        .tint(Color.secondary)
-
-        Section {
-            ForEach(modules.selectable) { module in
-                Toggle(isOn: Binding(get: { modules.includes(module) },
-                                     set: { modules.set(module, on: $0) })) {
-                    Label {
-                        Text(module.title)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: module.symbol).foregroundStyle(.secondary)
+        let available = modules.selectable.filter(\.isAvailable)
+        if !available.isEmpty {
+            Section("Show in Banana") {
+                ForEach(available) { module in
+                    Toggle(isOn: Binding(get: { modules.includes(module) },
+                                         set: { modules.set(module, on: $0) })) {
+                        HStack(spacing: DS.Space.s) {
+                            Image(systemName: module == .notes ? "note.text" : module.symbol)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 20, alignment: .center)
+                                .accessibilityHidden(true)
+                            Text(module.title)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    .id("module." + module.title)
+                    .accessibilityIdentifier("settings.module.\(module.rawValue)")
                 }
-                .disabled(!module.isAvailable)
-                .id("module." + module.title)
-                .accessibilityIdentifier("settings.module.\(module.rawValue)")
             }
-        } header: {
-            Text(AppModule.isBetaBuild ? "Beta modules" : "Optional")
         }
     }
 
@@ -692,7 +871,21 @@ struct SettingsView: View {
     }
 
     private var bookingSummary: String? {
-        booking.handle.map { "/\($0)" }
+        booking.handle != nil ? "On" : "Off"
+    }
+
+    private var eventRemindersSummary: String {
+        let leads = settings.eventAlertLeads.sorted()
+        if leads.isEmpty { return "Off" }
+        if leads.count == 1, let only = leads.first {
+            return only == 0 ? "At start" : "\(only) min before"
+        }
+        return "\(leads.count) alerts"
+    }
+
+    private var busyBlocksSummary: String {
+        if let summary = busyCopyNotice?.summary { return summary }
+        return calendarWriteBack.enabled ? "On" : "Off"
     }
 
     #if BANANA_MODULE_PODCASTS
@@ -718,8 +911,6 @@ struct SettingsView: View {
                     Toggle(Self.eventLeadLabel(lead), isOn: eventLeadBinding(lead))
                         .accessibilityIdentifier("settings.eventAlert.\(lead)")
                 }
-            } header: {
-                Text("Event reminders")
             } footer: {
                 if let footer = Self.eventReminderFooter(leads: settings.eventAlertLeads) { Text(footer) }
             }
@@ -752,7 +943,7 @@ struct SettingsView: View {
                     }
                 }
             } header: {
-                Text("Podcast transcripts")
+                Text("Podcast Transcripts")
             } footer: {
                 Text("Used when a show has no transcript. Set per device.")
             }
@@ -773,7 +964,7 @@ struct SettingsView: View {
                     }
                 }
             } header: {
-                Text("Auto-sleep at night")
+                Text("Auto-Sleep at Night")
             }
     }
     #endif
@@ -798,6 +989,15 @@ struct SettingsView: View {
             }
     }
     #endif
+    private var humanizedGoogleError: String? {
+        guard let error = googleCalendar.lastError else { return nil }
+        if error.lowercased().hasPrefix("calendar list unreadable:") {
+            let count = max(googleCalendar.accountsWithUnreadableCalendars.count, 1)
+            return "Couldn\u{2019}t load calendars for \(count) account\(count == 1 ? "" : "s"). Try refreshing or reconnecting."
+        }
+        return error
+    }
+
     @ViewBuilder private var googleCalendarSection: some View {
             Section {
                 if googleCalendar.isConnected {
@@ -806,11 +1006,15 @@ struct SettingsView: View {
                             $0.accountEmail.lowercased() == account.id
                         }
                         let needsReconnect = googleCalendar.accountsToSignInAgain.contains(account.id)
-                        let broken = needsReconnect || owned.isEmpty
-                        let infoLayout = broken || dynamicTypeSize.isAccessibilitySize
-                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
-                            : AnyLayout(HStackLayout(spacing: DS.Space.m))
-                        HStack(alignment: .top, spacing: DS.Space.m) {
+                        let unreadable = googleCalendar.accountsWithUnreadableCalendars.contains(account.id)
+                        let broken = needsReconnect || unreadable || owned.isEmpty
+                        let statusText: String = {
+                            if needsReconnect { return "Reconnect needed" }
+                            if unreadable { return "Couldn\u{2019}t load calendars" }
+                            if owned.isEmpty { return "No calendars" }
+                            return "\(owned.count) calendar\(owned.count == 1 ? "" : "s")"
+                        }()
+                        HStack(alignment: .center, spacing: DS.Space.m) {
                             ZStack {
                                 Circle().fill(Color.primary.opacity(DS.Tint.soft))
                                 Text(String(account.email.prefix(1)).uppercased())
@@ -818,30 +1022,30 @@ struct SettingsView: View {
                             }
                             .frame(width: DS.Row.avatar, height: DS.Row.avatar)
                             .accessibilityHidden(true)
-                            infoLayout {
-                                VStack(alignment: .leading, spacing: DS.Space.hair) {
-                                    Text(verbatim: TaskCalendarChoice.wrappingLabel(account.email))
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .accessibilityLabel(Text(verbatim: account.email))
-                                    HStack(spacing: DS.Space.xs + 2) {
-                                        StatusDot(status: broken ? .attention : .ok)
-                                        Text(broken
-                                             ? (needsReconnect ? "Reconnect needed" : "No calendars")
-                                             : "Live \u{00B7} \(owned.count) calendar\(owned.count == 1 ? "" : "s")")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                if broken {
-                                    Button("Reconnect") { reconnect(account.email) }
-                                        .buttonStyle(.secondary)
+                            VStack(alignment: .leading, spacing: DS.Space.hair) {
+                                Text(verbatim: TaskCalendarChoice.wrappingLabel(account.email))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityLabel(Text(verbatim: account.email))
+                                HStack(spacing: DS.Space.xs + 2) {
+                                    StatusDot(status: broken ? .attention : .ok)
+                                    Text(statusText)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            if broken {
+                                Button("Reconnect…") { reconnect(account.email) }
+                                    #if os(macOS)
+                                    .buttonStyle(.bordered)
+                                    #else
+                                    .buttonStyle(.secondary)
+                                    #endif
+                            }
                             Menu {
                                 if !broken {
                                     Button { reconnect(account.email) } label: {
-                                        Label("Reconnect", systemImage: "arrow.clockwise")
+                                        Label("Reconnect…", systemImage: "arrow.clockwise")
                                     }
                                 }
                                 Button(role: .destructive) { accountPendingDisconnect = account.email } label: {
@@ -851,14 +1055,21 @@ struct SettingsView: View {
                                 Image(systemName: "ellipsis.circle")
                                     .foregroundStyle(.secondary)
                             }
+                            #if os(macOS)
+                            .buttonStyle(.plain)
+                            .tint(.secondary)
+                            #else
                             .iconButton()
+                            #endif
                             .menuIndicator(.hidden)
                             .fixedSize()
                             .accessibilityLabel("Actions for \(account.email)")
                         }
+                        #if os(iOS)
                         .padding(.vertical, DS.Space.xs)
+                        #endif
                         .swipeActions {
-                            Button("Reconnect") { reconnect(account.email) }
+                            Button("Reconnect…") { reconnect(account.email) }
                                 .tint(DS.Palette.accent)
                             Button("Disconnect", role: .destructive) {
                                 accountPendingDisconnect = account.email
@@ -870,11 +1081,35 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    if !googleCalendar.accountsNeedingReconnect.isEmpty {
-                        Text("Banana can't read one of these accounts, so it is leaving your busy blocks alone rather than removing coverage it can't verify. Reconnect to resume.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                    #if os(macOS)
+                    HStack(spacing: DS.Space.s) {
+                        Button("Refresh") {
+                            Task {
+                                await googleCalendar.refresh()
+                                await smart.refreshCalendarAuthorization()
+                                await occurrences.recompute()
+                            }
+                        }
+                        .disabled(googleCalendar.isWorking)
+                        if googleCalendar.accounts.count > 1 {
+                            Menu("More…") {
+                                Button("Disconnect All Accounts…", role: .destructive) {
+                                    confirmDisconnectAll = true
+                                }
+                            }
+                            .fixedSize()
+                        }
+                        Spacer(minLength: DS.Space.s)
+                        Button("Add Account…") {
+                            Task {
+                                await googleCalendar.connect()
+                                await smart.refreshCalendarAuthorization()
+                                await occurrences.recompute()
+                            }
+                        }
+                        .accessibilityIdentifier("settings.addGoogleAccount")
                     }
+                    #else
                     Button {
                         Task {
                             await googleCalendar.connect()
@@ -882,7 +1117,7 @@ struct SettingsView: View {
                             await occurrences.recompute()
                         }
                     } label: {
-                        Text("Add another Google account")
+                        Text("Add Account…")
                     }
                     .accessibilityIdentifier("settings.addGoogleAccount")
                     Button {
@@ -892,47 +1127,29 @@ struct SettingsView: View {
                             await occurrences.recompute()
                         }
                     } label: {
-                        Text("Refresh Google calendars")
+                        Text("Refresh Google Accounts")
                     }
-                    .confirmationDialog(
-                        "Disconnect \(accountPendingDisconnect ?? "this account")?",
-                        isPresented: Binding(
-                            get: { accountPendingDisconnect != nil },
-                            set: { if !$0 { accountPendingDisconnect = nil } }),
-                        titleVisibility: .visible
-                    ) {
-                        Button("Disconnect, on every device", role: .destructive) {
-                            guard let email = accountPendingDisconnect else { return }
-                            Task {
-                                await googleCalendar.disconnect(email: email)
-                                await smart.refreshCalendarAuthorization()
-                                await occurrences.recompute()
-                            }
+                    if googleCalendar.accounts.count > 1 {
+                        Button(role: .destructive) {
+                            confirmDisconnectAll = true
+                        } label: {
+                            Text("Disconnect All Accounts…")
                         }
-                    } message: {
-                        Text("Accounts are shared across your devices, so this removes it from your iPhone and Mac too. Its calendars stop counting toward your availability until you sign in again. Existing Busy copies remain in Google Calendar. Turn off busy copying and finish cleanup before disconnecting if you want those copies removed.")
                     }
-                    Button(role: .destructive) {
-                        confirmDisconnectAll = true
-                    } label: {
-                        Text("Disconnect all Google accounts")
-                    }
-                    .confirmationDialog(
-                        "Disconnect every Google account?",
-                        isPresented: $confirmDisconnectAll,
-                        titleVisibility: .visible
-                    ) {
-                        Button("Disconnect all, on every device", role: .destructive) {
-                            Task {
-                                await googleCalendar.disconnect()
-                                await smart.refreshCalendarAuthorization()
-                                await occurrences.recompute()
-                            }
-                        }
-                    } message: {
-                        Text("Your accounts are shared across your devices, so this signs Banana out of Google on your iPhone and Mac too. Banana stops reading your calendars and stops protecting your availability until you sign in again. Existing Busy copies remain in Google Calendar. Turn off busy copying and finish cleanup first if you want them removed.")
-                    }
+                    #endif
                 } else {
+                    #if os(macOS)
+                    LabeledContent("Google account") {
+                        Button(googleCalendar.suggestedAccountEmail.map { "Continue as \($0)" } ?? GoogleScopes.connectTitle) {
+                            Task {
+                                await googleCalendar.connect()
+                                await smart.refreshCalendarAuthorization()
+                                await occurrences.recompute()
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    #else
                     if googleCalendar.suggestedAccountEmail != nil {
                         Text("Used on another device").font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -949,77 +1166,140 @@ struct SettingsView: View {
                             Text(GoogleScopes.connectTitle)
                         }
                     }
+                    #endif
                 }
 
                 if googleCalendar.isWorking {
                     HStack {
-                        ProgressView()
+                        ProgressView().controlSize(.small)
                         Text("Contacting Google…")
                             .foregroundStyle(.secondary)
                     }
                 }
-                if let error = googleCalendar.lastError {
+            } header: {
+                if googleCalendar.isConnected { Text("Google") }
+            } footer: {
+                if let error = humanizedGoogleError {
                     Text(error)
-                        .font(.footnote)
                         .foregroundStyle(DS.Palette.danger)
                 } else if !bananaAccount.isSignedIn, !needsBananaSignIn, let error = bananaAccount.lastError {
                     Text(error)
-                        .font(.footnote)
                         .foregroundStyle(DS.Palette.danger)
                         .accessibilityIdentifier("settings.google.accountError")
                 }
-            } header: {
-                if googleCalendar.isConnected { Text("Google Calendar") }
+            }
+            .confirmationDialog(
+                "Disconnect \(accountPendingDisconnect ?? "this account")?",
+                isPresented: Binding(
+                    get: { accountPendingDisconnect != nil },
+                    set: { if !$0 { accountPendingDisconnect = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Disconnect on All Devices", role: .destructive) {
+                    guard let email = accountPendingDisconnect else { return }
+                    Task {
+                        await googleCalendar.disconnect(email: email)
+                        await smart.refreshCalendarAuthorization()
+                        await occurrences.recompute()
+                    }
+                }
+            } message: {
+                Text("This removes the account on your iPhone and Mac. Existing Busy copies remain in Google Calendar until removed.")
+            }
+            .confirmationDialog(
+                "Disconnect every Google account?",
+                isPresented: $confirmDisconnectAll,
+                titleVisibility: .visible
+            ) {
+                Button("Disconnect All Accounts", role: .destructive) {
+                    Task {
+                        await googleCalendar.disconnect()
+                        await smart.refreshCalendarAuthorization()
+                        await occurrences.recompute()
+                    }
+                }
+            } message: {
+                Text("This signs Banana out of Google on your iPhone and Mac. Existing Busy copies remain in Google Calendar until removed.")
             }
     }
     private var calendarCoverageSection: some View {
         Section("Display") {
-            NavigationLink("Calendar visibility") { IndividualCalendarsView() }
+            NavigationLink("Calendars") { IndividualCalendarsView() }
                 .id("calendar.visibility")
                 .accessibilityIdentifier("settings.individualCalendars")
-            NavigationLink("All-day events") { AllDayCalendarsView() }
+            NavigationLink("All-Day Events") { AllDayCalendarsView() }
                 .id("calendar.allDay")
                 .accessibilityIdentifier("settings.allDayEvents")
-            NavigationLink("Calendar colors") { CalendarColorsView() }
+            NavigationLink("Colors") { CalendarColorsView() }
                 .id("calendar.colors")
                 .accessibilityIdentifier("settings.calendarColors")
         }
     }
 
-    @ViewBuilder private var macMenuBarSection: some View {
-        #if os(macOS)
-            Section {
-                Toggle(isOn: $showsMenuBarAgenda) {
-                    Text("Next meeting in the menu bar")
+    private var calendarSchedulingSection: some View {
+        Section("Scheduling") {
+            NavigationLink {
+                BookingSettingsView()
+            } label: {
+                if let bookingSummary {
+                    LabeledContent("Booking", value: bookingSummary)
+                } else {
+                    Text("Booking")
                 }
-            } footer: {
-                Text("⌃⌘J joins the next meeting from any app.")
             }
-        #endif
-    }
-    @ViewBuilder private var tripTimeZoneSection: some View {
-        #if os(macOS)
-            Section {
-                Toggle(isOn: $showsTripTimeZone) {
-                    Text("Second time zone while traveling")
-                }
-                let homeZone = TimeZone(identifier: homeTimeZoneID) ?? TripTimeZone.home
-                LabeledContent("Home time zone") {
-                    HStack(spacing: 8) {
-                        Text(TripTimeZone.displayName(homeZone))
-                            .foregroundStyle(.secondary)
-                        if homeZone.identifier != TimeZone.current.identifier {
-                            Button("Use \(TripTimeZone.displayName(.current))") {
-                                homeTimeZoneID = TimeZone.current.identifier
-                            }
-                        }
-                    }
-                }
-            } footer: {
-                Text("Shows the other zone\u{2019}s hours beside yours on a trip.")
+            .accessibilityIdentifier("settings.page.booking")
+            NavigationLink {
+                TravelSettingsView()
+            } label: {
+                LabeledContent("Travel", value: smart.settings.transitMode.label)
             }
-        #endif
+            .accessibilityIdentifier("settings.page.travel")
+            NavigationLink {
+                SmartScheduleView().navigationTitle(SettingsPage.wake.title)
+            } label: {
+                LabeledContent("Wake & Bedtime", value: smart.settings.enabled ? "On" : "Off")
+            }
+            .accessibilityIdentifier("settings.page.wake")
+            NavigationLink {
+                Form {
+                    eventRemindersSection
+                }
+                .settingsFormStyle()
+                .navigationTitle("Event Reminders")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+            } label: {
+                LabeledContent("Event Reminders", value: eventRemindersSummary)
+            }
+            .id("calendar.reminders")
+            NavigationLink {
+                Form {
+                    availabilitySection
+                }
+                .settingsFormStyle()
+                .navigationTitle("Busy Blocks")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+            } label: {
+                LabeledContent("Busy Blocks", value: busyBlocksSummary)
+            }
+            .id("calendar.busy")
+        }
     }
+
+    #if os(macOS) && BANANA_MODULE_NOTES
+    private var macMeetingsSection: some View {
+        Section("Meetings") {
+            Toggle("Detect meetings", isOn: $meetingDetectionEnabled)
+            if meetingDetectionEnabled {
+                Toggle("Capture meeting audio", isOn: $meetingSystemAudioEnabled)
+            }
+        }
+    }
+    #endif
+
     @ViewBuilder private var plannerSection: some View {
             Section {
                 Picker("Week starts on", selection: $smart.settings.weekStartWeekday) {
@@ -1029,11 +1309,28 @@ struct SettingsView: View {
                 }
                 .id("calendar.week")
                 #if os(macOS)
-                Toggle("Show morning briefing on Mac", isOn: $settings.macMorningBriefing)
+                Toggle("Morning briefing", isOn: $settings.macMorningBriefing)
                     .id("calendar.briefing")
+                Toggle("Next meeting in the menu bar", isOn: $showsMenuBarAgenda)
+                    .id("calendar.menu")
+                Toggle("Second time zone while traveling", isOn: $showsTripTimeZone)
+                    .id("calendar.zone")
+                if showsTripTimeZone {
+                    let homeZone = TimeZone(identifier: homeTimeZoneID) ?? TripTimeZone.home
+                    if homeZone.identifier != TimeZone.current.identifier {
+                        LabeledContent("Home time zone") {
+                            HStack(spacing: 8) {
+                                Text(TripTimeZone.displayName(homeZone))
+                                    .foregroundStyle(.secondary)
+                                Button("Use \(TripTimeZone.displayName(.current))") {
+                                    homeTimeZoneID = TimeZone.current.identifier
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                }
                 #endif
-            } header: {
-                Text("Planner")
             }
     }
     #if BANANA_MODULE_WORKOUTS
@@ -1058,8 +1355,6 @@ struct SettingsView: View {
             Section {
                 if health.isImporting {
                     LabeledContent("Importing health data") { ProgressView() }
-                } else if !health.hasData {
-                    Text("No health data imported").foregroundStyle(.secondary)
                 }
                 if health.hasData {
                     LabeledContent("Imported workouts", value: "\(WorkoutEntry.merge(summaries: [], health: health.workouts).count)")
@@ -1067,7 +1362,7 @@ struct SettingsView: View {
                 NavigationLink {
                     WorkoutCleanupView()
                 } label: {
-                    Text("Workout cleanup")
+                    Text("Workout Cleanup")
                 }
                 Button {
                     Task { await health.connect() }
@@ -1080,15 +1375,6 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(health.isImporting)
-                #if os(iOS)
-                Button {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                } label: {
-                    Label { Text("Open iOS Settings").foregroundStyle(Color.primary) } icon: { Image(systemName: "gear") }
-                }
-                #endif
             } header: {
                 Text("Apple Health")
             } footer: {
@@ -1102,14 +1388,37 @@ struct SettingsView: View {
     #endif
     #if BANANA_MODULE_PODCASTS
     private var watchSection: some View {
-        Section {
+        let watchConnected = phoneStatus.isWatchConnected
+        let watchStatusText = watchConnected ? phoneStatus.watchLine : "Not connected"
+        return Section("Podcast Downloads") {
             Picker("Audio quality", selection: $settings.watchAudioQuality) {
                 ForEach(WatchAudioQuality.allCases) { quality in
                     Text(quality.label).tag(quality)
                 }
             }
             if !DeviceRole.current.isHub {
-                LabeledContent("Status", value: phoneStatus.watchLine)
+                LabeledContent("Status") {
+                    HStack(spacing: DS.Space.xs + 2) {
+                        StatusDot(status: watchConnected ? .ok : .off)
+                        Text(watchStatusText)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                #if os(macOS)
+                LabeledContent("Sync via iPhone") {
+                    Button(watchTransferRequested ? "Requested" : "Sync Now") {
+                        HubStatusStore.shared.request(.watchResync)
+                        watchTransferRequested = true
+                    }
+                    .disabled(!watchConnected || watchTransferRequested)
+                }
+                .id("watch.transfer")
+                .task(id: watchTransferRequested) {
+                    guard watchTransferRequested else { return }
+                    try? await Task.sleep(for: .seconds(3))
+                    watchTransferRequested = false
+                }
+                #else
                 Button {
                     HubStatusStore.shared.request(.watchResync)
                     ToastCenter.shared.notify("Watch transfer requested")
@@ -1117,14 +1426,11 @@ struct SettingsView: View {
                     Label("Request transfer from iPhone", systemImage: "iphone")
                 }
                 .id("watch.transfer")
+                #endif
             }
             #if os(iOS)
             if DeviceRole.current.isHub { watchTransfer.id("watch.transfer") }
             #endif
-        } footer: {
-            if !DeviceRole.current.isHub {
-                Text("Open Banana on your iPhone to send downloads to Apple Watch.")
-            }
         }
     }
 
@@ -1151,8 +1457,14 @@ struct SettingsView: View {
     #endif
     #endif
     @ViewBuilder private var diagnosticsSection: some View {
-            Section {
-                NavigationLink("Diagnostics") { PlaybackLogView() }
+            Section("Analytics & Diagnostics") {
+                if Telemetry.shared.canSend {
+                    Toggle("Share analytics & crash reports", isOn: $sharesUsage)
+                        .onChange(of: sharesUsage) { _, on in if !on { Telemetry.shared.turnedOff(); DiagnosticReports.shared.turnedOff(); ProblemReporter.shared.turnedOff() } }
+                        .accessibilityIdentifier("settings.shareUsage")
+                }
+                NavigationLink("Diagnostic Logs") { PlaybackLogView() }
+                NavigationLink("Calendar Diagnostics") { CalendarDiagnosticsView() }
                 if !problemReporter.pendingUserReports.isEmpty {
                     NavigationLink {
                         PendingProblemReportsView()
@@ -1164,23 +1476,46 @@ struct SettingsView: View {
             }
             .task { await problemReporter.refreshPendingUserReports() }
     }
+
     @ViewBuilder private var privacySection: some View {
-        Section("Privacy & terms") {
-            if Telemetry.shared.canSend {
-                Toggle("Share usage", isOn: $sharesUsage)
-                    .onChange(of: sharesUsage) { _, on in if !on { Telemetry.shared.turnedOff(); DiagnosticReports.shared.turnedOff(); ProblemReporter.shared.turnedOff() } }
-                    .accessibilityIdentifier("settings.shareUsage")
+        Section("Legal") {
+            externalLinkRow("Privacy Policy", destination: Telemetry.privacyURL)
+            externalLinkRow("Terms of Use", destination: Telemetry.termsURL)
+            NavigationLink("Acknowledgements") {
+                Form { creditsSection }
+                    .settingsFormStyle()
+                    .navigationTitle("Acknowledgements")
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
             }
-            Link("Privacy Policy", destination: Telemetry.privacyURL)
-            Link("Terms", destination: Telemetry.termsURL)
+            .id("about.credits")
         }
+    }
+
+    private func externalLinkRow(_ title: String, destination: URL) -> some View {
+        Link(destination: destination) {
+            HStack {
+                Text(title)
+                    .foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            #if os(iOS)
+            .frame(minHeight: DS.Row.minHeight)
+            #endif
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder private var creditsSection: some View {
             ForEach(Credits.groups) { group in
                 Section(group.title) {
                     ForEach(group.entries) { entry in
-                        Link(entry.title, destination: entry.url)
+                        externalLinkRow(entry.title, destination: entry.url)
                     }
                 }
             }
@@ -1193,14 +1528,33 @@ struct SettingsView: View {
         return "\(short) (\(build))"
     }
 
-    private var versionsSection: some View {
+    #if os(macOS)
+    private var macAboutHeader: some View {
+        VStack(spacing: 10) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 68, height: 68)
+                .accessibilityHidden(true)
+            VStack(spacing: 2) {
+                Text("Banana")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("Version \(Self.bundleVersion)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+    #endif
+
+    @ViewBuilder private var versionsSection: some View {
+        #if os(iOS)
         Section {
             LabeledContent("This \(DeviceRole.current.name)", value: Self.bundleVersion)
-            #if os(iOS)
             #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
-            if !DeviceRole.current.isHub {
-                EmptyView()
-            } else if let watch = connectivity.watchVersion {
+            if DeviceRole.current.isHub, let watch = connectivity.watchVersion {
                 LabeledContent("Apple Watch", value: watch)
                 if watch != Self.bundleVersion {
                     Label {
@@ -1210,21 +1564,20 @@ struct SettingsView: View {
                     }
                     .font(.footnote)
                 }
-            } else {
-                LabeledContent("Apple Watch", value: "Not reported yet")
-                    .foregroundStyle(.secondary)
             }
-            #endif
             #endif
         } header: {
             Text("Versions")
         }
+        #else
+        EmptyView()
+        #endif
     }
 
     @ViewBuilder private var availabilitySection: some View {
         Section {
             if !calendarWriteBack.calendarAuthorized {
-                Text("Connect Google Calendar in Accounts & calendars.")
+                Text("Connect a Google account in Accounts.")
                     .foregroundStyle(.secondary)
             } else if calendarWriteBack.writableCalendars.isEmpty {
                 Text("No writable calendars available")
@@ -1233,10 +1586,38 @@ struct SettingsView: View {
                 legacyAdoptionRows
                 writeBackControls
             }
-        } header: {
-            Text("Busy blocks")
         } footer: {
             Text("Banana never edits events it didn\u{2019}t create.")
+        }
+        if calendarWriteBack.calendarAuthorized && !calendarWriteBack.writableCalendars.isEmpty && calendarWriteBack.enabled {
+            Section {
+                #if os(macOS)
+                LabeledContent("Busy blocks") {
+                    Button("Rebuild…") {
+                        confirmPurge = true
+                    }
+                    .accessibilityIdentifier("settings.rebuildBusyBlocks")
+                    .disabled(!calendarWriteBack.adoptionPermitsWriting || calendarWriteBack.rebuilding)
+                }
+                #else
+                Button("Rebuild Busy Blocks…") {
+                    confirmPurge = true
+                }
+                .accessibilityIdentifier("settings.rebuildBusyBlocks")
+                .disabled(!calendarWriteBack.adoptionPermitsWriting || calendarWriteBack.rebuilding)
+                #endif
+            }
+            .confirmationDialog("Rebuild busy blocks?", isPresented: $confirmPurge,
+                                titleVisibility: .visible) {
+                Button("Remove and Rewrite", role: .destructive) {
+                    Task {
+                        await calendarWriteBack.purgeMarkedBlocks()
+                        occurrences.requestRecompute(reason: "busy blocks rebuilt")
+                    }
+                }
+            } message: {
+                Text("Removes every busy block Banana has written, on every calendar, then writes them again from your current schedule. For a moment that time is bookable.")
+            }
         }
     }
 
@@ -1255,9 +1636,9 @@ struct SettingsView: View {
                     occurrences.requestRecompute(reason: "legacy blocks adopted")
                 }
             } label: {
-                Label("Take them over", systemImage: "checkmark.circle")
+                Label("Take Over Blocks", systemImage: "checkmark.circle")
             }
-            Button("Skip — leave them as they are", role: .destructive) {
+            Button("Skip", role: .destructive) {
                 calendarWriteBack.skipLegacyAdoption()
                 occurrences.requestRecompute(reason: "legacy adoption skipped")
             }
@@ -1289,31 +1670,6 @@ struct SettingsView: View {
         let labels = TaskCalendarChoice.labels(calendars.map { ($0.id, $0.title, $0.sourceTitle) }) {
             GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0
         }
-        Picker("Task details calendar", selection: Binding(
-            get: { calendarWriteBack.liveCalendarID },
-            set: { id in
-                calendarWriteBack.selectLiveCalendar(id)
-                if calendarWriteBack.enabled {
-                    occurrences.requestRecompute(reason: "write-back calendar changed")
-                }
-            }
-        )) {
-            Text("Hide task titles everywhere")
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .tag(String?.none)
-            ForEach(calendars) { calendar in
-                let label = labels[calendar.id] ?? calendar.displayName
-                Text(verbatim: TaskCalendarChoice.wrappingLabel(label))
-                    .lineLimit(nil)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(Text(verbatim: label))
-                    .tag(String?.some(calendar.id))
-            }
-        }
-        .pickerStyle(.inline)
-        .accessibilityIdentifier("settings.taskDetailsCalendar")
-
         Toggle(isOn: Binding(
             get: { calendarWriteBack.enabled },
             set: { enabled in
@@ -1326,41 +1682,52 @@ struct SettingsView: View {
                 }
             }
         )) {
-            Text("Busy blocks")
+            Text("Copy busy blocks to calendars")
         }
         .confirmationDialog("Turn off busy blocks?", isPresented: $confirmDisableWriteBack,
                             titleVisibility: .visible) {
-            Button("Turn off and remove Banana’s blocks", role: .destructive) {
+            Button("Turn Off and Remove Blocks", role: .destructive) {
                 calendarWriteBack.setEnabled(false)
             }
         } message: {
             Text("Every busy block Banana wrote is removed from your calendars, on every device’s behalf. That time becomes bookable.")
         }
 
-        if calendarWriteBack.enabled {
-            DisclosureGroup(isExpanded: $choosingBusyCalendars) {
-                WriteBackCalendarPicker()
-            } label: {
-                Text("Calendars receiving busy blocks")
-            }
-
-            Button {
-                confirmPurge = true
-            } label: {
-                Text("Rebuild busy blocks")
-            }
-            .accessibilityIdentifier("settings.rebuildBusyBlocks")
-            .disabled(!calendarWriteBack.adoptionPermitsWriting || calendarWriteBack.rebuilding)
-            .confirmationDialog("Rebuild busy blocks?", isPresented: $confirmPurge,
-                                titleVisibility: .visible) {
-                Button("Remove and rewrite", role: .destructive) {
-                    Task {
-                        await calendarWriteBack.purgeMarkedBlocks()
-                        occurrences.requestRecompute(reason: "busy blocks rebuilt")
-                    }
+        Picker("Show task titles in", selection: Binding(
+            get: { calendarWriteBack.liveCalendarID },
+            set: { id in
+                calendarWriteBack.selectLiveCalendar(id)
+                if calendarWriteBack.enabled {
+                    occurrences.requestRecompute(reason: "write-back calendar changed")
                 }
-            } message: {
-                Text("Removes every busy block Banana has written, on every calendar, then writes them again from your current schedule. For a moment that time is bookable.")
+            }
+        )) {
+            Text("None")
+                .tag(String?.none)
+            ForEach(calendars) { calendar in
+                let label = labels[calendar.id] ?? calendar.displayName
+                Text(verbatim: TaskCalendarChoice.wrappingLabel(label))
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(Text(verbatim: label))
+                    .tag(String?.some(calendar.id))
+            }
+        }
+        #if os(iOS)
+        .pickerStyle(.navigationLink)
+        #else
+        .pickerStyle(.menu)
+        #endif
+        .accessibilityIdentifier("settings.taskDetailsCalendar")
+
+        if calendarWriteBack.enabled {
+            NavigationLink("Calendars") {
+                Form { WriteBackCalendarPicker() }
+                    .settingsFormStyle()
+                    .navigationTitle("Calendars")
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
             }
 
             Toggle(isOn: $smart.settings.reserveTaskTime) {
@@ -1376,30 +1743,177 @@ struct SettingsView: View {
 
     @ViewBuilder private var permissionsSection: some View {
         Section {
-            ForEach(setup.checklist.rows) { row in
+            ForEach(setup.checklist.rows.filter { row in
+                #if os(macOS)
+                row.item != .calendar
+                #else
+                true
+                #endif
+            }) { row in
                 permissionRow(for: row)
                     .id("permission." + permissionTitle(for: row.item))
             }
+            #if os(macOS)
+            macVoicePermissionRows
+            #endif
         } header: {
             if !DeviceRole.current.isHub { Text("This \(DeviceRole.current.name)") }
         }
-        .task { await onboarding.refresh() }
+        .task {
+            await onboarding.refresh()
+            #if os(macOS)
+            refreshMacVoicePermissions()
+            #endif
+        }
+        .onChange(of: scenePhase) { _, phase in
+            #if os(macOS)
+            if phase == .active { refreshMacVoicePermissions() }
+            #endif
+        }
         if !DeviceRole.current.isHub { phoneStatusSection }
     }
+
+    #if os(macOS)
+    private func refreshMacVoicePermissions() {
+        macMicrophoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        macAccessibilityGranted = AXIsProcessTrusted()
+        macSystemAudioGranted = CGPreflightScreenCaptureAccess()
+    }
+
+    @ViewBuilder private var macVoicePermissionRows: some View {
+        macSystemPermissionRow(
+            title: "Microphone",
+            detail: "Dictation and voice notes",
+            symbol: "mic.fill",
+            granted: macMicrophoneStatus == .authorized,
+            actionTitle: macMicrophoneStatus == .notDetermined ? "Allow" : "Open Settings…"
+        ) {
+            if macMicrophoneStatus == .notDetermined {
+                Task {
+                    _ = await AVCaptureDevice.requestAccess(for: .audio)
+                    refreshMacVoicePermissions()
+                }
+            } else {
+                MacPermissionGuide.shared.show(onboarding: onboarding, selected: .microphone)
+            }
+        }
+        #if BANANA_FEATURE_VOICE
+        if MacVoiceCapabilities.supportsSystemWideDictation {
+            macSystemPermissionRow(
+                title: "Accessibility",
+                detail: "System-wide dictation shortcut",
+                symbol: "accessibility",
+                granted: macAccessibilityGranted,
+                actionTitle: "Open Settings…"
+            ) {
+                MacPermissionGuide.shared.show(onboarding: onboarding, selected: .accessibility)
+            }
+        }
+        #if BANANA_MODULE_NOTES
+        macSystemPermissionRow(
+            title: "Meeting Audio",
+            detail: "Capture audio from other participants",
+            symbol: "speaker.wave.2.fill",
+            granted: macSystemAudioGranted,
+            actionTitle: "Open Settings…"
+        ) {
+            MacPermissionGuide.shared.show(onboarding: onboarding, selected: .systemAudio)
+        }
+        #endif
+        #endif
+    }
+
+    private func macSystemPermissionRow(
+        title: String,
+        detail: String,
+        symbol: String,
+        granted: Bool,
+        actionTitle: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
+            : AnyLayout(HStackLayout(spacing: DS.Space.m))
+        return layout {
+            HStack(spacing: DS.Space.m) {
+                Image(systemName: symbol)
+                    .foregroundStyle(.secondary)
+                    .frame(width: DS.Row.iconTile, height: DS.Row.iconTile)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            if granted {
+                HStack(spacing: DS.Space.xs + 2) {
+                    StatusDot(status: .ok)
+                    Text("Allowed").foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(title) allowed")
+            } else {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+    #endif
 
     private var phoneStatus: PhoneStatusText { PhoneStatusText(status: hubStatus.status) }
 
     @ViewBuilder private var phoneStatusSection: some View {
         let text = phoneStatus
         Section {
-            if modules.fitnessEligible { LabeledContent("Apple Health", value: text.healthLine) }
-            LabeledContent("Alarms", value: text.alarmsLine)
-            LabeledContent("Notifications", value: text.notificationsLine)
-            LabeledContent("Apple Watch", value: text.watchLine)
+            if modules.fitnessEligible {
+                phonePermissionRow(
+                    title: "Apple Health",
+                    symbol: "heart.fill",
+                    allowed: hubStatus.status.healthConnected == true,
+                    status: hubStatus.status.healthConnected == true ? "Allowed" : "Not allowed"
+                )
+            }
+            phonePermissionRow(
+                title: "Alarms",
+                symbol: "alarm.fill",
+                allowed: hubStatus.status.alarmsAllowed == true,
+                status: hubStatus.status.alarmsAllowed == true ? "Allowed" : (hubStatus.status.alarmsAllowed == false ? "Not allowed" : "Not reported")
+            )
+            phonePermissionRow(
+                title: "Notifications",
+                symbol: "bell.badge.fill",
+                allowed: hubStatus.status.notificationsAllowed == true,
+                status: text.notificationsLine
+            )
+            if text.watchLine != "Not reported yet" {
+                phonePermissionRow(
+                    title: "Apple Watch",
+                    symbol: "applewatch",
+                    allowed: true,
+                    status: text.watchLine
+                )
+            }
         } header: {
             Text("Your iPhone")
         } footer: {
-            Text("Change them on your iPhone.")
+            Text("Manage iPhone permissions in Settings on your iPhone.")
+        }
+    }
+
+    private func phonePermissionRow(title: String, symbol: String, allowed: Bool, status: String) -> some View {
+        HStack(spacing: DS.Space.m) {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .frame(width: DS.Row.iconTile, height: DS.Row.iconTile)
+                .accessibilityHidden(true)
+            Text(title)
+            Spacer(minLength: DS.Space.s)
+            HStack(spacing: DS.Space.xs + 2) {
+                StatusDot(status: allowed ? .ok : .off)
+                Text(status).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -1455,19 +1969,26 @@ struct SettingsView: View {
                 Button("Open Health") {
                     if let url = URL(string: "x-apple-health://") { openURL(url) }
                 }
+                #if os(macOS)
+                .buttonStyle(.bordered)
+                #else
                 .buttonStyle(.secondary)
+                #endif
             case .openSettings:
-                Button("Open Settings") {
-                    #if os(macOS)
+                #if os(macOS)
+                Button(settings != .app ? "Open Settings…" : "Open Settings") {
                     if settings != .app { MacPermissionGuide.shared.show(onboarding: onboarding, selected: settings) }
                     else { openURL(settings.url) }
-                    #else
+                }
+                .buttonStyle(.bordered)
+                #else
+                Button("Open Settings") {
                     openURL(settings.url)
-                    #endif
                 }
                 .buttonStyle(.secondary)
+                #endif
             case .connect:
-                Button(accountAction ?? "Connect") {
+                Button(accountAction ?? "Allow") {
                     Task {
                         await connectPermission(item)
                         if item == .calendar { return }
@@ -1480,7 +2001,11 @@ struct SettingsView: View {
                         }
                     }
                 }
+                #if os(macOS)
+                .buttonStyle(.bordered)
+                #else
                 .buttonStyle(.secondary)
+                #endif
             }
         }
     }
@@ -1566,48 +2091,71 @@ struct SettingsView: View {
     @ViewBuilder private var bananaAccountSection: some View {
         if BananaService.isAvailable, bananaAccount.isSignedIn {
             Section {
-                LabeledContent("Calendar changes", value: bananaAccount.updatesAreInstant ? "Instant" : "Every 2 minutes")
-                    .accessibilityIdentifier("settings.bananaAccount.updates")
+                #if os(macOS)
+                HStack(spacing: DS.Space.m) {
+                    StatusDot(status: .ok)
+                    Text("Signed in")
+                    Spacer(minLength: DS.Space.s)
+                    Button("Sign Out") { confirmingSignOut = true }
+                        .disabled(bananaAccount.working)
+                        .accessibilityIdentifier("settings.bananaAccount.signOut")
+                }
+                #endif
                 if SpaceSyncFlag.isOn {
                     CloudHistoryNotice()
                     MigrationProgressLine()
                 }
                 if SpaceSyncFlag.isOn, spaceQuestions.engineRunning, SpaceSyncQuestions.appliesToBuild() {
-                    Toggle("Sync Health", isOn: Binding(get: { spaceQuestions.consentShown },
-                                                        set: { spaceQuestions.setConsent($0) }))
+                    Toggle("Sync health data", isOn: Binding(get: { spaceQuestions.consentShown },
+                                                            set: { spaceQuestions.setConsent($0) }))
                         .disabled(spaceQuestions.sending)
                         .accessibilityIdentifier("settings.bananaAccount.healthSync")
                 } else if SpaceSyncFlag.isOn, spaceQuestions.declinedChange != nil {
-                    Button("Sync this device") { spaceQuestions.askAgain() }
+                    #if os(macOS)
+                    LabeledContent("Cloud sync") {
+                        Button("Sync This Device") { spaceQuestions.askAgain() }
+                            .accessibilityIdentifier("settings.bananaAccount.syncDevice")
+                    }
+                    #else
+                    Button("Sync This Device") { spaceQuestions.askAgain() }
                         .accessibilityIdentifier("settings.bananaAccount.syncDevice")
+                    #endif
                 }
-                Button("Sign out") { confirmingSignOut = true }
+                #if os(macOS)
+                LabeledContent("Account deletion") {
+                    Button("Delete Account…", role: .destructive) { confirmingAccountDelete = true }
+                        .disabled(bananaAccount.working)
+                        .accessibilityIdentifier("settings.bananaAccount.delete")
+                }
+                #else
+                Button("Sign Out") { confirmingSignOut = true }
                     .disabled(bananaAccount.working)
                     .accessibilityIdentifier("settings.bananaAccount.signOut")
-                    .confirmationDialog("Sign out of Banana?", isPresented: $confirmingSignOut,
-                                        titleVisibility: .visible) {
-                        Button("Sign out, on every device", role: .destructive) {
-                            Task { await bananaAccount.signOut() }
-                        }
-                    }
-                Button("Delete account", role: .destructive) { confirmingAccountDelete = true }
+                Button("Delete Account…", role: .destructive) { confirmingAccountDelete = true }
                     .disabled(bananaAccount.working)
                     .accessibilityIdentifier("settings.bananaAccount.delete")
+                #endif
                 if let error = bananaAccount.lastError {
                     Text(error)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DS.Palette.danger)
                 }
             } header: {
-                Text("Banana account")
+                Text("Banana Account")
+            }
+            .confirmationDialog("Sign out of Banana?", isPresented: $confirmingSignOut,
+                                titleVisibility: .visible) {
+                Button("Sign Out on All Devices", role: .destructive) {
+                    Task { await bananaAccount.signOut() }
+                }
             }
             .confirmationDialog("Delete your Banana account?", isPresented: $confirmingAccountDelete,
                                 titleVisibility: .visible) {
-                Button("Delete account", role: .destructive) {
+                Button("Delete Account", role: .destructive) {
                     Task { _ = await bananaAccount.deleteAccount() }
                 }
             } message: {
-                Text("Confirm by signing in with Google.")
+                Text("This permanently deletes your Banana account and synced data. You\u{2019}ll confirm by signing in with Google.")
             }
             .task { await bananaAccount.refresh() }
         } else if needsBananaSignIn, let email = googleCalendar.accounts.first?.email {
@@ -1616,8 +2164,12 @@ struct SettingsView: View {
                     StatusDot(status: .attention)
                     Text("Signed out")
                     Spacer(minLength: DS.Space.s)
-                    Button("Sign in") { reconnect(email) }
+                    Button("Sign In") { reconnect(email) }
+                        #if os(macOS)
+                        .buttonStyle(.borderedProminent)
+                        #else
                         .buttonStyle(.secondary)
+                        #endif
                         .disabled(googleCalendar.isWorking || bananaAccount.working)
                         .accessibilityIdentifier("settings.bananaAccount.signIn")
                 }
@@ -1628,7 +2180,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.bananaAccount.error")
                 }
             } header: {
-                Text("Banana account")
+                Text("Banana Account")
             }
         }
     }
@@ -1662,7 +2214,7 @@ private struct MailOvernightDraftSettingsSection: View {
     @ObservedObject private var drafts = MailOvernightDraftScheduler.shared
 
     var body: some View {
-        Section("Reply drafts") {
+        Section("Reply Drafts") {
             Toggle("Prepare reply drafts overnight", isOn: Binding(
                 get: { drafts.enabled },
                 set: { drafts.setEnabled($0) }
@@ -1766,6 +2318,9 @@ struct SettingsResultLabel: View {
                 .accessibilityHidden(true)
         }
         .labelStyle(.titleAndIcon)
+        #if os(iOS)
+        .frame(minHeight: DS.Row.minHeight)
+        #endif
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: ([result.page.title] + result.matches).joined(separator: ", ")))
@@ -1781,10 +2336,10 @@ struct TravelSettingsView: View {
     var body: some View {
         Form {
             TravelLocationsSection()
-            Section {
-                Picker("Usually by", selection: $smart.settings.transitMode) {
+            Section("Directions") {
+                Picker("Travel mode", selection: $smart.settings.transitMode) {
                     ForEach(TransitMode.allCases) { mode in
-                        Label(mode.label, systemImage: mode.systemImage).tag(mode)
+                        Text(mode.label).tag(mode)
                     }
                 }
                 .id("travel.mode")
@@ -1794,45 +2349,34 @@ struct TravelSettingsView: View {
                     Text("Google Maps").tag(MapsProvider?.some(.google))
                 }
                 .id("travel.directions")
-                Toggle("Walk short trips", isOn: $smart.settings.walkShortTrips)
+                Toggle("Walk trips under \(PlaceDistance.text(Double(smart.settings.walkShortTripMeters)))", isOn: $smart.settings.walkShortTrips)
                     .id("travel.walk")
-            } header: {
-                Text("Directions")
-            } footer: {
-                if smart.settings.walkShortTrips {
-                    Text("Walk for trips under \(PlaceDistance.text(Double(smart.settings.walkShortTripMeters))).")
-                }
             }
             Section {
-                NavigationLink {
-                    SavedPlacesView()
-                } label: {
-                    LabeledContent("Saved places", value: smart.settings.savedPlaces.count.formatted())
-                }
-                .id("travel.places")
-            }
-            Section {
-                Toggle("Block travel time", isOn: $smart.settings.blockTravelTime)
-                    .disabled(!calendarWriteBack.enabled)
-                    .id("travel.block")
-            } footer: {
-                if !calendarWriteBack.enabled { Text("Turn on Busy blocks in Calendar to block travel time.") }
-            }
-            #if BANANA_FEATURE_TRIP_LEARNING
-            Section {
+                #if BANANA_FEATURE_TRIP_LEARNING
                 learnFromTripsRow.id("travel.learning")
                 if smart.settings.learnedTravel.tripsLearned > 0 {
                     Text(learnedSummary)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                #endif
+                Toggle("Block travel time", isOn: $smart.settings.blockTravelTime)
+                    .disabled(!calendarWriteBack.enabled)
+                    .id("travel.block")
+            } header: {
+                Text("Travel Time")
+            } footer: {
+                if !calendarWriteBack.enabled {
+                    Text("Turn on Busy Blocks in Calendar to block travel time.")
+                }
             }
-            #endif
         }
         .settingsFormStyle()
-        .shellBottomBarClearance()
         .navigationTitle("Travel")
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 
     #if BANANA_FEATURE_TRIP_LEARNING
@@ -1873,6 +2417,30 @@ struct TravelSettingsView: View {
 
 }
 
+#if os(macOS)
+private struct MacSettingsWindowChrome: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.apply() }
+
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+
+        func apply() {
+            DispatchQueue.main.async { [weak self] in
+                guard let window = self?.window,
+                      window.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" else { return }
+                if window.toolbarStyle != .unified {
+                    window.toolbarStyle = .unified
+                }
+            }
+        }
+    }
+}
+#endif
+
 extension View {
     @ViewBuilder func settingsFormStyle() -> some View {
         #if os(macOS)
@@ -1881,7 +2449,7 @@ extension View {
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         #else
-        self.readableColumn().formControls()
+        self.readableColumn().formControls().shellBottomBarClearance()
         #endif
     }
 }
@@ -1891,46 +2459,52 @@ private struct PendingProblemReportsView: View {
     @State private var retrying: Set<String> = []
 
     var body: some View {
-        List {
+        Group {
             if reporter.pendingUserReports.isEmpty {
                 ContentUnavailableView("No Unsent Reports", systemImage: "checkmark.circle")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ForEach(reporter.pendingUserReports) { report in
-                    VStack(alignment: .leading, spacing: DS.Space.s) {
-                        Text(report.note.isEmpty ? report.page.capitalized : report.note)
-                            .lineLimit(3)
-                        HStack(spacing: DS.Space.s) {
-                            Text(report.status == .refused ? "Refused by server" : "Waiting to send")
-                                .foregroundStyle(report.status == .refused ? .red : .secondary)
-                            Text(report.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                .foregroundStyle(.secondary)
-                        }
-                        .font(.footnote)
-                        HStack(spacing: DS.Space.m) {
-                            Button("Retry") {
-                                Task { await retry(report.id) }
-                            }
-                            .buttonStyle(.bordered)
-                            .accessibilityIdentifier("settings.unsentReports.retry")
-                            Button("Edit") {
-                                Task {
-                                    if let full = await reporter.userReport(id: report.id) {
-                                        ProblemReportCenter.shared.reopen(full)
-                                    }
+                Form {
+                    ForEach(reporter.pendingUserReports) { report in
+                        Section {
+                            VStack(alignment: .leading, spacing: DS.Space.s) {
+                                Text(report.note.isEmpty ? report.page.capitalized : report.note)
+                                    .lineLimit(3)
+                                HStack(spacing: DS.Space.s) {
+                                    Text(report.status == .refused ? "Refused by server" : "Waiting to send")
+                                        .foregroundStyle(report.status == .refused ? .red : .secondary)
+                                    Text(report.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                        .foregroundStyle(.secondary)
                                 }
+                                .font(.footnote)
+                                HStack(spacing: DS.Space.m) {
+                                    Button("Retry") {
+                                        Task { await retry(report.id) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityIdentifier("settings.unsentReports.retry")
+                                    Button("Edit") {
+                                        Task {
+                                            if let full = await reporter.userReport(id: report.id) {
+                                                ProblemReportCenter.shared.reopen(full)
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityIdentifier("settings.unsentReports.reopen")
+                                    Button("Delete", role: .destructive) {
+                                        Task { await reporter.discard(id: report.id) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityIdentifier("settings.unsentReports.delete")
+                                }
+                                .disabled(retrying.contains(report.id))
                             }
-                            .buttonStyle(.bordered)
-                            .accessibilityIdentifier("settings.unsentReports.reopen")
-                            Button("Delete", role: .destructive) {
-                                Task { await reporter.discard(id: report.id) }
-                            }
-                            .buttonStyle(.bordered)
-                            .accessibilityIdentifier("settings.unsentReports.delete")
+                            .padding(.vertical, DS.Space.xs)
                         }
-                        .disabled(retrying.contains(report.id))
                     }
-                    .padding(.vertical, DS.Space.xs)
                 }
+                .settingsFormStyle()
             }
         }
         .navigationTitle("Unsent Reports")

@@ -153,10 +153,10 @@ struct MailConversationContent: View {
         self.titleMenu = titleMenu
         self.isShown = isShown
         _navigation = ObservedObject(wrappedValue: session.navigation)
-        if let place = reader.resumeAfterResize, let message = place.message {
-            _position = State(initialValue: ScrollPosition(id: message, anchor: UnitPoint(x: 0.5, y: place.progress)))
+        if reader.scrollOffset > 0 {
+            _position = State(initialValue: ScrollPosition(y: reader.scrollOffset))
         } else {
-            _position = State(initialValue: ScrollPosition(idType: MailMessageID.self, y: reader.scrollOffset))
+            _position = State(initialValue: ScrollPosition(edge: .top))
         }
     }
 
@@ -202,7 +202,17 @@ struct MailConversationContent: View {
 
     var body: some View {
         let threadID = reader.id
-        ScrollViewReader { proxy in
+        VStack(spacing: 0) {
+            #if BANANA_AI
+            if isShown {
+                MailOvernightThreadBanner(
+                    session: session,
+                    conversation: reader.id,
+                    isComposerOpen: navigation.composer?.answers == reader.id
+                )
+            }
+            #endif
+            ScrollViewReader { proxy in
             ScrollView {
                 if reader.isWaitingForContent {
                     ProgressView("Loading message…")
@@ -259,7 +269,6 @@ struct MailConversationContent: View {
                                     }
                             }
                         }
-                        .scrollTargetLayout()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(DS.Space.l)
@@ -293,7 +302,7 @@ struct MailConversationContent: View {
                         finding = false
                         match = nil
                         reader.focusedMessage = focusBeforeFind
-                        if let beforeFind { restore(beforeFind) }
+                        if let beforeFind { restore(beforeFind, using: proxy) }
                         beforeFind = nil
                         focusBeforeFind = nil
                     }
@@ -311,7 +320,10 @@ struct MailConversationContent: View {
                 showAnswered(proxy)
             }
             .onAppear {
-                if isShown { reader.resumeAfterResize = nil }
+                if isShown, let place = reader.resumeAfterResize {
+                    reader.resumeAfterResize = nil
+                    DispatchQueue.main.async { restore(place, using: proxy) }
+                }
                 DispatchQueue.main.async { showAnswered(proxy) }
             }
             .onChange(of: navigation.composer?.answers) { _, _ in showAnswered(proxy) }
@@ -339,6 +351,7 @@ struct MailConversationContent: View {
                 MailThreadStepsState.shared.show(shown) { stepMessage(to: $0, proxy: proxy) }
             }
             .onDisappear { MailThreadStepsState.shared.clear(reader.id) }
+            }
         }
         .onChange(of: reader.id) { _, _ in
             finding = false
@@ -403,9 +416,9 @@ struct MailConversationContent: View {
         return composer.answers == reader.id
     }
 
-    private func restore(_ place: MailReadingPlace) {
+    private func restore(_ place: MailReadingPlace, using proxy: ScrollViewProxy) {
         if let message = place.message, reader.messages.contains(where: { $0.id == message }) {
-            position.scrollTo(id: message, anchor: UnitPoint(x: 0.5, y: place.progress))
+            proxy.scrollTo(message, anchor: UnitPoint(x: 0, y: place.progress))
         } else {
             position.scrollTo(y: place.offset)
         }
@@ -418,7 +431,7 @@ struct MailConversationContent: View {
             movedToReply = nil
             if let place = reader.returnAfterReply, session.navigation.composer?.answers != reader.id {
                 reader.returnAfterReply = nil
-                restore(place)
+                restore(place, using: proxy)
             }
             return
         }
@@ -653,11 +666,13 @@ struct MailReplyMenu: View {
             Button("Forward") { session.reply(.forward) }
         } label: {
             Image(systemName: "arrowshape.turn.up.left")
+                .foregroundStyle(.primary)
                 .frame(width: DS.Row.minHeight, height: DS.Mail.header)
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .tint(.primary)
         .fixedSize()
         .disabled(!session.allowsComposing)
         .accessibilityLabel("Reply")
@@ -1047,16 +1062,60 @@ struct MailMessageCard: View {
     }
 
     private var header: some View {
-        HStack(alignment: .senderLine, spacing: DS.Space.s) {
+        HStack(alignment: .top, spacing: DS.Space.s) {
             ViewThatFits(in: .horizontal) {
                 headerLines(.senderLineFull)
                 headerLines(.senderLineShort)
                 headerLines(.underSender)
             }
             if !actions.isEmpty {
+                let overflow = actions.filter { $0 != .reply && $0 != .showOriginal }
                 HStack(spacing: DS.Space.hair) {
-                    ForEach(actions, id: \.self) { action in
-                        actionControl(action)
+                    if actions.contains(.showOriginal), let layout {
+                        MailMessageOriginalButton(
+                            messageID: message.id.message,
+                            showsOriginal: layout == .original,
+                            toggle: toggleLayout
+                        )
+                    }
+                    if actions.contains(.reply), let reply {
+                        MailMessageReplyMenu(messageID: message.id.message, reply: reply)
+                    }
+                    if !overflow.isEmpty {
+                        Menu {
+                            if overflow.contains(.blockSender), let session {
+                                let ask = MailSenderBlockAsk(message: message, sender: message.senderAddress)
+                                let status = session.source.senderPolicyStatus(account: message.id.account, sender: message.senderAddress)
+                                let command = ask.command(status)
+                                Button {
+                                    session.block(command, for: ask)
+                                } label: {
+                                    Label(command.title, systemImage: command.icon)
+                                }
+                                .disabled(status.loading || !session.canPerform(.spam))
+                                .accessibilityIdentifier(command.quickIdentifier)
+                            }
+                            if overflow.contains(.reportSpam), let session {
+                                let state = session.commands.snapshot
+                                let spam = MailSpamCommand(inSpam: state.scope.place == .mailbox(.spam))
+                                Button(role: .destructive) {
+                                    session.act(spam.action)
+                                } label: {
+                                    Label(spam.title, systemImage: spam.icon)
+                                }
+                                .disabled(!state.canSpam)
+                                .accessibilityIdentifier(spam.quickIdentifier)
+                            }
+                        } label: {
+                            MailMessageHeaderActionLabel(symbol: "ellipsis", hovering: false)
+                        }
+                        #if os(macOS)
+                        .menuStyle(.borderlessButton)
+                        #endif
+                        .menuIndicator(.hidden)
+                        .tint(.primary)
+                        .fixedSize()
+                        .accessibilityLabel("More message actions")
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -1134,7 +1193,6 @@ struct MailMessageCard: View {
             }
         } label: {
             MailMessageSender(message: message)
-                .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight, alignment: .leading)
                 .contentShape(Rectangle())
         } primaryAction: {
             session?.askForDetails(toggles: false)
@@ -1334,6 +1392,7 @@ private struct MailMessageReplyMenu: View {
         .onHover { hovering = $0 }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .tint(.primary)
         .fixedSize()
         .accessibilityLabel("Reply to this message")
         .accessibilityIdentifier("mail.message.reply." + messageID)

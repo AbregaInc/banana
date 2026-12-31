@@ -276,29 +276,19 @@ struct FoodAmountControl<Focus: Hashable>: View {
     @ScaledMetric(relativeTo: .body) private var fieldWidth: CGFloat = 72
 
     var body: some View {
-        WrappingLayout(spacing: DS.Space.s, lineSpacing: DS.Space.xs, fitsWidth: true) {
-            if let title { Text(title).frame(minHeight: DS.Row.minHeight) }
+        #if os(macOS)
+        HStack(spacing: DS.Space.s) {
+            if let title {
+                Text(title)
+                Spacer(minLength: DS.Space.s)
+            }
             TextField("Amount", value: $amount.count, format: .number.precision(.fractionLength(0...2)))
-                .multilineTextAlignment(.leading)
+                .multilineTextAlignment(.trailing)
                 .font(.body.monospacedDigit())
                 .textFieldStyle(.roundedBorder)
-                .frame(width: min(fieldWidth, 168))
-                .frame(minHeight: DS.Row.minHeight)
-                #if os(iOS)
-                .keyboardType(.decimalPad)
-                #else
+                .frame(width: 56)
                 .labelsHidden()
-                #endif
                 .focused(focus, equals: field)
-                #if os(iOS)
-                .onChange(of: focus.wrappedValue == field) { _, focused in
-                    guard focused else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                        guard focus.wrappedValue == field else { return }
-                        UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
-                    }
-                }
-                #endif
                 .accessibilityLabel("Amount")
                 .accessibilityIdentifier("foodAmount.count")
             unitControl
@@ -306,8 +296,37 @@ struct FoodAmountControl<Focus: Hashable>: View {
                     onDecrement: { amount = FoodSearch.stepped(amount, by: -1) })
                 .labelsHidden()
                 .accessibilityIdentifier("foodAmount.stepper")
-                .frame(minHeight: DS.Row.minHeight)
         }
+        #else
+        LabeledContent(title ?? "Portion") {
+            HStack(spacing: DS.Space.s) {
+                TextField("Amount", value: $amount.count, format: .number.precision(.fractionLength(0...2)))
+                    .multilineTextAlignment(.center)
+                    .font(.body.monospacedDigit())
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(minWidth: 54, maxWidth: 80)
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .keyboardType(.decimalPad)
+                    .focused(focus, equals: field)
+                    .onChange(of: focus.wrappedValue == field) { _, focused in
+                        guard focused else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                            guard focus.wrappedValue == field else { return }
+                            UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
+                        }
+                    }
+                    .accessibilityLabel("Amount")
+                    .accessibilityIdentifier("foodAmount.count")
+                unitControl
+                Stepper("Amount", onIncrement: { amount = FoodSearch.stepped(amount, by: 1) },
+                        onDecrement: { amount = FoodSearch.stepped(amount, by: -1) })
+                    .labelsHidden()
+                    .accessibilityIdentifier("foodAmount.stepper")
+            }
+        }
+        #endif
     }
 
     @ViewBuilder private var unitControl: some View {
@@ -332,7 +351,11 @@ struct FoodAmountControl<Focus: Hashable>: View {
                     Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
                 }
                 .foregroundStyle(DS.Palette.quietText)
+                #if os(iOS)
                 .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+                #else
+                .frame(minHeight: 24)
+                #endif
                 .contentShape(Rectangle())
             }
             .menuIndicator(.hidden)
@@ -341,7 +364,7 @@ struct FoodAmountControl<Focus: Hashable>: View {
             .accessibilityValue(FoodSearch.unitName(amount.unit, serving: serving))
             .accessibilityIdentifier("foodAmount.unit")
         } else {
-            Text(name).foregroundStyle(.secondary).frame(minHeight: DS.Row.minHeight)
+            Text(name).foregroundStyle(DS.Palette.quietText)
         }
     }
 }

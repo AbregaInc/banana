@@ -32,11 +32,19 @@ struct SupplementDoseRow: View {
     var body: some View {
         HStack(spacing: DS.Space.m) {
             Button(action: onToggle) {
-                Image(systemName: isTaken ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
-                    .foregroundStyle(isTaken ? DS.Palette.success : .secondary)
+                if isTaken {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.title2)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.white, DS.Palette.success)
+                } else {
+                    Image(systemName: "circle")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                }
             }
             .iconButton()
+            .tint(.secondary)
             .accessibilityLabel(toggleAccessibilityLabel)
             Button(action: onEdit) {
                 HStack(spacing: DS.Space.m) {
@@ -50,7 +58,9 @@ struct SupplementDoseRow: View {
                     if status == .skipped {
                         Text("Skipped").font(.caption).foregroundStyle(.secondary)
                     }
+                    #if !os(macOS)
                     RowChevron()
+                    #endif
                 }
                 .contentShape(Rectangle())
             }
@@ -80,6 +90,15 @@ struct SupplementKindSection: View {
 
     var body: some View {
         Section {
+            #if os(macOS)
+            Picker("Type", selection: $kind) {
+                ForEach(SupplementSchedule.Kind.allCases, id: \.self) { kind in
+                    Text(kind.label).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("wellness.supplementKind")
+            #else
             Picker("Kind", selection: $kind) {
                 ForEach(SupplementSchedule.Kind.allCases, id: \.self) { kind in
                     Text(kind.label).tag(kind)
@@ -87,7 +106,10 @@ struct SupplementKindSection: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             .accessibilityIdentifier("wellness.supplementKind")
+            #endif
         }
     }
 }
@@ -100,7 +122,7 @@ struct SupplementWhenSection: View {
 
     var body: some View {
         Section("When") {
-            TimingFields(anchor: $anchor, time: $time, others: others)
+            TimingFields(anchor: $anchor, time: $time, others: others, modeLabel: "Schedule")
             Toggle("Reminder", isOn: $enabled)
         }
     }

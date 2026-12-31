@@ -90,15 +90,44 @@ enum DS {
     enum Palette {
         static let accent = Color.accentColor
         static let now = accent
-
-        static let success = Color.green
-        static let danger = Color.red
-        static let warning: Color = {
+        static let link: Color = {
             #if os(iOS)
-            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .systemYellow : UIColor(red: 0.69, green: 0.42, blue: 0, alpha: 1) })
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.30, green: 0.64, blue: 1.0, alpha: 1) : UIColor(red: 0.0, green: 0.38, blue: 0.80, alpha: 1) })
+            #elseif os(macOS)
+            Color(nsColor: .linkColor)
+            #else
+            Color.accentColor
+            #endif
+        }()
+
+        static let success: Color = {
+            #if os(iOS)
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .systemGreen : UIColor(red: 0.09, green: 0.48, blue: 0.20, alpha: 1) })
             #elseif os(macOS)
             Color(nsColor: NSColor(name: nil) {
-                $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow : NSColor(red: 0.69, green: 0.42, blue: 0, alpha: 1)
+                $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemGreen : NSColor(red: 0.09, green: 0.48, blue: 0.20, alpha: 1)
+            })
+            #else
+            Color.green
+            #endif
+        }()
+        static let danger: Color = {
+            #if os(iOS)
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 1.0, green: 0.42, blue: 0.40, alpha: 1) : UIColor(red: 0.78, green: 0.14, blue: 0.17, alpha: 1) })
+            #elseif os(macOS)
+            Color(nsColor: NSColor(name: nil) {
+                $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(red: 1.0, green: 0.42, blue: 0.40, alpha: 1) : NSColor(red: 0.78, green: 0.14, blue: 0.17, alpha: 1)
+            })
+            #else
+            Color.red
+            #endif
+        }()
+        static let warning: Color = {
+            #if os(iOS)
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .systemYellow : UIColor(red: 0.61, green: 0.36, blue: 0, alpha: 1) })
+            #elseif os(macOS)
+            Color(nsColor: NSColor(name: nil) {
+                $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow : NSColor(red: 0.61, green: 0.36, blue: 0, alpha: 1)
             })
             #else
             Color.yellow
@@ -150,12 +179,12 @@ enum DS {
         static let onAccent = Color.white
 
         static let separator = Color.primary.opacity(0.08)
-        static let gridHour = Color.primary.opacity(0.09)
-        static let gridHalfHour = Color.primary.opacity(0.035)
+        static let gridHour = Color.primary.opacity(0.12)
+        static let gridHalfHour = Color.primary.opacity(0.04)
         static let selection = Color.primary.opacity(0.08)
         static let todayWash = accent.opacity(Tint.wash)
 
-        private static let quiet = (light: UInt32(0x6C6C70), dark: UInt32(0x98989D),
+        private static let quiet = (light: UInt32(0x6C6C70), dark: UInt32(0xAEAEB2),
                                     lightHighContrast: UInt32(0x48484A), darkHighContrast: UInt32(0xC7C7CC))
 
         #if os(iOS)
@@ -246,7 +275,7 @@ enum DS {
         static let spineWidth: CGFloat = 3
         static let calendarDot: CGFloat = 5
         static let fill: Double = Tint.fill
-        static let quietFill: Double = Tint.wash + 0.02
+        static let quietFill: Double = 0.13
         static let twoLineMinHeight: CGFloat = 34
         static let mobileTimeMinHeight: CGFloat = 40
         static let detailMinHeight: CGFloat = 64
@@ -506,36 +535,69 @@ struct Monogram: View {
 
 struct KeyCap: View {
     let key: String
+    var emphasized = false
 
     var body: some View {
         Text(key)
             .font(DS.Typeface.keyCap)
-            .foregroundStyle(.secondary)
-            .frame(minWidth: 18, minHeight: 18)
-            .padding(.horizontal, key.count > 1 ? DS.Space.xs : 0)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.Radius.chip - 2, style: .continuous))
+            .tracking(key.count > 1 ? 0.5 : 0)
+            .foregroundStyle(emphasized ? Color.white.opacity(0.95) : Color.primary.opacity(0.76))
+            .frame(minWidth: 22, minHeight: 20)
+            .padding(.horizontal, key.count > 1 ? 6 : 4)
+            .background(
+                emphasized ? Color.white.opacity(0.18) : Color.primary.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+            )
             .overlay {
-                RoundedRectangle(cornerRadius: DS.Radius.chip - 2, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(emphasized ? Color.white.opacity(0.24) : Color.primary.opacity(0.14), lineWidth: 0.5)
             }
     }
 }
 
 struct KeyCombo: View {
     let combo: String
+    var emphasized = false
 
     struct Token: Equatable {
         let text: String
         let isSeparator: Bool
     }
 
+    private struct Part: Equatable {
+        let text: String
+        let isSeparator: Bool
+    }
+
+    private static func parts(_ combo: String) -> [Part] {
+        var grouped: [Part] = []
+        var buffer = ""
+        func flush() {
+            guard !buffer.isEmpty else { return }
+            grouped.append(Part(text: buffer, isSeparator: false))
+            buffer = ""
+        }
+        for token in tokens(combo) {
+            if token.isSeparator {
+                flush()
+                grouped.append(Part(text: token.text, isSeparator: true))
+            } else {
+                buffer.append(token.text)
+            }
+        }
+        flush()
+        return grouped
+    }
+
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(Array(Self.tokens(combo).enumerated()), id: \.offset) { _, token in
-                if token.isSeparator {
-                    Text(token.text).font(.caption).foregroundStyle(DS.Palette.quietText)
+        HStack(spacing: 4) {
+            ForEach(Array(Self.parts(combo).enumerated()), id: \.offset) { _, part in
+                if part.isSeparator {
+                    Text(part.text)
+                        .font(.caption)
+                        .foregroundStyle(emphasized ? Color.white.opacity(0.75) : DS.Palette.quietText)
                 } else {
-                    KeyCap(key: token.text)
+                    KeyCap(key: part.text, emphasized: emphasized)
                 }
             }
         }
@@ -593,8 +655,8 @@ struct StatValue: View {
         guard let space = trimmed.lastIndex(of: " ") else { return (trimmed, nil) }
         let unit = String(trimmed[trimmed.index(after: space)...])
         let value = String(trimmed[..<space]).trimmingCharacters(in: .whitespaces)
-        guard unit.contains(where: \.isLetter), !value.isEmpty,
-              value.contains(where: \.isNumber) else { return (trimmed, nil) }
+        guard unit.contains(where: \.isLetter), !unit.contains(where: \.isNumber),
+              !value.isEmpty, value.contains(where: \.isNumber) else { return (trimmed, nil) }
         return (value, unit)
     }
 
@@ -611,7 +673,7 @@ struct StatValue: View {
             if let label {
                 Text(label)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.Palette.quietText)
                     .lineLimit(1)
             }
             HStack(alignment: .firstTextBaseline, spacing: size == .hero ? DS.Space.xs : DS.Space.hair) {
@@ -621,7 +683,7 @@ struct StatValue: View {
                 if let unit, value != nil {
                     Text(unit)
                         .font(.system(size: (valueSize * 0.58).rounded(), weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DS.Palette.quietText)
                 }
             }
             .lineLimit(1)
@@ -629,7 +691,7 @@ struct StatValue: View {
             if let footnote {
                 Text(footnote)
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.Palette.quietText)
                     .lineLimit(1)
             }
         }

@@ -32,7 +32,6 @@ struct FitnessView: View {
                 if let entries { workoutsSection(WorkoutRemoval.visible(entries, hiding: toasts.hiddenIDs)) }
                 else { ProgressView() }
                 if Features.guidedPlans { plansSection }
-                if health.hasData { healthAccessSection }
             }
             .shellBottomBarClearance()
         }
@@ -41,7 +40,6 @@ struct FitnessView: View {
                              insets: EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)) {
                 ShellNavigation.shared.state.workouts = []
             }
-            .background(.background)
         }
         .pageNavigationTitle("Workouts")
         .navigationDestination(for: ShellState.WorkoutsRoute.self) { destination($0) }
@@ -50,7 +48,7 @@ struct FitnessView: View {
             ReviewToolbarItem(section: .workouts)
             ToolbarItem(placement: .automatic) { MoreMenu() }
         }
-        .bodySwitch()
+        .bodySwitch(title: "Workouts")
         .addListButton(identifier: "workouts.add")
         .refreshable { await health.refresh() }
         .task(id: key) {
@@ -148,8 +146,8 @@ struct FitnessView: View {
     }
 
     private func activeText(_ list: [WorkoutEntry]) -> String {
-        let minutes = Int(list.reduce(0) { $0 + $1.duration } / 60)
-        return minutes >= 120 ? String(format: "%.1f h", Double(minutes) / 60) : "\(minutes) min"
+        let minutes = list.reduce(0) { $0 + $1.duration } / 60
+        return DS.duration(minutes: minutes)
     }
 
     private func distanceText(_ list: [WorkoutEntry]) -> String? {
@@ -158,11 +156,9 @@ struct FitnessView: View {
     }
 
     private func stripStat(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value).font(.title3.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-            Text(label).font(.caption2).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
+        let parts = StatValue.split(value)
+        return StatValue(label: label, value: parts.value ?? value, unit: parts.unit, size: .tile, alignment: .center)
+            .frame(maxWidth: .infinity)
     }
 
     private func workoutsSection(_ all: [WorkoutEntry]) -> some View {
@@ -173,6 +169,7 @@ struct FitnessView: View {
                     .foregroundStyle(.secondary)
             } else {
                 summaryStrip(list)
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 ForEach(list) { entry in
                     WorkoutRow(entry: entry)
                         .listRowInsets(EdgeInsets())
@@ -200,7 +197,7 @@ struct FitnessView: View {
             }
         } header: {
             HStack {
-                Text(!filter.isEmpty ? "Matching workouts" : showAllWorkouts ? "All workouts" : "Workouts · \(period.label())")
+                Text(!filter.isEmpty ? "Matching workouts" : showAllWorkouts ? "All workouts" : period.label())
                 Spacer()
                 if filter.isEmpty { Button(showAllWorkouts ? "Show \(period.granularity.rawValue)" : "Show all") {
                     withAnimation { showAllWorkouts.toggle() }

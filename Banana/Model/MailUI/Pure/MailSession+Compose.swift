@@ -129,6 +129,64 @@ extension MailSession {
         }
     }
 
+    func submitOvernightAnswer(
+        conversation: MailConversationID,
+        anchor: MailMessageID,
+        run: MailAIRun,
+        record: MailOvernightRecord?,
+        form: MailPickerForm
+    ) {
+        guard allowsComposing else { explainComposingUnavailable(); return }
+        guard composer == nil else {
+            showToast(MailToast(text: "Finish or close your current draft first.", action: nil))
+            return
+        }
+        guard form.canWrite else { return }
+        navigation.pendingOvernightAnswer = MailPendingOvernightAnswer(
+            conversation: conversation,
+            anchor: anchor,
+            run: run,
+            record: record,
+            task: form.instruction(),
+            answersSummary: form.summary()
+        )
+        begin(.reply(conversation), requestFocus: false, replyToMessage: anchor)
+        if composer == nil {
+            navigation.pendingOvernightAnswer = nil
+        }
+    }
+
+    func openOvernightReply(conversation: MailConversationID, anchor: MailMessageID) {
+        guard allowsComposing else { explainComposingUnavailable(); return }
+        guard composer == nil else {
+            showToast(MailToast(text: "Finish or close your current draft first.", action: nil))
+            return
+        }
+        begin(.reply(conversation), requestFocus: true, replyToMessage: anchor)
+    }
+
+    func dismissOvernightOutcome(for conversation: MailConversationID) {
+        guard let live = source.liveMailSource, let scope = live.draftContext else { return }
+        Task {
+            guard let found = await live.overnightOutcome(for: conversation) else {
+                live.overnightReviewChanges.send([conversation])
+                return
+            }
+            let record = MailOvernightRecord(
+                scope: scope,
+                conversation: conversation,
+                anchor: found.anchor,
+                payload: found.payload
+            )
+            do {
+                _ = try await live.clearOvernightOutcome(matching: record)
+                PerformanceTelemetry.shared.feature(.mailComposer, outcome: "overnightDismissed")
+            } catch {
+                showToast(MailToast(text: "Couldn’t dismiss this overnight reply.", action: nil))
+            }
+        }
+    }
+
     func compose(requestFocus: Bool = true) {
         guard allowsComposing else { explainComposingUnavailable(); return }
         if composer != nil { focusComposer(); return }

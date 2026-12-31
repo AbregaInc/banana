@@ -58,11 +58,34 @@ enum CalendarNativeEventAdapter {
                 .withTintColor(UIColor(cgColor: tint), renderingMode: .alwaysOriginal).cgImage
             #endif
         }
+        func paletteSymbol(_ name: String, foreground: CGColor, background: CGColor) -> CGImage? {
+            guard !redacted else { return nil }
+            #if os(macOS)
+            let config = NSImage.SymbolConfiguration(pointSize: metaSize, weight: .semibold)
+                .applying(.init(paletteColors: [
+                    NSColor(cgColor: foreground) ?? .white,
+                    NSColor(cgColor: background) ?? .systemOrange,
+                ]))
+            return NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(config)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            #else
+            let config = UIImage.SymbolConfiguration(pointSize: metaSize, weight: .semibold)
+                .applying(UIImage.SymbolConfiguration(paletteColors: [
+                    UIColor(cgColor: foreground),
+                    UIColor(cgColor: background),
+                ]))
+            return UIImage(systemName: name, withConfiguration: config)?
+                .withRenderingMode(.alwaysOriginal).cgImage
+            #endif
+        }
         let layout = paint.textLayout(height: paintHeight, desktop: desktop, typeSize: environment.dynamicTypeSize)
         let marks = paint.symbols(layout: layout, showsIcon: desktop ? showsIcon : !paint.isEvent,
                                   distinguish: environment.accessibilityDifferentiateWithoutColor)
         let icon = marks.title.flatMap { symbol($0, tint: ink) }
-        let warning = paint.othersDeclined ? symbol("exclamationmark.triangle.fill", tint: color(DS.Palette.accent)) : nil
+        let warningBadge = DS.FilledControl(DS.Palette.warning)
+        let warning = paint.othersDeclined
+            ? paletteSymbol("exclamationmark.triangle.fill", foreground: color(warningBadge.foreground), background: color(warningBadge.background))
+            : nil
         let inset = CalendarNativeEventRaster.leadingInset(ribbons: paint.ribbons.count)
         let available = size.width - inset - paint.trailingInset
         let advance = CalendarNativeEventRaster.iconAdvance

@@ -12,8 +12,10 @@ struct VoiceActionButton: View {
     let identifier: String
     var confirmation = false
     var showsTitle = false
+    var quiet = false
     var target = DS.Row.controlTarget
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -30,20 +32,44 @@ struct VoiceActionButton: View {
                     glyph
                 }
             }
-            .foregroundStyle(confirmation ? DS.Palette.accent : Color.primary)
+            .foregroundStyle(foregroundTint)
+            #if os(macOS)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(quiet && hovering ? Color.primary.opacity(0.08) : .clear)
+                    .frame(width: 26, height: 26)
+            )
+            #endif
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        #if os(macOS)
+        .onHover { hovering = $0 }
+        #endif
         .accessibilityLabel(title)
         .accessibilityIdentifier(identifier)
         .help(title)
     }
 
+    private var foregroundTint: Color {
+        if confirmation { return DS.Palette.accent }
+        if quiet { return hovering ? Color.primary : Color.secondary }
+        return Color.primary
+    }
+
     private var glyph: some View {
-        Image(systemName: symbol)
-            .font(.title3.weight(.medium))
-            .dynamicTypeSize(...DS.Typeface.gridLargest)
-            .frame(width: target, height: target)
+        Group {
+            if confirmation {
+                Image(systemName: symbol)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(DS.FilledControl.action.foreground, DS.FilledControl.action.background)
+            } else {
+                Image(systemName: symbol)
+            }
+        }
+        .font(quiet ? .system(size: 13.5, weight: .medium) : .title3.weight(.medium))
+        .dynamicTypeSize(...DS.Typeface.gridLargest)
+        .frame(width: target, height: target)
     }
 }
 
@@ -278,52 +304,25 @@ struct DictationSettings: View {
     @State private var newShortcutExpansion = ""
     @State private var newAliasObserved = ""
     @State private var newAliasTarget = ""
+    @State private var showingShortcuts = false
+    @State private var showingCorrections = false
     #if os(macOS)
+    @EnvironmentObject private var onboarding: OnboardingStore
     @ObservedObject private var systemDictation = SystemDictationController.shared
     @AppStorage(MacAudioDeviceManager.preferredMicUIDKey) private var preferredMicUID = ""
     @AppStorage(MacAudioDeviceManager.avoidBluetoothMicKey) private var avoidBluetoothMic = true
     @AppStorage(SystemDictationController.duckAudioDefaultsKey) private var duckAudio = true
-    @AppStorage("meetingDetectionEnabled") private var meetingDetectionEnabled = true
-    @AppStorage("meetingSystemAudioEnabled") private var meetingSystemAudioEnabled = true
     @State private var inputDevices: [AudioInputDeviceInfo] = []
     #endif
 
+    private var isModelOptimized: Bool {
+        status == .ready && specialization != nil && optimizedModel == specialization
+    }
+
     var body: some View {
         Group {
-            Section {
-                if case .ready = status {
-                    if voice.phase != .idle {
-                        VoiceControls(voice: voice, start: voice.optimizeInstalledModel, recordsOnRestart: false)
-                    } else if let specialization, optimizedModel != specialization {
-                        Button("Optimize for this device", action: voice.optimizeInstalledModel)
-                            .disabled(VoiceSession.inUse)
-                            .accessibilityHint("Prepare offline dictation without turning on the microphone")
-                            .accessibilityIdentifier("voice.settings.optimize")
-                    }
-                    Button("Remove dictation model", role: .destructive) { confirming = true }
-                        .confirmationDialog("Remove offline dictation?", isPresented: $confirming) {
-                            Button("Remove", role: .destructive) {
-                                Task {
-                                    do {
-                                        try await DictationModel.shared.remove()
-                                        await refresh()
-                                    } catch { failure = error.localizedDescription }
-                                }
-                            }
-                        }
-                        .disabled(VoiceSession.inUse || voice.phase != .idle)
-                } else if case .missing(let bytes) = status {
-                    if voice.phase == .idle {
-                        Button("Download and optimize · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))") {
-                            voice.install(bytes: bytes)
-                        }
-                        .accessibilityHint("Prepare offline dictation without turning on the microphone")
-                        .accessibilityIdentifier("voice.settings.download")
-                    } else {
-                        VoiceControls(voice: voice, start: { voice.install(bytes: bytes) }, recordsOnRestart: false)
-                    }
-                }
-                #if os(macOS)
+            #if os(macOS)
+            Section("Dictation") {
                 if MacVoiceCapabilities.supportsSystemWideDictation {
                     Toggle(
                         "System-wide dictation",
@@ -345,16 +344,26 @@ struct DictationSettings: View {
                             }
                         }
                         if !systemDictation.accessibilityGranted {
-                            HStack {
-                                Text("Accessibility access")
-                                Spacer()
-                                Button("Open Settings") {
-                                    NSWorkspace.shared.open(SystemSettingsLink.accessibility.url)
+                            LabeledContent("Accessibility") {
+                                Button("Open Settings…") {
+                                    MacPermissionGuide.shared.show(onboarding: onboarding, selected: .accessibility)
                                 }
                             }
                         }
                     }
                 }
+                Toggle("Mute audio while dictating", isOn: $duckAudio)
+                if !recovery.failedDictations.isEmpty {
+                    recoverableDictationsRow
+                }
+                if let failure {
+                    Label(failure, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .font(.callout)
+                }
+            }
+
+            Section("Audio") {
                 Picker("Microphone", selection: $preferredMicUID) {
                     Text("System default").tag("")
                     ForEach(inputDevices) { device in
@@ -362,52 +371,172 @@ struct DictationSettings: View {
                     }
                 }
                 .id("voice.microphone")
-                Toggle("Avoid Bluetooth headset mic", isOn: $avoidBluetoothMic)
-                Toggle("Mute audio while dictating", isOn: $duckAudio)
-                #if BANANA_MODULE_NOTES
-                Toggle("Detect meetings", isOn: $meetingDetectionEnabled)
-                    .id("voice.meetings")
-                Toggle("Capture meeting audio", isOn: $meetingSystemAudioEnabled)
-                #endif
-                #endif
-                if !recovery.failedDictations.isEmpty {
-                    DisclosureGroup("Recoverable dictations (\(recovery.failedDictations.count))") {
-                        ForEach(recovery.failedDictations) { item in
+                Toggle("Ignore Bluetooth headset microphones", isOn: $avoidBluetoothMic)
+            }
+            #endif
+
+            Section("Personal Vocabulary") {
+                HStack(spacing: DS.Space.s) {
+                    #if os(macOS)
+                    TextField("", text: $newTerm, prompt: Text("Name or term"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(addTerm)
+                        .accessibilityIdentifier("voice.vocab.input")
+                    Button("Add", action: addTerm)
+                        .buttonStyle(.bordered)
+                        .disabled(newTerm.trimmingCharacters(in: .whitespacesAndNewlines).count < 2)
+                        .accessibilityIdentifier("voice.vocab.add")
+                    #else
+                    TextField("Name or term", text: $newTerm)
+                        .onSubmit(addTerm)
+                        .accessibilityIdentifier("voice.vocab.input")
+                    Button("Add", action: addTerm)
+                        .disabled(newTerm.trimmingCharacters(in: .whitespacesAndNewlines).count < 2)
+                        .accessibilityIdentifier("voice.vocab.add")
+                    #endif
+                }
+                ForEach(vocabulary.customTerms, id: \.self) { term in
+                    HStack {
+                        Text(term)
+                        Spacer()
+                        Button {
+                            vocabulary.removeTerm(term)
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(Color.white, Color.secondary.opacity(0.65))
+                        }
+                        .iconButton()
+                        .accessibilityLabel("Remove \(term)")
+                        .accessibilityIdentifier("voice.vocab.remove.\(term)")
+                    }
+                }
+                .onDelete { vocabulary.removeTerms(at: $0) }
+                if !vocabulary.visibleDerivedEntries.isEmpty {
+                    DisclosureGroup {
+                        ForEach(Array(vocabulary.visibleDerivedEntries.prefix(40)), id: \.term) { entry in
                             HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.startedAt.formatted(date: .abbreviated, time: .shortened))
-                                    Text("\(Int(item.durationSeconds.rounded()))s")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
+                                Text(entry.term)
                                 Spacer()
-                                if recovery.retryGuard.isRetrying(item.id) {
-                                    ProgressView()
-                                        .controlSize(.small)
+                                Button {
+                                    vocabulary.suppressDerivedTerm(entry.term)
+                                } label: {
+                                    Image(systemName: "minus.circle.fill")
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(Color.white, Color.secondary.opacity(0.65))
                                 }
-                                Button("Retry") {
-                                    retryRecovered(item.id)
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(recovery.retryGuard.isRetrying(item.id))
-                                Button("Discard \(item.startedAt.formatted(date: .omitted, time: .shortened))", systemImage: "xmark.circle.fill") {
-                                    recovery.discard(item.id)
-                                }
-                                .labelStyle(.iconOnly)
-                                .foregroundStyle(.secondary)
-                                .buttonStyle(.borderless)
-                                .disabled(recovery.retryGuard.isRetrying(item.id))
+                                .iconButton()
+                                .accessibilityLabel("Remove \(entry.term)")
+                                .accessibilityIdentifier("voice.vocab.suppress.\(entry.term)")
                             }
+                        }
+                    } label: {
+                        Text("Learned (\(vocabulary.visibleDerivedEntries.count))")
+                            .accessibilityIdentifier("voice.vocab.learned")
+                    }
+                }
+            }
+            .id("voice.vocabulary")
+
+            Section("Text Replacements & Corrections") {
+                #if os(macOS)
+                LabeledContent("Text replacements") {
+                    HStack(spacing: DS.Space.s) {
+                        Text(vocabulary.shortcuts.isEmpty ? "None" : "\(vocabulary.shortcuts.count)")
+                            .foregroundStyle(.secondary)
+                        Button("Edit…") { showingShortcuts = true }
+                            .buttonStyle(.bordered)
+                    }
+                }
+                .id("voice.shortcuts")
+                .sheet(isPresented: $showingShortcuts) {
+                    macShortcutsSheet
+                }
+
+                LabeledContent("Corrections") {
+                    HStack(spacing: DS.Space.s) {
+                        Text(vocabulary.aliases.isEmpty ? "None" : "\(vocabulary.aliases.count)")
+                            .foregroundStyle(.secondary)
+                        Button("Edit…") { showingCorrections = true }
+                            .buttonStyle(.bordered)
+                    }
+                }
+                .id("voice.corrections")
+                .sheet(isPresented: $showingCorrections) {
+                    macCorrectionsSheet
+                }
+                #else
+                DisclosureGroup(
+                    vocabulary.shortcuts.isEmpty ? "Text replacements" : "Text replacements (\(vocabulary.shortcuts.count))",
+                    isExpanded: $showingShortcuts
+                ) {
+                    TextField("Spoken phrase", text: $newShortcutPhrase)
+                    TextField("Expansion", text: $newShortcutExpansion)
+                        .onSubmit(addShortcut)
+                    Button("Add Replacement", action: addShortcut)
+                        .disabled(!canAddShortcut)
+                    ForEach(vocabulary.shortcuts) { shortcut in
+                        HStack {
+                            Text("\(shortcut.phrase) \u{2192} \(shortcut.expansion)")
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button {
+                                vocabulary.removeShortcut(shortcut.phrase)
+                            } label: {
+                                Image(systemName: "minus.circle.fill")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(Color.white, Color.secondary.opacity(0.65))
+                            }
+                            .iconButton()
+                            .accessibilityLabel("Remove \(shortcut.phrase)")
                         }
                     }
                 }
-                if let failure { Text(failure) }
-            } header: {
-                if status == .ready, let specialization, optimizedModel == specialization, voice.phase == .idle {
-                    Text("Offline dictation · Optimized")
-                } else {
-                    Text("Offline dictation")
+                .id("voice.shortcuts")
+
+                DisclosureGroup(
+                    vocabulary.aliases.isEmpty ? "Corrections" : "Corrections (\(vocabulary.aliases.count))",
+                    isExpanded: $showingCorrections
+                ) {
+                    TextField("Heard as", text: $newAliasObserved)
+                    TextField("Replace with", text: $newAliasTarget)
+                        .onSubmit(addAlias)
+                    Button("Add Correction", action: addAlias)
+                        .disabled(!canAddAlias)
+                    ForEach(vocabulary.aliases) { alias in
+                        HStack {
+                            Text("\(alias.observed) \u{2192} \(alias.target)")
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button {
+                                vocabulary.removeAlias(alias.observed)
+                            } label: {
+                                Image(systemName: "minus.circle.fill")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(Color.white, Color.secondary.opacity(0.65))
+                            }
+                            .iconButton()
+                            .accessibilityLabel("Remove \(alias.observed)")
+                        }
+                    }
                 }
+                .id("voice.corrections")
+                #endif
+            }
+
+            Section("Offline Dictation") {
+                offlineModelRow
+                #if os(iOS)
+                if !recovery.failedDictations.isEmpty {
+                    recoverableDictationsRow
+                }
+                if let failure {
+                    Label(failure, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .font(.callout)
+                }
+                #endif
             }
             .task { await refresh() }
             .onChange(of: voice.phase) { previous, phase in
@@ -418,96 +547,226 @@ struct DictationSettings: View {
                 }
             }
             .onDisappear { voice.cancel() }
+        }
+    }
 
-            Section("Personal vocabulary") {
-                HStack {
-                    TextField("Name or term", text: $newTerm)
-                        .onSubmit(addTerm)
-                        .accessibilityIdentifier("voice.vocab.input")
-                    Button("Add", action: addTerm)
-                        .disabled(newTerm.trimmingCharacters(in: .whitespacesAndNewlines).count < 2)
-                        .accessibilityIdentifier("voice.vocab.add")
-                }
-                ForEach(vocabulary.customTerms, id: \.self) { term in
-                    HStack {
-                        Text(term)
-                        Spacer()
-                        Button("Remove \(term)", systemImage: "minus.circle.fill") {
-                            vocabulary.removeTerm(term)
+    @ViewBuilder
+    private var offlineModelRow: some View {
+        if case .ready = status {
+            if voice.phase != .idle {
+                VoiceControls(voice: voice, start: voice.optimizeInstalledModel, recordsOnRestart: false)
+            } else {
+                #if os(macOS)
+                LabeledContent {
+                    HStack(spacing: DS.Space.s) {
+                        if let specialization, optimizedModel != specialization {
+                            Button("Optimize", action: voice.optimizeInstalledModel)
+                                .buttonStyle(.bordered)
+                                .disabled(VoiceSession.inUse)
+                                .accessibilityIdentifier("voice.settings.optimize")
                         }
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(.secondary)
-                        .buttonStyle(.borderless)
-                        .accessibilityIdentifier("voice.vocab.remove.\(term)")
+                        Button("Remove…", role: .destructive) { confirming = true }
+                            .buttonStyle(.bordered)
+                            .disabled(VoiceSession.inUse || voice.phase != .idle)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Speech model")
+                        Text(isModelOptimized ? "Optimized for this Mac" : "Installed · Not optimized")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .onDelete { vocabulary.removeTerms(at: $0) }
-                if !vocabulary.visibleDerivedEntries.isEmpty {
-                    DisclosureGroup("Learned (\(vocabulary.visibleDerivedEntries.count))") {
-                        ForEach(Array(vocabulary.visibleDerivedEntries.prefix(40)), id: \.term) { entry in
-                            HStack {
-                                Text(entry.term)
-                                Spacer()
-                                Button("Remove \(entry.term)", systemImage: "minus.circle.fill") {
-                                    vocabulary.suppressDerivedTerm(entry.term)
-                                }
-                                .labelStyle(.iconOnly)
-                                .foregroundStyle(.secondary)
-                                .buttonStyle(.borderless)
-                                .accessibilityIdentifier("voice.vocab.suppress.\(entry.term)")
+                .confirmationDialog("Remove offline dictation model?", isPresented: $confirming) {
+                    Button("Remove", role: .destructive) {
+                        Task {
+                            do {
+                                try await DictationModel.shared.remove()
+                                await refresh()
+                            } catch { failure = error.localizedDescription }
+                        }
+                    }
+                }
+                #else
+                if let specialization, optimizedModel != specialization {
+                    Button("Optimize for This Device", action: voice.optimizeInstalledModel)
+                        .disabled(VoiceSession.inUse)
+                        .accessibilityIdentifier("voice.settings.optimize")
+                }
+                Button("Remove Dictation Model", role: .destructive) { confirming = true }
+                    .confirmationDialog("Remove offline dictation?", isPresented: $confirming) {
+                        Button("Remove", role: .destructive) {
+                            Task {
+                                do {
+                                    try await DictationModel.shared.remove()
+                                    await refresh()
+                                } catch { failure = error.localizedDescription }
                             }
                         }
                     }
-                    .accessibilityIdentifier("voice.vocab.learned")
-                }
+                    .disabled(VoiceSession.inUse || voice.phase != .idle)
+                #endif
             }
-            .id("voice.vocabulary")
-
-            Section("Spoken shortcuts") {
-                TextField("Spoken phrase", text: $newShortcutPhrase)
-                TextField("Expansion", text: $newShortcutExpansion)
-                    .onSubmit(addShortcut)
-                Button("Add shortcut", action: addShortcut)
-                    .disabled(!canAddShortcut)
-                ForEach(vocabulary.shortcuts) { shortcut in
-                    HStack {
-                        Text("\(shortcut.phrase) \u{2192} \(shortcut.expansion)")
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("Remove \(shortcut.phrase)", systemImage: "minus.circle.fill") {
-                            vocabulary.removeShortcut(shortcut.phrase)
-                        }
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(.secondary)
-                        .buttonStyle(.borderless)
+        } else if case .missing(let bytes) = status {
+            if voice.phase == .idle {
+                #if os(macOS)
+                LabeledContent {
+                    Button("Download") { voice.install(bytes: bytes) }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("voice.settings.download")
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Speech model")
+                        Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-            }
-            .id("voice.shortcuts")
-
-            Section("Corrections") {
-                TextField("Heard as", text: $newAliasObserved)
-                TextField("Replace with", text: $newAliasTarget)
-                    .onSubmit(addAlias)
-                Button("Add correction", action: addAlias)
-                    .disabled(!canAddAlias)
-                ForEach(vocabulary.aliases) { alias in
-                    HStack {
-                        Text("\(alias.observed) \u{2192} \(alias.target)")
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("Remove \(alias.observed)", systemImage: "minus.circle.fill") {
-                            vocabulary.removeAlias(alias.observed)
-                        }
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(.secondary)
-                        .buttonStyle(.borderless)
-                    }
+                #else
+                Button("Download and optimize · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))") {
+                    voice.install(bytes: bytes)
                 }
+                .accessibilityHint("Prepare offline dictation without turning on the microphone")
+                .accessibilityIdentifier("voice.settings.download")
+                #endif
+            } else {
+                VoiceControls(voice: voice, start: { voice.install(bytes: bytes) }, recordsOnRestart: false)
             }
-            .id("voice.corrections")
+        } else {
+            LabeledContent("Speech model") {
+                ProgressView().controlSize(.small)
+            }
         }
     }
+
+    private var recoverableDictationsRow: some View {
+        DisclosureGroup("Recoverable dictations (\(recovery.failedDictations.count))") {
+            ForEach(recovery.failedDictations) { item in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.startedAt.formatted(date: .abbreviated, time: .shortened))
+                        Text("\(Int(item.durationSeconds.rounded()))s")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if recovery.retryGuard.isRetrying(item.id) {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Button("Retry") {
+                        retryRecovered(item.id)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(recovery.retryGuard.isRetrying(item.id))
+                    Button {
+                        recovery.discard(item.id)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(Color.white, Color.secondary.opacity(0.65))
+                    }
+                    .iconButton()
+                    .accessibilityLabel("Discard \(item.startedAt.formatted(date: .omitted, time: .shortened))")
+                    .disabled(recovery.retryGuard.isRetrying(item.id))
+                }
+            }
+        }
+    }
+
+    #if os(macOS)
+    private var macShortcutsSheet: some View {
+        VStack(spacing: 0) {
+            MacSheetHeader("Text Replacements")
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                HStack(spacing: DS.Space.s) {
+                    TextField("", text: $newShortcutPhrase, prompt: Text("Spoken phrase"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Spoken phrase")
+                    TextField("", text: $newShortcutExpansion, prompt: Text("Replacement text"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Replacement text")
+                        .onSubmit(addShortcut)
+                    Button("Add", action: addShortcut)
+                        .buttonStyle(.secondary)
+                        .disabled(!canAddShortcut)
+                }
+                if vocabulary.shortcuts.isEmpty {
+                    ContentUnavailableView("No Text Replacements", systemImage: "text.badge.plus")
+                        .frame(maxWidth: .infinity, minHeight: 160)
+                } else {
+                    List(vocabulary.shortcuts) { shortcut in
+                        HStack {
+                            Text("\(shortcut.phrase) \u{2192} \(shortcut.expansion)")
+                            Spacer()
+                            Button("Remove", role: .destructive) {
+                                vocabulary.removeShortcut(shortcut.phrase)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    .listStyle(.bordered)
+                    .frame(minHeight: 160)
+                }
+            }
+            .padding(DS.Space.xl)
+            MacSheetFooter {
+                Button("Done") { showingShortcuts = false }
+                    .buttonStyle(.primary)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .frame(width: 460)
+    }
+
+    private var macCorrectionsSheet: some View {
+        VStack(spacing: 0) {
+            MacSheetHeader("Corrections")
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                HStack(spacing: DS.Space.s) {
+                    TextField("", text: $newAliasObserved, prompt: Text("Heard as"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Heard as")
+                    TextField("", text: $newAliasTarget, prompt: Text("Replace with"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Replace with")
+                        .onSubmit(addAlias)
+                    Button("Add", action: addAlias)
+                        .buttonStyle(.secondary)
+                        .disabled(!canAddAlias)
+                }
+                if vocabulary.aliases.isEmpty {
+                    ContentUnavailableView("No Corrections", systemImage: "character.textbox")
+                        .frame(maxWidth: .infinity, minHeight: 160)
+                } else {
+                    List(vocabulary.aliases) { alias in
+                        HStack {
+                            Text("\(alias.observed) \u{2192} \(alias.target)")
+                            Spacer()
+                            Button("Remove", role: .destructive) {
+                                vocabulary.removeAlias(alias.observed)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    .listStyle(.bordered)
+                    .frame(minHeight: 160)
+                }
+            }
+            .padding(DS.Space.xl)
+            MacSheetFooter {
+                Button("Done") { showingCorrections = false }
+                    .buttonStyle(.primary)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .frame(width: 460)
+    }
+    #endif
 
     private func addTerm() {
         let trimmed = newTerm.trimmingCharacters(in: .whitespacesAndNewlines)

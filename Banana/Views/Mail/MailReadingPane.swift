@@ -201,10 +201,12 @@ struct MailPaneTitleActions: View {
                         action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
+                .foregroundStyle(.primary)
                 .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .tint(.primary)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }
@@ -250,9 +252,11 @@ struct MailPaneMoreMenu: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
                 .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
                 .contentShape(Rectangle())
         }
+        .tint(.primary)
         .menuOrder(.fixed)
         .menuIndicator(.hidden)
         .accessibilityLabel("More")

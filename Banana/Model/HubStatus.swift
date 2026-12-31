@@ -231,6 +231,10 @@ struct PhoneStatusText {
         }
     }
 
+    var isWatchConnected: Bool {
+        status.watchVersion != nil
+    }
+
     var watchLine: String {
         guard let version = status.watchVersion else { return "Not reported yet" }
         let pending = status.watchEpisodesPending ?? 0

@@ -6,6 +6,7 @@ import AppKit
 struct NewCalendarEventSheet: View {
     @EnvironmentObject private var occurrences: OccurrenceStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var title = ""
     @State private var eventStart: Date
@@ -18,9 +19,9 @@ struct NewCalendarEventSheet: View {
     @State private var videoCallLink = ""
     @State private var googleMeetRequestID: UUID?
     @State private var notes = ""
-    @AppStorage("eventAuthoringAvailability") private var availability: CalendarEventAvailability = .busy
-    @AppStorage("eventAuthoringAlertMinutes") private var alertMinutesBefore = 10
-    @AppStorage("eventAuthoringSecondAlertMinutes") private var secondaryAlertMinutesBefore = -1
+    @State private var availability: CalendarEventAvailability
+    @State private var alertMinutesBefore: Int
+    @State private var secondaryAlertMinutesBefore: Int
     @AppStorage("eventAuthoringLastCalendarID") private var lastCalendarID = ""
     @State private var recurrence: EventRecurrence = .none
     @State private var calendars: [CalendarSourceInfo] = []
@@ -59,8 +60,28 @@ struct NewCalendarEventSheet: View {
         var id: String { name }
     }
 
+    private static func savedAvailability() -> CalendarEventAvailability {
+        guard let raw = UserDefaults.standard.string(forKey: "eventAuthoringAvailability"),
+              let parsed = CalendarEventAvailability(rawValue: raw) else { return .busy }
+        return parsed
+    }
+
+    private static func savedAlertMinutes() -> Int {
+        guard UserDefaults.standard.object(forKey: "eventAuthoringAlertMinutes") != nil else { return 10 }
+        return UserDefaults.standard.integer(forKey: "eventAuthoringAlertMinutes")
+    }
+
+    private static func savedSecondAlertMinutes() -> Int {
+        guard UserDefaults.standard.object(forKey: "eventAuthoringSecondAlertMinutes") != nil else { return -1 }
+        return UserDefaults.standard.integer(forKey: "eventAuthoringSecondAlertMinutes")
+    }
+
+    private let preloadedCalendars: [CalendarSourceInfo]?
+
     init(initialStart: Date = Date().addingTimeInterval(3_600), initialDurationMinutes: Int? = nil,
-         initialTitle: String = "", initialPhrase: String? = nil) {
+         initialTitle: String = "", initialPhrase: String? = nil,
+         preloadedCalendars: [CalendarSourceInfo]? = nil) {
+        self.preloadedCalendars = preloadedCalendars
         let remembered = UserDefaults.standard.integer(forKey: "eventAuthoringDurationMinutes")
         let duration = TimeInterval(max(15, initialDurationMinutes ?? (remembered > 0 ? remembered : 60)) * 60)
         let parsed = initialPhrase.map { EventPhrase.parse($0, defaultDuration: duration) }
@@ -70,6 +91,9 @@ struct NewCalendarEventSheet: View {
         _title = State(initialValue: resolvedTitle)
         _eventStart = State(initialValue: start)
         _eventEnd = State(initialValue: end)
+        _availability = State(initialValue: Self.savedAvailability())
+        _alertMinutesBefore = State(initialValue: Self.savedAlertMinutes())
+        _secondaryAlertMinutesBefore = State(initialValue: Self.savedSecondAlertMinutes())
         if let parsed {
             _isAllDay = State(initialValue: parsed.isAllDay)
             _recurrence = State(initialValue: parsed.recurrence ?? .none)
@@ -244,7 +268,7 @@ struct NewCalendarEventSheet: View {
     }
 
     private func syncDefaultCalendarSelection() {
-        calendars = occurrences.writableEventCalendars
+        calendars = preloadedCalendars ?? occurrences.writableEventCalendars
         if calendarID == nil || !calendars.contains(where: { $0.id == calendarID }) {
             let matchesInitial = calendarID == initialDraft?.calendarID
             let resolved = calendars.first(where: { $0.id == lastCalendarID })?.id
@@ -270,7 +294,7 @@ struct NewCalendarEventSheet: View {
         Group {
             if embedded {
                 VStack(alignment: .leading, spacing: 20) {
-                    InlineEditorSections { primaryFields; embeddedWhere }
+                    InlineEditorSections { primaryFields }
                     DisclosureGroup {
                         InlineEditorSections { detailFields }.padding(.top, 12)
                     } label: {
@@ -294,6 +318,32 @@ struct NewCalendarEventSheet: View {
                     }
                 }
             } else {
+                #if os(macOS)
+                VStack(spacing: 0) {
+                    MacSheetHeader(
+                        "New Event",
+                        subtitle: !isAllDay && (!startVisible || !endVisible)
+                            ? EventTimeEditor.title(start: normalizedStart, end: normalizedEnd)
+                            : nil
+                    )
+                    eventForm
+                    MacSheetFooter {
+                        Button("Cancel") { requestCancel() }
+                            .buttonStyle(.secondary)
+                            .keyboardShortcut(.cancelAction)
+                            .accessibilityIdentifier("sheet.cancel")
+                        Button(saveTitle) { save() }
+                            .buttonStyle(.primary)
+                            .disabled(!canSave)
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .accessibilityIdentifier("event.save")
+                    }
+                }
+                .background(Color(nsColor: .windowBackgroundColor))
+                .frame(minWidth: 500, idealWidth: 520, maxWidth: .infinity,
+                       minHeight: 560, idealHeight: 790, maxHeight: .infinity)
+                .unsavedDraftGuard(hasUnsavedChanges: saving || hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) { dismiss() }
+                #else
                 NavigationStack {
                     eventForm
                         .navigationTitle("New event")
@@ -312,10 +362,8 @@ struct NewCalendarEventSheet: View {
                         }
                         .unsavedDraftGuard(hasUnsavedChanges: saving || hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) { dismiss() }
                 }
-                #if os(macOS)
-                .frame(width: 620, height: 680)
-                #else
                 .presentationDetents([.large])
+                .ipadPageSheet()
                 #endif
             }
         }
@@ -487,9 +535,17 @@ struct NewCalendarEventSheet: View {
                     }
                     Spacer()
                     Button { guests.removeAll { $0.email == person.email }; chosenFor[person.email] = nil } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        PaletteDismissIcon()
+                            #if os(iOS)
+                            .frame(width: 28, height: DS.Row.controlTarget, alignment: .trailing)
+                            .contentShape(Rectangle())
+                            #endif
                     }
+                    #if os(iOS)
+                    .buttonStyle(.plain)
+                    #else
                     .iconButton()
+                    #endif
                     .accessibilityLabel("Remove \(person.displayName)")
                 }
                 .accessibilityIdentifier("event.guest")
@@ -559,6 +615,28 @@ struct NewCalendarEventSheet: View {
 
     @ViewBuilder private var primaryFields: some View {
         Section {
+            #if os(macOS)
+            ZStack(alignment: .leading) {
+                if title.isEmpty {
+                    Text(embedded ? "What’s happening?" : "Lunch with Sam Fri 1pm")
+                        .foregroundStyle(DS.Palette.quietText)
+                        .allowsHitTesting(false)
+                }
+                TextField("Event title", text: $title)
+                    .labelsHidden()
+                    .textFieldStyle(.plain)
+                    .focused($titleFocused)
+                    .submitLabel(.done)
+                    .onSubmit {
+                        if embedded { titleFocused = false }
+                        else if phraseDraft != nil { Task { await fillIn() } }
+                    }
+                    .accessibilityIdentifier("event.title")
+                    .onChange(of: titleFocused) { _, focused in
+                        if !focused, !embedded, !filling, phraseDraft != nil { Task { await fillIn() } }
+                    }
+            }
+            #else
             TextField("Event title", text: $title, prompt: Text(embedded ? "What’s happening?" : "Lunch with Sam Fri 1pm"))
                 .labelsHidden()
                 .focused($titleFocused)
@@ -571,6 +649,7 @@ struct NewCalendarEventSheet: View {
                 .onChange(of: titleFocused) { _, focused in
                     if !focused, !embedded, !filling, phraseDraft != nil { Task { await fillIn() } }
                 }
+            #endif
             if !embedded {
                 phraseRow
                 ForEach(matchingTemplates) { template in
@@ -591,71 +670,50 @@ struct NewCalendarEventSheet: View {
                     .buttonStyle(.plain)
                 }
             }
-            if embedded && !calendars.isEmpty {
-                Picker("Calendar", selection: $calendarID) {
-                    Text("Choose calendar").tag(String?.none)
-                    ForEach(calendars) { calendar in
-                        Text("\(calendar.title) · \(calendar.sourceTitle)").tag(Optional(calendar.id))
-                    }
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("event.calendar.destination")
-            } else if let selectedCalendar {
-                NavigationLink {
-                    CalendarDestinationPicker(
-                        calendars: calendars,
-                        selection: $calendarID
-                    )
-                } label: {
-                    HStack {
-                        Text("Calendar")
-                        Spacer()
-                        Circle()
-                            .fill(calendarTint(SmartScheduleStore.shared.shownColor(selectedCalendar.id, google: selectedCalendar.colorHex)))
-                            .frame(width: 10, height: 10)
-                        VStack(alignment: .trailing, spacing: 1) {
-                            Text(selectedCalendar.title)
-                                .foregroundStyle(.primary)
-                            Text(selectedCalendar.sourceTitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .accessibilityIdentifier("event.calendar.destination")
-            } else if calendars.isEmpty {
-                LabeledContent("Calendar") {
-                    Button {
-                        Task { await connectCalendar() }
-                    } label: {
-                        if connectingCalendar { ProgressView().controlSize(.small) } else { Text("Connect Google") }
-                    }
-                    .disabled(connectingCalendar)
-                }
-                .accessibilityIdentifier("event.calendar.connect")
-            }
+            locationRows
         } header: {
+            #if os(macOS)
             if !embedded { Text("Event") }
+            #endif
         }
 
         Section("When") {
             Toggle("All-day", isOn: $isAllDay)
             if isAllDay {
-                DatePicker("Starts", selection: $eventStart, displayedComponents: .date)
-                DatePicker("Ends", selection: $eventEnd, displayedComponents: .date)
+                DateField("Starts", selection: $eventStart)
+                DateField("Ends", selection: $eventEnd)
             } else {
                 momentField("Starts", selection: $eventStart)
                     .onScrollVisibilityChange { startVisible = $0 }
+                    #if os(iOS)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    #endif
                 momentField("Ends", selection: $eventEnd)
                     .onScrollVisibilityChange { endVisible = $0 }
-                VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    Text("Quick duration").fixedSize(horizontal: false, vertical: true)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: DS.Space.s) { durationButtons }
-                        VStack(alignment: .leading, spacing: DS.Space.s) { durationButtons }
-                    }
+                    #if os(iOS)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    #endif
+                #if os(macOS)
+                LabeledContent("Duration") {
+                    HStack(spacing: 1) { durationButtons }
+                        .padding(2)
+                        .background(
+                            colorScheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.07),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.5)
+                        }
                 }
+                #else
+                LabeledContent("Duration") {
+                    HStack(spacing: DS.Space.xs) { durationButtons }
+                }
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                #endif
             }
+            RepeatPicker(recurrence: $recurrence, start: normalizedStart, isAllDay: isAllDay)
             if !timeRangeIsValid {
                 Text("The event must end after it starts.")
                     .font(.footnote)
@@ -669,66 +727,124 @@ struct NewCalendarEventSheet: View {
 
     }
 
-    @ViewBuilder private var embeddedWhere: some View { whereSection }
-
-    @ViewBuilder private var whereSection: some View {
-        Section("Where") {
-            EventLocationField(location: $location, structuredLocation: $structuredLocation,
-                               searchesGivenText: embedded, onLink: { videoCallLink = $0; googleMeetRequestID = nil })
-            if googleMeetRequestID != nil {
-                HStack {
-                    Label("Google Meet", systemImage: "video.fill")
-                    Spacer()
-                    Button("Remove", systemImage: "xmark.circle") { googleMeetRequestID = nil }
-                        .labelStyle(.iconOnly)
-                        .accessibilityLabel("Remove Google Meet")
-                }
-                .accessibilityIdentifier("event.googleMeet.selected")
-                if selectedCalendar?.supportsGoogleMeet != true {
-                    Text("Choose a Google calendar that supports Meet, or remove Google Meet.")
-                        .foregroundStyle(DS.Palette.danger)
-                }
-            } else if selectedCalendar?.supportsGoogleMeet == true && videoCallLink.isEmpty {
-                Button("Add Google Meet", systemImage: "video.badge.plus") { googleMeetRequestID = UUID() }
-                    .accessibilityIdentifier("event.googleMeet.add")
+    @ViewBuilder private var locationRows: some View {
+        EventLocationField(location: $location, structuredLocation: $structuredLocation,
+                           searchesGivenText: embedded, onLink: { videoCallLink = $0; googleMeetRequestID = nil })
+        if googleMeetRequestID != nil {
+            HStack {
+                Label("Google Meet", systemImage: "video.fill")
+                Spacer()
+                Button("Remove", systemImage: "xmark.circle") { googleMeetRequestID = nil }
+                    .labelStyle(.iconOnly)
+                    .accessibilityLabel("Remove Google Meet")
             }
-            if !videoCallLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                HStack(spacing: DS.Space.m) {
-                    Label(cleanVideoCallURL?.host ?? videoCallLink, systemImage: "video.fill")
-                        .lineLimit(1)
-                    Spacer(minLength: DS.Space.s)
-                    Button { videoCallLink = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove video call")
-                }
-                .accessibilityIdentifier("event.videoLink")
-            }
-            if !videoCallLinkIsValid && googleMeetRequestID == nil {
-                Text("Enter a valid web address, such as meet.google.com/…")
-                    .font(.footnote)
+            .accessibilityIdentifier("event.googleMeet.selected")
+            if selectedCalendar?.supportsGoogleMeet != true {
+                Text("Choose a Google calendar that supports Meet, or remove Google Meet.")
                     .foregroundStyle(DS.Palette.danger)
             }
+        } else if selectedCalendar?.supportsGoogleMeet == true && videoCallLink.isEmpty {
+            Button {
+                googleMeetRequestID = UUID()
+            } label: {
+                Label("Add Google Meet", systemImage: "video.badge.plus")
+                    #if os(macOS)
+                    .foregroundStyle(Color(nsColor: .linkColor))
+                    #endif
+            }
+            #if os(macOS)
+            .buttonStyle(.plain)
+            #endif
+            .accessibilityIdentifier("event.googleMeet.add")
+        }
+        if !videoCallLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            HStack(spacing: DS.Space.m) {
+                Label(cleanVideoCallURL?.host ?? videoCallLink, systemImage: "video.fill")
+                    .lineLimit(1)
+                Spacer(minLength: DS.Space.s)
+                Button { videoCallLink = "" } label: { PaletteDismissIcon() }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove video call")
+            }
+            .accessibilityIdentifier("event.videoLink")
+        }
+        if !videoCallLinkIsValid && googleMeetRequestID == nil {
+            Text("Enter a valid web address, such as meet.google.com/…")
+                .font(.footnote)
+                .foregroundStyle(DS.Palette.danger)
+        }
+    }
+
+    @ViewBuilder private var calendarRow: some View {
+        if embedded && !calendars.isEmpty {
+            Picker("Calendar", selection: $calendarID) {
+                Text("Choose calendar").tag(String?.none)
+                ForEach(calendars) { calendar in
+                    Text(calendarMenuLabel(calendar)).tag(Optional(calendar.id))
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("event.calendar.destination")
+        } else if let selectedCalendar {
+            #if os(macOS)
+            Picker("Calendar", selection: $calendarID) {
+                ForEach(calendars) { calendar in
+                    Text(calendarMenuLabel(calendar)).tag(Optional(calendar.id))
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("event.calendar.destination")
+            #else
+            NavigationLink {
+                CalendarDestinationPicker(
+                    calendars: calendars,
+                    selection: $calendarID
+                )
+            } label: {
+                HStack {
+                    Text("Calendar")
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        HStack(spacing: DS.Space.xs + 2) {
+                            Circle()
+                                .fill(calendarTint(SmartScheduleStore.shared.shownColor(selectedCalendar.id, google: selectedCalendar.colorHex)))
+                                .frame(width: 9, height: 9)
+                            Text(selectedCalendar.title)
+                                .foregroundStyle(.primary)
+                        }
+                        if selectedCalendar.sourceTitle != selectedCalendar.title {
+                            Text(selectedCalendar.sourceTitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier("event.calendar.destination")
+            #endif
+        } else if calendars.isEmpty {
+            LabeledContent("Calendar") {
+                Button {
+                    Task { await connectCalendar() }
+                } label: {
+                    if connectingCalendar { ProgressView().controlSize(.small) } else { Text("Connect Google") }
+                }
+                .disabled(connectingCalendar)
+            }
+            .accessibilityIdentifier("event.calendar.connect")
         }
     }
 
     @ViewBuilder private var detailFields: some View {
-        if !embedded { whereSection }
-
         guestsSection
 
-        Section {
+        Section("Details") {
+            calendarRow
+            EventAlertPickers(first: $alertMinutesBefore, second: $secondaryAlertMinutesBefore)
             EventSchedulingPicker(title: "Show as", selection: $availability, choices: CalendarEventAvailability.allCases) {
                 Text($0.title)
             }
             .accessibilityIdentifier("event.availability")
-            EventAlertPickers(first: $alertMinutesBefore, second: $secondaryAlertMinutesBefore)
-            RepeatPicker(recurrence: $recurrence, start: normalizedStart, isAllDay: isAllDay)
-        } header: {
-            Text("Scheduling")
-        } footer: {
-            Text("“Show as” and alert choices become defaults for new events, even if you cancel.")
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("event.rememberedChoices")
         }
 
         Section("Notes") {
@@ -766,17 +882,62 @@ struct NewCalendarEventSheet: View {
     }
 
     private var durationButtons: some View {
-        ForEach([30, 45, 60, 120], id: \.self) { minutes in
+        let currentMinutes = Int(round(eventEnd.timeIntervalSince(eventStart) / 60))
+        return ForEach([30, 45, 60, 120], id: \.self) { minutes in
+            let selected = currentMinutes == minutes
+            #if os(macOS)
             Button {
                 eventEnd = eventStart.addingTimeInterval(TimeInterval(minutes * 60))
             } label: {
                 Text(durationLabel(minutes))
-                    .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.72))
+                    .padding(.horizontal, 10)
+                    .frame(height: 22)
+                    .background(
+                        selected
+                            ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color(nsColor: .controlBackgroundColor))
+                            : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    )
+                    .shadow(color: selected ? Color.black.opacity(0.12) : .clear, radius: 1.5, y: 0.5)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.inline)
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityIdentifier("event.duration.\(minutes)")
+            #else
+            Button {
+                eventEnd = eventStart.addingTimeInterval(TimeInterval(minutes * 60))
+            } label: {
+                Text(durationLabel(minutes))
+                    .font(.subheadline.weight(selected ? .semibold : .regular).monospacedDigit())
+                    .foregroundStyle(selected ? DS.FilledControl.action.foreground : Color.primary)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 32)
+                    .background(
+                        selected ? DS.FilledControl.action.background : Color.primary.opacity(DS.Tint.subtle),
+                        in: Capsule()
+                    )
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("event.duration.\(minutes)")
+            #endif
         }
+    }
+
+    private func calendarMenuLabel(_ calendar: CalendarSourceInfo) -> String {
+        let title = calendar.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = calendar.sourceTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if source.isEmpty
+            || source.caseInsensitiveCompare(title) == .orderedSame
+            || source.localizedCaseInsensitiveContains(title)
+            || title.localizedCaseInsensitiveContains(source) {
+            return title
+        }
+        return "\(title) \u{00B7} \(source)"
     }
 
     private func durationLabel(_ minutes: Int) -> String {
@@ -819,6 +980,9 @@ struct NewCalendarEventSheet: View {
                 if let calendarID {
                     lastCalendarID = calendarID
                 }
+                UserDefaults.standard.set(availability.rawValue, forKey: "eventAuthoringAvailability")
+                UserDefaults.standard.set(alertMinutesBefore, forKey: "eventAuthoringAlertMinutes")
+                UserDefaults.standard.set(secondaryAlertMinutesBefore, forKey: "eventAuthoringSecondAlertMinutes")
                 if !isAllDay {
                     UserDefaults.standard.set(
                         max(15, Int(eventEnd.timeIntervalSince(eventStart) / 60)),

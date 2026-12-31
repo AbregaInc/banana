@@ -84,12 +84,24 @@ struct OnboardingView: View {
                     .foregroundStyle(FirstRun.ink)
             }
             #endif
-            Text("By continuing you agree to the [Terms](\(Telemetry.termsURL.absoluteString)) and [Privacy Policy](\(Telemetry.privacyURL.absoluteString)).")
+            Text(Self.termsAttributedString)
                 .font(.footnote)
                 .foregroundStyle(FirstRun.secondaryInk)
+                .tint(FirstRun.ink)
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier("onboarding.terms")
         }
+    }
+
+    private static var termsAttributedString: AttributedString {
+        var text = (try? AttributedString(
+            markdown: "By continuing you agree to the [Terms](\(Telemetry.termsURL.absoluteString)) and [Privacy Policy](\(Telemetry.privacyURL.absoluteString))."
+        )) ?? AttributedString("By continuing you agree to the Terms and Privacy Policy.")
+        for run in text.runs where run.link != nil {
+            text[run.range].underlineStyle = .single
+            text[run.range].foregroundColor = FirstRun.ink
+        }
+        return text
     }
 
     private var modules: some View {
@@ -420,9 +432,9 @@ enum FirstRun {
     static let grid = adaptive(light: rgb(0xEFEAE0), dark: rgb(0x332F3E))
     static let yellow = DS.Palette.Brand.yellow
 
-    static let lilac = (fill: rgb(0xEDE4FE), dot: rgb(0x8E62DE), text: rgb(0x5B37C8), block: rgb(0xB6A2E6))
-    static let mint = (fill: rgb(0xE5F4E8), dot: rgb(0x52B188), text: rgb(0x2E8A5E), block: rgb(0x6FBF9D))
-    static let coral = (fill: rgb(0xFFE5DE), dot: rgb(0xFD6F5B), text: rgb(0xE5533F), block: rgb(0xF97F6B))
+    static let lilac = (fill: rgb(0xEDE4FE), dot: rgb(0x8E62DE), text: adaptive(light: rgb(0x5B37C8), dark: rgb(0xC9B5FF)), block: rgb(0xB6A2E6))
+    static let mint = (fill: rgb(0xE5F4E8), dot: rgb(0x52B188), text: adaptive(light: rgb(0x2E8A5E), dark: rgb(0x7DE0B0)), block: rgb(0x6FBF9D))
+    static let coral = (fill: rgb(0xFFE5DE), dot: rgb(0xFD6F5B), text: adaptive(light: rgb(0xE5533F), dark: rgb(0xFFA092)), block: rgb(0xF97F6B))
     static let lilacShape = rgb(0xC9B8EC)
     static let lilacTrack = rgb(0xC3B1EA)
     static let busyGrey = rgb(0xDADADF)
@@ -556,12 +568,22 @@ struct FirstRunPage<Content: View, Actions: View, Corner: View>: View {
     }
 
     private var actionStack: some View {
-        VStack(spacing: DS.Space.xs) { actions }
+        VStack(spacing: DS.Space.s) { actions }
+            #if os(macOS)
+            .frame(maxWidth: 340)
             .frame(maxWidth: .infinity)
+            #else
+            .frame(maxWidth: .infinity)
+            #endif
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
+        #if os(macOS)
+        let centered = wordmark && onBack == nil
+        #else
+        let centered = false
+        #endif
+        return VStack(alignment: centered ? .center : .leading, spacing: wordmark ? DS.Space.m : DS.Space.s) {
             if let onBack {
                 Button(action: onBack) {
                     Image(systemName: "chevron.backward")
@@ -585,10 +607,12 @@ struct FirstRunPage<Content: View, Actions: View, Corner: View>: View {
                 .font(FirstRun.title(titlePoints * titleScale))
                 .tracking(-0.6)
                 .foregroundStyle(FirstRun.ink)
+                .multilineTextAlignment(centered ? .center : .leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.trailing, titleTrailingRoom)
+                .padding(.trailing, centered ? 0 : titleTrailingRoom)
                 .accessibilityAddTraits(.isHeader)
         }
+        .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
     }
 }
 

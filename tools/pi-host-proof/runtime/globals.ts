@@ -14,6 +14,11 @@ globalThis.setTimeout = ((callback: (...args: any[]) => void, delay: unknown = 0
   return nativeSetTimeout(() => callback(...args), Number.isFinite(milliseconds) ? Math.max(0, Math.min(2147483647, milliseconds)) : 0);
 }) as unknown as typeof globalThis.setTimeout;
 globalThis.clearTimeout = ((id: unknown) => nativeClearTimeout(Number(id))) as unknown as typeof globalThis.clearTimeout;
+globalThis.setImmediate = ((callback: (...args: any[]) => void, ...args: any[]) => {
+  if (typeof callback !== 'function') throw new TypeError('The Apple Pi host accepts function immediates only');
+  return nativeSetTimeout(() => callback(...args), 0);
+}) as unknown as typeof globalThis.setImmediate;
+globalThis.clearImmediate = ((id: unknown) => nativeClearTimeout(Number(id))) as unknown as typeof globalThis.clearImmediate;
 globalThis.performance = Object.freeze({ now: () => nativeMonotonicMilliseconds() }) as unknown as Performance;
 globalThis.crypto = Object.freeze({
   getRandomValues<T extends ArrayBufferView>(array: T): T {

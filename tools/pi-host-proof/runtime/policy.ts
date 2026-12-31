@@ -19,6 +19,7 @@ export const UNTRUSTED_READ_TOOLS = new Set([
   'read_mail_attachments',
   'read_note',
   'read_podcast_transcript',
+  'run_sandbox',
 ]);
 
 export const WRITE_DRAFT_TOOLS = new Set([

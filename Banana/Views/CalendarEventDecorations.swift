@@ -22,9 +22,11 @@ struct EventRibbons: View {
 
 struct OthersDeclinedMark: View {
     var body: some View {
+        let badge = DS.FilledControl(DS.Palette.warning)
         Image(systemName: "exclamationmark.triangle.fill")
             .font(DS.Typeface.small(.semibold))
-            .foregroundStyle(DS.Palette.accent)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(badge.foreground, badge.background)
             .help("Everyone else declined")
             .accessibilityLabel("Everyone else declined")
     }
@@ -78,7 +80,7 @@ struct CalendarTimeRule: View {
     var body: some View {
         Canvas { context, size in
             let middle = size.height / 2
-            let ink = GraphicsContext.Shading.color(isToday ? Color.primary : Color.secondary.opacity(0.45))
+            let ink = GraphicsContext.Shading.color(isToday ? DS.Palette.danger : Color.secondary.opacity(0.45))
             var rule = Path()
             for segment in segments {
                 rule.move(to: CGPoint(x: segment.lowerBound, y: middle))

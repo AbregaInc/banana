@@ -255,5 +255,185 @@ final class AppleRuntimeHostTests: XCTestCase {
         let stopped = await host.isStopped
         XCTAssertTrue(stopped)
     }
+
+    @MainActor
+    func testBundledRuntimeCommitsConcurrentEventBatchInJavaScriptCore() async throws {
+        let resources = Bundle(for: Self.self)
+        let bootstrap = try XCTUnwrap(resources.url(forResource: "pi-bootstrap", withExtension: "js"))
+        let agent = try XCTUnwrap(resources.url(forResource: "pi-agent", withExtension: "js"))
+        let events = OSAllocatedUnfairLock(initialState: [String]())
+        let modelCalls = OSAllocatedUnfairLock(initialState: 0)
+        let seenInstructions = OSAllocatedUnfairLock(initialState: [String]())
+        let toolCalls = OSAllocatedUnfairLock(initialState: 0)
+        let host = AppleRuntimeHost(
+            databasePath: databasePath,
+            toolHandler: { raw in
+                let input = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+                XCTAssertEqual(input["name"] as? String, "app_workspace")
+                let arguments = try XCTUnwrap(input["arguments"] as? [String: Any])
+                let operationID = input["operationId"] as? String ?? UUID().uuidString
+                let kind = arguments["kind"] as? String ?? "event"
+                toolCalls.withLock { $0 += 1 }
+                let action: [String: Any] = [
+                    "id": operationID,
+                    "kind": kind,
+                    "title": arguments["title"] as? String ?? arguments["eventTitle"] as? String ?? "Session",
+                    "day": arguments["day"] as? String ?? "2027-01-06",
+                    "start": "2027-01-06T10:00:00-05:00",
+                    "end": "2027-01-06T11:00:00-05:00",
+                    "location": arguments["location"] as? String ?? "",
+                    "notes": arguments["notes"] as? String ?? "",
+                    "saved": false,
+                ]
+                return String(decoding: try JSONSerialization.data(withJSONObject: action), as: UTF8.self)
+            },
+            modelHandler: { rawRequest, _ in
+                if let req = try? JSONSerialization.jsonObject(with: Data(rawRequest.utf8)) as? [String: Any],
+                   let instructions = req["instructions"] as? String {
+                    seenInstructions.withLock { $0.append(instructions) }
+                }
+                let turn = modelCalls.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if turn == 1 {
+                    let calls: [[String: Any]] = (1...8).map { index in
+                        [
+                            "type": "toolCall",
+                            "name": "prepare_event",
+                            "id": "call-\(index)",
+                            "arguments": [
+                                "title": "Studio session \(index)",
+                                "day": String(format: "2027-01-%02d", index + 5),
+                                "start": "10:00",
+                                "end": "11:00",
+                                "location": "100 Main St",
+                            ],
+                        ]
+                    }
+                    let response: [String: Any] = ["content": calls]
+                    return String(decoding: try JSONSerialization.data(withJSONObject: response), as: UTF8.self)
+                }
+                if turn == 2 {
+                    let calls: [[String: Any]] = (1...2).map { index in
+                        [
+                            "type": "toolCall",
+                            "name": "prepare_event_cancel",
+                            "id": "cancel-\(index)",
+                            "arguments": [
+                                "eventKey": "mcp_evt_\(index)",
+                            ],
+                        ]
+                    }
+                    let response: [String: Any] = [
+                        "content": calls,
+                        "mcpObserved": [
+                            "toolNames": ["list_calendar_events"],
+                            "eventKeys": ["mcp_evt_1", "mcp_evt_2"],
+                            "selectionKeys": [],
+                        ],
+                    ]
+                    return String(decoding: try JSONSerialization.data(withJSONObject: response), as: UTF8.self)
+                }
+                let response: [String: Any] = ["content": [["type": "text", "text": "Ready to cancel 2 duplicates."]]]
+                return String(decoding: try JSONSerialization.data(withJSONObject: response), as: UTF8.self)
+            },
+            modelStatusHandler: { ["available": true, "reason": "available", "contextWindow": 128000] },
+            eventHandler: { raw in events.withLock { $0.append(raw) } },
+            completion: { _, _ in }
+        )
+        let config: [String: Any] = [
+            "localModel": [
+                "modelId": "test-frontier",
+                "name": "Test Frontier",
+                "contextWindow": 128000,
+                "maxTokens": 4096,
+                "directToolUse": true,
+                "frontier": true,
+            ],
+        ]
+        let configJSON = String(decoding: try JSONSerialization.data(withJSONObject: config), as: UTF8.self)
+        do {
+            try await host.load(bootstrap: bootstrap, script: agent, nativeAgentConfiguration: configJSON)
+            _ = try await host.request("activate")
+            func states() throws -> [[String: Any]] {
+                try events.withLock { $0 }.map { event in
+                    try XCTUnwrap(JSONSerialization.jsonObject(with: Data(event.utf8)) as? [String: Any])
+                }
+            }
+            let selected = try XCTUnwrap(states().last?["selected"] as? String)
+            let sendPayload: [String: Any] = [
+                "conversationId": selected,
+                "text": "Add all 8 studio sessions for Noor Haddad",
+                "requestId": UUID().uuidString,
+            ]
+            let sendJSON = String(decoding: try JSONSerialization.data(withJSONObject: sendPayload), as: UTF8.self)
+            _ = try await host.request("send", payload: sendJSON)
+            var finalState: [String: Any]?
+            for _ in 0..<400 {
+                let all = try states()
+                if let failed = all.first(where: { $0["error"] is String }) {
+                    XCTFail("Unexpected runtime error: \(failed["error"] ?? "")")
+                    break
+                }
+                if let idle = all.last(where: { state in
+                    guard state["busy"] as? Bool == false,
+                          let workspace = state["workspace"] as? [String: Any],
+                          let actions = workspace["actions"] as? [[String: Any]] else { return false }
+                    return actions.count == 8
+                }) {
+                    finalState = idle
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let committed = try XCTUnwrap(finalState)
+            XCTAssertTrue(committed["error"] == nil || committed["error"] is NSNull)
+            let workspace = try XCTUnwrap(committed["workspace"] as? [String: Any])
+            let actions = try XCTUnwrap(workspace["actions"] as? [[String: Any]])
+            XCTAssertEqual(actions.count, 8)
+            XCTAssertEqual(toolCalls.withLock { $0 }, 8)
+            let titles = actions.compactMap { $0["title"] as? String }
+            XCTAssertEqual(titles, (1...8).map { "Studio session \($0)" })
+            let savedIDs = actions.compactMap { $0["id"] as? String }
+
+            let sendTurn2: [String: Any] = [
+                "conversationId": selected,
+                "text": "Delete the corresponding duplicates we had",
+                "requestId": UUID().uuidString,
+                "savedActionIds": savedIDs,
+            ]
+            let sendTurn2JSON = String(decoding: try JSONSerialization.data(withJSONObject: sendTurn2), as: UTF8.self)
+            _ = try await host.request("send", payload: sendTurn2JSON)
+            var cancelState: [String: Any]?
+            for _ in 0..<400 {
+                let all = try states()
+                if let failed = all.first(where: { $0["error"] is String }) {
+                    XCTFail("Unexpected runtime error on turn 2: \(failed["error"] ?? "")")
+                    break
+                }
+                if let idle = all.last(where: { state in
+                    guard state["busy"] as? Bool == false,
+                          let ws = state["workspace"] as? [String: Any],
+                          let list = ws["actions"] as? [[String: Any]] else { return false }
+                    return list.count == 2 && list.allSatisfy { $0["kind"] as? String == "eventCancel" }
+                }) {
+                    cancelState = idle
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let turn2Committed = try XCTUnwrap(cancelState)
+            let turn2Workspace = try XCTUnwrap(turn2Committed["workspace"] as? [String: Any])
+            let cancelActions = try XCTUnwrap(turn2Workspace["actions"] as? [[String: Any]])
+            XCTAssertEqual(cancelActions.count, 2)
+            let turn2Instructions = seenInstructions.withLock { $0.dropFirst(1).first ?? "" }
+            XCTAssertTrue(turn2Instructions.contains("Previously confirmed and saved by the user: 8 events"), turn2Instructions)
+            await host.stop()
+        } catch {
+            await host.stop()
+            throw error
+        }
+    }
 }
 #endif

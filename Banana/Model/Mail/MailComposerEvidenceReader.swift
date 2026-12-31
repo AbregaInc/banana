@@ -1,9 +1,15 @@
 #if !BANANA_PUBLIC
+import Compression
+import CoreGraphics
 import CryptoKit
 import Darwin
 import Foundation
 import GRDB
+import ImageIO
 import PDFKit
+#if canImport(Vision)
+import Vision
+#endif
 
 struct MailComposerEvidenceItem: Codable, Sendable {
     let kind: String
@@ -340,12 +346,49 @@ struct MailComposerEvidenceReader: Sendable {
         return ""
     }
 
-    static func attachmentText(root: URL, account: String, message: String, filename: String, mime: String, path: String, maxChars: Int = 1000, maxPages: Int = 3) -> String? {
+    static func effectiveAttachmentMime(filename: String, mime: String) -> String {
+        let normalized = mime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !normalized.isEmpty, normalized != "application/octet-stream", normalized != "binary/octet-stream" {
+            return normalized
+        }
+        switch (filename as NSString).pathExtension.lowercased() {
+        case "pdf": return "application/pdf"
+        case "txt", "log": return "text/plain"
+        case "csv": return "text/csv"
+        case "tsv": return "text/tab-separated-values"
+        case "md", "markdown": return "text/markdown"
+        case "ics": return "text/calendar"
+        case "json": return "application/json"
+        case "xml": return "application/xml"
+        case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        case "xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        case "pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "heic": return "image/heic"
+        case "webp": return "image/webp"
+        case "tif", "tiff": return "image/tiff"
+        default: return normalized.isEmpty ? "application/octet-stream" : normalized
+        }
+    }
+
+    static func attachmentText(
+        root: URL,
+        account: String,
+        message: String,
+        filename: String,
+        mime: String,
+        path: String,
+        maxChars: Int = 1000,
+        maxPages: Int = 3,
+        maxBytes: Int = 512 * 1024
+    ) -> String? {
         let charLimit = max(1, maxChars)
         let pageLimit = max(1, maxPages)
+        let resolvedMime = effectiveAttachmentMime(filename: filename, mime: mime)
         let pieces = path.components(separatedBy: "/")
         let owner = SHA256.hash(data: Data(account.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
-        let kind = MailAttachmentKind.of(name: filename, mimeType: mime)
+        let kind = MailAttachmentKind.of(name: filename, mimeType: resolvedMime)
         guard !kind.isProgram, kind.nameSays == nil, MailInlinePictures.isSafe(path), !path.utf8.contains(0), pieces.count == 4,
               pieces[0] == owner, pieces[1] == message, pieces[2].hasPrefix("part-"), pieces[3] == filename else { return nil }
         var fd = open(root.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -357,33 +400,308 @@ struct MailComposerEvidenceReader: Sendable {
             guard next >= 0 else { return nil }
             close(fd); fd = next
         }
-        let maximum = 512 * 1024
+        let maximum = max(1, maxBytes)
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
               info.st_size > 0, info.st_size <= maximum,
               let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(upToCount: maximum + 1),
               data.count == info.st_size else { return nil }
+        return extractText(from: data, mime: resolvedMime, maxChars: charLimit, maxPages: pageLimit)
+    }
+
+    static func extractText(from data: Data, mime: String, maxChars: Int = 1000, maxPages: Int = 3) -> String? {
+        let charLimit = max(1, maxChars)
+        let pageLimit = max(1, maxPages)
         let text: String
         switch mime.lowercased() {
-        case "text/plain", "text/csv", "text/markdown":
-            guard !data.contains(0), let plain = String(data: data, encoding: .utf8) else { return nil }
+        case "text/plain", "text/csv", "text/markdown", "text/tab-separated-values",
+             "text/calendar", "application/ics", "application/json", "text/xml", "application/xml":
+            guard data.count <= 1_048_576, !data.contains(0), let plain = String(data: data, encoding: .utf8) else { return nil }
             text = String(plain.prefix(charLimit))
         case "application/pdf":
             guard data.starts(with: Data("%PDF-".utf8)), let doc = PDFDocument(data: data),
                   !doc.isLocked else { return nil }
             var excerpt = ""
             for i in 0..<min(doc.pageCount, pageLimit) where excerpt.count < charLimit {
-                if let page = doc.page(at: i), page.numberOfCharacters > 0,
-                   let selection = page.selection(for: NSRange(location: 0, length: min(charLimit - excerpt.count, page.numberOfCharacters))) {
-                    excerpt += (selection.string ?? "").prefix(charLimit - excerpt.count)
-                    if excerpt.count < charLimit { excerpt += "\n" }
+                guard let page = doc.page(at: i) else { continue }
+                let pageText: String
+                if page.numberOfCharacters > 0,
+                   let selection = page.selection(for: NSRange(location: 0, length: min(charLimit - excerpt.count, page.numberOfCharacters))),
+                   let extracted = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !extracted.isEmpty {
+                    pageText = extracted
+                } else if let ocr = ocrPDFPage(page) {
+                    pageText = ocr
+                } else {
+                    continue
                 }
+                excerpt += pageText.prefix(charLimit - excerpt.count)
+                if excerpt.count < charLimit { excerpt += "\n" }
             }
             text = excerpt
+        case "image/png", "image/jpeg", "image/heic", "image/webp", "image/tiff":
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  let ocr = recognizeText(in: image) else { return nil }
+            text = String(ocr.prefix(charLimit))
+        case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+            guard let extracted = extractDocxText(from: data, maxChars: charLimit) else { return nil }
+            text = extracted
+        case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+            guard let extracted = extractXlsxText(from: data, maxChars: charLimit) else { return nil }
+            text = extracted
+        case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+            guard let extracted = extractPptxText(from: data, maxChars: charLimit) else { return nil }
+            text = extracted
         default: return nil
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : boundedText(trimmed, maxBytes: max(4096, charLimit * 4))
+    }
+
+    private static func ocrPDFPage(_ page: PDFPage) -> String? {
+        let bounds = page.bounds(for: .mediaBox)
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let maxSide: CGFloat = 1800
+        let scale = min(2.0, maxSide / max(bounds.width, bounds.height))
+        let width = max(1, Int((bounds.width * scale).rounded()))
+        let height = max(1, Int((bounds.height * scale).rounded()))
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: nil,
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -bounds.origin.x, y: -bounds.origin.y)
+        page.draw(with: .mediaBox, to: ctx)
+        guard let image = ctx.makeImage() else { return nil }
+        return recognizeText(in: image)
+    }
+
+    private static func recognizeText(in image: CGImage) -> String? {
+        #if canImport(Vision)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        guard (try? handler.perform([request])) != nil else { return nil }
+        let observations = request.results ?? []
+        let lines = observations.compactMap { $0.topCandidates(1).first?.string }
+        let joined = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return joined.isEmpty ? nil : joined
+        #else
+        return nil
+        #endif
+    }
+
+    private static func extractDocxText(from data: Data, maxChars: Int) -> String? {
+        guard let xmlData = readZipEntry(named: "word/document.xml", in: data),
+              let xml = String(data: xmlData, encoding: .utf8) else { return nil }
+        let spaced = xml
+            .replacingOccurrences(of: "</w:p>", with: "\n")
+            .replacingOccurrences(of: "</w:tr>", with: "\n")
+            .replacingOccurrences(of: "</w:tc>", with: "\t")
+            .replacingOccurrences(of: "<w:tab/>", with: "\t")
+            .replacingOccurrences(of: "<w:br/>", with: "\n")
+        return stripXMLTags(spaced, maxChars: maxChars)
+    }
+
+    private static func extractXlsxText(from data: Data, maxChars: Int) -> String? {
+        var sharedStrings: [String] = []
+        if let sstData = readZipEntry(named: "xl/sharedStrings.xml", in: data),
+           let sstXML = String(data: sstData, encoding: .utf8) {
+            let parts = sstXML.components(separatedBy: "</si>")
+            for part in parts where part.contains("<si") {
+                sharedStrings.append(stripXMLTags(part, maxChars: 2000))
+            }
+        }
+        let sheetNames = listZipEntries(in: data)
+            .filter { $0.hasPrefix("xl/worksheets/sheet") && $0.hasSuffix(".xml") }
+            .sorted()
+            .prefix(8)
+        var output = ""
+        for name in sheetNames where output.count < maxChars {
+            guard let sheetData = readZipEntry(named: name, in: data),
+                  let xml = String(data: sheetData, encoding: .utf8) else { continue }
+            var sheetLines: [String] = []
+            for rowChunk in xml.components(separatedBy: "</row>") where rowChunk.contains("<c ") || rowChunk.contains("<c>") {
+                var cells: [String] = []
+                for cellChunk in rowChunk.components(separatedBy: "</c>") where cellChunk.contains("<c ") || cellChunk.contains("<c>") {
+                    if let vStart = cellChunk.range(of: "<v>"), let vEnd = cellChunk.range(of: "</v>", range: vStart.upperBound..<cellChunk.endIndex) {
+                        let rawVal = String(cellChunk[vStart.upperBound..<vEnd.lowerBound])
+                        if cellChunk.contains("t=\"s\""), let idx = Int(rawVal), sharedStrings.indices.contains(idx) {
+                            cells.append(sharedStrings[idx])
+                        } else {
+                            cells.append(decodeXMLEntities(rawVal))
+                        }
+                    } else if cellChunk.contains("<is>") {
+                        cells.append(stripXMLTags(cellChunk, maxChars: 500))
+                    }
+                }
+                let line = cells.joined(separator: "\t").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !line.isEmpty { sheetLines.append(line) }
+            }
+            if !sheetLines.isEmpty {
+                let header = "[\((name as NSString).lastPathComponent)]\n"
+                output += header
+                output += sheetLines.joined(separator: "\n").prefix(max(0, maxChars - output.count))
+                output += "\n"
+            }
+        }
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : String(trimmed.prefix(maxChars))
+    }
+
+    private static func extractPptxText(from data: Data, maxChars: Int) -> String? {
+        let slideNames = listZipEntries(in: data)
+            .filter { $0.hasPrefix("ppt/slides/slide") && $0.hasSuffix(".xml") }
+            .sorted()
+            .prefix(24)
+        var output = ""
+        for name in slideNames where output.count < maxChars {
+            guard let slideData = readZipEntry(named: name, in: data),
+                  let xml = String(data: slideData, encoding: .utf8) else { continue }
+            let spaced = xml.replacingOccurrences(of: "</a:p>", with: "\n")
+            let text = stripXMLTags(spaced, maxChars: max(0, maxChars - output.count))
+            if !text.isEmpty {
+                output += text + "\n"
+            }
+        }
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : String(trimmed.prefix(maxChars))
+    }
+
+    private static func stripXMLTags(_ xml: String, maxChars: Int) -> String {
+        var result = ""
+        result.reserveCapacity(min(maxChars, xml.count))
+        var inTag = false
+        for ch in xml {
+            if ch == "<" {
+                inTag = true
+            } else if ch == ">" {
+                inTag = false
+            } else if !inTag {
+                result.append(ch)
+                if result.count >= maxChars + 512 { break }
+            }
+        }
+        return String(decodeXMLEntities(result).trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxChars))
+    }
+
+    private static func decodeXMLEntities(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&#10;", with: "\n")
+            .replacingOccurrences(of: "&#13;", with: "")
+    }
+
+    private struct ZipEntryMeta {
+        let name: String
+        let compressionMethod: UInt16
+        let compressedSize: Int
+        let uncompressedSize: Int
+        let localHeaderOffset: Int
+    }
+
+    private static func parseZipDirectory(_ data: Data) -> [ZipEntryMeta] {
+        guard data.count >= 22 else { return [] }
+        let bytes = [UInt8](data)
+        func u16(_ offset: Int) -> UInt16 {
+            UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
+        }
+        func u32(_ offset: Int) -> UInt32 {
+            UInt32(bytes[offset])
+                | (UInt32(bytes[offset + 1]) << 8)
+                | (UInt32(bytes[offset + 2]) << 16)
+                | (UInt32(bytes[offset + 3]) << 24)
+        }
+        let minEOCD = max(0, bytes.count - 65_557)
+        var eocdOffset = -1
+        var idx = bytes.count - 22
+        while idx >= minEOCD {
+            if bytes[idx] == 0x50, bytes[idx + 1] == 0x4B, bytes[idx + 2] == 0x05, bytes[idx + 3] == 0x06 {
+                eocdOffset = idx
+                break
+            }
+            idx -= 1
+        }
+        guard eocdOffset >= 0 else { return [] }
+        let totalEntries = Int(u16(eocdOffset + 10))
+        let cdOffset = Int(u32(eocdOffset + 16))
+        guard totalEntries > 0, totalEntries <= 2048, cdOffset >= 0, cdOffset < bytes.count else { return [] }
+        var cursor = cdOffset
+        var entries: [ZipEntryMeta] = []
+        entries.reserveCapacity(totalEntries)
+        for _ in 0..<totalEntries {
+            guard cursor + 46 <= bytes.count,
+                  bytes[cursor] == 0x50, bytes[cursor + 1] == 0x4B, bytes[cursor + 2] == 0x01, bytes[cursor + 3] == 0x02 else { break }
+            let method = u16(cursor + 10)
+            let compSize = Int(u32(cursor + 20))
+            let uncompSize = Int(u32(cursor + 24))
+            let nameLen = Int(u16(cursor + 28))
+            let extraLen = Int(u16(cursor + 30))
+            let commentLen = Int(u16(cursor + 32))
+            let localOffset = Int(u32(cursor + 42))
+            guard cursor + 46 + nameLen <= bytes.count else { break }
+            let nameData = Data(bytes[(cursor + 46)..<(cursor + 46 + nameLen)])
+            if let name = String(data: nameData, encoding: .utf8) {
+                entries.append(ZipEntryMeta(
+                    name: name,
+                    compressionMethod: method,
+                    compressedSize: compSize,
+                    uncompressedSize: uncompSize,
+                    localHeaderOffset: localOffset
+                ))
+            }
+            cursor += 46 + nameLen + extraLen + commentLen
+        }
+        return entries
+    }
+
+    private static func listZipEntries(in data: Data) -> [String] {
+        parseZipDirectory(data).map(\.name)
+    }
+
+    private static func readZipEntry(named name: String, in data: Data) -> Data? {
+        guard let meta = parseZipDirectory(data).first(where: { $0.name == name }) else { return nil }
+        guard meta.uncompressedSize > 0, meta.uncompressedSize <= 4 * 1024 * 1024 else { return nil }
+        let offset = meta.localHeaderOffset
+        guard offset >= 0, offset + 30 <= data.count else { return nil }
+        let bytes = [UInt8](data[offset..<(offset + 30)])
+        guard bytes[0] == 0x50, bytes[1] == 0x4B, bytes[2] == 0x03, bytes[3] == 0x04 else { return nil }
+        let nameLen = Int(UInt16(bytes[26]) | (UInt16(bytes[27]) << 8))
+        let extraLen = Int(UInt16(bytes[28]) | (UInt16(bytes[29]) << 8))
+        let payloadStart = offset + 30 + nameLen + extraLen
+        let payloadEnd = payloadStart + meta.compressedSize
+        guard payloadStart >= 0, payloadEnd <= data.count else { return nil }
+        let payload = data[payloadStart..<payloadEnd]
+        if meta.compressionMethod == 0 {
+            return Data(payload)
+        }
+        guard meta.compressionMethod == 8 else { return nil }
+        let destCapacity = meta.uncompressedSize + 64
+        var destination = Data(count: destCapacity)
+        let decodedCount = destination.withUnsafeMutableBytes { destPtr -> Int in
+            guard let dst = destPtr.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+            return payload.withUnsafeBytes { srcPtr -> Int in
+                guard let src = srcPtr.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return compression_decode_buffer(dst, destCapacity, src, payload.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        guard decodedCount > 0, decodedCount <= destCapacity else { return nil }
+        destination.count = decodedCount
+        return destination
     }
 }
 #endif

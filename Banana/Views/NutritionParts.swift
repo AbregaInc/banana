@@ -100,24 +100,23 @@ struct MealRowLabel: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: DS.Space.m) {
-            if !typeSize.isAccessibilitySize { time }
+        HStack(alignment: .center, spacing: DS.Space.m) {
             if let photo = meal.photoIDs.first {
                 MealPhotoThumb(id: photo, size: DS.Row.thumbnail)
                     .opensMealPhotos(meal.photoIDs)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 16 }
             }
             VStack(alignment: .leading, spacing: DS.Space.hair) {
-                if typeSize.isAccessibilitySize { time }
                 Text(NutritionText.mealTitle(meal)).font(.body).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 if typeSize.isAccessibilitySize { energy }
-                Text(NutritionText.macroLine(meal.totals))
+                Text("\(meal.date.formatted(.dateTime.hour().minute())) \u{00B7} \(NutritionText.macroLine(meal.totals))")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(.secondary)
             }
             Spacer(minLength: DS.Space.s)
             if !typeSize.isAccessibilitySize { energy }
+            #if !os(macOS)
             RowChevron()
+            #endif
         }
         .contentShape(Rectangle())
     }
@@ -125,7 +124,7 @@ struct MealRowLabel: View {
     private var time: some View {
         Text(meal.date, format: .dateTime.hour().minute())
             .font(.caption.monospacedDigit())
-            .foregroundStyle(.primary)
+            .foregroundStyle(.secondary)
             .fixedSize(horizontal: true, vertical: true)
             .frame(minWidth: 58, alignment: .leading)
     }
@@ -171,35 +170,39 @@ struct NutritionWeekStrip: View {
                     VStack(spacing: DS.Space.hair) {
                         Text(date.formatted(.dateTime.weekday(.abbreviated)))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(selected ? DS.FilledControl.action.foreground : .secondary)
                             .lineLimit(1)
                         Text(date.formatted(.dateTime.day()))
                             .font(.headline.monospacedDigit())
-                            .foregroundStyle(calendar.isDateInToday(date) ? DS.Palette.accent : .primary)
+                            .foregroundStyle(selected ? DS.FilledControl.action.foreground : (calendar.isDateInToday(date) ? DS.Palette.accent : .primary))
                             .lineLimit(1)
                         Text(total.calories > 0
                              ? total.calories.rounded().formatted(.number.precision(.fractionLength(0)))
                              : DS.placeholder)
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(selected ? DS.FilledControl.action.foreground : .secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(fills ? 0.8 : 1)
                         Circle()
-                            .fill(DS.Palette.accent)
+                            .fill(selected ? DS.FilledControl.action.foreground : DS.Palette.accent)
                             .frame(width: 5, height: 5)
                             .opacity(MealBacklogDays.items(inbox.items, on: date).isEmpty ? 0 : 1)
                     }
-                    .padding(.horizontal, fills ? 0 : DS.Space.s)
+                    .padding(.horizontal, fills ? 2 : DS.Space.s)
                     .frame(minWidth: fills ? nil : 44, maxWidth: fills ? .infinity : nil)
                     .fixedSize(horizontal: !fills, vertical: false)
-                    .padding(.vertical, DS.Space.s)
-                    .background(selected ? DS.Palette.accent.opacity(DS.Tint.soft) : Color.clear,
+                    .padding(.top, DS.Space.s)
+                    .padding(.bottom, DS.Space.s + 2)
+                    .background(selected ? DS.FilledControl.action.background : Color.clear,
                                 in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(date.formatted(.dateTime.weekday(.wide).month().day())), \(Int(total.calories.rounded())) calories"
-                                    + (MealBacklogDays.items(inbox.items, on: date).isEmpty ? "" : ", meals to log"))
+                .accessibilityLabel(
+                    "\(date.formatted(.dateTime.weekday(.wide).month().day())), "
+                    + (total.calories > 0 ? "\(Int(total.calories.rounded())) calories" : "not logged")
+                    + (MealBacklogDays.items(inbox.items, on: date).isEmpty ? "" : ", meals to log")
+                )
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -285,8 +288,13 @@ struct SupplementClashRow: View {
                     }
                 }
                 Spacer(minLength: DS.Space.s)
-                Button { showingWhy = true } label: { Image(systemName: "info.circle") }
-                    .iconButton()
+                Button { showingWhy = true } label: {
+                    Image(systemName: "info.circle")
+                        .foregroundStyle(DS.Palette.quietText)
+                }
+                    .buttonStyle(.plain)
+                    .frame(minWidth: DS.Row.controlTarget, minHeight: DS.Row.controlTarget)
+                    .contentShape(Rectangle())
                     .accessibilityLabel("Why")
                     .popover(isPresented: $showingWhy) {
                         VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -312,7 +320,7 @@ struct SupplementClashRow: View {
                 } label: {
                     Label("Move \(fix.supplementName) to \(Self.clock(fix.toMinuteOfDay))", systemImage: "clock.arrow.circlepath")
                 }
-                .font(.callout)
+                .buttonStyle(.secondarySmall)
             }
         }
     }

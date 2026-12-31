@@ -41,14 +41,15 @@ struct MailRowView: View, Equatable {
     var body: some View {
         Group {
             switch style {
-            case .oneLine: MailOneLineRow(display: display, conversationID: id)
-            case .threeLine: MailThreeLineRow(display: display, conversationID: id)
+            case .oneLine: MailOneLineRow(display: display, conversationID: id, mark: mark)
+            case .threeLine: MailThreeLineRow(display: display, conversationID: id, mark: mark)
             }
         }
         .frame(height: height, alignment: .top)
         .background { MailRowCursor(mark: mark) }
         .overlay(alignment: .bottom) {
-            DS.Palette.separator.frame(height: 1).padding(.leading, DS.Mail.gutter)
+            DS.Palette.separator.frame(height: 1)
+                .padding(.leading, style == .threeLine ? DS.Mail.gutter + DS.Mail.face + DS.Space.m : DS.Mail.gutter)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -58,19 +59,31 @@ struct MailRowView: View, Equatable {
 
 struct MailRowCursor: View {
     @ObservedObject var mark: MailRowMark
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
 
     var body: some View {
+        #if os(iOS)
+        if mark.hasCursor, sizeClass != .compact {
+            RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+                .fill(DS.Palette.selection)
+                .padding(.horizontal, DS.Space.xs)
+        }
+        #else
         if mark.hasCursor {
             RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
                 .fill(DS.Palette.selection)
                 .padding(.horizontal, DS.Space.xs)
         }
+        #endif
     }
 }
 
 private struct MailOneLineRow: View {
     let display: MailRowDisplay
     var conversationID: MailConversationID? = nil
+    var mark: MailRowMark? = nil
 
     private var isWhatsApp: Bool { conversationID?.isWhatsApp == true }
 
@@ -93,6 +106,7 @@ private struct MailOneLineRow: View {
             (isWhatsApp ? snippet : Text("\(subject)  \u{2068}\(snippet)\u{2069}"))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let mark { MailOvernightRowIcon(mark: mark) }
             if display.statusCount > 0 { MailGlyphs(display: display) }
             Text(display.date)
                 .font(.footnote).monospacedDigit().foregroundStyle(DS.Palette.quietText)
@@ -115,6 +129,7 @@ struct MailThreeLineRow: View {
     @Environment(\.dynamicTypeSize) private var textSize
     let display: MailRowDisplay
     var conversationID: MailConversationID? = nil
+    var mark: MailRowMark? = nil
 
     private var isWhatsApp: Bool { conversationID?.isWhatsApp == true }
 
@@ -148,8 +163,7 @@ struct MailThreeLineRow: View {
                         if display.statusCount > 0 { MailGlyphs(display: display) }
                     }
                 }
-                MailRowSnippet.text(display)
-                    .font(.subheadline).foregroundStyle(DS.Palette.quietText).lineLimit(isWhatsApp ? 2 : 1)
+                MailRowSnippetLine(display: display, mark: mark, isWhatsApp: isWhatsApp)
             }
             .padding(.trailing, tighterSpacing ? DS.Space.m : DS.Space.l)
         }
@@ -261,6 +275,90 @@ private struct MailGlyphs: View {
             .fixedSize()
             .frame(maxWidth: .infinity)
             .accessibilityLabel(Text(label))
+    }
+}
+
+private struct MailOvernightRowIcon: View {
+    @ObservedObject var mark: MailRowMark
+
+    var body: some View {
+        if let kind = mark.overnightKind {
+            Image(systemName: kind == .questions ? "bubble.left.and.text.bubble.right" : "note.text")
+                .font(.footnote)
+                .foregroundStyle(kind == .questions ? adaptiveOvernightTint : Color.secondary)
+                .fixedSize()
+                .accessibilityLabel(kind == .questions ? "Needs input" : "Overnight note")
+                #if os(macOS)
+                .help(kind == .questions ? "Needs your answer for an overnight reply" : "Overnight note")
+                #endif
+        }
+    }
+
+    private var adaptiveOvernightTint: Color {
+        #if os(macOS)
+        Color(nsColor: .linkColor)
+        #else
+        DS.Palette.accent
+        #endif
+    }
+}
+
+private struct MailRowSnippetLine: View {
+    let display: MailRowDisplay
+    let mark: MailRowMark?
+    let isWhatsApp: Bool
+
+    var body: some View {
+        if let mark {
+            MailRowObservedSnippet(display: display, mark: mark, isWhatsApp: isWhatsApp)
+        } else {
+            MailRowSnippet.text(display)
+                .font(.subheadline)
+                .foregroundStyle(DS.Palette.quietText)
+                .lineLimit(isWhatsApp ? 2 : 1)
+        }
+    }
+}
+
+private struct MailRowObservedSnippet: View {
+    let display: MailRowDisplay
+    @ObservedObject var mark: MailRowMark
+    let isWhatsApp: Bool
+
+    private var adaptiveOvernightTint: Color {
+        #if os(macOS)
+        Color(nsColor: .linkColor)
+        #else
+        DS.Palette.accent
+        #endif
+    }
+
+    var body: some View {
+        Group {
+            if let kind = mark.overnightKind, !isWhatsApp {
+                let prefix = kind == .questions
+                    ? Text("Needs input").fontWeight(.medium).foregroundStyle(adaptiveOvernightTint)
+                    : Text("Overnight note").foregroundStyle(Color.secondary)
+                if let draft = display.draft {
+                    let draftWord = display.isAIDraft
+                        ? Text("AI draft").foregroundStyle(adaptiveOvernightTint)
+                        : Text("Draft").foregroundStyle(DS.Palette.danger)
+                    Text("\(draftWord) \u{00B7} \(prefix)")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                } else {
+                    Text("\(prefix) \u{00B7} \(MailRowSnippet.text(display))")
+                        .font(.subheadline)
+                        .foregroundStyle(DS.Palette.quietText)
+                        .lineLimit(1)
+                }
+            } else {
+                MailRowSnippet.text(display)
+                    .font(.subheadline)
+                    .foregroundStyle(DS.Palette.quietText)
+                    .lineLimit(isWhatsApp ? 2 : 1)
+            }
+        }
     }
 }
 

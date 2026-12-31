@@ -31,7 +31,11 @@ final class CalendarWriteBack: ObservableObject {
     @Published private(set) var calendarAuthorized = false
     @Published private(set) var writableCalendars: [WritableCalendar] = []
     #if DEBUG
-    func injectPreviewCalendars(_ calendars: [WritableCalendar]) { writableCalendars = calendars }
+    private var usesInjectedPreviewCalendars = false
+    func injectPreviewCalendars(_ calendars: [WritableCalendar]) {
+        usesInjectedPreviewCalendars = true
+        writableCalendars = calendars
+    }
     #endif
     private var reserveTaskTime = true
     @Published private(set) var lastError: String?
@@ -160,7 +164,10 @@ final class CalendarWriteBack: ObservableObject {
         if let stored = defaults.object(forKey: DefaultsKey.settledAt) as? Date { settledAt = stored } else { settled() }
         loadLedger()
         adoption = loadAdoptionState()
-        refreshCalendars()
+        refreshCalendars(enableDefaultIfNeeded: false)
+        Task { @MainActor [weak self] in
+            self?.enableDefaultWriteBackIfNeeded()
+        }
         if ProcessInfo.processInfo.arguments.contains("--approve-held-removals") {
             approveHeldRemovalsOnNextPass = true
         }
@@ -181,7 +188,7 @@ final class CalendarWriteBack: ObservableObject {
         if BusyCopyProblem.settlesItself(error) { unsettledError = message } else { lastError = message }
     }
 
-    func refreshCalendars() {
+    func refreshCalendars(enableDefaultIfNeeded: Bool = true) {
         #if DEBUG && PI_DEVELOPMENT && os(iOS)
         if ProcessInfo.processInfo.arguments.contains("--device-design-review"),
            ProcessInfo.processInfo.arguments.contains("--sample-task-calendars") {
@@ -226,7 +233,9 @@ final class CalendarWriteBack: ObservableObject {
         if let current = liveCalendarID, !GoogleCalendarIDs.isCalendarInfoID(current) {
             liveCalendarID = nil
         }
-        enableDefaultWriteBackIfNeeded()
+        if enableDefaultIfNeeded {
+            enableDefaultWriteBackIfNeeded()
+        }
         if enabled, selectedCalendar == nil,
            let fallback = writableCalendars.first(where: { $0.isOwner && isPrimary($0.id) })
             ?? writableCalendars.first(where: \.isOwner) {
@@ -480,7 +489,12 @@ final class CalendarWriteBack: ObservableObject {
     func setupReadiness(isLoading: Bool,
                         excludedIDs: Set<String>,
                         includedShared: Set<String>) -> WriteBackSetupReadiness {
-        let candidates = GoogleCalendarService.shared.writeBackCandidates
+        let candidates: [WriteBackDestinations.Calendar]
+        #if DEBUG
+        candidates = usesInjectedPreviewCalendars ? [] : GoogleCalendarService.shared.writeBackCandidates
+        #else
+        candidates = GoogleCalendarService.shared.writeBackCandidates
+        #endif
         let calendars = candidates.isEmpty
             ? writableCalendars.map {
                 WriteBackDestinations.Calendar(
@@ -1271,7 +1285,12 @@ final class CalendarWriteBack: ObservableObject {
     private func targetCalendarIDs(excluding excludedCalendarIDs: Set<String>,
                                    includingShared includedShared: Set<String>,
                                    live: Bool? = nil) -> [String] {
-        let candidates = GoogleCalendarService.shared.writeBackCandidates
+        let candidates: [WriteBackDestinations.Calendar]
+        #if DEBUG
+        candidates = usesInjectedPreviewCalendars ? [] : GoogleCalendarService.shared.writeBackCandidates
+        #else
+        candidates = GoogleCalendarService.shared.writeBackCandidates
+        #endif
         if !(live ?? goLive) {
             return candidates
                 .filter { $0.titles.contains(where: Self.testCalendarTitles.contains) }
@@ -1296,7 +1315,10 @@ final class CalendarWriteBack: ObservableObject {
         })
     }
 
-    func consumeLegacyExclusionIdentities(_ candidates: [WriteBackDestinations.Calendar]) -> Set<String> {
+    static func consumeLegacyExclusionIdentities(
+        _ candidates: [WriteBackDestinations.Calendar],
+        defaults: UserDefaults = .standard
+    ) -> Set<String> {
         guard let data = defaults.data(forKey: DefaultsKey.excludedCalendarIdentities),
               let stored = try? JSONDecoder().decode(Set<CalendarIdentity>.self, from: data),
               !stored.isEmpty else { return [] }
@@ -1313,6 +1335,10 @@ final class CalendarWriteBack: ObservableObject {
             defaults.set(encoded, forKey: DefaultsKey.excludedCalendarIdentities)
         }
         return matched
+    }
+
+    func consumeLegacyExclusionIdentities(_ candidates: [WriteBackDestinations.Calendar]) -> Set<String> {
+        Self.consumeLegacyExclusionIdentities(candidates, defaults: defaults)
     }
 
     private func desiredBlocks(

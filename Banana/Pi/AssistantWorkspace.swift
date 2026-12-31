@@ -593,6 +593,27 @@ enum AssistantWorkspace {
         }
     }
 
+    static func hasExternalEventConflict(action: AssistantAction, live: GoogleCalendarEvent) -> Bool {
+        guard let expectedEtag = action.targetEtag,
+              let currentEtag = live.etag,
+              expectedEtag != currentEtag else {
+            return false
+        }
+        if let origTitle = action.originalTitle, origTitle != live.title { return true }
+        if let origStart = action.originalStart.flatMap({ try? Date($0, strategy: .iso8601) }),
+           abs(origStart.timeIntervalSince(live.start)) >= 1 {
+            return true
+        }
+        if let origEnd = action.originalEnd.flatMap({ try? Date($0, strategy: .iso8601) }),
+           abs(origEnd.timeIntervalSince(live.end)) >= 1 {
+            return true
+        }
+        if let origAllDay = action.originalIsAllDay, origAllDay != live.isAllDay { return true }
+        if let origLocation = action.originalLocation, origLocation != live.location { return true }
+        if let origNotes = action.originalNotes, origNotes != live.notes { return true }
+        return false
+    }
+
     static func executeEventUpdate(_ action: AssistantAction, scope: GoogleCalendarEventScope) async throws {
         guard action.kind == .eventUpdate,
               let targetID = action.targetEventID,
@@ -602,7 +623,7 @@ enum AssistantWorkspace {
         }
         let google = GoogleCalendarService.shared
         let source = try await google.event(infoID: targetID)
-        if let expectedEtag = action.targetEtag, let currentEtag = source.etag, expectedEtag != currentEtag {
+        if hasExternalEventConflict(action: action, live: source) {
             throw AssistantFailure(message: "This event changed in Google Calendar since you opened it. Open it again to see the change, then make yours.")
         }
         var edited = source
@@ -920,14 +941,38 @@ enum AssistantWorkspace {
         try await readMailInbox(unread ? ["unread": true] : [:])
     }
 
-    static func readMailAttachments(_ fields: [String: Any]) async throws -> String {
-        let request = try AssistantMailQuery.AttachmentRequest.parse(fields)
+    static func readMailAttachments(_ fields: [String: Any], frontier: Bool = false) async throws -> String {
+        let request = try AssistantMailQuery.AttachmentRequest.parse(fields, frontier: frontier)
         let (source, scope, _) = try await readyMailSession()
         let evidence = try await source.assistantAttachmentEvidence(request)
         guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
             throw AssistantFailure(message: "Email access changed. Try again.")
         }
         return String(decoding: try JSONEncoder().encode(evidence), as: UTF8.self)
+    }
+
+    static func stageMailAttachments(_ specs: [[String: Any]], into directory: URL) async throws -> [MailLiveSource.StagedMailAttachment] {
+        guard !specs.isEmpty else { return [] }
+        let (source, scope, _) = try await readyMailSession()
+        var staged: [MailLiveSource.StagedMailAttachment] = []
+        for spec in specs.prefix(4) {
+            let selectionKey = (spec["selectionKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let query = (spec["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sender = (spec["sender"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let filename = (spec["filename"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let items = try await source.stageMailAttachments(
+                selectionKey: selectionKey?.isEmpty == false ? selectionKey : nil,
+                query: query?.isEmpty == false ? query : nil,
+                sender: sender?.isEmpty == false ? sender : nil,
+                filename: filename?.isEmpty == false ? filename : nil,
+                into: directory
+            )
+            staged.append(contentsOf: items)
+        }
+        guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
+            throw AssistantFailure(message: "Email access changed. Try again.")
+        }
+        return staged
     }
     #endif
 

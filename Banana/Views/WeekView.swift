@@ -669,7 +669,7 @@ struct MacWeekView: View {
             }
         }
         #endif
-        .onReceive(occurrences.$occurrences.receive(on: RunLoop.main)) { _ in
+        .onReceive(occurrences.$occurrences.dropFirst().receive(on: RunLoop.main)) { _ in
             rebuild(occurrences.occurrences)
             Task { await refreshVisibleWeek() }
         }
@@ -3578,10 +3578,12 @@ private struct MobileCalendarOverflowButton: View {
         Button(action: action) {
             Text("+\(count)")
                 .font(.caption.monospacedDigit().weight(.semibold))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(count) more overlapping items")
@@ -4301,7 +4303,7 @@ struct WeekView: View {
     private var mobilePagingRow: some View {
         let days = dayMode ? 1 : 7
         return PlanPagingRow(days: days, step: { moveMobileWeek($0) }) {
-            PlanPeriodMenu(dates: mobileWeekRangeTitle, datesPlace: .under, visibleDays: mobileDayCount)
+            PlanPeriodMenu(dates: mobileWeekRangeTitle, datesPlace: .under, fills: true, visibleDays: mobileDayCount)
                 .frame(maxWidth: .infinity)
         }
     }
@@ -4678,7 +4680,7 @@ struct WeekView: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     private var mobileGutterWidth: CGFloat {
-        DS.Typeface.Size.scaled(mobileSecondaryZone == nil ? 46 : 64, typeSize)
+        DS.Typeface.Size.scaled(mobileSecondaryZone == nil ? 52 : 64, typeSize)
     }
 
     private func mobileTimeGutter(
@@ -4711,11 +4713,11 @@ struct WeekView: View {
             if let labelTop {
                 Text(TimeRangeText.clockOnly(now))
                     .font(DS.Typeface.gutter.weight(.semibold))
-                    .foregroundStyle(Color(uiColor: .systemBackground))
+                    .foregroundStyle(Color.white)
                     .lineLimit(1)
                     .padding(.horizontal, DS.Space.xs)
                     .frame(height: height)
-                    .background(Color.primary, in: Capsule())
+                    .background(DS.Palette.danger, in: Capsule())
                     .offset(y: labelTop)
                     .accessibilityLabel("Now, \(TimeRangeText.time(now))")
                     .accessibilityIdentifier("plan.currentTime")
@@ -5034,14 +5036,14 @@ struct WeekView: View {
                 .contentShape(Rectangle())
             ForEach(startHour...endHour, id: \.self) { hour in
                 Rectangle()
-                    .fill(Color(uiColor: .separator).opacity(0.32))
+                    .fill(Color(uiColor: .separator).opacity(0.85))
                     .frame(height: 0.5)
                     .offset(y: CGFloat(hour - startHour) * hourHeight)
                     .allowsHitTesting(false)
             }
             ForEach(startHour..<endHour, id: \.self) { hour in
                 Rectangle()
-                    .fill(Color(uiColor: .separator).opacity(0.12))
+                    .fill(Color(uiColor: .separator).opacity(0.35))
                     .frame(height: 0.5)
                     .offset(y: (CGFloat(hour - startHour) + 0.5) * hourHeight)
                     .allowsHitTesting(false)
@@ -5109,19 +5111,16 @@ struct WeekView: View {
 
             if day.isToday && includesEvents {
                 let y = clock.y(now)
-                let frames = placements.map {
-                    mobileEventLayout($0, among: placements, neighbors: neighbors, width: width, clock: clock,
-                                      visibleStart: visibleStart, visibleEnd: visibleEnd, endHour: endHour, now: now).event
-                }
-                CalendarTimeRule(segments: CalendarNowLine.segments(width: width, at: y, avoiding: frames), isToday: true)
+                CalendarTimeRule(segments: [0..<width], isToday: true)
                     .frame(height: 6)
                     .offset(y: y - 3)
+                    .zIndex(10)
             }
         }
         .environment(\.blockedDayBase, blockedBy == nil ? nil : Color(uiColor: .systemBackground))
         .frame(width: width, height: CGFloat(endHour - startHour) * hourHeight, alignment: .topLeading)
         .overlay(alignment: .trailing) {
-            Rectangle().fill(Color(uiColor: .separator).opacity(0.5)).frame(width: 0.5)
+            Rectangle().fill(Color(uiColor: .separator).opacity(0.75)).frame(width: 0.5)
         }
         .clipped()
         .accessibilityElement(children: .contain)
@@ -5228,13 +5227,11 @@ struct WeekView: View {
             }
         if Calendar.current.isDate(day.date, inSameDayAs: now) {
             let y = clock.y(now)
-            let segments = CalendarNowLine.segments(width: width, at: y,
-                avoiding: items.map { $0.frame.offsetBy(dx: -gutter, dy: 0) })
-            if !segments.isEmpty, y >= 0, y <= CGFloat(endHour - startHour) * hourHeight {
+            if y >= 0, y <= CGFloat(endHour - startHour) * hourHeight {
                 items.append(CalendarViewportItem(id: "calendar.currentTime", frame:
-                    CGRect(x: gutter, y: y - 3, width: width, height: 6), zIndex: 2,
+                    CGRect(x: gutter, y: y - 3, width: width, height: 6), zIndex: 10,
                     allowsHitTesting: false) {
-                    AnyView(CalendarTimeRule(segments: segments, isToday: true))
+                    AnyView(CalendarTimeRule(segments: [0..<width], isToday: true))
                 })
             }
         }

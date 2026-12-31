@@ -13,17 +13,27 @@ enum FiveMinuteGrid {
     }
 
     static func stepped(from old: Date, to new: Date, calendar: Calendar = .current) -> Date {
+        let deltaSeconds = new.timeIntervalSince(old)
+        let deltaMinutes = Int((deltaSeconds / 60).rounded())
+        let start = snapped(old, calendar: calendar)
+        if deltaMinutes == 1 {
+            return calendar.date(byAdding: .minute, value: 5, to: start) ?? new
+        }
+        if deltaMinutes == -1 {
+            return calendar.date(byAdding: .minute, value: -5, to: start) ?? new
+        }
         let before = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: old)
         let after = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: new)
         let sameHour = before.year == after.year && before.month == after.month
             && before.day == after.day && before.hour == after.hour
-        guard sameHour, let was = before.minute, let now = after.minute else { return snapped(new, calendar: calendar) }
-        let start = snapped(old, calendar: calendar)
-        switch now - was {
-        case 1, -59: return calendar.date(byAdding: .minute, value: 5, to: start) ?? new
-        case -1, 59: return calendar.date(byAdding: .minute, value: -5, to: start) ?? new
-        default: return snapped(new, calendar: calendar)
+        if sameHour, let was = before.minute, let now = after.minute {
+            switch now - was {
+            case -59: return calendar.date(byAdding: .minute, value: 5, to: start) ?? new
+            case 59: return calendar.date(byAdding: .minute, value: -5, to: start) ?? new
+            default: break
+            }
         }
+        return snapped(new, calendar: calendar)
     }
 }
 
@@ -59,15 +69,20 @@ struct FiveMinuteTimeWheel: UIViewRepresentable {
 
     func updateUIView(_ picker: UIDatePicker, context: Context) {
         context.coordinator.parent = self
+        picker.isEnabled = context.environment.isEnabled
         picker.minimumDate = minimum
         picker.maximumDate = maximum
-        picker.date = selection
+        if abs(picker.date.timeIntervalSince(selection)) >= 1 {
+            picker.date = selection
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIDatePicker, context: Context) -> CGSize? {
         guard style == .compact else { return nil }
         let fitted = uiView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        return CGSize(width: max(fitted.width, 96), height: max(fitted.height, 34))
+        let proposedWidth = proposal.width ?? fitted.width
+        let width = min(max(fitted.width, 96), max(96, proposedWidth))
+        return CGSize(width: width, height: fitted.height)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }

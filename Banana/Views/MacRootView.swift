@@ -170,11 +170,10 @@ struct MacRootView: View {
         switch page {
         case .plan: nav.section = .plan
         case .mail: nav.section = .mail
-        case .body:
-            let choices = BodyPage.choices(wide: false, with: modules.effectiveChoice)
-            if let page = choices.contains(nav.bodyPage) ? nav.bodyPage : choices.first {
-                nav.openBody(page)
-            }
+        case .workouts: nav.openBody(.workouts)
+        case .food:
+            let foodChoices: [BodyPage] = [.food, .taken]
+            nav.openBody(foodChoices.contains(nav.bodyPage) ? nav.bodyPage : .food)
         case .notes: nav.section = .notes
         case .library: nav.section = .library
         case .review: nav.section = .review
@@ -263,8 +262,8 @@ struct MacRootView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: railVisibility) {
             ShellSidebar(pages: railPages, current: railCurrent, open: openRailPage,
-                         bodyPages: BodyPage.choices(wide: false, with: modules.effectiveChoice),
-                         bodyCurrent: railCurrent == .body ? nav.bodyPage : nil,
+                         bodyPages: modules.includes(.food) ? [.food, .taken] : [],
+                         bodyCurrent: railCurrent == .food ? nav.bodyPage : nil,
                          openBody: nav.openBody, allowsPlanPin: true)
                 .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .contain)
@@ -362,12 +361,15 @@ struct MacRootView: View {
                         #if BANANA_UNRELEASED
                         guard !Self.isolatedPreview, ModuleStore.shared.includes(.email) else { return }
                         if let mirrored = MailBadgeLaunchRead.mirrored() { ActionBadges.shared.setMailInbox(mirrored) }
-                        try? await Task.sleep(for: .seconds(2))
-                        guard MailApplication.shared.session == nil else { return }
-                        if let unread = await MailBadgeLaunchRead.read(), MailApplication.shared.session == nil {
-                            ActionBadges.shared.setMailInbox(unread)
+                        try? await Task.sleep(for: .milliseconds(450))
+                        guard !Task.isCancelled else { return }
+                        if MailApplication.shared.session == nil {
+                            if MailPushWake.mailWasOpened || MailOutgoingMirror.isSet() {
+                                MailApplication.shared.start()
+                            } else if let unread = await MailBadgeLaunchRead.read(), MailApplication.shared.session == nil {
+                                ActionBadges.shared.setMailInbox(unread)
+                            }
                         }
-                        MailApplication.shared.startIfOutgoingWorkWaits()
                         #endif
                     }
                     #if DEBUG
@@ -445,6 +447,7 @@ struct MacRootView: View {
         }
         .sheet(isPresented: $commands.showsShortcuts) { MacShortcutsSheet() }
         .onAppear {
+            LaunchClock.mark("mac.root.appear")
             MacKeyMonitor.shared.install()
             MacTitleBarDoubleClick.shared.install()
         }

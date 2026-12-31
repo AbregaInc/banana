@@ -4,7 +4,7 @@ struct PerformanceSummary: Codable, Equatable, Sendable {
     var fields: [String: String]
     var count: Int = 1
 
-    static let tools: Set<String> = ["check_reply", "read_thread", "read_attachments", "check_time", "prepare_event_rsvp", "app_workspace", "nutrition_view", "filter_nutrition", "prepare_meal", "prepare_event", "prepare_task", "prepare_mail_reply", "check_calendar_interval", "check_time_from_mail", "create_note", "day_plan", "find_free_time", "list_calendar_events", "list_notes", "list_tasks", "read_booking_link", "read_mail_attachments", "read_mail_inbox", "read_mail_thread", "read_note", "read_nutrients", "read_personal_context", "read_podcasts", "read_routines", "read_sleep_health", "read_weather", "read_workouts", "search_app", "search_contacts", "search_mail"]
+    static let tools: Set<String> = ["check_reply", "read_thread", "read_attachments", "check_time", "prepare_event_rsvp", "app_workspace", "nutrition_view", "filter_nutrition", "prepare_meal", "prepare_event", "prepare_task", "prepare_mail_reply", "check_calendar_interval", "check_time_from_mail", "create_note", "day_plan", "find_free_time", "list_calendar_events", "list_notes", "list_tasks", "read_booking_link", "read_mail_attachments", "read_mail_inbox", "read_mail_thread", "read_note", "read_nutrients", "read_personal_context", "read_podcasts", "read_routines", "read_sleep_health", "read_weather", "read_workouts", "run_sandbox", "search_app", "search_contacts", "search_mail"]
     static let models: Set<String> = ["qwen3.5-4b-4bit", "gemma-4-26b-a4b-it-4bit", "nemotron-3.5-bolt-e4b-optiq-4bit", "qwen3.8-27b-4bit", "apple-foundation"]
 
     static func collectedFields(_ fields: [String: String]) -> [String: String] {

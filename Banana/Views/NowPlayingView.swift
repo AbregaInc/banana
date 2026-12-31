@@ -197,7 +197,8 @@ struct NowPlayingView: View {
             Button { player.togglePlayPause() } label: {
                 Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                     .font(.system(size: 64))
-                    .foregroundStyle(DS.Palette.accent)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Color.white, DS.Palette.accent)
             }
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             Spacer()
@@ -223,6 +224,7 @@ struct NowPlayingView: View {
             Spacer()
             Button { notes.beginCapture(kind: .podcastCapture) } label: {
                 Image(systemName: "mic").font(.system(size: 20))
+                    .foregroundStyle(.secondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }

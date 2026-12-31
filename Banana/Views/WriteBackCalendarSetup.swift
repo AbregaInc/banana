@@ -46,22 +46,29 @@ struct WriteBackCalendarPicker: View {
                     GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0
                 }
                 ForEach(Self.accounts(of: owned), id: \.self) { account in
+                    let accountCalendars = owned.filter { $0.sourceTitle == account }
                     group(account.isEmpty ? "Your calendars" : account) {
-                        ForEach(owned.filter { $0.sourceTitle == account }) { calendar in
+                        ForEach(accountCalendars) { calendar in
                             row(calendar, name: ownedLabels[calendar.id] ?? calendar.title, isOn: binding(for: calendar))
+                            #if os(macOS)
+                            if calendar.id != accountCalendars.last?.id {
+                                Divider().padding(.leading, 36)
+                            }
+                            #endif
                         }
                     }
                 }
                 if !shared.isEmpty {
-                    group("Shared with you") {
+                    group("Shared with you", footer: "A busy block on a shared calendar notifies everyone it\u{2019}s shared with.") {
                         ForEach(shared) { calendar in
                             row(calendar, name: sharedLabels[calendar.id] ?? calendar.title, isOn: binding(for: calendar), shared: true)
+                            #if os(macOS)
+                            if calendar.id != shared.last?.id {
+                                Divider().padding(.leading, 36)
+                            }
+                            #endif
                         }
                     }
-                    Text("A busy block on a shared calendar notifies everyone it\u{2019}s shared with.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -74,13 +81,36 @@ struct WriteBackCalendarPicker: View {
         return seen
     }
 
-    private func group<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.xs) {
+    private func group<Content: View>(_ title: String, footer: String? = nil, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs + 2) {
             Text(title)
-                .font(.caption)
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, DS.Space.xs)
                 .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
+            VStack(spacing: 0) {
+                content()
+            }
+            .background(
+                Color.primary.opacity(0.04),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+            }
+            #else
             content()
+            #endif
+            if let footer {
+                Text(footer)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, DS.Space.xs)
+                    .padding(.top, 2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -89,6 +119,29 @@ struct WriteBackCalendarPicker: View {
         return Button {
             isOn.wrappedValue.toggle()
         } label: {
+            #if os(macOS)
+            HStack(spacing: DS.Space.m) {
+                Circle()
+                    .fill(tint)
+                    .overlay {
+                        Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                    }
+                    .frame(width: 11, height: 11)
+                CalendarSettingsName(name: name)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: DS.Space.s)
+                if isOn.wrappedValue {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(DS.Palette.accent)
+                }
+            }
+            .padding(.horizontal, DS.Space.m)
+            .padding(.vertical, 8)
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+            #else
             HStack(spacing: DS.Space.m) {
                 ZStack {
                     Circle()
@@ -107,6 +160,7 @@ struct WriteBackCalendarPicker: View {
             }
             .frame(minHeight: DS.Row.minHeight)
             .contentShape(Rectangle())
+            #endif
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn.wrappedValue ? [.isSelected] : [])
@@ -207,7 +261,7 @@ struct WriteBackCalendarSetupSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 BusyExample()
             }
-            Text("Events on calendars you own supply busy time by default. Shared calendars do not. Review these choices in Settings → Calendar → Calendar visibility → Blocks my time.")
+            Text("Events on calendars you own supply busy time by default. Shared calendars do not. Review these choices in Settings → Calendar → Calendars.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Text("Calendars receiving copies").font(.headline)

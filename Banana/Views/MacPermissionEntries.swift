@@ -1,4 +1,6 @@
 #if os(macOS)
+import ApplicationServices
+import AVFoundation
 import EventKit
 import UserNotifications
 
@@ -35,8 +37,30 @@ extension MacPermissionGuide {
                 case .notDetermined: return .requestable
                 default: return .settings
                 }
-            }, request: { _ = await NotificationService.requestAuthorization() })
+            }, request: { _ = await NotificationService.requestAuthorization() }),
+            MacPermissionEntry(id: .microphone, title: "Microphone", symbol: "mic", read: {
+                switch AVCaptureDevice.authorizationStatus(for: .audio) {
+                case .authorized: return .allowed
+                case .notDetermined: return .requestable
+                case .restricted: return .restricted
+                default: return .settings
+                }
+            }, request: { _ = await AVCaptureDevice.requestAccess(for: .audio) })
         ]
+        #if BANANA_FEATURE_VOICE
+        if MacVoiceCapabilities.supportsSystemWideDictation || selected == .accessibility {
+            entries.append(MacPermissionEntry(id: .accessibility, title: "Accessibility", symbol: "accessibility", read: {
+                AXIsProcessTrusted() ? .allowed : .settings
+            }, request: {}))
+        }
+        #if BANANA_MODULE_NOTES
+        if selected == .systemAudio {
+            entries.append(MacPermissionEntry(id: .systemAudio, title: "Meeting audio", symbol: "waveform", read: {
+                .settings
+            }, request: {}))
+        }
+        #endif
+        #endif
         #if BANANA_MODULE_PODCASTS
         if selected == .music { entries.append(musicPermissionEntry()) }
         #endif

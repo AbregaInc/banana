@@ -12,6 +12,7 @@ struct PodcastsView: View {
         PendingRemovals.visible(library.podcasts, id: { DeleteUndo.hidingID(podcast: $0.id) }, hiding: toasts.hiddenIDs)
     }
     @Environment(\.layoutClass) private var layoutClass
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
 
@@ -49,6 +50,9 @@ struct PodcastsView: View {
             downloads.startPeerSharing()
             let kept = ShellState.pruned(shell.state.library, known: Set(library.podcasts.map(\.id)))
             if kept != shell.state.library { shell.state.library = kept }
+            if layoutClass == .regular, shell.state.library.isEmpty, let firstPodcastID = library.podcasts.first?.id {
+                shell.state.library = [firstPodcastID]
+            }
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--library-detail"),
                let firstPodcastID = library.podcasts.first?.id {
@@ -77,7 +81,10 @@ struct PodcastsView: View {
     private var libraryColumns: some View {
         WorkspaceColumns {
             podcastList(wide: true)
-                .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 400)
+                .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 420)
+                #if os(macOS)
+                .background(colorScheme == .dark ? Color.white.opacity(0.055) : Color.black.opacity(0.03))
+                #endif
                 .environment(\.shellFieldInDetail, true)
         } detail: {
             NavigationStack {
@@ -92,42 +99,105 @@ struct PodcastsView: View {
                 .shellDetailToolbar()
             }
         }
+        .onChange(of: shows.first?.id, initial: true) { _, firstID in
+            if shell.state.library.isEmpty, let firstID {
+                shell.state.library = [firstID]
+            }
+        }
     }
 
     private func podcastList(wide: Bool) -> some View {
             Group {
                 if shows.isEmpty {
                     emptyState
-                } else if layoutClass == .regular {
+                } else if layoutClass == .regular && !wide {
                     showGrid(wide: wide)
                 } else {
-                    List(selection: wide ? selectionBinding : nil) {
-                        ForEach(shows) { podcast in
-                            Group {
-                                if wide {
+                    #if os(macOS)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(shows.enumerated()), id: \.element.id) { index, podcast in
+                                let isSelected = shell.state.library.last == podcast.id
+                                let nextSelected = shows.indices.contains(index + 1) && shell.state.library.last == shows[index + 1].id
+                                Button {
+                                    selectionBinding.wrappedValue = podcast.id
+                                } label: {
                                     PodcastRow(podcast: podcast, isWake: wake.isWakePodcast(podcast.id))
-                                        .tag(podcast.id)
-                                } else {
-                                    NavigationLink(value: podcast.id) {
-                                        PodcastRow(podcast: podcast, isWake: wake.isWakePodcast(podcast.id))
-                                    }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            isSelected ? DS.Palette.accent.opacity(colorScheme == .dark ? 0.24 : 0.14) : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        )
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("Unsubscribe", systemImage: "trash", role: .destructive) { unsubscribe(podcast.id) }
+                                }
+                                if index + 1 < shows.count && !isSelected && !nextSelected {
+                                    Divider()
+                                        .padding(.leading, 78)
+                                        .padding(.trailing, 10)
                                 }
                             }
-                            .contextMenu {
-                                Button("Unsubscribe", systemImage: "trash", role: .destructive) { unsubscribe(podcast.id) }
-                            }
                         }
-                        .onDelete { indexSet in
-                            for id in indexSet.map({ shows[$0].id }) { unsubscribe(id) }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 8)
+                    }
+                    .accessibilityIdentifier("library.list")
+                    #else
+                    Group {
+                        if wide {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: DS.Space.xs) {
+                                    ForEach(shows) { podcast in
+                                        let isSelected = shell.state.library.last == podcast.id
+                                        let selectedFill = colorScheme == .dark
+                                            ? Color(uiColor: .tertiarySystemGroupedBackground)
+                                            : Color(uiColor: .secondarySystemGroupedBackground)
+                                        Button {
+                                            selectionBinding.wrappedValue = podcast.id
+                                        } label: {
+                                            PodcastRow(podcast: podcast, isWake: wake.isWakePodcast(podcast.id))
+                                                .padding(.horizontal, DS.Space.m)
+                                                .padding(.vertical, DS.Space.s)
+                                                .background(
+                                                    isSelected ? selectedFill : Color.clear,
+                                                    in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                                                )
+                                                .overlay {
+                                                    if isSelected {
+                                                        RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                                                            .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), lineWidth: 0.5)
+                                                    }
+                                                }
+                                                .contentShape(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                        .contextMenu {
+                                            Button("Unsubscribe", systemImage: "trash", role: .destructive) { unsubscribe(podcast.id) }
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, DS.Space.m)
+                                .padding(.vertical, DS.Space.s)
+                            }
+                            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+                        } else {
+                            List {
+                                podcastRows(wide: false)
+                            }
+                            .listStyle(.plain)
                         }
                     }
-                    .listStyle(.plain)
                     .shellBottomBarClearance()
-                    .tint(.gray)
                     .accessibilityIdentifier("library.list")
                     .refreshable {
                         await downloads.refreshFeedsAndReconcile(force: true)
                     }
+                    #endif
                 }
             }
             .pageNavigationTitle("Library")
@@ -143,6 +213,30 @@ struct PodcastsView: View {
             }
             .addButton(identifier: "library.add") { showingAdd = true }
     }
+
+    #if os(iOS)
+    @ViewBuilder private func podcastRows(wide: Bool) -> some View {
+        ForEach(shows) { podcast in
+            Group {
+                if wide {
+                    PodcastRow(podcast: podcast, isWake: wake.isWakePodcast(podcast.id))
+                        .tag(podcast.id)
+                } else {
+                    NavigationLink(value: podcast.id) {
+                        PodcastRow(podcast: podcast, isWake: wake.isWakePodcast(podcast.id))
+                    }
+                }
+            }
+            .contextMenu {
+                Button("Unsubscribe", systemImage: "trash", role: .destructive) { unsubscribe(podcast.id) }
+            }
+        }
+        .onDelete { indexSet in
+            for id in indexSet.map({ shows[$0].id }) { unsubscribe(id) }
+        }
+        .listSectionSeparator(.hidden)
+    }
+    #endif
 
     private var emptyState: some View {
         ContentUnavailableView {
@@ -229,8 +323,8 @@ struct PodcastCard: View {
                         Text("\(unplayed)")
                             .font(.footnote.weight(.semibold)).monospacedDigit()
                             .padding(.horizontal, DS.Space.s).padding(.vertical, DS.Space.hair)
-                            .background(Color.primary, in: Capsule())
-                            .foregroundStyle(.background)
+                            .background(Color.black.opacity(0.76), in: Capsule())
+                            .foregroundStyle(Color.white)
                             .padding(DS.Space.s)
                     }
                 }
@@ -270,10 +364,20 @@ struct PodcastRow: View {
         let downloads: Int
     }
 
+    private static func relativeAge(_ date: Date, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "Today" }
+        if cal.isDateInYesterday(date) { return "Yesterday" }
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: now)).day ?? 0
+        if days > 1 && days < 7 { return "\(days)d ago" }
+        if days >= 7 && days < 28 { return "\(days / 7)w ago" }
+        return date.formatted(.dateTime.month(.abbreviated).day())
+    }
+
     private var subtitle: String {
         let count = podcast.episodeCount == 1 ? "1 episode" : "\(podcast.episodeCount) episodes"
         guard let latest = podcast.latestEpisodeDate else { return count }
-        return "\(count) · Updated \(latest.formatted(.relative(presentation: .named)))"
+        return "\(count) \u{00B7} \(Self.relativeAge(latest))"
     }
 
     private var detailLine: Text {
@@ -285,19 +389,35 @@ struct PodcastRow: View {
     }
 
     var body: some View {
+        let downloadBadge = DS.FilledControl(DS.Palette.success)
         HStack(spacing: DS.Space.m) {
             Artwork(url: podcast.artworkURL, size: 56, fallbackSeed: podcast.title)
             VStack(alignment: .leading, spacing: 2) {
-                Text(podcast.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                Text(podcast.title).font(.headline).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                 if let author = podcast.author {
-                    Text(author).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(author).font(.subheadline).foregroundStyle(DS.Palette.quietText).lineLimit(1)
                 }
-                detailLine
-                    .font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(2)
+                HStack(spacing: DS.Space.xs) {
+                    Text(subtitle)
+                        .lineLimit(1)
+                    if downloaded > 0 {
+                        HStack(spacing: 3) {
+                            Text("\u{00B7}")
+                            Image(systemName: "arrow.down.circle.fill")
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(downloadBadge.foreground, downloadBadge.background)
+                            Text("\(downloaded)")
+                                .foregroundStyle(.primary)
+                                .monospacedDigit()
+                        }
+                        .fixedSize()
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(DS.Palette.quietText)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            Spacer()
             if isWake {
                 Image(systemName: "alarm.fill").foregroundStyle(DS.Palette.accent)
             }
@@ -305,11 +425,12 @@ struct PodcastRow: View {
                 Text("\(unplayed)")
                     .font(.footnote.weight(.semibold)).monospacedDigit()
                     .padding(.horizontal, DS.Space.s).padding(.vertical, DS.Space.hair)
-                    .background(.quaternary, in: Capsule())
+                    .background(Color.primary.opacity(0.08), in: Capsule())
                     .foregroundStyle(.primary)
+                    .fixedSize()
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .accessibilityIdentifier("library.podcast.\(podcast.id.uuidString)")
         .task(id: CountsKey(episodes: podcast.episodeRevision, completed: podcast.completed,
                            downloads: downloads.catalogRevision)) {
@@ -340,6 +461,124 @@ struct AddPodcastSheet: View {
     ]
 
     var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                Text("Add Podcast")
+                    .font(.system(size: 15, weight: .semibold))
+                HStack(spacing: DS.Space.s) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                    ZStack(alignment: .leading) {
+                        if model.query.isEmpty {
+                            Text("Search podcasts, or paste an RSS URL")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.secondary.opacity(0.78))
+                                .allowsHitTesting(false)
+                        }
+                        TextField("", text: $model.query)
+                            .labelsHidden()
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .accessibilityLabel("Search podcasts")
+                    }
+                    if !model.query.isEmpty {
+                        Button {
+                            model.query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(
+                    Color.primary.opacity(0.045),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, DS.Space.l)
+            Divider()
+            Form {
+                if let error = model.subscriptionError {
+                    Section { subscriptionErrorBanner(error) }
+                }
+                if model.looksLikeURL {
+                    Section {
+                        Button { subscribe(to: model.query) } label: {
+                            Label("Add feed directly", systemImage: "link")
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(DS.Palette.accent)
+                        .disabled(model.isSubscribing)
+                    } footer: {
+                        Text(model.query)
+                    }
+                }
+                if model.query.isEmpty && model.results.isEmpty {
+                    Section("Sleep stories") {
+                        ForEach(Self.sleepSuggestions, id: \.self) { name in
+                            Button { model.query = name } label: {
+                                HStack(spacing: DS.Space.s) {
+                                    Image(systemName: "moon.stars.fill")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(Color.indigo.opacity(0.85))
+                                        .frame(width: 18)
+                                    Text(name)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "plus.circle")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if !model.results.isEmpty {
+                    Section("Results") {
+                        ForEach(model.results) { result in
+                            Button { subscribe(to: result.feedURL.absoluteString) } label: {
+                                resultRow(result).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.isSubscribing)
+                        }
+                    }
+                }
+            }
+            .editingFormStyle()
+            .overlay { statusOverlay }
+            MacSheetFooter {
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("sheet.cancel")
+                Button("Add") { subscribe(to: model.query) }
+                    .buttonStyle(.primary)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.looksLikeURL || model.isSubscribing)
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(width: 480, height: 460)
+        .onChange(of: model.query) { _, newValue in model.handleQueryChange(newValue) }
+        .onAppear { if model.query.isEmpty && !initialQuery.isEmpty { model.query = initialQuery } }
+        .onDisappear { model.cancel() }
+        .interactiveDismissDisabled(model.isSubscribing)
+        #else
         NavigationStack {
             List {
                 if let error = model.subscriptionError {
@@ -371,8 +610,6 @@ struct AddPodcastSheet: View {
                         }
                     } header: {
                         Text("Sleep stories")
-                    } footer: {
-                        Text("Free calming feeds — tap to search and add.")
                     }
                 }
                 ForEach(Array(model.results.enumerated()), id: \.element.id) { index, result in
@@ -397,8 +634,6 @@ struct AddPodcastSheet: View {
             }
             .interactiveDismissDisabled(model.isSubscribing)
         }
-        #if os(macOS)
-        .frame(minWidth: 520, minHeight: 560)
         #endif
     }
 

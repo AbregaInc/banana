@@ -213,6 +213,7 @@ struct AssistantWorkspaceView: View {
                 } else {
                     NewCalendarEventSheet(assistantDraft: action, words: action.sourceRequest, embedded: true) {
                         workspaceDrafts.update(for: action) { $0.eventSubmitted = true }
+                        Task { await assistant.markWorkspaceActionsSaved([action.id]) }
                     }
                         .environmentObject(OccurrenceStore.shared)
                         .disabled(assistant.busy)
@@ -239,6 +240,7 @@ struct AssistantWorkspaceView: View {
                         do {
                             guard let id = UUID(uuidString: action.id) else { return }
                             try noteStore.addAssistantNote(id: id, text: entry.noteText)
+                            Task { await assistant.markWorkspaceActionsSaved([action.id]) }
                         } catch { assistant.error = error.localizedDescription }
                     }
                     .buttonStyle(.borderedProminent)
@@ -252,6 +254,7 @@ struct AssistantWorkspaceView: View {
                 } else {
                     NewTaskSheet(assistantDraft: action, embedded: true) {
                         workspaceDrafts.update(for: action) { $0.taskSaved = true }
+                        Task { await assistant.markWorkspaceActionsSaved([action.id]) }
                     }
                         .environmentObject(OccurrenceStore.shared)
                         .environmentObject(SmartScheduleStore.shared)
@@ -710,6 +713,7 @@ struct AssistantWorkspaceView: View {
             workspaceDrafts.updateIfPresent(for: action.id) { draft in
                 draft.phase = .saved
             }
+            await assistant.markWorkspaceActionsSaved([action.id])
         } catch {
             workspaceDrafts.updateIfPresent(for: action.id) { draft in
                 draft.actionError = error.localizedDescription
@@ -730,6 +734,7 @@ struct AssistantWorkspaceView: View {
             workspaceDrafts.updateIfPresent(for: action.id) { draft in
                 draft.phase = .saved
             }
+            await assistant.markWorkspaceActionsSaved([action.id])
         } catch {
             workspaceDrafts.updateIfPresent(for: action.id) { draft in
                 draft.actionError = error.localizedDescription
@@ -751,6 +756,7 @@ struct AssistantWorkspaceView: View {
             workspaceDrafts.updateIfPresent(for: action.id) { draft in
                 draft.phase = .saved
             }
+            await assistant.markWorkspaceActionsSaved([action.id])
         } catch {
             workspaceDrafts.updateIfPresent(for: action.id) { draft in
                 draft.actionError = error.localizedDescription
@@ -783,6 +789,7 @@ struct AssistantWorkspaceView: View {
             workspaceDrafts.updateIfPresent(for: action.id) { draft in
                 draft.phase = .saved
             }
+            await assistant.markWorkspaceActionsSaved([action.id])
         } catch {
             workspaceDrafts.updateIfPresent(for: action.id) { draft in
                 draft.actionError = error.localizedDescription
@@ -803,6 +810,7 @@ struct AssistantWorkspaceView: View {
                 draft.mailTriageReceipt = receipt
                 draft.phase = .saved
             }
+            await assistant.markWorkspaceActionsSaved([action.id])
         } catch {
             workspaceDrafts.updateIfPresent(for: action.id) { draft in
                 draft.actionError = error.localizedDescription

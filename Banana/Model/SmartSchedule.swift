@@ -43,6 +43,7 @@ struct SmartScheduleSettings: Codable, Equatable {
     var allDayHiddenCalendarIDs: Set<String> = []
     var allDayShownCalendarIDs: Set<String> = []
     var allDayHiddenTitles: Set<String> = []
+    var allDayHiddenDisplayTitles: [String: String] = [:]
     var showsBirthdays = true
 
     var calendarColorChoices: [String: String] = [:]
@@ -170,6 +171,7 @@ extension SmartScheduleSettings {
         allDayShownCalendarIDs = try c.decodeIfPresent(Set<String>.self, forKey: .allDayShownCalendarIDs) ?? allDayShownCalendarIDs
         calendarColorChoices = try c.decodeIfPresent([String: String].self, forKey: .calendarColorChoices) ?? calendarColorChoices
         allDayHiddenTitles = try c.decodeIfPresent(Set<String>.self, forKey: .allDayHiddenTitles) ?? allDayHiddenTitles
+        allDayHiddenDisplayTitles = try c.decodeIfPresent([String: String].self, forKey: .allDayHiddenDisplayTitles) ?? allDayHiddenDisplayTitles
         showsBirthdays = try c.decodeIfPresent(Bool.self, forKey: .showsBirthdays) ?? showsBirthdays
         weekStartWeekday = try c.decodeIfPresent(Int.self, forKey: .weekStartWeekday) ?? weekStartWeekday
         showArchivedNotes = try c.decodeIfPresent(Bool.self, forKey: .showArchivedNotes) ?? showArchivedNotes
@@ -203,9 +205,9 @@ enum TransitMode: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .drive: return "Drive"
+        case .drive: return "Driving"
         case .transit: return "Transit"
-        case .walk: return "Walk"
+        case .walk: return "Walking"
         }
     }
     var systemImage: String {

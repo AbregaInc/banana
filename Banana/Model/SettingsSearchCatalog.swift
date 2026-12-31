@@ -1,7 +1,7 @@
 import Foundation
 
 enum SettingsPage: String, CaseIterable, Hashable, Sendable {
-    case accounts, modules, calendar, booking, travel, wake, podcasts, workouts, food, mail, appIcon, watch, dictation, permissions, desktopLink, about
+    case accounts, ai, modules, calendar, booking, travel, wake, podcasts, workouts, food, mail, appIcon, watch, dictation, permissions, desktopLink, about
 
     var module: AppModule? {
         switch self {
@@ -20,19 +20,27 @@ enum SettingsPage: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    var parent: SettingsPage? {
+        switch self {
+        case .booking, .travel, .wake: .calendar
+        default: nil
+        }
+    }
+
     func title(isMac: Bool) -> String {
         switch self {
-        case .accounts: "Accounts & calendars"
-        case .modules: "Modules"
+        case .accounts: "Accounts"
+        case .ai: "AI"
+        case .modules: "Features"
         case .calendar: "Calendar"
         case .booking: "Booking"
         case .travel: "Travel"
-        case .wake: "Wake & bedtime"
+        case .wake: "Wake & Bedtime"
         case .podcasts: "Podcasts"
         case .workouts: "Workouts"
         case .food: "Food"
         case .mail: "Mail"
-        case .appIcon: isMac ? "Dock icon" : "App icon"
+        case .appIcon: isMac ? "Dock Icon" : "App icon"
         case .watch: "Apple Watch"
         case .dictation: "Dictation"
         case .permissions: "Permissions"
@@ -48,6 +56,7 @@ enum SettingsPage: String, CaseIterable, Hashable, Sendable {
     var symbol: String {
         switch self {
         case .accounts: "person.crop.circle"
+        case .ai: "sparkles"
         case .modules: "square.grid.2x2.fill"
         case .calendar: "calendar"
         case .booking: "link"
@@ -57,7 +66,7 @@ enum SettingsPage: String, CaseIterable, Hashable, Sendable {
         case .workouts: "figure.run"
         case .food: "fork.knife"
         case .mail: "envelope.fill"
-        case .appIcon: "app"
+        case .appIcon: "dock.rectangle"
         case .watch: "applewatch"
         case .dictation: "waveform"
         case .permissions: "hand.raised.fill"
@@ -82,8 +91,8 @@ enum SettingsGroup: String, CaseIterable, Identifiable, Sendable {
 
     var pages: [SettingsPage] {
         switch self {
-        case .essentials: [.accounts, .modules]
-        case .activities: [.calendar, .booking, .travel, .wake, .mail, .workouts, .food, .podcasts]
+        case .essentials: [.accounts, .ai, .modules]
+        case .activities: [.calendar, .mail, .travel, .booking, .wake, .workouts, .food, .podcasts]
         case .devices: [.desktopLink, .watch]
         case .general: [.appIcon, .dictation, .permissions, .about]
         }
@@ -91,6 +100,10 @@ enum SettingsGroup: String, CaseIterable, Identifiable, Sendable {
 
     func pages(in visible: Set<SettingsPage>) -> [SettingsPage] {
         pages.filter(visible.contains)
+    }
+
+    func topLevelPages(in visible: Set<SettingsPage>) -> [SettingsPage] {
+        pages.filter { visible.contains($0) && $0.parent == nil }
     }
 }
 
@@ -231,6 +244,7 @@ enum SettingsSearchCatalog {
         func includes(_ page: SettingsPage) -> Bool {
             guard shownPages.contains(page) else { return false }
             switch page {
+            case .ai: return build.isMac && build.hasAI
             case .dictation: return build.hasVoice
             case .mail: return build.hasMail
             case .desktopLink: return build.hasDesktopLink
@@ -262,11 +276,12 @@ enum SettingsSearchCatalog {
             list.append(.init(title: "Learn from my trips", page: .travel, keywords: ["learn", "visits", "motion", "real times", "pace"], anchor: "travel.learning"))
         }
 
+        if context.build.isMac && context.build.hasAI {
+            list.append(.init(title: "Model", page: .ai, keywords: ["local", "model", "AI", "download", "Gemma", "Nemotron", "Qwen", "Claude", "Codex", "Antigravity", "subscription", "reasoning", "effort", "assistant"], anchor: "ai.model"))
+        }
+
         if context.build.hasDesktopLink {
-            list.append(.init(title: "Desktop Link", page: .desktopLink, keywords: ["assistant", "mac", "model", "pair", "QR", "Tailscale"]))
-            if context.build.isMac {
-                list.append(.init(title: "Local model", page: .desktopLink, keywords: ["local", "model", "AI", "download", "Gemma", "Nemotron", "Qwen", "assistant"], anchor: "desktop.model"))
-            }
+            list.append(.init(title: "Desktop Link", page: .desktopLink, keywords: ["desktop link", "mac", "pair", "QR", "Tailscale", "cloud relay", "share", "connected devices"]))
         }
 
         if context.build.hasMail {
@@ -283,7 +298,7 @@ enum SettingsSearchCatalog {
 
         list.append(contentsOf: [
             .init(title: SettingsPage.appIcon.title(isMac: context.build.isMac), page: .appIcon, keywords: ["app icon", "logo", "appearance", "eyes", "gaze", "dock"]),
-            .init(title: "Modules", page: .modules, keywords: ["modules", "features", "tabs", "hide", "show", "turn off"]),
+            .init(title: "Features", page: .modules, keywords: ["modules", "features", "tabs", "hide", "show", "turn off", "open at login"]),
             .init(title: "Record where I listen", page: .podcasts, keywords: ["location", "gps", "route", "privacy"]),
             .init(title: "Skip ads automatically", page: .podcasts, keywords: ["ads", "advert", "sponsor", "promo", "intro", "skip"]),
             .init(title: "Local fallback", page: .podcasts, keywords: ["transcript engine", "transcription", "parakeet", "speech", "on-device"], anchor: "podcasts.transcripts"),
@@ -305,8 +320,8 @@ enum SettingsSearchCatalog {
             .init(title: "Booking types", page: .booking, keywords: ["meeting", "length", "hours", "zoom", "meet", "phone", "in person", "notice", "buffer", "gap", "bookable", "book ahead", "places", "time zone"], anchor: "booking.types"),
             .init(title: "Directions app", page: .travel, keywords: ["maps", "google maps", "apple maps", "navigation"], anchor: "travel.directions"),
             .init(title: "Event reminders", page: .calendar, keywords: ["notifications", "alerts", "starting soon"], anchor: "calendar.reminders"),
-            .init(title: "Google Calendar", page: .accounts, keywords: ["connect", "oauth", "gmail", "account", "sign in", "reconnect"]),
-            .init(title: "Calendar visibility", page: .calendar, keywords: ["accounts", "toggle", "enable", "disable", "exclude", "shared", "private busy", "blocks my time", "notifications", "mute", "notify"], anchor: "calendar.visibility"),
+            .init(title: "Google", page: .accounts, keywords: ["google calendar", "calendar", "connect", "oauth", "gmail", "account", "sign in", "reconnect"]),
+            .init(title: "Calendars", page: .calendar, keywords: ["visibility", "accounts", "toggle", "enable", "disable", "exclude", "shared", "private busy", "blocks my time", "notifications", "mute", "notify"], anchor: "calendar.visibility"),
             .init(title: "All-day events", page: .calendar, keywords: ["accounts", "all day", "all-day", "calendar", "events", "busy", "coverage"], anchor: "calendar.allDay"),
             .init(title: "Calendar colors", page: .calendar, keywords: ["accounts", "color", "colors", "colour", "colours", "palette", "tint", "calendar"], anchor: "calendar.colors"),
             .init(title: "Banana account", page: .accounts, keywords: ["account", "sign in", "instant updates", "push", "sync"], anchor: "accounts.banana"),
@@ -335,7 +350,7 @@ enum SettingsSearchCatalog {
         }
 
         list.append(contentsOf: [
-            .init(title: "Calendar diagnostics", page: .accounts, keywords: ["accounts", "google", "excluded", "permission", "troubleshoot", "calendars"], anchor: "accounts.diagnostics"),
+            .init(title: "Calendar Diagnostics", page: .about, keywords: ["accounts", "google", "excluded", "permission", "troubleshoot", "calendars", "calendar diagnostics"], anchor: "about.diagnostics"),
             .init(title: "Task details calendar", page: .calendar, keywords: ["task titles", "private", "write-back"], anchor: "calendar.busy"),
             .init(title: "Busy blocks", page: .calendar, keywords: ["busy", "write-back", "blocks", "availability", "free"], anchor: "calendar.busy"),
             .init(title: "Calendars receiving busy blocks", page: .calendar, keywords: ["shared calendar", "family", "spam", "exclude", "busy blocks"], anchor: "calendar.busy"),

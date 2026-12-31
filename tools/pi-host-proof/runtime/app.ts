@@ -22,7 +22,7 @@ import { canPresentDayPlan, dayPlanToolResponse, parseDayPlan, readDayPlan, requ
 import { bananaFoundationProvider, previewOriginRequest } from './apple-provider.ts';
 import { ApplePiSession } from './apple-session.ts';
 import { deviceOnlyMailTools } from './capability-routing.ts';
-import { buildToolCard, type AssistantCardPayload } from './cards.ts';
+import { buildActionReceiptCard, buildToolCard, type AssistantCardPayload } from './cards.ts';
 import { clockInstructions, type NativeClockSnapshot } from './clock-context.ts';
 import { createBananaContextExtension } from './context-extension.ts';
 import { macLocalProvider, type LocalModelConfiguration } from './local-provider.ts';
@@ -47,7 +47,7 @@ import { createBananaPolicyExtension } from './policy-extension.ts';
 import { needsSpokenReview } from './spoken-review.ts';
 import { createBananaToolSearchExtension, resolveDeferredToolSet, TOOL_SEARCH_TOOL_NAME } from './tool-search-extension.ts';
 import type { NativeToolInvoker, WorkspaceAction } from './types.ts';
-import { WorkspaceDoc, updateWorkspace, workspaceExtension, workspaceRequestText } from './workspace.ts';
+import { WorkspaceDoc, pruneSavedWorkspaceActions, updateWorkspace, workspaceExtension, workspaceRequestText } from './workspace.ts';
 import { branchReply, canBranchReply } from './reply-branch.ts';
 
 interface AgentConfiguration {
@@ -60,6 +60,7 @@ interface AgentConfiguration {
   podcastsAvailable?: boolean;
   personalContextAvailable?: boolean;
   personalContextPrompt?: string;
+  sandboxAvailable?: boolean;
   compactionKeepRecentTokens?: number;
   pairingSupported?: boolean;
   peerMailAllowed?: boolean;
@@ -110,7 +111,13 @@ function currentInstructions(options?: { spoken?: boolean }): string {
   const clock = JSON.parse(nativeCurrentClock()) as NativeClockSnapshot;
   const mail =
     configuration.mailAvailable === true
-      ? '\nEmail: read_mail_thread is the default tool to find, search, read, summarize, or disambiguate emails by topic, subject, or sender across inbox/sent/drafts/archived (supports query, sender, mailbox, selectionKey, cursor, includeDrafts, maxThreads 1..4, includeRemote). Use read_mail_inbox ONLY to browse/triage a whole mailbox without a query ("inbox", "sent", "drafts", "starred", "important", "all")—never use read_mail_inbox to search by topic or sender, and never claim you lack inbox access. Email drafts live in Mail ("drafts", includeDrafts: true), not Notes. read_mail_attachments reads .txt/.csv/.md/.pdf attachments (pass download: true only when asked to download an uncached file up to 5 MB; otherwise check cache first). search_mail opens a metadata list card ONLY (no bodies—never call search_mail just to read an email; call read_mail_thread directly, with includeRemote: true if cache misses). Draft/triage tools NEVER auto-send or execute silently: resolve unknown recipient emails via search_contacts, use prepare_mail_draft / prepare_mail_reply / prepare_mail_triage (confirmable cards). Use check_calendar_interval then prepare_event_from_email for emailed time proposals. Cite sender, date, and attachment filename. Spam/Trash and unreviewed direct send fail closed with "I can\'t".'
+      ? local?.frontier === true
+        ? '\nEmail: read_mail_thread is the default tool to find, search, read, summarize, or disambiguate emails by topic, subject, or sender across inbox/sent/drafts/archived (supports query, sender, mailbox, selectionKey, cursor, includeDrafts, maxThreads 1..4, includeRemote). Use read_mail_inbox ONLY to browse/triage a whole mailbox without a query ("inbox", "sent", "drafts", "starred", "important", "all")—never use read_mail_inbox to search by topic or sender, and never claim you lack inbox access. Email drafts live in Mail ("drafts", includeDrafts: true), not Notes. read_mail_attachments reads PDFs (including scanned PDFs via OCR), .txt/.csv/.md/.ics/.json/.docx/.xlsx/.pptx, and images up to 10 MB, automatically downloading uncached attachments on demand. search_mail opens a metadata list card ONLY (no bodies—never call search_mail just to read an email; call read_mail_thread directly, with includeRemote: true if cache misses). Draft/triage tools NEVER auto-send or execute silently: resolve unknown recipient emails via search_contacts, use prepare_mail_draft / prepare_mail_reply / prepare_mail_triage (confirmable cards). Use check_calendar_interval then prepare_event_from_email (or prepare_event for multi-date schedules from attachments) for emailed time proposals. You may emit up to 25 prepare_* calls in one response when scheduling a full list of events. Cite sender, date, and attachment filename. Spam/Trash and unreviewed direct send fail closed with "I can\'t".'
+        : '\nEmail: read_mail_thread is the default tool to find, search, read, summarize, or disambiguate emails by topic, subject, or sender across inbox/sent/drafts/archived (supports query, sender, mailbox, selectionKey, cursor, includeDrafts, maxThreads 1..4, includeRemote). Use read_mail_inbox ONLY to browse/triage a whole mailbox without a query ("inbox", "sent", "drafts", "starred", "important", "all")—never use read_mail_inbox to search by topic or sender, and never claim you lack inbox access. Email drafts live in Mail ("drafts", includeDrafts: true), not Notes. read_mail_attachments reads .txt/.csv/.md/.pdf attachments (pass download: true only when asked to download an uncached file up to 5 MB; otherwise check cache first). search_mail opens a metadata list card ONLY (no bodies—never call search_mail just to read an email; call read_mail_thread directly, with includeRemote: true if cache misses). Draft/triage tools NEVER auto-send or execute silently: resolve unknown recipient emails via search_contacts, use prepare_mail_draft / prepare_mail_reply / prepare_mail_triage (confirmable cards). Use check_calendar_interval then prepare_event_from_email for emailed time proposals. Cite sender, date, and attachment filename. Spam/Trash and unreviewed direct send fail closed with "I can\'t".'
+      : '';
+  const sandboxRule =
+    configuration.sandboxAvailable === true && local?.frontier === true
+      ? '\nIsolated sandbox: call run_sandbox to run Python (with pypdf and openpyxl) or shell scripts inside an offline, hardware-isolated Linux microVM (no network, read-only /input, ephemeral /output). Use it when parsing large or complex PDFs, multi-column tables, spreadsheets, CSVs, or structured data from mailAttachments or inlineFiles. Sandbox outputs are read-only; all calendar, task, note, and email mutations still require prepare_* review tools.'
       : '';
   const personalContextRule =
     configuration.personalContextAvailable === true
@@ -128,7 +135,7 @@ function currentInstructions(options?: { spoken?: boolean }): string {
   const personalContextBlock = personalContextPrompt
     ? `\n<personal-context>\n${personalContextPrompt}\n</personal-context>`
     : '';
-  return instructions + '\n' + clockInstructions(clock) + mail + personalContextRule + discovery + spokenBlock + personalContextBlock;
+  return instructions + '\n' + clockInstructions(clock) + mail + sandboxRule + personalContextRule + discovery + spokenBlock + personalContextBlock;
 }
 
 const nativeTool: NativeToolInvoker = (request, signal) => {
@@ -307,6 +314,7 @@ registry.install(
       await keepEvidenceOnDevice(api, api.conversationId, ctx);
       return true;
     },
+    local?.frontier === true ? 25 : 4,
   ),
 );
 registry.install(
@@ -469,7 +477,9 @@ registry.install(
             ),
             tool(
               'read_mail_attachments',
-              'Read .txt/.csv/.md/.pdf attachments. Pass download: true only when asked to download an uncached file (<=5 MB); otherwise check cache first.',
+              local?.frontier === true
+                ? 'Read email attachments (PDF incl. scanned OCR, .txt, .csv, .md, .ics, .json, .docx, .xlsx, .pptx, images up to 10 MB). Automatically downloads uncached attachments on demand unless download: false is passed.'
+                : 'Read .txt/.csv/.md/.pdf attachments. Pass download: true only when asked to download an uncached file (<=5 MB); otherwise check cache first.',
               Type.Object(
                 {
                   query: Type.Optional(Type.String({ description: '2-3 topic words.' })),
@@ -596,6 +606,48 @@ registry.install(
                   podcast: Type.Optional(Type.String({ description: 'Optional podcast show title filter.' })),
                   offset: Type.Optional(Type.Integer({ description: 'Zero-based segment offset.' })),
                   limit: Type.Optional(Type.Integer({ description: 'Maximum segments to return (1..60).' })),
+                },
+                { additionalProperties: false },
+              ),
+            ),
+          ]
+        : []),
+      ...(configuration.sandboxAvailable === true && local?.frontier === true
+        ? [
+            tool(
+              'run_sandbox',
+              'Run Python (with pypdf and openpyxl) or shell code inside an offline, hardware-isolated Linux microVM (no network, read-only /input, ephemeral /output). Stage email attachments via mailAttachments or text/JSON via inlineFiles, then parse complex PDFs, spreadsheets, CSVs, or schedules.',
+              Type.Object(
+                {
+                  code: Type.String({ description: 'Python or shell script to execute. Read staged files from /input/ and write any output files to /output/.' }),
+                  language: Type.Optional(Type.String({ enum: ['python', 'sh'], description: 'Script runtime (default python).' })),
+                  mailAttachments: Type.Optional(
+                    Type.Array(
+                      Type.Object(
+                        {
+                          selectionKey: Type.Optional(Type.String({ description: 'Exact thread selectionKey from read_mail_thread or read_mail_attachments.' })),
+                          query: Type.Optional(Type.String()),
+                          sender: Type.Optional(Type.String()),
+                          filename: Type.Optional(Type.String()),
+                        },
+                        { additionalProperties: false },
+                      ),
+                      { description: 'Up to 4 email attachment selectors to stage read-only in /input/.' },
+                    ),
+                  ),
+                  inlineFiles: Type.Optional(
+                    Type.Array(
+                      Type.Object(
+                        {
+                          name: Type.String({ description: 'Filename placed in /input/.' }),
+                          content: Type.String({ description: 'UTF-8 text content.' }),
+                        },
+                        { additionalProperties: false },
+                      ),
+                      { description: 'Up to 8 small inline files placed read-only in /input/.' },
+                    ),
+                  ),
+                  timeoutSeconds: Type.Optional(Type.Integer({ description: 'Execution timeout 1..60 seconds (default 20).' })),
                 },
                 { additionalProperties: false },
               ),
@@ -795,7 +847,25 @@ interface DisplayMessage {
   text: string;
   agenda?: unknown;
   card?: AssistantCardPayload;
+  actions?: WorkspaceAction[];
 }
+
+const WORKSPACE_TOOL_NAMES = new Set([
+  'prepare_meal',
+  'prepare_event',
+  'prepare_event_from_email',
+  'prepare_event_update',
+  'prepare_event_cancel',
+  'prepare_event_rsvp',
+  'prepare_mail_draft',
+  'prepare_mail_reply',
+  'prepare_mail_triage',
+  'prepare_task',
+  'create_note',
+  'search_app',
+  'search_mail',
+  'open_page',
+]);
 
 const toolActivityLabels: Record<string, string> = {
   list_notes: 'Looking up notes',
@@ -833,13 +903,19 @@ const toolActivityLabels: Record<string, string> = {
   read_mail_thread: 'Reading a thread',
   read_mail_inbox: 'Checking the inbox',
   read_mail_attachments: 'Reading email attachments',
+  run_sandbox: 'Running isolated sandbox',
   find_free_time: 'Checking calendar availability',
   check_calendar_interval: 'Checking calendar availability',
   open_page: 'Opening Banana page',
   [TOOL_SEARCH_TOOL_NAME]: 'Finding tools',
 };
 
-function displayMessages(entries: ReadonlyArray<EntryRecord>, busy = false): DisplayMessage[] {
+function displayMessages(
+  entries: ReadonlyArray<EntryRecord>,
+  busy = false,
+  activeActions: ReadonlyArray<WorkspaceAction> = [],
+  savedActionIds: ReadonlySet<string> = new Set(),
+): DisplayMessage[] {
   const legacyAnswers = new Set<string>();
   let legacyResult: string | undefined;
   let directAgenda = false;
@@ -860,81 +936,135 @@ function displayMessages(entries: ReadonlyArray<EntryRecord>, busy = false): Dis
     }
   }
   if (legacyResult && !busy) legacyAnswers.add(legacyResult);
-  return entries.flatMap((entry) =>
-    entry.kind === CompactionEntry.kind
-      ? []
-      : (entry.model ?? []).flatMap((message, index): DisplayMessage[] => {
-          const id = `${entry.id}:${index}`;
-          if (message.role === 'user') {
-            const text =
-              typeof message.content === 'string'
-                ? message.content
-                : message.content
-                    .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
-                    .map((part) => part.text)
-                    .join('\n');
-            return [{ id, role: 'user', text }];
+
+  const activeById = new Map<string, WorkspaceAction>();
+  for (const action of activeActions) {
+    if (typeof action.id === 'string' && action.id) activeById.set(action.id, action);
+  }
+
+  const out: DisplayMessage[] = [];
+  let pendingGroupId: string | undefined;
+  let pendingGroupActions: WorkspaceAction[] = [];
+
+  const flushWorkspaceGroup = () => {
+    if (!pendingGroupActions.length || !pendingGroupId) return;
+    const liveMatches = pendingGroupActions
+      .map((a) => (typeof a.id === 'string' ? activeById.get(a.id) : undefined))
+      .filter((a): a is WorkspaceAction => a !== undefined);
+    if (liveMatches.length > 0) {
+      out.push({ id: `${pendingGroupId}:workspace`, role: 'workspace', text: '', actions: liveMatches });
+    } else {
+      const receipt = buildActionReceiptCard(pendingGroupActions, savedActionIds);
+      if (receipt) {
+        out.push({ id: `${pendingGroupId}:receipt`, role: 'card', text: '', card: receipt });
+      }
+    }
+    pendingGroupId = undefined;
+    pendingGroupActions = [];
+  };
+
+  for (const entry of entries) {
+    if (entry.kind === CompactionEntry.kind) continue;
+    for (const [index, message] of (entry.model ?? []).entries()) {
+      const id = `${entry.id}:${index}`;
+      if (message.role === 'toolResult' && !message.isError && WORKSPACE_TOOL_NAMES.has(message.toolName)) {
+        const raw = message.content
+          .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+          .map((part) => part.text)
+          .join('\n');
+        try {
+          const parsed = JSON.parse(raw) as { action?: WorkspaceAction };
+          if (parsed?.action && typeof parsed.action === 'object' && typeof parsed.action.kind === 'string') {
+            if (!pendingGroupId) pendingGroupId = id;
+            pendingGroupActions.push(parsed.action);
+            continue;
           }
-          if (message.role === 'assistant') {
-            const text = message.content
-              .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
-              .map((part) => part.text)
-              .join('\n');
-            const calls = message.content
-              .filter((part): part is ToolCall => part.type === 'toolCall')
-              .map((part) => (part.name === 'nutrition_view' && part.arguments.responseMode === 'answer' ? 'nutrition_read' : part.name));
-            const result: DisplayMessage[] = [];
-            if (text) result.push({ id, role: 'assistant', text, canBranch: canBranchReply(entry) });
-            if (calls.length) {
-              result.push({ id: id + ':tools', role: 'activity', text: calls.map((name) => toolActivityLabels[name] ?? name).join(' · ') });
-            }
-            if (message.stopReason === 'error' || message.stopReason === 'aborted') {
-              result.push({ id: id + ':error', role: 'error', text: message.errorMessage ?? 'This response stopped.' });
-            }
-            return result;
+        } catch {}
+      }
+      flushWorkspaceGroup();
+
+      if (message.role === 'user') {
+        const text =
+          typeof message.content === 'string'
+            ? message.content
+            : message.content
+                .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+                .map((part) => part.text)
+                .join('\n');
+        out.push({ id, role: 'user', text });
+        continue;
+      }
+      if (message.role === 'assistant') {
+        const text = message.content
+          .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+          .map((part) => part.text)
+          .join('\n');
+        const calls = message.content
+          .filter((part): part is ToolCall => part.type === 'toolCall')
+          .map((part) => (part.name === 'nutrition_view' && part.arguments.responseMode === 'answer' ? 'nutrition_read' : part.name));
+        if (text) out.push({ id, role: 'assistant', text, canBranch: canBranchReply(entry) });
+        if (calls.length) {
+          const counts = new Map<string, number>();
+          for (const name of calls) {
+            const label = toolActivityLabels[name] ?? name;
+            counts.set(label, (counts.get(label) ?? 0) + 1);
           }
-          if (message.role === 'toolResult' && message.toolName === 'day_plan' && !message.isError) {
-            const details = message.details as { agenda?: unknown } | undefined;
-            const raw = typeof details?.agenda === 'string' ? details.agenda
-              : legacyAnswers.has(id) ? message.content.map((part) => part.type === 'text' ? part.text : '').join('\n')
-              : undefined;
-            const agenda = raw === undefined ? undefined : readDayPlan(raw);
-            if (agenda) return [{ id, role: 'agenda', text: '', agenda }];
-            return [];
+          const summary = [...counts.entries()]
+            .map(([label, count]) => (count > 1 ? `${label} (×${count})` : label))
+            .join(' · ');
+          out.push({ id: id + ':tools', role: 'activity', text: summary });
+        }
+        if (message.stopReason === 'error' || message.stopReason === 'aborted') {
+          out.push({ id: id + ':error', role: 'error', text: message.errorMessage ?? 'This response stopped.' });
+        }
+        continue;
+      }
+      if (message.role === 'toolResult' && message.toolName === 'day_plan' && !message.isError) {
+        const details = message.details as { agenda?: unknown } | undefined;
+        const raw = typeof details?.agenda === 'string' ? details.agenda
+          : legacyAnswers.has(id) ? message.content.map((part) => part.type === 'text' ? part.text : '').join('\n')
+          : undefined;
+        const agenda = raw === undefined ? undefined : readDayPlan(raw);
+        if (agenda) out.push({ id, role: 'agenda', text: '', agenda });
+        continue;
+      }
+      if (message.role === 'toolResult' && !message.isError) {
+        if (retainedMealOperation(message)) {
+          out.push({ id, role: 'assistant', text: retainedMealMessage });
+          continue;
+        }
+        if (message.toolName === 'nutrition_view') {
+          const lookup = (message.details as { mealLookup?: { text?: unknown; spokenText?: unknown } } | undefined)?.mealLookup;
+          if (typeof lookup?.text === 'string' && lookup.text) {
+            const spokenText = typeof lookup.spokenText === 'string' ? lookup.spokenText : undefined;
+            out.push({ id, role: 'assistant', text: lookup.text, spokenText, requiresBodyAccess: true });
+            continue;
           }
-          if (message.role === 'toolResult' && !message.isError) {
-            if (retainedMealOperation(message)) return [{ id, role: 'assistant', text: retainedMealMessage }];
-            if (message.toolName === 'nutrition_view') {
-              const lookup = (message.details as { mealLookup?: { text?: unknown; spokenText?: unknown } } | undefined)?.mealLookup;
-              if (typeof lookup?.text === 'string' && lookup.text) {
-                const spokenText = typeof lookup.spokenText === 'string' ? lookup.spokenText : undefined;
-                return [{ id, role: 'assistant', text: lookup.text, spokenText, requiresBodyAccess: true }];
-              }
-            }
-            const raw = message.content
-              .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
-              .map((part) => part.text)
-              .join('\n');
-            const card = buildToolCard(message.toolName, raw);
-            if (card) {
-              return [{ id, role: 'card', text: '', card }];
-            }
-          }
-          if (message.role === 'toolResult' && message.isError) {
-            return [
-              {
-                id,
-                role: 'error',
-                text: message.content
-                  .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
-                  .map((part) => part.text)
-                  .join('\n'),
-              },
-            ];
-          }
-          return [];
-        }),
-  );
+        }
+        const raw = message.content
+          .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+          .map((part) => part.text)
+          .join('\n');
+        const card = buildToolCard(message.toolName, raw);
+        if (card) {
+          out.push({ id, role: 'card', text: '', card });
+        }
+        continue;
+      }
+      if (message.role === 'toolResult' && message.isError) {
+        out.push({
+          id,
+          role: 'error',
+          text: message.content
+            .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+            .map((part) => part.text)
+            .join('\n'),
+        });
+      }
+    }
+  }
+  flushWorkspaceGroup();
+  return out;
 }
 
 async function publish() {
@@ -995,7 +1125,12 @@ async function publish() {
           usesPeer,
           peerLockedLocal,
           conversations,
-          messages: displayMessages([...page.items].reverse(), busy),
+          messages: displayMessages(
+            [...page.items].reverse(),
+            busy,
+            workspaceActions as WorkspaceAction[],
+            new Set(Array.isArray(workspace?.savedActionIds) ? workspace.savedActionIds : []),
+          ),
           surface: nutritionDisplayState(String(viewing), nutrition, nutritionHistory(page.items, CompactionEntry.kind)).surface,
           workspace: workspace
             ? { revision: workspace.revision, action: workspace.action, actions: workspaceActions }
@@ -1190,6 +1325,11 @@ async function command(operation: string, payload: Record<string, any>, cancelle
         }, context);
         checkSelection();
       }
+      const savedActionIds = Array.isArray(payload.savedActionIds)
+        ? payload.savedActionIds.filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+        : [];
+      await pruneSavedWorkspaceActions(current, viewing, savedActionIds, context);
+      checkSelection();
       const usesPeer = await conversationPeerAllowed(current, viewing, peer, context);
       checkSelection();
       const chosen = peer && !usesPeer ? appleAgent : agent;

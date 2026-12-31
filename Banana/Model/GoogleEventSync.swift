@@ -274,3 +274,49 @@ enum GoogleEventDiskCache {
         }
     }
 }
+
+enum GoogleCalendarListDiskCache {
+    struct StoredList: Codable, Equatable {
+        struct Entry: Codable, Equatable {
+            let accountEmail: String
+            let calendar: GoogleCalendar
+        }
+
+        let savedAt: Date
+        let entries: [Entry]
+    }
+
+    static var fileURL: URL {
+        AppSupport.directory.appending(path: "google-calendars-cache.json")
+    }
+
+    static func load(forAccountIDs accountIDs: Set<String>, from url: URL = fileURL) -> [GoogleCalendar] {
+        guard !accountIDs.isEmpty,
+              let data = try? Data(contentsOf: url),
+              let stored = try? JSONDecoder().decode(StoredList.self, from: data) else {
+            return []
+        }
+        let filtered = stored.entries.compactMap { entry -> GoogleCalendar? in
+            guard accountIDs.contains(entry.accountEmail.lowercased()) else { return nil }
+            var calendar = entry.calendar
+            calendar.accountEmail = entry.accountEmail
+            return calendar
+        }
+        return GoogleCalendar.onePerCalendar(filtered).sorted(by: GoogleCalendar.displayOrder)
+    }
+
+    static func save(_ calendars: [GoogleCalendar], to url: URL = fileURL) {
+        let entries = calendars.map { StoredList.Entry(accountEmail: $0.accountEmail, calendar: $0) }
+        let stored = StoredList(savedAt: Date(), entries: entries)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(stored)
+            try data.write(to: url, options: .atomic)
+        } catch {
+        }
+    }
+
+    static func clear(at url: URL = fileURL) {
+        try? FileManager.default.removeItem(at: url)
+    }
+}

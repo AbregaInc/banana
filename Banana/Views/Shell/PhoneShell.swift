@@ -248,11 +248,17 @@ struct ShellBottomBar: View {
             GlassEffectContainer(spacing: ShellMetrics.spacing) {
                 HStack(alignment: .bottom, spacing: ShellMetrics.spacing) {
                     if switcherShown {
-                        switcherButton(waiting: waiting, selected: remaining.contains { $0 == ShellPage.showing(section) })
+                        if chrome.switcherOpen {
+                            Color.clear
+                                .frame(width: ShellMetrics.control, height: ShellMetrics.control)
+                                .accessibilityHidden(true)
+                        } else {
+                            switcherButton(waiting: waiting, selected: remaining.contains { $0 == ShellPage.showing(section) })
+                        }
                     }
                     ShellFieldRow(section: section, search: ShellSearch.shared, showsChip: placement == .chip,
                                   tucked: allowsTuck && chrome.tuckedSearchOwner != nil)
-                    if switcherShown && !shownShortcuts.isEmpty && !(chrome.switcherOpen && UIDevice.current.userInterfaceIdiom == .pad) {
+                    if switcherShown && !shownShortcuts.isEmpty {
                         shortcutBar(shownShortcuts)
                     }
                 }
@@ -272,6 +278,8 @@ struct ShellBottomBar: View {
         .padding(.horizontal, ShellMetrics.gutter)
         .padding(.top, DS.Space.s)
         .padding(.bottom, DS.Space.xs)
+        .opacity(chrome.switcherOpen && UIDevice.current.userInterfaceIdiom == .pad ? 0 : 1)
+        .allowsHitTesting(!(chrome.switcherOpen && UIDevice.current.userInterfaceIdiom == .pad))
         .animation(.snappy(duration: 0.25), value: placement)
         .animation(.snappy(duration: 0.25), value: mode.hidesSideButtons)
         .animation(.snappy(duration: 0.25), value: switcherShown)
@@ -316,7 +324,7 @@ struct ShellBottomBar: View {
         Image(systemName: symbol)
             .font(.system(size: 21, weight: .medium))
             .symbolVariant(selected ? .fill : .none)
-            .foregroundStyle(selected ? DS.Palette.accent : Color.primary)
+            .foregroundStyle(selected ? DS.Palette.link : Color.primary)
             .frame(width: width, height: 46)
             .background(selected ? DS.Palette.accent.opacity(0.13) : Color.clear, in: Capsule())
             .contentShape(Rectangle())
@@ -536,6 +544,7 @@ struct ShellSidebarDrawer: View {
     let openBody: (BodyPage) -> Void
     @ObservedObject private var chrome = ShellChrome.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if chrome.switcherOpen {
@@ -548,7 +557,11 @@ struct ShellSidebarDrawer: View {
                     .accessibilityIdentifier("shell.switcher.dim")
                 ShellSidebar(pages: pages, current: current, open: open, dismiss: close,
                              bodyPages: bodyPages, bodyCurrent: bodyCurrent, openBody: openBody)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.08), lineWidth: 0.5)
+                    }
                     .clipShape(.rect(cornerRadius: 14))
                     .padding(DS.Space.s)
                     .transition(.move(edge: .leading))
@@ -575,6 +588,7 @@ struct ShellSwitcherOverlay: View {
     #endif
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -584,21 +598,40 @@ struct ShellSwitcherOverlay: View {
             let pinned = chrome.mailComposing ? [] : ShellPage.shortcuts(pages)
             ZStack(alignment: .bottomLeading) {
                 Color.black.opacity(0.22)
-                    .ignoresSafeArea(.container, edges: [.top, .horizontal])
-                    .padding(.bottom, chrome.barHeight)
+                    .ignoresSafeArea()
                     .onTapGesture { close() }
                     .accessibilityHidden(true)
                 let destinations = pages.reversed().filter { !pinned.contains($0) }
-                ViewThatFits(in: .vertical) {
-                    menu(destinations)
-                    ScrollView { menu(destinations) }
+                VStack(alignment: .leading, spacing: DS.Space.m) {
+                    ViewThatFits(in: .vertical) {
+                        menu(destinations)
+                        ScrollView { menu(destinations) }
+                    }
+                    .padding(ShellMetrics.spacing)
+                    .frame(width: 214)
+                    .background(.regularMaterial, in: .rect(cornerRadius: 24))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.08), lineWidth: 0.5)
+                    }
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.14), radius: 14, y: 4)
+
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 21, weight: .medium))
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 46, height: 46)
+                            .padding(3)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Close pages")
+                    .accessibilityIdentifier("shell.switcher")
+                    .accessibilityValue("Open")
                 }
-                .padding(ShellMetrics.spacing)
-                .frame(width: 214)
-                .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 24))
-                .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
                 .padding(.leading, ShellMetrics.gutter)
-                .padding(.bottom, chrome.barHeight + DS.Space.s)
+                .padding(.bottom, DS.Space.xs)
                 .zIndex(1)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -619,13 +652,14 @@ struct ShellSwitcherOverlay: View {
                     HStack(spacing: DS.Space.m) {
                         Image(systemName: page.symbol)
                             .font(.title3.weight(.medium))
+                            .foregroundStyle(page == current ? DS.Palette.link : Color.primary)
                             .frame(width: 26)
                         Text(page.title)
                             .font(.body.weight(page == current ? .semibold : .regular))
+                            .foregroundStyle(Color.primary)
                         Spacer(minLength: 0)
                         ShellBadgeMark(count: count)
                     }
-                    .foregroundStyle(page == current ? DS.Palette.accent : Color.primary)
                     .padding(.horizontal, DS.Space.m)
                     .padding(.vertical, DS.Space.xs)
                     .frame(minHeight: 48)

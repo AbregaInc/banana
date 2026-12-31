@@ -17,7 +17,7 @@ enum CalendarLanePlan {
     private static let desktopTileWidth: CGFloat = 58
     static let desktopInset: CGFloat = 4
     static let mobileInset: CGFloat = 3
-    static let mobileTileWidth: CGFloat = 48
+    static let mobileTileWidth: CGFloat = 78
 
     private static let leastLanes = 2
 

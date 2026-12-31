@@ -5,6 +5,7 @@ import SwiftUI
 
 struct NotesView: View {
     @Environment(\.layoutClass) private var layoutClass
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var store = VoiceNoteStore.shared
     @EnvironmentObject private var smart: SmartScheduleStore
     @Environment(\.scenePhase) private var scenePhase
@@ -18,10 +19,9 @@ struct NotesView: View {
     }
     private var filterBar: some View {
         PageFilterSearch(scope: "notes", filter: $presentation.filter,
-                         insets: EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)) {
+                         insets: EdgeInsets(top: 10, leading: 12, bottom: 8, trailing: 12)) {
             if layoutClass != .regular { shell.state.notes = [] }
         }
-        .background(.background)
     }
 
     private var selection: UUID? {
@@ -245,15 +245,17 @@ struct NotesView: View {
     }
 
     #if os(iOS)
+    private var noteSelectionBinding: Binding<UUID?> {
+        Binding(
+            get: { shell.state.notes.last },
+            set: { shell.state.notes = $0.map { [$0] } ?? [] }
+        )
+    }
+
     @ViewBuilder private func noteLink(_ note: VoiceNote) -> some View {
         if layoutClass == .regular {
-            Button { shell.state.notes = [note.id] } label: {
-                VoiceNoteRow(note: note, terms: matchTerms).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .listRowBackground(shell.state.notes.last == note.id
-                                ? DS.Palette.accent.opacity(DS.Tint.soft)
-                                : Color(uiColor: .secondarySystemGroupedBackground))
+            VoiceNoteRow(note: note, terms: matchTerms)
+                .tag(note.id)
         } else {
             NavigationLink(value: note.id) {
                 VoiceNoteRow(note: note, terms: matchTerms)
@@ -267,11 +269,9 @@ struct NotesView: View {
 
     private var padLayout: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
-            notesList
+            padNotesSidebar
                 .environment(\.shellFieldInDetail, true)
-                .scrollContentBackground(.hidden)
-                .background(Color(uiColor: .systemGroupedBackground))
-                .navigationSplitViewColumnWidth(min: 360, ideal: 400, max: 460)
+                .navigationSplitViewColumnWidth(min: 340, ideal: 380, max: 440)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
             NavigationStack {
@@ -282,14 +282,150 @@ struct NotesView: View {
                         ContentUnavailableView("No note open", systemImage: "note.text")
                     }
                 }
+                .background(Color(uiColor: .systemBackground).ignoresSafeArea())
                 .shellDetailToolbar()
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onChange(of: filteredNotes.first?.id, initial: true) { _, firstID in
+            if shell.state.notes.isEmpty, let id = firstID ?? archivedNotes.first?.id {
+                shell.state.notes = [id]
+            }
+        }
+    }
+
+    private var padNotesSidebar: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: DS.Space.xs) {
+                if filteredNotes.isEmpty && archivedNotes.isEmpty {
+                    if NotesEmptyState.shouldShowEmptyState(isEmpty: true, waitingForFirstPage: waitingForFirstPage, pageError: pageError) {
+                        emptyState
+                            .padding(.top, DS.Space.xxl)
+                    }
+                } else {
+                    if !filteredNotes.isEmpty {
+                        if !archivedNotes.isEmpty {
+                            Text("Notes")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(DS.Palette.quietText)
+                                .padding(.horizontal, DS.Space.m)
+                                .padding(.top, DS.Space.s)
+                                .padding(.bottom, DS.Space.xs)
+                        }
+                        ForEach(filteredNotes) { note in
+                            padSidebarRow(note, archived: false)
+                        }
+                    }
+                    if !archivedNotes.isEmpty {
+                        Text("Archived")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(DS.Palette.quietText)
+                            .padding(.horizontal, DS.Space.m)
+                            .padding(.top, DS.Space.l)
+                            .padding(.bottom, DS.Space.xs)
+                        ForEach(archivedNotes) { note in
+                            padSidebarRow(note, archived: true)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, DS.Space.m)
+            .padding(.vertical, DS.Space.s)
+        }
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .shellBottomBarClearance()
+        .safeAreaInset(edge: .top) { filterBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) { pagingControls }
+        .pageNavigationTitle("Notes")
+        .shellPageTitle("Notes")
+        .onChange(of: store.revision, initial: true) { _, _ in pruneOpenNotes() }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ReviewToolbarItem(section: .notes)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: writeNote) {
+                    Image(systemName: "square.and.pencil")
+                }
+                .tint(.primary)
+                .accessibilityLabel("New note")
+                .accessibilityIdentifier("notes.write.toolbar")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                MoreMenu { archivedToggleButton }
+            }
+        }
+        .addMenu(identifier: "notes.add") {
+            Button { store.beginCapture(kind: .podcastCapture) } label: {
+                Label("Record", systemImage: "mic.fill")
+            }
+            .accessibilityIdentifier("notes.capture")
+            Button(action: writeNote) {
+                Label("Write", systemImage: "square.and.pencil")
+            }
+            .accessibilityIdentifier("notes.write")
+        }
+        .onAdd(.recordNote, .writeNote) { kind in
+            if kind == .recordNote { store.beginCapture(kind: .podcastCapture) } else { writeNote() }
+        }
+        .task { await store.refreshFromCloud() }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await store.refreshFromCloud() }
+        }
+    }
+
+    private func padSidebarRow(_ note: VoiceNote, archived: Bool) -> some View {
+        let isSelected = shell.state.notes.last == note.id
+        let selectedFill = colorScheme == .dark
+            ? Color(uiColor: .tertiarySystemGroupedBackground)
+            : Color(uiColor: .secondarySystemGroupedBackground)
+        return Button {
+            shell.state.notes = [note.id]
+        } label: {
+            VoiceNoteRow(note: note, terms: matchTerms)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, DS.Space.m)
+                .padding(.vertical, DS.Space.s)
+                .background(
+                    isSelected ? selectedFill : Color.clear,
+                    in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                )
+                .overlay {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), lineWidth: 0.5)
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .contextMenu {
+            if archived {
+                Button { store.setArchived(note.id, false) } label: {
+                    Label("Unarchive", systemImage: "tray.and.arrow.up")
+                }
+            } else {
+                Button { store.setArchived(note.id, true) } label: {
+                    Label("Archive", systemImage: "archivebox")
+                }
+            }
+            Button { UIPasteboard.general.string = shareText(for: note) } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+            ShareLink(item: shareText(for: note)) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+            Button(role: .destructive) {
+                DeleteUndo.note(note, in: store)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
     }
 
     private var notesList: some View {
-            List {
+            List(selection: layoutClass == .regular ? noteSelectionBinding : nil) {
                 if filteredNotes.isEmpty && archivedNotes.isEmpty {
                     if NotesEmptyState.shouldShowEmptyState(isEmpty: true, waitingForFirstPage: waitingForFirstPage, pageError: pageError) {
                         emptyState
@@ -298,7 +434,7 @@ struct NotesView: View {
                     }
                 } else {
                     if !filteredNotes.isEmpty {
-                    Section("Your notes") {
+                    Section {
                         ForEach(filteredNotes) { note in
                             noteLink(note)
                             .contextMenu {
@@ -325,6 +461,8 @@ struct NotesView: View {
                         .onDelete { offsets in
                             offsets.map { filteredNotes[$0] }.forEach { DeleteUndo.note($0, in: store) }
                         }
+                    } header: {
+                        if !archivedNotes.isEmpty { Text("Notes") }
                     }
                     }
                     if !archivedNotes.isEmpty {
@@ -367,7 +505,15 @@ struct NotesView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ReviewToolbarItem(section: .notes)
-                ToolbarItem(placement: .automatic) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: writeNote) {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .tint(.primary)
+                    .accessibilityLabel("New note")
+                    .accessibilityIdentifier("notes.write.toolbar")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     MoreMenu { archivedToggleButton }
                 }
             }
@@ -413,10 +559,25 @@ struct NotesView: View {
                             emptyState
                         }
                     } else {
-                        List(selection: Binding(get: { selection }, set: { selection = $0 })) {
-                            ForEach(filteredNotes) { note in
-                                VoiceNoteRow(note: note, terms: matchTerms)
-                                    .tag(note.id)
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                ForEach(Array(filteredNotes.enumerated()), id: \.element.id) { index, note in
+                                    let isSelected = selection == note.id
+                                    let nextSelected = filteredNotes.indices.contains(index + 1) && selection == filteredNotes[index + 1].id
+                                    Button {
+                                        selection = note.id
+                                    } label: {
+                                        VoiceNoteRow(note: note, terms: matchTerms)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 8)
+                                            .background(
+                                                isSelected ? DS.Palette.accent.opacity(colorScheme == .dark ? 0.24 : 0.14) : Color.clear,
+                                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            )
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
                                     .contextMenu {
                                         Button {
                                             NSPasteboard.general.clearContents()
@@ -438,35 +599,60 @@ struct NotesView: View {
                                             Label("Delete", systemImage: "trash")
                                         }
                                     }
-                            }
-                            if !archivedNotes.isEmpty {
-                                Section("Archived") {
-                                    ForEach(archivedNotes) { note in
-                                        VoiceNoteRow(note: note, terms: matchTerms)
-                                            .tag(note.id)
-                                            .contextMenu {
-                                                Button {
-                                                    store.setArchived(note.id, false)
-                                                } label: {
-                                                    Label("Unarchive", systemImage: "tray.and.arrow.up")
-                                                }
-                                                Button(role: .destructive) {
-                                                    DeleteUndo.note(note, in: store)
-                                                } label: {
-                                                    Label("Delete", systemImage: "trash")
-                                                }
+                                    if index + 1 < filteredNotes.count && !isSelected && !nextSelected {
+                                        Divider().padding(.horizontal, 10)
+                                    }
+                                }
+                                if !archivedNotes.isEmpty {
+                                    Text("Archived")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.top, 12)
+                                        .padding(.bottom, 4)
+                                    ForEach(Array(archivedNotes.enumerated()), id: \.element.id) { index, note in
+                                        let isSelected = selection == note.id
+                                        let nextSelected = archivedNotes.indices.contains(index + 1) && selection == archivedNotes[index + 1].id
+                                        Button {
+                                            selection = note.id
+                                        } label: {
+                                            VoiceNoteRow(note: note, terms: matchTerms)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 8)
+                                                .background(
+                                                    isSelected ? DS.Palette.accent.opacity(colorScheme == .dark ? 0.24 : 0.14) : Color.clear,
+                                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                )
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .contextMenu {
+                                            Button {
+                                                store.setArchived(note.id, false)
+                                            } label: {
+                                                Label("Unarchive", systemImage: "tray.and.arrow.up")
                                             }
+                                            Button(role: .destructive) {
+                                                DeleteUndo.note(note, in: store)
+                                            } label: {
+                                                Label("Delete", systemImage: "trash")
+                                            }
+                                        }
+                                        if index + 1 < archivedNotes.count && !isSelected && !nextSelected {
+                                            Divider().padding(.horizontal, 10)
+                                        }
                                     }
                                 }
                             }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
                         }
-                        .listStyle(.plain)
-                        .scrollContentBackground(.hidden)
-                        .tint(.gray)
                         .accessibilityIdentifier("notes.list")
                     }
                     pagingControls
                 }
+                .background(colorScheme == .dark ? Color.white.opacity(0.055) : Color.black.opacity(0.03))
             .pageNavigationTitle("Notes")
             .macToolbarStatus { syncIndicator }
             .macToolbarActions {
@@ -634,7 +820,7 @@ private struct VoiceNoteRow: View {
                     }
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DS.Palette.quietText)
             } else if let context = note.context {
                 contextLayout {
                     HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
@@ -648,7 +834,7 @@ private struct VoiceNoteRow: View {
                     }
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DS.Palette.quietText)
             }
             let date = note.createdAt.formatted(date: .abbreviated, time: .shortened)
             ViewThatFits(in: .horizontal) {
@@ -663,7 +849,7 @@ private struct VoiceNoteRow: View {
                 }
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(DS.Palette.quietText)
         }
         .padding(.vertical, 5)
         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
@@ -828,8 +1014,10 @@ private struct VoiceNoteDetailView: View {
             }
             .accessibilityIdentifier("notes.delete")
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "ellipsis")
+                .foregroundStyle(.primary)
         }
+        .tint(.primary)
         .accessibilityLabel("More")
         .accessibilityIdentifier("notes.more")
     }
@@ -858,7 +1046,7 @@ private struct VoiceNoteDetailView: View {
                       systemImage: sourceIcon(note))
                     .lineLimit(1)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.Palette.quietText)
                 #if os(macOS)
                 Spacer(minLength: DS.Space.s)
                 noteActions(note)
@@ -890,6 +1078,7 @@ private struct VoiceNoteDetailView: View {
                     Label("Ask Banana", systemImage: "sparkle")
                 }
                 .buttonStyle(.secondary)
+                .tint(.primary)
                 .accessibilityIdentifier("note.askBanana")
                 #endif
             }
@@ -945,7 +1134,7 @@ private struct VoiceNoteDetailView: View {
                             }
                         }
                         .disabled(summarizing)
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.secondarySmall)
                         .accessibilityIdentifier("note.summarize")
                     }
                 }
@@ -1015,17 +1204,45 @@ private struct VoiceNoteDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Personal notes")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            TextEditor(text: Binding(
-                get: { notesDraft.draft },
-                set: { text in notesDraft.edit(text) { store.updateUserNotes(note.id, to: $0) } }
-            ))
+                .foregroundStyle(DS.Palette.quietText)
+            ZStack(alignment: .topLeading) {
+                if notesDraft.draft.isEmpty {
+                    Text("Add personal notes\u{2026}")
+                        .font(.body)
+                        .foregroundStyle(DS.Palette.quietText)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 10)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: Binding(
+                    get: { notesDraft.draft },
+                    set: { text in notesDraft.edit(text) { store.updateUserNotes(note.id, to: $0) } }
+                ))
                 .font(.body)
                 .frame(minHeight: 88)
                 .scrollContentBackground(.hidden)
                 .padding(8)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .accessibilityIdentifier("note.userNotes")
+            }
+            #if os(iOS)
+            .background(
+                Color(uiColor: .secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color(uiColor: .separator).opacity(0.45), lineWidth: 0.5)
+            }
+            #else
+            .background(
+                Color.primary.opacity(0.05),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+            }
+            #endif
             if let error = notesDraft.saveError {
                 HStack(spacing: DS.Space.s) {
                     Text(error)
@@ -1054,17 +1271,23 @@ private struct VoiceNoteDetailView: View {
         LazyVStack(alignment: .leading, spacing: 10) {
             Text(note.displaysAsWrittenNote ? "Note" : "Transcript")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DS.Palette.quietText)
             if !turns.isEmpty {
                 ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Button(VoiceNote.Context.clock(TimeInterval(turn.second))) {
-                            playFromTimestamp(note, second: turn.second)
+                        if canPlayAudio {
+                            Button(VoiceNote.Context.clock(TimeInterval(turn.second))) {
+                                playFromTimestamp(note, second: turn.second)
+                            }
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(DS.Palette.quietText)
+                            .buttonStyle(.plain)
+                            .disabled(loadingAudio)
+                        } else {
+                            Text(VoiceNote.Context.clock(TimeInterval(turn.second)))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(DS.Palette.quietText)
                         }
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .buttonStyle(.plain)
-                        .disabled(!canPlayAudio || loadingAudio)
 
                         VStack(alignment: .leading, spacing: 2) {
                             if let speakerID = turn.speakerID {
@@ -1073,7 +1296,7 @@ private struct VoiceNoteDetailView: View {
                                     renamingSpeakerID = speakerID
                                 }
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(DS.Palette.accent)
+                                .foregroundStyle(DS.Palette.link)
                                 .buttonStyle(.plain)
                             }
                             Text(turn.text)
@@ -1099,11 +1322,11 @@ private struct VoiceNoteDetailView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("What prompted it")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DS.Palette.quietText)
             if let podcast = context.podcastTitle {
                 Text(podcast)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(DS.Palette.accent)
+                    .foregroundStyle(DS.Palette.link)
             }
             if let episode = context.episodeTitle {
                 Text(episode).font(.title3.weight(.semibold))
@@ -1111,7 +1334,7 @@ private struct VoiceNoteDetailView: View {
             if let excerpt = context.transcriptExcerpt, !excerpt.isEmpty {
                 Text("“\(excerpt)”")
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.Palette.quietText)
                     .italic()
                     .textSelection(.enabled)
             }
@@ -1121,7 +1344,7 @@ private struct VoiceNoteDetailView: View {
                         "Play from \(VoiceNote.Context.clock($0))"
                     } ?? "Play episode", systemImage: "play.circle.fill")
                 }
-                .buttonStyle(.secondary)
+                .buttonStyle(.primary)
             }
             if let contextError {
                 Label(contextError, systemImage: "exclamationmark.circle")
@@ -1130,6 +1353,7 @@ private struct VoiceNoteDetailView: View {
                     .accessibilityIdentifier("note.context.error")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(DS.Space.l)
         .dsCard()
     }

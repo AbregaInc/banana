@@ -7011,6 +7011,11 @@ ${err.stack}` : ""}`);
     return nativeSetTimeout(() => callback(...args), Number.isFinite(milliseconds) ? Math.max(0, Math.min(2147483647, milliseconds)) : 0);
   });
   globalThis.clearTimeout = ((id) => nativeClearTimeout(Number(id)));
+  globalThis.setImmediate = ((callback, ...args) => {
+    if (typeof callback !== "function") throw new TypeError("The Apple Pi host accepts function immediates only");
+    return nativeSetTimeout(() => callback(...args), 0);
+  });
+  globalThis.clearImmediate = ((id) => nativeClearTimeout(Number(id)));
   globalThis.performance = Object.freeze({ now: () => nativeMonotonicMilliseconds() });
   globalThis.crypto = Object.freeze({
     getRandomValues(array) {

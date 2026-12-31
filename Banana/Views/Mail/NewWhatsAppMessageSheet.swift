@@ -3,7 +3,7 @@ import Contacts
 import SwiftUI
 
 struct NewWhatsAppMessageSheet: View {
-    let session: MailSession
+    let session: MailSession?
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var inboxController = MessagesInboxController.shared
     #if os(macOS)
@@ -149,49 +149,56 @@ struct NewWhatsAppMessageSheet: View {
 
     var body: some View {
         #if os(macOS)
-        VStack(alignment: .leading, spacing: DS.Space.m) {
+        VStack(spacing: 0) {
             HStack {
-                Text("New WhatsApp")
-                    .font(.headline)
+                Text("New WhatsApp Message")
+                    .font(.system(size: 15, weight: .semibold))
                 Spacer()
                 if let existing = existingChatSelected {
-                    Button("Open chat") {
+                    Button("Open Chat") {
                         openChat(jid: existing.jid)
                     }
+                    .buttonStyle(.secondarySmall)
                     .disabled(sending)
                 }
             }
-            recipientSection
-            if selectedRecipient != nil || directPhoneOption != nil {
-                messageSection
-            } else {
-                recipientList
+            .padding(.horizontal, DS.Space.l)
+            .frame(height: 48)
+            Divider()
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                recipientSection
+                if selectedRecipient != nil || directPhoneOption != nil {
+                    messageSection
+                } else {
+                    recipientList
+                }
+                if selectedRecipient == nil && directPhoneOption != nil && !matchingRecipients.isEmpty {
+                    recipientList
+                }
+                if let notice = errorMessage ?? connectionNotice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(errorMessage != nil ? DS.Palette.danger : .secondary)
+                }
+                Spacer(minLength: 0)
             }
-            if selectedRecipient == nil && directPhoneOption != nil && !matchingRecipients.isEmpty {
-                recipientList
-            }
-            if let notice = errorMessage ?? connectionNotice {
-                Text(notice)
-                    .font(.caption)
-                    .foregroundStyle(errorMessage != nil ? .red : .secondary)
-            }
-            Spacer(minLength: 0)
-            HStack {
+            .padding(DS.Space.l)
+            MacSheetFooter {
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
                     .disabled(sending)
-                Spacer()
                 Button(sendButtonTitle) {
                     Task { await send() }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!canSubmit)
                 .accessibilityIdentifier("mail.whatsApp.send")
             }
         }
-        .padding(DS.Space.l)
-        .frame(width: 420, height: 420)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(width: 440, height: 440)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mail.whatsApp.new")
         .onChange(of: selectedRecipient) { _, selected in
@@ -322,25 +329,59 @@ struct NewWhatsAppMessageSheet: View {
                 .background(DS.Palette.accent.opacity(DS.Tint.soft), in: RoundedRectangle(cornerRadius: 6))
                 Spacer()
             } else {
-                TextField("Name or phone (+1…)", text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("mail.whatsApp.to")
+                ZStack(alignment: .leading) {
+                    if query.isEmpty {
+                        Text("Name or phone (+1\u{2026})")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color(nsColor: .placeholderTextColor))
+                            .allowsHitTesting(false)
+                    }
+                    TextField("", text: $query)
+                        .labelsHidden()
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .accessibilityLabel("Recipient")
+                        .accessibilityIdentifier("mail.whatsApp.to")
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(
+                    Color.primary.opacity(0.045),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                }
             }
         }
     }
 
     private var recipientList: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                if let directPhoneOption {
-                    recipientButton(directPhoneOption)
+        Group {
+            if directPhoneOption == nil && matchingRecipients.isEmpty {
+                VStack(spacing: DS.Space.xs) {
+                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                         ? "Enter a name or phone number"
+                         : "No matching contacts")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
                 }
-                ForEach(matchingRecipients.prefix(40)) { recipient in
-                    recipientButton(recipient)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        if let directPhoneOption {
+                            recipientButton(directPhoneOption)
+                        }
+                        ForEach(matchingRecipients.prefix(40)) { recipient in
+                            recipientButton(recipient)
+                        }
+                    }
                 }
             }
         }
-        .frame(maxHeight: 220)
+        .frame(maxHeight: 240)
     }
 
     private var messageSection: some View {
@@ -403,7 +444,7 @@ struct NewWhatsAppMessageSheet: View {
         if inboxController.accountScope == .email {
             inboxController.accountScope = .all
         }
-        session.send(.openExternal(.whatsApp(account: owner, chat: jid)))
+        session?.send(.openExternal(.whatsApp(account: owner, chat: jid)))
         dismiss()
     }
 
@@ -424,7 +465,7 @@ struct NewWhatsAppMessageSheet: View {
             if inboxController.accountScope == .email {
                 inboxController.accountScope = .all
             }
-            session.send(.openExternal(.whatsApp(account: owner, chat: resolvedJID)))
+            session?.send(.openExternal(.whatsApp(account: owner, chat: resolvedJID)))
             dismiss()
             #elseif os(iOS)
             try await account.send(body, in: target.jid)
@@ -433,7 +474,7 @@ struct NewWhatsAppMessageSheet: View {
                 inboxController.accountScope = .all
             }
             try? await account.refresh(unread: false, limit: 50)
-            session.send(.openExternal(.whatsApp(account: owner, chat: target.jid)))
+            session?.send(.openExternal(.whatsApp(account: owner, chat: target.jid)))
             dismiss()
             #endif
         } catch {
