@@ -141,7 +141,7 @@ struct PostWorkoutReviewView: View {
         WorkoutReviewCoordinator.recentPeers(of: subject, summaries: fitness.summaries, healthWorkouts: health.workouts)
     }
 
-    private var comparisons: [WorkoutComparison] {
+    private func comparisons(against peers: [WorkoutReviewSubject]) -> [WorkoutComparison] {
         WorkoutComparisons.compute(subject: subject, peers: peers,
                                     distanceUnit: settings.distanceUnit, usesPace: usesPace)
     }
@@ -157,7 +157,7 @@ struct PostWorkoutReviewView: View {
                     Text("\(peers.count) \(subject.activity.lowercased()) \(peers.count == 1 ? "workout" : "workouts")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                ForEach(comparisons) { c in
+                ForEach(comparisons(against: peers)) { c in
                     HStack(spacing: 10) {
                         Text(c.title).font(.subheadline)
                         Spacer()

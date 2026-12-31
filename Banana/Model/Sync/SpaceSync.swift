@@ -256,6 +256,7 @@ actor SpaceSync {
     }
 
     var isSeeded: Bool { computeIsSeeded() }
+    var hasPulledEverything: Bool { pullsCompleted > 0 }
 
     var holdsRecordsFromAnotherDevice: Bool {
         read { try $0.hasRecord(notWrittenBy: config.device) } ?? false
@@ -1091,10 +1092,23 @@ actor SpaceSync {
                 }
             }
             if mode == .phoneSet { mode = .edited }
+            await joinAccount(type: type, adapter: adapter)
             let snapshot = await takeSeedSnapshot(type: type, adapter: adapter, ids: nil)
             seedItems(type: type, snapshot: snapshot, mode: mode, trackAcknowledgement: true)
             finishSeeding(type)
             log("seeded \(type): \(snapshot.items.count) item(s)")
+        }
+    }
+
+    private func joinAccount(type: String, adapter: AdapterRef) async {
+        guard let stored = read({ try $0.records(type: type) }), !stored.isEmpty else { return }
+        let records = stored.map { AccountRecord(id: $0.key.id, fields: $0.state.fields, isDeleted: !$0.state.isVisible) }
+        let intents = self.intents
+        let kept = journal?.entries()[type] ?? [:]
+        await MainActor.run {
+            let deletedHere = intents.deletedIDs(type).union(kept.filter { $0.value.intent == .deleted }.keys)
+            let gone = adapter.adapter.joinAccount(type, records: records, deletedHere: deletedHere)
+            if !gone.isEmpty { intents.note(type, gone.sorted(), .deleted) }
         }
     }
 
@@ -1399,6 +1413,12 @@ final class LocalIntents: @unchecked Sendable {
         let taken = byType
         byType = [:]
         return taken
+    }
+
+    func deletedIDs(_ type: String) -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set((byType[type] ?? [:]).filter { $0.value.intent == .deleted }.keys)
     }
 
     func pendingIDs(_ type: String) -> Set<String> {

@@ -61,8 +61,8 @@ import Foundation
             }
             copiedMeal = operation
             let copy = MealEntry(id: operation, date: try AssistantNutrition.date(tomorrow), items: meal.items, source: .manual, name: meal.name)
-            try WellnessStore.shared.addAssistantMeal(copy)
-            try WellnessStore.shared.addAssistantMeal(copy)
+            try await WellnessStore.shared.addAssistantMeal(copy)
+            try await WellnessStore.shared.addAssistantMeal(copy)
             let stored = try JSONDecoder().decode(WellnessSnapshot.self, from: Data(contentsOf: AppSupport.directory.appending(path: "wellness.json")))
             guard stored.meals.filter({ $0.id == operation }).count == 1,
                   WellnessStore.shared.meals.filter({ $0.id == operation }).count == 1 else {
@@ -70,7 +70,7 @@ import Foundation
             }
             var different = copy; different.items[0].macros.proteinGrams += 1
             var conflictRejected = false
-            do { try WellnessStore.shared.addAssistantMeal(different) } catch { conflictRejected = true }
+            do { try await WellnessStore.shared.addAssistantMeal(different) } catch { conflictRejected = true }
             guard conflictRejected else { throw AssistantFailure(message: "A reused draft ID accepted different meal contents") }
             report["nativeMealSavePersisted"] = true
             report["nativeMealSaveDeduplicated"] = true
@@ -95,6 +95,7 @@ import Foundation
         await assistant.stop()
         if let fixture { WellnessStore.shared.deleteMeal(fixture) }
         if let copiedMeal { WellnessStore.shared.deleteMeal(copiedMeal) }
+        await WellnessStore.shared.flush()
         do {
             try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
                 .write(to: AssistantVerification.reportURL("pi-app-integration.json"), options: .atomic)

@@ -289,43 +289,80 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertEqual(ipadSource.conversations[conv.syncId], conv)
     }
 
-    func testDesktopPeerResponseIsTerminalAndCloudRelayChunkAAD() throws {
+    func testDesktopPeerResponseIsTerminalAndCloudRelayChunkDirectionSeparation() throws {
         XCTAssertTrue(DesktopPeerLink.Response(payload: "ok", error: nil).isTerminal)
         XCTAssertTrue(DesktopPeerLink.Response(payload: "done", error: nil, kind: "final").isTerminal)
         XCTAssertTrue(DesktopPeerLink.Response(payload: nil, error: "failed", kind: "delta").isTerminal)
         XCTAssertFalse(DesktopPeerLink.Response(payload: "Hello", error: nil, kind: "delta").isTerminal)
         XCTAssertFalse(DesktopPeerLink.Response(payload: "Loading", error: nil, kind: "status").isTerminal)
 
-        let pairing = DesktopPeerLink.Pairing()
+        let macKey = Curve25519.KeyAgreement.PrivateKey()
+        let macPQKey = try XWingMLKEM768X25519.PrivateKey.generate()
+        let phoneKey = Curve25519.KeyAgreement.PrivateKey()
         let requestID = DesktopCloudRelay.nonce()
         let challenge = DesktopCloudRelay.nonce()
+        let (requestFrame, clientSession) = try DesktopCloudRelay.sealRequest(
+            DesktopPeerLink.Request("assistant.generate.v2", payload: "hello"),
+            id: requestID,
+            challenge: challenge,
+            clientPrivateKey: phoneKey,
+            hostPublicKey: macKey.publicKey,
+            hostPQPublicKey: macPQKey.publicKey
+        )
+        let opened = try DesktopCloudRelay.openRequest(
+            frame: requestFrame,
+            id: requestID,
+            challenge: challenge,
+            hostPrivateKey: macKey,
+            hostPQPrivateKey: macPQKey
+        ) { _ in .allowed }
+
         let chunk = DesktopPeerLink.Response(payload: "Partial token", error: nil, kind: "delta")
-        let chunkFrame = try DesktopCloudRelay.sealChunk(chunk, id: requestID, challenge: challenge, pairing: pairing)
-        XCTAssertEqual(chunkFrame.first, 0x2b)
-        XCTAssertEqual(try DesktopCloudRelay.openChunk(frame: chunkFrame, id: requestID, challenge: challenge, pairing: pairing), chunk)
-        XCTAssertThrowsError(try DesktopCloudRelay.open(DesktopPeerLink.Response.self, frame: chunkFrame, id: requestID, challenge: challenge, pairing: pairing, response: true))
+        let chunkFrame = try DesktopCloudRelay.sealChunk(chunk, id: requestID, sequence: 0, session: opened.session)
+        XCTAssertEqual(chunkFrame.first, DesktopPeerCrypto.chunkPrefixByte)
+        XCTAssertEqual(try DesktopCloudRelay.openChunk(frame: chunkFrame, id: requestID, expectedSequence: 0, session: clientSession), chunk)
+        XCTAssertThrowsError(try DesktopCloudRelay.openResponse(frame: chunkFrame, id: requestID, session: clientSession))
+
+        let responseFrame = try DesktopCloudRelay.sealResponse(chunk, id: requestID, session: opened.session)
+        XCTAssertThrowsError(try DesktopCloudRelay.openChunk(frame: responseFrame, id: requestID, expectedSequence: 0, session: clientSession))
     }
 
-    func testDesktopPeerCryptoPerDeviceNoiseIKRevocationAndChunks() throws {
+    func testDesktopPeerCryptoV3HybridPQRoundTripRevocationAndDirectionSeparation() throws {
         let macKey = Curve25519.KeyAgreement.PrivateKey()
+        let macPQKey = try XWingMLKEM768X25519.PrivateKey.generate()
         let phoneKey = Curve25519.KeyAgreement.PrivateKey()
         let ipadKey = Curve25519.KeyAgreement.PrivateKey()
 
-        let macIdentity = DesktopDeviceIdentity(privateKey: macKey, deviceId: "mac-01")
+        let macIdentity = DesktopDeviceIdentity(privateKey: macKey, pqPrivateKey: macPQKey, deviceId: "mac-01")
         let phoneIdentity = DesktopDeviceIdentity(privateKey: phoneKey, deviceId: "phone-01")
         let ipadIdentity = DesktopDeviceIdentity(privateKey: ipadKey, deviceId: "ipad-01")
 
+        let hostPQPublicKey = try XCTUnwrap(macIdentity.pqPublicKey)
+        XCTAssertEqual(hostPQPublicKey.rawRepresentation.count, DesktopPeerCrypto.pqPublicKeyBytes)
+        XCTAssertEqual(macIdentity.serviceName, DesktopDeviceIdentity.serviceName(for: macKey.publicKey.rawRepresentation))
+
+        let restoredPQKey = try XWingMLKEM768X25519.PrivateKey(
+            integrityCheckedRepresentation: macPQKey.integrityCheckedRepresentation
+        )
+        XCTAssertEqual(restoredPQKey.publicKey.rawRepresentation, macPQKey.publicKey.rawRepresentation)
+
         let challenge = DesktopCloudRelay.nonce()
         let requestID = DesktopCloudRelay.nonce()
-        let request = DesktopPeerLink.Request("assistant.model.v1", payload: "{\"ping\":true}")
+        let secretBody = "Confidential hybrid PQ prompt"
+        let request = DesktopPeerLink.Request("assistant.model.v1", payload: secretBody)
 
         let (phonePayload, phoneSession) = try DesktopPeerCrypto.sealRequest(
             request,
             requestID: requestID,
             challenge: challenge,
             clientPrivateKey: phoneIdentity.privateKey,
-            hostPublicKey: macIdentity.publicKey
+            hostPublicKey: macIdentity.publicKey,
+            hostPQPublicKey: hostPQPublicKey
         )
+        XCTAssertEqual(phonePayload.first, DesktopPeerCrypto.versionByteV3)
+        XCTAssertEqual(phoneSession.protocolVersion, .v3)
+        XCTAssertNil(phonePayload.range(of: Data(secretBody.utf8)))
+        XCTAssertNil(phonePayload.range(of: phoneIdentity.publicKeyData))
 
         let revokedSet: Set<Data> = [ipadIdentity.publicKeyData]
         let authorize: (Data) -> DesktopPeerCrypto.PeerAuthorization = { pub in
@@ -340,11 +377,14 @@ final class DesktopLinkAndSyncTests: XCTestCase {
             requestID: requestID,
             challenge: challenge,
             hostPrivateKey: macIdentity.privateKey,
+            hostPQPrivateKey: macIdentity.pqPrivateKey,
             authorize: authorize
         )
         XCTAssertEqual(openedPhone.authorization, .allowed)
         XCTAssertEqual(openedPhone.clientPublicKey, phoneIdentity.publicKeyData)
         XCTAssertEqual(openedPhone.value.operation, "assistant.model.v1")
+        XCTAssertEqual(openedPhone.value.payload, secretBody)
+        XCTAssertEqual(openedPhone.session.protocolVersion, .v3)
 
         let chunk0 = try DesktopPeerCrypto.sealChunk(
             DesktopPeerLink.Response(payload: "Hello", error: nil, kind: "delta"),
@@ -356,6 +396,8 @@ final class DesktopLinkAndSyncTests: XCTestCase {
             sequence: 1,
             session: openedPhone.session
         )
+        XCTAssertEqual(chunk0.first, DesktopPeerCrypto.versionByteV3)
+        XCTAssertEqual(chunk1.first, DesktopPeerCrypto.versionByteV3)
         XCTAssertEqual(
             try DesktopPeerCrypto.openChunk(DesktopPeerLink.Response.self, payload: chunk0, expectedSequence: 0, session: phoneSession).payload,
             "Hello"
@@ -374,10 +416,23 @@ final class DesktopLinkAndSyncTests: XCTestCase {
             DesktopPeerLink.Response(payload: "done", error: nil, kind: "final"),
             session: openedPhone.session
         )
+        XCTAssertEqual(finalPayload.first, DesktopPeerCrypto.versionByteV3)
         XCTAssertEqual(
             try DesktopPeerCrypto.openResponse(DesktopPeerLink.Response.self, payload: finalPayload, session: phoneSession).payload,
             "done"
         )
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openResponse(DesktopPeerLink.Response.self, payload: chunk0, session: phoneSession)
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .decryptionFailed)
+        }
+        var forgedChunkFromResponse = Data([DesktopPeerCrypto.versionByteV3, 0, 0, 0, 0])
+        forgedChunkFromResponse.append(finalPayload.dropFirst(1))
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openChunk(DesktopPeerLink.Response.self, payload: forgedChunkFromResponse, expectedSequence: 0, session: phoneSession)
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .decryptionFailed)
+        }
 
         let ipadReqID = DesktopCloudRelay.nonce()
         let (ipadPayload, _) = try DesktopPeerCrypto.sealRequest(
@@ -385,7 +440,8 @@ final class DesktopLinkAndSyncTests: XCTestCase {
             requestID: ipadReqID,
             challenge: challenge,
             clientPrivateKey: ipadIdentity.privateKey,
-            hostPublicKey: macIdentity.publicKey
+            hostPublicKey: macIdentity.publicKey,
+            hostPQPublicKey: hostPQPublicKey
         )
         let openedIPad = try DesktopPeerCrypto.openRequest(
             DesktopPeerLink.Request.self,
@@ -393,33 +449,11 @@ final class DesktopLinkAndSyncTests: XCTestCase {
             requestID: ipadReqID,
             challenge: challenge,
             hostPrivateKey: macIdentity.privateKey,
+            hostPQPrivateKey: macIdentity.pqPrivateKey,
             authorize: authorize
         )
         XCTAssertEqual(openedIPad.authorization, .revoked)
         XCTAssertEqual(openedIPad.clientPublicKey, ipadIdentity.publicKeyData)
-
-        var tampered = phonePayload
-        tampered[tampered.count - 1] ^= 0xff
-        XCTAssertThrowsError(
-            try DesktopPeerCrypto.openRequest(
-                DesktopPeerLink.Request.self,
-                payload: tampered,
-                requestID: requestID,
-                challenge: challenge,
-                hostPrivateKey: macIdentity.privateKey,
-                authorize: authorize
-            )
-        )
-        XCTAssertThrowsError(
-            try DesktopPeerCrypto.openRequest(
-                DesktopPeerLink.Request.self,
-                payload: phonePayload,
-                requestID: requestID,
-                challenge: DesktopCloudRelay.nonce(),
-                hostPrivateKey: macIdentity.privateKey,
-                authorize: authorize
-            )
-        )
 
         let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         let token = DesktopPeerCrypto.enrollmentToken(bootstrapSecret: secret, clientPublicKey: phoneIdentity.publicKeyData, deviceId: phoneIdentity.deviceId)
@@ -428,8 +462,300 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertFalse(DesktopPeerCrypto.verifyEnrollmentToken(token, bootstrapSecret: secret, clientPublicKey: phoneIdentity.publicKeyData, deviceId: ipadIdentity.deviceId))
     }
 
-    func testPairingQRv3AndCloudRelayV2Framing() throws {
+    func testDesktopPeerCryptoV3TamperDetectionAndWrongKeys() throws {
         let macKey = Curve25519.KeyAgreement.PrivateKey()
+        let macPQKey = try XWingMLKEM768X25519.PrivateKey.generate()
+        let wrongMacKey = Curve25519.KeyAgreement.PrivateKey()
+        let wrongMacPQKey = try XWingMLKEM768X25519.PrivateKey.generate()
+        let phoneKey = Curve25519.KeyAgreement.PrivateKey()
+
+        let challenge = DesktopCloudRelay.nonce()
+        let requestID = DesktopCloudRelay.nonce()
+        let request = DesktopPeerLink.Request("assistant.generate.v2", payload: "tamper-test")
+
+        let (payload, clientSession) = try DesktopPeerCrypto.sealRequest(
+            request,
+            requestID: requestID,
+            challenge: challenge,
+            clientPrivateKey: phoneKey,
+            hostPublicKey: macKey.publicKey,
+            hostPQPublicKey: macPQKey.publicKey
+        )
+        let opened = try DesktopPeerCrypto.openRequest(
+            DesktopPeerLink.Request.self,
+            payload: payload,
+            requestID: requestID,
+            challenge: challenge,
+            hostPrivateKey: macKey,
+            hostPQPrivateKey: macPQKey
+        ) { _ in .allowed }
+
+        let tamperOffsets = [
+            1,
+            1 + 500,
+            1 + DesktopPeerCrypto.pqEncapsulatedBytes - 1,
+            1 + DesktopPeerCrypto.pqEncapsulatedBytes + 10,
+            payload.count - 1,
+        ]
+        for offset in tamperOffsets {
+            var tampered = payload
+            tampered[offset] ^= 0xff
+            XCTAssertThrowsError(
+                try DesktopPeerCrypto.openRequest(
+                    DesktopPeerLink.Request.self,
+                    payload: tampered,
+                    requestID: requestID,
+                    challenge: challenge,
+                    hostPrivateKey: macKey,
+                    hostPQPrivateKey: macPQKey
+                ) { _ in .allowed }
+            ) { error in
+                XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .decryptionFailed)
+            }
+        }
+
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openRequest(
+                DesktopPeerLink.Request.self,
+                payload: payload,
+                requestID: requestID,
+                challenge: challenge,
+                hostPrivateKey: macKey,
+                hostPQPrivateKey: wrongMacPQKey
+            ) { _ in .allowed }
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .decryptionFailed)
+        }
+
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openRequest(
+                DesktopPeerLink.Request.self,
+                payload: payload,
+                requestID: requestID,
+                challenge: challenge,
+                hostPrivateKey: wrongMacKey,
+                hostPQPrivateKey: macPQKey
+            ) { _ in .allowed }
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .decryptionFailed)
+        }
+
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openRequest(
+                DesktopPeerLink.Request.self,
+                payload: payload,
+                requestID: requestID,
+                challenge: DesktopCloudRelay.nonce(),
+                hostPrivateKey: macKey,
+                hostPQPrivateKey: macPQKey
+            ) { _ in .allowed }
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .decryptionFailed)
+        }
+
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openRequest(
+                DesktopPeerLink.Request.self,
+                payload: payload,
+                requestID: DesktopCloudRelay.nonce(),
+                challenge: challenge,
+                hostPrivateKey: macKey,
+                hostPQPrivateKey: macPQKey
+            ) { _ in .allowed }
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .decryptionFailed)
+        }
+
+        let truncated = Data(payload.prefix(1 + DesktopPeerCrypto.pqEncapsulatedBytes + DesktopPeerCrypto.sealedStaticBytes + 27))
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openRequest(
+                DesktopPeerLink.Request.self,
+                payload: truncated,
+                requestID: requestID,
+                challenge: challenge,
+                hostPrivateKey: macKey,
+                hostPQPrivateKey: macPQKey
+            ) { _ in .allowed }
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .invalidFrame)
+        }
+
+        var tamperedResponse = try DesktopPeerCrypto.sealResponse(
+            DesktopPeerLink.Response(payload: "ok", error: nil),
+            session: opened.session
+        )
+        tamperedResponse[tamperedResponse.count - 1] ^= 0x01
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openResponse(DesktopPeerLink.Response.self, payload: tamperedResponse, session: clientSession)
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .decryptionFailed)
+        }
+
+        var tamperedChunk = try DesktopPeerCrypto.sealChunk(
+            DesktopPeerLink.Response(payload: "delta", error: nil, kind: "delta"),
+            sequence: 0,
+            session: opened.session
+        )
+        tamperedChunk[tamperedChunk.count - 1] ^= 0x01
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openChunk(DesktopPeerLink.Response.self, payload: tamperedChunk, expectedSequence: 0, session: clientSession)
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .decryptionFailed)
+        }
+    }
+
+    func testDesktopPeerCryptoVersionNegotiationV2FallbackAndInvalidVersionRejection() throws {
+        let macKey = Curve25519.KeyAgreement.PrivateKey()
+        let macPQKey = try XWingMLKEM768X25519.PrivateKey.generate()
+        let phoneKey = Curve25519.KeyAgreement.PrivateKey()
+        let challenge = DesktopCloudRelay.nonce()
+        let requestID = DesktopCloudRelay.nonce()
+        let request = DesktopPeerLink.Request("desktop.hello.v1", payload: "hello")
+
+        let (v2Payload, v2ClientSession) = try DesktopPeerCrypto.sealRequest(
+            request,
+            requestID: requestID,
+            challenge: challenge,
+            clientPrivateKey: phoneKey,
+            hostPublicKey: macKey.publicKey,
+            hostPQPublicKey: nil
+        )
+        XCTAssertEqual(v2Payload.first, DesktopPeerCrypto.versionByteV2)
+        XCTAssertEqual(v2ClientSession.protocolVersion, .v2)
+
+        let openedV2 = try DesktopPeerCrypto.openRequest(
+            DesktopPeerLink.Request.self,
+            payload: v2Payload,
+            requestID: requestID,
+            challenge: challenge,
+            hostPrivateKey: macKey,
+            hostPQPrivateKey: macPQKey
+        ) { pub in
+            pub == phoneKey.publicKey.rawRepresentation ? .allowed : .unknown
+        }
+        XCTAssertEqual(openedV2.session.protocolVersion, .v2)
+        XCTAssertEqual(openedV2.authorization, .allowed)
+        XCTAssertEqual(openedV2.value.payload, "hello")
+
+        let v2Chunk = try DesktopPeerCrypto.sealChunk(
+            DesktopPeerLink.Response(payload: "v2-chunk", error: nil, kind: "delta"),
+            sequence: 0,
+            session: openedV2.session
+        )
+        XCTAssertEqual(v2Chunk.first, DesktopPeerCrypto.versionByteV2)
+        XCTAssertEqual(
+            try DesktopPeerCrypto.openChunk(DesktopPeerLink.Response.self, payload: v2Chunk, expectedSequence: 0, session: v2ClientSession).payload,
+            "v2-chunk"
+        )
+
+        let v2Response = try DesktopPeerCrypto.sealResponse(
+            DesktopPeerLink.Response(payload: "ready", error: nil),
+            session: openedV2.session
+        )
+        XCTAssertEqual(v2Response.first, DesktopPeerCrypto.versionByteV2)
+        XCTAssertEqual(
+            try DesktopPeerCrypto.openResponse(DesktopPeerLink.Response.self, payload: v2Response, session: v2ClientSession).payload,
+            "ready"
+        )
+
+        let (v3Payload, v3ClientSession) = try DesktopPeerCrypto.sealRequest(
+            request,
+            requestID: requestID,
+            challenge: challenge,
+            clientPrivateKey: phoneKey,
+            hostPublicKey: macKey.publicKey,
+            hostPQPublicKey: macPQKey.publicKey
+        )
+        let openedV3 = try DesktopPeerCrypto.openRequest(
+            DesktopPeerLink.Request.self,
+            payload: v3Payload,
+            requestID: requestID,
+            challenge: challenge,
+            hostPrivateKey: macKey,
+            hostPQPrivateKey: macPQKey
+        ) { _ in .allowed }
+
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openRequest(
+                DesktopPeerLink.Request.self,
+                payload: v3Payload,
+                requestID: requestID,
+                challenge: challenge,
+                hostPrivateKey: macKey,
+                hostPQPrivateKey: nil
+            ) { _ in .allowed }
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .invalidKey)
+        }
+
+        for invalidVersion: UInt8 in [0x00, 0x01, 0x04, 0xff] {
+            var badVersion = v3Payload
+            badVersion[0] = invalidVersion
+            XCTAssertThrowsError(
+                try DesktopPeerCrypto.openRequest(
+                    DesktopPeerLink.Request.self,
+                    payload: badVersion,
+                    requestID: requestID,
+                    challenge: challenge,
+                    hostPrivateKey: macKey,
+                    hostPQPrivateKey: macPQKey
+                ) { _ in .allowed }
+            ) { error in
+                XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .unsupportedVersion)
+            }
+        }
+
+        var downgradedResponse = try DesktopPeerCrypto.sealResponse(
+            DesktopPeerLink.Response(payload: "ready", error: nil),
+            session: openedV3.session
+        )
+        downgradedResponse[0] = DesktopPeerCrypto.versionByteV2
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openResponse(DesktopPeerLink.Response.self, payload: downgradedResponse, session: v3ClientSession)
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .unsupportedVersion)
+        }
+
+        var downgradedChunk = try DesktopPeerCrypto.sealChunk(
+            DesktopPeerLink.Response(payload: "part", error: nil, kind: "delta"),
+            sequence: 0,
+            session: openedV3.session
+        )
+        downgradedChunk[0] = DesktopPeerCrypto.versionByteV2
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openChunk(DesktopPeerLink.Response.self, payload: downgradedChunk, expectedSequence: 0, session: v3ClientSession)
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .unsupportedVersion)
+        }
+
+        var upgradedV2Response = v2Response
+        upgradedV2Response[0] = DesktopPeerCrypto.versionByteV3
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openResponse(DesktopPeerLink.Response.self, payload: upgradedV2Response, session: v2ClientSession)
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .unsupportedVersion)
+        }
+
+        let legacyEnrollmentJSON = Data("{\"hostDeviceId\":\"mac-1\",\"hostName\":\"Noor's Mac\",\"tailscaleAddress\":\"100.64.0.10\"}".utf8)
+        let decodedLegacyEnroll = try JSONDecoder().decode(DesktopPeerLink.EnrollmentResponse.self, from: legacyEnrollmentJSON)
+        XCTAssertNil(decodedLegacyEnroll.hostPQPublicKey)
+
+        let v3Enrollment = DesktopPeerLink.EnrollmentResponse(
+            hostDeviceId: "mac-1",
+            hostName: "Noor's Mac",
+            tailscaleAddress: "100.64.0.10",
+            hostPQPublicKey: macPQKey.publicKey.rawRepresentation.base64EncodedString()
+        )
+        let roundTrippedEnroll = try JSONDecoder().decode(
+            DesktopPeerLink.EnrollmentResponse.self,
+            from: JSONEncoder().encode(v3Enrollment)
+        )
+        XCTAssertEqual(roundTrippedEnroll, v3Enrollment)
+    }
+
+    func testPairingQRv3AndCloudRelayHybridPQFraming() throws {
+        let macKey = Curve25519.KeyAgreement.PrivateKey()
+        let macPQKey = try XWingMLKEM768X25519.PrivateKey.generate()
         let phoneKey = Curve25519.KeyAgreement.PrivateKey()
         let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
 
@@ -454,28 +780,32 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         let id = DesktopCloudRelay.nonce()
         let challenge = DesktopCloudRelay.nonce()
         let req = DesktopPeerLink.Request("desktop.hello.v1", payload: "hello")
-        let (reqFrame, clientSession) = try DesktopCloudRelay.sealRequestV2(
+        let (reqFrame, clientSession) = try DesktopCloudRelay.sealRequest(
             req,
             id: id,
             challenge: challenge,
             clientPrivateKey: phoneKey,
-            hostPublicKey: macKey.publicKey
+            hostPublicKey: macKey.publicKey,
+            hostPQPublicKey: macPQKey.publicKey
         )
-        XCTAssertGreaterThanOrEqual(reqFrame.count, 60)
+        XCTAssertGreaterThanOrEqual(reqFrame.count, 32 + 1 + DesktopPeerCrypto.pqEncapsulatedBytes + DesktopPeerCrypto.sealedStaticBytes + 28)
         XCTAssertNotEqual(reqFrame.first, DesktopPeerCrypto.chunkPrefixByte)
+        XCTAssertEqual(clientSession.protocolVersion, .v3)
 
-        let opened = try DesktopCloudRelay.openRequestV2(
+        let opened = try DesktopCloudRelay.openRequest(
             frame: reqFrame,
             id: id,
             challenge: challenge,
-            hostPrivateKey: macKey
+            hostPrivateKey: macKey,
+            hostPQPrivateKey: macPQKey
         ) { pub in
             pub == phoneKey.publicKey.rawRepresentation ? .allowed : .unknown
         }
         XCTAssertEqual(opened.authorization, .allowed)
         XCTAssertEqual(opened.value.operation, "desktop.hello.v1")
+        XCTAssertEqual(opened.session.protocolVersion, .v3)
 
-        let chunkFrame = try DesktopCloudRelay.sealChunkV2(
+        let chunkFrame = try DesktopCloudRelay.sealChunk(
             DesktopPeerLink.Response(payload: "chunk", error: nil, kind: "delta"),
             id: id,
             sequence: 0,
@@ -484,23 +814,23 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(chunkFrame.count, 61)
         XCTAssertEqual(chunkFrame.first, DesktopPeerCrypto.chunkPrefixByte)
         XCTAssertEqual(
-            try DesktopCloudRelay.openChunkV2(frame: chunkFrame, id: id, expectedSequence: 0, session: clientSession).payload,
+            try DesktopCloudRelay.openChunk(frame: chunkFrame, id: id, expectedSequence: 0, session: clientSession).payload,
             "chunk"
         )
 
-        let respFrame = try DesktopCloudRelay.sealResponseV2(
+        let respFrame = try DesktopCloudRelay.sealResponse(
             DesktopPeerLink.Response(payload: "ready", error: nil),
             id: id,
             session: opened.session
         )
         XCTAssertGreaterThanOrEqual(respFrame.count, 60)
         XCTAssertEqual(
-            try DesktopCloudRelay.openResponseV2(frame: respFrame, id: id, session: clientSession).payload,
+            try DesktopCloudRelay.openResponse(frame: respFrame, id: id, session: clientSession).payload,
             "ready"
         )
     }
 
-    func testCloudRelayV1AndV2FrameBoundaryErrors() throws {
+    func testCloudRelayFrameBoundaryErrors() throws {
         func assertInvalidMessage<T>(_ expression: () throws -> T) {
             XCTAssertThrowsError(try expression()) { error in
                 guard case .invalidMessage = error as? DesktopPeerLink.Failure else {
@@ -510,8 +840,8 @@ final class DesktopLinkAndSyncTests: XCTestCase {
             }
         }
 
-        let pairing = DesktopPeerLink.Pairing()
         let macKey = Curve25519.KeyAgreement.PrivateKey()
+        let macPQKey = try XWingMLKEM768X25519.PrivateKey.generate()
         let phoneKey = Curve25519.KeyAgreement.PrivateKey()
         let id = DesktopCloudRelay.nonce()
         let otherID = DesktopCloudRelay.nonce()
@@ -524,80 +854,139 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         let chunk = DesktopPeerLink.Response(payload: "chunk", error: nil, kind: "delta")
         let response = DesktopPeerLink.Response(payload: "ready", error: nil)
 
-        let v1RequestFrame = try DesktopCloudRelay.seal(request, id: id, challenge: challenge, pairing: pairing, response: false)
-        let v1ChunkFrame = try DesktopCloudRelay.sealChunk(chunk, id: id, challenge: challenge, pairing: pairing)
-
-        let (v2RequestFrame, clientSession) = try DesktopCloudRelay.sealRequestV2(
+        let (requestFrame, clientSession) = try DesktopCloudRelay.sealRequest(
             request,
             id: id,
             challenge: challenge,
             clientPrivateKey: phoneKey,
-            hostPublicKey: macKey.publicKey
+            hostPublicKey: macKey.publicKey,
+            hostPQPublicKey: macPQKey.publicKey
         )
-        let openedV2 = try DesktopCloudRelay.openRequestV2(
-            frame: v2RequestFrame,
+        let opened = try DesktopCloudRelay.openRequest(
+            frame: requestFrame,
             id: id,
             challenge: challenge,
-            hostPrivateKey: macKey
+            hostPrivateKey: macKey,
+            hostPQPrivateKey: macPQKey
         ) { _ in .allowed }
-        let v2ChunkFrame = try DesktopCloudRelay.sealChunkV2(chunk, id: id, sequence: 0, session: openedV2.session)
-        let v2ResponseFrame = try DesktopCloudRelay.sealResponseV2(response, id: id, session: openedV2.session)
+        let chunkFrame = try DesktopCloudRelay.sealChunk(chunk, id: id, sequence: 0, session: opened.session)
+        let responseFrame = try DesktopCloudRelay.sealResponse(response, id: id, session: opened.session)
 
         for badID in [invalidID, uppercaseID] {
-            assertInvalidMessage { try DesktopCloudRelay.seal(request, id: badID, challenge: challenge, pairing: pairing, response: false) }
-            assertInvalidMessage { try DesktopCloudRelay.sealChunk(chunk, id: badID, challenge: challenge, pairing: pairing) }
-            assertInvalidMessage { try DesktopCloudRelay.open(DesktopPeerLink.Request.self, frame: v1RequestFrame, id: badID, challenge: challenge, pairing: pairing, response: false) }
-            assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: v1ChunkFrame, id: badID, challenge: challenge, pairing: pairing) }
-            assertInvalidMessage { try DesktopCloudRelay.sealRequestV2(request, id: badID, challenge: challenge, clientPrivateKey: phoneKey, hostPublicKey: macKey.publicKey) }
-            assertInvalidMessage { try DesktopCloudRelay.sealResponseV2(response, id: badID, session: openedV2.session) }
-            assertInvalidMessage { try DesktopCloudRelay.sealChunkV2(chunk, id: badID, sequence: 0, session: openedV2.session) }
-            assertInvalidMessage { try DesktopCloudRelay.openRequestV2(frame: v2RequestFrame, id: badID, challenge: challenge, hostPrivateKey: macKey) { _ in .allowed } }
-            assertInvalidMessage { try DesktopCloudRelay.openResponseV2(frame: v2ResponseFrame, id: badID, session: clientSession) }
-            assertInvalidMessage { try DesktopCloudRelay.openChunkV2(frame: v2ChunkFrame, id: badID, expectedSequence: 0, session: clientSession) }
+            assertInvalidMessage {
+                try DesktopCloudRelay.sealRequest(
+                    request,
+                    id: badID,
+                    challenge: challenge,
+                    clientPrivateKey: phoneKey,
+                    hostPublicKey: macKey.publicKey,
+                    hostPQPublicKey: macPQKey.publicKey
+                )
+            }
+            assertInvalidMessage { try DesktopCloudRelay.sealResponse(response, id: badID, session: opened.session) }
+            assertInvalidMessage { try DesktopCloudRelay.sealChunk(chunk, id: badID, sequence: 0, session: opened.session) }
+            assertInvalidMessage {
+                try DesktopCloudRelay.openRequest(
+                    frame: requestFrame,
+                    id: badID,
+                    challenge: challenge,
+                    hostPrivateKey: macKey,
+                    hostPQPrivateKey: macPQKey
+                ) { _ in .allowed }
+            }
+            assertInvalidMessage { try DesktopCloudRelay.openResponse(frame: responseFrame, id: badID, session: clientSession) }
+            assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: chunkFrame, id: badID, expectedSequence: 0, session: clientSession) }
         }
 
-        assertInvalidMessage { try DesktopCloudRelay.seal(request, id: id, challenge: invalidChallenge, pairing: pairing, response: false) }
-        assertInvalidMessage { try DesktopCloudRelay.sealChunk(chunk, id: id, challenge: invalidChallenge, pairing: pairing) }
-        assertInvalidMessage { try DesktopCloudRelay.open(DesktopPeerLink.Request.self, frame: v1RequestFrame, id: id, challenge: invalidChallenge, pairing: pairing, response: false) }
-        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: v1ChunkFrame, id: id, challenge: invalidChallenge, pairing: pairing) }
-        assertInvalidMessage { try DesktopCloudRelay.sealRequestV2(request, id: id, challenge: invalidChallenge, clientPrivateKey: phoneKey, hostPublicKey: macKey.publicKey) }
-        assertInvalidMessage { try DesktopCloudRelay.openRequestV2(frame: v2RequestFrame, id: id, challenge: invalidChallenge, hostPrivateKey: macKey) { _ in .allowed } }
+        assertInvalidMessage {
+            try DesktopCloudRelay.sealRequest(
+                request,
+                id: id,
+                challenge: invalidChallenge,
+                clientPrivateKey: phoneKey,
+                hostPublicKey: macKey.publicKey,
+                hostPQPublicKey: macPQKey.publicKey
+            )
+        }
+        assertInvalidMessage {
+            try DesktopCloudRelay.openRequest(
+                frame: requestFrame,
+                id: id,
+                challenge: invalidChallenge,
+                hostPrivateKey: macKey,
+                hostPQPrivateKey: macPQKey
+            ) { _ in .allowed }
+        }
 
-        assertInvalidMessage { try DesktopCloudRelay.open(DesktopPeerLink.Request.self, frame: v1RequestFrame, id: otherID, challenge: challenge, pairing: pairing, response: false) }
-        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: v1ChunkFrame, id: otherID, challenge: challenge, pairing: pairing) }
-        assertInvalidMessage { try DesktopCloudRelay.openRequestV2(frame: v2RequestFrame, id: otherID, challenge: challenge, hostPrivateKey: macKey) { _ in .allowed } }
-        assertInvalidMessage { try DesktopCloudRelay.openResponseV2(frame: v2ResponseFrame, id: otherID, session: clientSession) }
-        assertInvalidMessage { try DesktopCloudRelay.openChunkV2(frame: v2ChunkFrame, id: otherID, expectedSequence: 0, session: clientSession) }
+        assertInvalidMessage {
+            try DesktopCloudRelay.openRequest(
+                frame: requestFrame,
+                id: otherID,
+                challenge: challenge,
+                hostPrivateKey: macKey,
+                hostPQPrivateKey: macPQKey
+            ) { _ in .allowed }
+        }
+        assertInvalidMessage { try DesktopCloudRelay.openResponse(frame: responseFrame, id: otherID, session: clientSession) }
+        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: chunkFrame, id: otherID, expectedSequence: 0, session: clientSession) }
 
-        var wrongPrefixV1 = v1ChunkFrame
-        wrongPrefixV1[0] = 0x2c
-        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: wrongPrefixV1, id: id, challenge: challenge, pairing: pairing) }
-
-        var wrongPrefixV2 = v2ChunkFrame
-        wrongPrefixV2[0] = 0x2c
-        assertInvalidMessage { try DesktopCloudRelay.openChunkV2(frame: wrongPrefixV2, id: id, expectedSequence: 0, session: clientSession) }
+        var wrongPrefix = chunkFrame
+        wrongPrefix[0] = 0x2c
+        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: wrongPrefix, id: id, expectedSequence: 0, session: clientSession) }
 
         let undersizedFrame = Data(id.utf8) + Data(repeating: 0, count: 27)
-        assertInvalidMessage { try DesktopCloudRelay.open(DesktopPeerLink.Request.self, frame: undersizedFrame, id: id, challenge: challenge, pairing: pairing, response: false) }
-        assertInvalidMessage { try DesktopCloudRelay.openRequestV2(frame: undersizedFrame, id: id, challenge: challenge, hostPrivateKey: macKey) { _ in .allowed } }
-        assertInvalidMessage { try DesktopCloudRelay.openResponseV2(frame: undersizedFrame, id: id, session: clientSession) }
+        assertInvalidMessage {
+            try DesktopCloudRelay.openRequest(
+                frame: undersizedFrame,
+                id: id,
+                challenge: challenge,
+                hostPrivateKey: macKey,
+                hostPQPrivateKey: macPQKey
+            ) { _ in .allowed }
+        }
+        assertInvalidMessage { try DesktopCloudRelay.openResponse(frame: undersizedFrame, id: id, session: clientSession) }
 
         let undersizedChunk = Data([DesktopPeerCrypto.chunkPrefixByte]) + Data(id.utf8) + Data(repeating: 0, count: 27)
-        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: undersizedChunk, id: id, challenge: challenge, pairing: pairing) }
-        assertInvalidMessage { try DesktopCloudRelay.openChunkV2(frame: undersizedChunk, id: id, expectedSequence: 0, session: clientSession) }
+        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: undersizedChunk, id: id, expectedSequence: 0, session: clientSession) }
 
         let oversizedFrame = Data(id.utf8) + Data(repeating: 0, count: DesktopCloudRelay.maximumFrame - 31)
-        assertInvalidMessage { try DesktopCloudRelay.open(DesktopPeerLink.Request.self, frame: oversizedFrame, id: id, challenge: challenge, pairing: pairing, response: false) }
-        assertInvalidMessage { try DesktopCloudRelay.openRequestV2(frame: oversizedFrame, id: id, challenge: challenge, hostPrivateKey: macKey) { _ in .allowed } }
-        assertInvalidMessage { try DesktopCloudRelay.openResponseV2(frame: oversizedFrame, id: id, session: clientSession) }
+        assertInvalidMessage {
+            try DesktopCloudRelay.openRequest(
+                frame: oversizedFrame,
+                id: id,
+                challenge: challenge,
+                hostPrivateKey: macKey,
+                hostPQPrivateKey: macPQKey
+            ) { _ in .allowed }
+        }
+        assertInvalidMessage { try DesktopCloudRelay.openResponse(frame: oversizedFrame, id: id, session: clientSession) }
 
         let oversizedChunk = Data([DesktopPeerCrypto.chunkPrefixByte]) + Data(id.utf8) + Data(repeating: 0, count: DesktopCloudRelay.maximumFrame - 32)
-        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: oversizedChunk, id: id, challenge: challenge, pairing: pairing) }
-        assertInvalidMessage { try DesktopCloudRelay.openChunkV2(frame: oversizedChunk, id: id, expectedSequence: 0, session: clientSession) }
+        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: oversizedChunk, id: id, expectedSequence: 0, session: clientSession) }
 
         let hugePayload = String(repeating: "a", count: DesktopCloudRelay.maximumFrame)
-        assertInvalidMessage { try DesktopCloudRelay.seal(DesktopPeerLink.Request("desktop.big.v1", payload: hugePayload), id: id, challenge: challenge, pairing: pairing, response: false) }
-        assertInvalidMessage { try DesktopCloudRelay.sealChunk(DesktopPeerLink.Response(payload: hugePayload, error: nil, kind: "delta"), id: id, challenge: challenge, pairing: pairing) }
+        XCTAssertThrowsError(
+            try DesktopCloudRelay.sealRequest(
+                DesktopPeerLink.Request("desktop.big.v1", payload: hugePayload),
+                id: id,
+                challenge: challenge,
+                clientPrivateKey: phoneKey,
+                hostPublicKey: macKey.publicKey,
+                hostPQPublicKey: macPQKey.publicKey
+            )
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .invalidFrame)
+        }
+        XCTAssertThrowsError(
+            try DesktopCloudRelay.sealChunk(
+                DesktopPeerLink.Response(payload: hugePayload, error: nil, kind: "delta"),
+                id: id,
+                sequence: 0,
+                session: opened.session
+            )
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .invalidFrame)
+        }
     }
 
     func testHostOrderTriesTheMacThatLastAnsweredThenTheChosenOneThenTheRest() {
@@ -630,8 +1019,13 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         var record = DesktopPeerRecord(deviceId: "mac", name: "mac", platform: "macos", role: .host, publicKey: "key", updatedAtMS: 1)
         let older = try JSONDecoder().decode(DesktopPeerRecord.self, from: JSONEncoder().encode(record))
         XCTAssertNil(older.whatsAppLinked)
+        XCTAssertNil(older.pqPublicKey)
         record.whatsAppLinked = true
-        XCTAssertEqual(try JSONDecoder().decode(DesktopPeerRecord.self, from: JSONEncoder().encode(record)).whatsAppLinked, true)
+        let pqKey = try XWingMLKEM768X25519.PrivateKey.generate().publicKey.rawRepresentation.base64EncodedString()
+        record.pqPublicKey = pqKey
+        let decoded = try JSONDecoder().decode(DesktopPeerRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertEqual(decoded.whatsAppLinked, true)
+        XCTAssertEqual(decoded.pqPublicKey, pqKey)
     }
 
     func testACallGoesToTheTailscaleAddressOfTheMacItIsFor() {

@@ -75,6 +75,7 @@ enum SyncAdapters {
         stores.settings.resetForAccountChange()
         stores.modules.resetForAccountChange()
         stores.smart.resetForAccountChange()
+        stores.routines.resetForAccountChange()
         stores.hubStatus.resetForAccountChange()
         WhereaboutsStore.shared.resetForAccountChange()
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED

@@ -617,6 +617,7 @@ targets:
       - path: Banana/Model/ArtworkDisk.swift
       - path: Banana/Model/PublisherDownload.swift
       - path: Banana/Model/FeedParser.swift
+      - path: Banana/Model/FeedRefreshSweep.swift
       - path: Banana/Model/PodcastSearch.swift
       - path: Banana/Model/AddPodcastModel.swift
       - path: Banana/Model/VoiceNote.swift
@@ -720,6 +721,8 @@ targets:
       - path: Banana/Model/PortionScaling.swift
       - path: Banana/Model/HeartRateZones.swift
       - path: Banana/Model/WellnessCloudRecords.swift
+      - path: Banana/Model/WellnessPersistenceCoordinator.swift
+      - path: Banana/Model/MealRepeatPersistence.swift
       - path: Banana/Model/NutritionDays.swift
       - path: Banana/Model/EnergyBalance.swift
       - path: BananaTests/EnergyBalanceTests.swift
@@ -900,7 +903,7 @@ targets:
       - path: Banana/Model/Sync/HealthConsentSender.swift
       - path: Shared/VoiceNoteHandoff.swift
       - path: Shared/DiagnosticsTracing.swift
-      - path: Shared/VoiceCaptureSupport.swift
+      - path: Shared/NoteRecordingSupport.swift
       - path: Shared/ListenProgressMessage.swift
       - path: Banana/Model/ProblemReports/ProblemReport.swift
       - path: Banana/Model/ProblemReports/ReportScrubber.swift
@@ -933,6 +936,7 @@ targets:
       - path: Banana/Model/Sync/DataCatalog.swift
       - path: Banana/Model/Sync/RecordMirror.swift
       - path: Banana/Model/Sync/RecordAdapter.swift
+      - path: Banana/Model/Sync/AccountJoin.swift
       - path: Banana/Model/Sync/SyncTransport.swift
       - path: Banana/Model/Sync/SpaceSync.swift
       - path: Banana/Model/Sync/LocalEditJournal.swift
@@ -1059,7 +1063,7 @@ targets:
       - path: Shared/PodcastSkipPlan.swift
       - path: Shared/PodcastSkipCorrections.swift
       - path: Shared/VoiceNoteHandoff.swift
-      - path: Shared/VoiceCaptureSupport.swift
+      - path: Shared/NoteRecordingSupport.swift
       - path: Shared/ListenProgressMessage.swift
     info:
       path: BananaWatch/Info.plist

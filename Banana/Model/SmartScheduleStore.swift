@@ -1747,6 +1747,12 @@ final class SmartScheduleStore: ObservableObject {
 
     var syncSettingsUpdatedAt: Date? { settingsUpdatedAt == .distantPast ? nil : settingsUpdatedAt }
 
+    func joinAccount(_ snapshot: CloudSettingsSnapshot) {
+        guard snapshot.calendarIDsAreGoogle == true, SyncStamp.isLater(settingsUpdatedAt, than: snapshot.updatedAt),
+              let merged = settings.joining(snapshot.settings) else { return }
+        settings = merged
+    }
+
     func adoptSyncedSettings(_ snapshot: CloudSettingsSnapshot) {
         adopt(snapshot, source: "space")
     }

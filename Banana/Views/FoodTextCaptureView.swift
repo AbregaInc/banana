@@ -54,6 +54,7 @@ struct FoodTextCaptureView: View {
     private var copyingMeal = false
     private var copyOperationID: UUID?
     @State private var copySaveError: String?
+    @State private var savingCopy = false
 
     private struct ScanReplacement {
         var food: UUID
@@ -1173,13 +1174,13 @@ struct FoodTextCaptureView: View {
     }
 
     private var canApprove: Bool {
-        hasParsed && !thinking && hasNamedRow && rowNeedingAmount == nil
+        hasParsed && !thinking && !savingCopy && hasNamedRow && rowNeedingAmount == nil
     }
 
     private var approvesOnSave: Bool { embedded && copyOperationID != nil }
 
     private var saveBlockReason: String? {
-        guard hasParsed, !thinking, !canSave else { return nil }
+        guard hasParsed, !thinking, !savingCopy, !canSave else { return nil }
         if !hasNamedRow { return "Give at least one item a name to save." }
         if let row = rowNeedingAmount { return "Say how much \(row.name) you had to save." }
         if !confirmed && !approvesOnSave { return "Check the numbers, then turn on “I reviewed this” to save." }
@@ -1244,14 +1245,19 @@ struct FoodTextCaptureView: View {
         let validRows = rows.filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !validRows.isEmpty else { return }
         if let copyOperationID {
+            guard !savingCopy else { return }
             let meal = MealEntry(id: copyOperationID, date: logDate, items: validRows.map { $0.resolved().asMealItem() },
                                  source: .manual, name: mealName)
-            do {
-                let saved = try wellness.addAssistantMeal(meal)
-                MealLoggedToast.offer(saved, in: wellness)
-                closeScanToast()
-                if !embedded { dismiss() }
-            } catch { copySaveError = error.localizedDescription }
+            savingCopy = true
+            Task {
+                defer { savingCopy = false }
+                do {
+                    let saved = try await wellness.addAssistantMeal(meal)
+                    MealLoggedToast.offer(saved, in: wellness)
+                    closeScanToast()
+                    if !embedded { dismiss() }
+                } catch { copySaveError = error.localizedDescription }
+            }
             return
         }
 

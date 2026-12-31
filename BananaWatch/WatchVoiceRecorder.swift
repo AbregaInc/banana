@@ -12,7 +12,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
     private var startedAt: Date?
     private var resumeLocalAudio = false
     private var diagnosticSpan: DiagnosticSpan?
-    private lazy var recorderDelegate = VoiceRecorderDiagnosticDelegate { [weak self] in
+    private lazy var recorderDelegate = NoteRecorderDiagnosticDelegate { [weak self] in
         self?.diagnosticSpan
     }
 
@@ -84,7 +84,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         DiagnosticJournal.shared.checkpoint(
             diagnostic,
             "audio_session_active",
-            attributes: VoiceCaptureAudio.audioRouteAttributes())
+            attributes: NoteRecordingAudio.audioRouteAttributes())
 
         if WatchAudioPlayer.shared.isPlaying {
             resumeLocalAudio = true
@@ -94,7 +94,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
 
         let recording = WatchSyncManager.voiceNotes.newRecording()
         let url = recording.audio
-        guard let r = try? AVAudioRecorder(url: url, settings: VoiceCaptureAudio.aacRecorderSettings) else {
+        guard let r = try? AVAudioRecorder(url: url, settings: NoteRecordingAudio.aacRecorderSettings) else {
             if resumeLocalAudio {
                 WatchAudioPlayer.shared.togglePlayPause()
                 resumeLocalAudio = false
@@ -119,7 +119,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
                 diagnostic,
                 status: .failed,
                 reason: "record_returned_false",
-                attributes: VoiceCaptureAudio.audioRouteAttributes())
+                attributes: NoteRecordingAudio.audioRouteAttributes())
             diagnosticSpan = nil
             return
         }
@@ -143,7 +143,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         if resumeLocalAudio { WatchAudioPlayer.shared.togglePlayPause(); resumeLocalAudio = false }
         WatchPhoneRemote.shared.send("noteStop", parent: diagnosticSpan?.context)
 
-        let capture = VoiceCaptureResult.inspect(
+        let capture = NoteRecordingResult.inspect(
             url: url,
             reportedDuration: reportedDuration)
         let validAudio = capture.containsPlayableAudio

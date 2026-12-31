@@ -46,6 +46,7 @@ final class MoveOver {
         var pendingDeletes: [String: Set<String>] = [:]
         var absent: [String: Set<String>] = [:]
         var readersOff = false
+        var drained: Set<String>?
 
         init() {}
 
@@ -57,6 +58,7 @@ final class MoveOver {
             pendingDeletes = try c.decodeIfPresent([String: Set<String>].self, forKey: .pendingDeletes) ?? [:]
             absent = try c.decodeIfPresent([String: Set<String>].self, forKey: .absent) ?? [:]
             readersOff = try c.decodeIfPresent(Bool.self, forKey: .readersOff) ?? false
+            drained = try c.decodeIfPresent(Set<String>.self, forKey: .drained)
         }
     }
 
@@ -264,7 +266,15 @@ final class MoveOver {
         let types = tierTypes(tier)
         let seeds = tier != .health || consent
         if state[tier].phase == .waiting {
-            guard covered(types) else { return }
+            guard covered(types) else {
+                let left = channelTypes(tier).subtracting(registeredTypes)
+                if !left.isEmpty { logOnce("\(tier.rawValue): this build carries none of \(left.count) type(s)") }
+                return
+            }
+            guard await hasTheWholeAccount() else {
+                logOnce("\(tier.rawValue): waiting for everything the account holds")
+                return
+            }
             if seeds { guard mayStartBeforeHub(tier, types: types, account: account) else { return } }
             var drained = DrainResult()
             for channel in channels(tier) {
@@ -279,10 +289,18 @@ final class MoveOver {
             if !seeds { state[tier].flippedAt = deps.now() }
             for (type, ids) in drained.pendingDeletes { state[tier].pendingDeletes[type, default: []].formUnion(ids) }
             state[tier].absent = drained.absent
+            state[tier].drained = types
             save()
             for channel in channels(tier) { channel.drainKept() }
             log(seeds ? "\(tier.rawValue): drained, read-only; seeding \(types.count) type(s)"
                       : "\(tier.rawValue): drained, read-only; no Health consent, so it stays on this device")
+        }
+        if [.flipped, .off].contains(state[tier].phase), seeds, let drained = state[tier].drained, !types.isSubset(of: drained),
+           !types.isSubset(of: await deps.engine.status().seeded) {
+            guard await hasTheWholeAccount() else { return }
+            state[tier].phase = .seeding
+            save()
+            log("\(tier.rawValue): this build carries \(types.subtracting(drained).count) more type(s); seeding them")
         }
         if state[tier].phase != .waiting {
             if deps.modes.mode(tier) == .readWrite { setMode(.readOnly, tier) }
@@ -348,8 +366,16 @@ final class MoveOver {
         return account.allFlipped || deps.now().timeIntervalSince(flippedAt) >= Self.drainWindow
     }
 
-    private func covered(_ types: Set<String>) -> Bool {
-        !types.isEmpty && types.isSubset(of: registeredTypes)
+    private func covered(_ types: Set<String>) -> Bool { !types.isEmpty }
+
+    private func hasTheWholeAccount() async -> Bool {
+        if await deps.engine.hasPulledEverything { return true }
+        await deps.engine.syncNow(reason: "everything the account holds")
+        return await deps.engine.hasPulledEverything
+    }
+
+    private func leftInICloud(_ tier: LegacyTier) -> Set<String> {
+        channelTypes(tier).subtracting(state[tier].drained ?? registeredTypes)
     }
 
     private func mayStartBeforeHub(_ tier: LegacyTier, types: Set<String>, account: Account) -> Bool {
@@ -422,7 +448,8 @@ final class MoveOver {
 
     private func report() async {
         let seededTiers = LegacyTier.allCases.filter { state[$0].seededAt != nil }
-        let noneWrites = LegacyTier.allCases.allSatisfy { tier in
+        let whole = LegacyTier.allCases.allSatisfy { leftInICloud($0).isEmpty || state[$0].phase == .held }
+        let noneWrites = whole && LegacyTier.allCases.allSatisfy { tier in
             tierTypes(tier).isEmpty || [.flipped, .held, .off].contains(state[tier].phase)
         }
         guard !seededTiers.isEmpty || noneWrites else { return }
@@ -433,7 +460,7 @@ final class MoveOver {
         let status = await deps.engine.status()
         let seeded = seededTiers.flatMap { tierTypes($0) }.filter { status.seeded.contains($0) && !refused.contains($0) }
         let first = seededTiers.compactMap { state[$0].seededAt }.min()
-        let next = Report(seededAt: refused.isEmpty ? first : nil,
+        let next = Report(seededAt: refused.isEmpty && whole ? first : nil,
                           flippedAt: noneWrites ? LegacyTier.allCases.compactMap { state[$0].flippedAt }.max() : nil,
                           seeded: Array(Set(seeded)).sorted())
         guard next != state.reported else { return }
@@ -661,8 +688,10 @@ final class MoveOver {
         deps.channels.filter { $0.tier == tier }
     }
 
+    private func channelTypes(_ tier: LegacyTier) -> Set<String> { Set(channels(tier).flatMap(\.types)) }
+
     func tierTypes(_ tier: LegacyTier) -> Set<String> {
-        Set(channels(tier).flatMap(\.types)).union(deps.localTypes.filter { LegacyTier(type: $0) == tier })
+        channelTypes(tier).intersection(registeredTypes).union(deps.localTypes.filter { LegacyTier(type: $0) == tier })
     }
 
     private func setMode(_ mode: LegacyCloudMode, _ tier: LegacyTier) {

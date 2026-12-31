@@ -253,6 +253,12 @@ extension Routine {
         }
     }
 
+    func isUntouchedApartFromSwitch(among templates: [Routine]) -> Bool {
+        var on = self
+        on.enabled = true
+        return on.isUntouchedDefault(among: templates)
+    }
+
     func isUntouchedApartFromTime(among templates: [Routine]) -> Bool {
         templates.contains { template in
             var copy = self

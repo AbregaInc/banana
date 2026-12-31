@@ -1,5 +1,6 @@
 
 import { admission, quotaError, shareStatement } from "./anonymous-shares.js";
+import { deleteBlobs } from "./pool.js";
 import { CHANNELS, PLATFORMS } from "./usage.js";
 
 export const KINDS = ["problem", "spike", "rating"];
@@ -194,17 +195,25 @@ export async function keepReport(deps, parsed, now) {
 }
 
 export async function forgetOldReports(deps, now) {
-  await deps.db.run("DELETE FROM pending_reports WHERE id IN (SELECT id FROM pending_reports WHERE at<? ORDER BY at LIMIT 200)",now-86_400_000);
-  for (const {object_key} of await deps.db.all("SELECT object_key FROM report_object_trash ORDER BY object_key LIMIT 200")) {
-    await deps.blobs.delete(object_key);
-    await deps.db.run("DELETE FROM report_object_trash WHERE object_key=?",object_key);
+  await deps.db.run("DELETE FROM pending_reports WHERE id IN (SELECT id FROM pending_reports WHERE at<? ORDER BY at LIMIT 200)", now - 86_400_000);
+  const trash = (await deps.db.all("SELECT object_key FROM report_object_trash ORDER BY object_key LIMIT 200")).map((r) => r.object_key);
+  if (trash.length) {
+    await deleteBlobs(deps.blobs, trash);
+    await deps.db.run("DELETE FROM report_object_trash WHERE object_key IN (SELECT value FROM json_each(?))", JSON.stringify(trash));
   }
-  const old = await deps.db.all("SELECT id, attachments,object_generation FROM problem_reports WHERE received_at < ? LIMIT 200", now - KEEP);
-  for (const r of old) {
-    let names = [];
-    try { names = JSON.parse(r.attachments).map((a) => a.name); } catch { names = []; }
-    for (const name of names) await deps.blobs.delete(blobKey(r.id,name,r.object_generation));
-    await deps.db.run("DELETE FROM problem_reports WHERE id = ?", r.id);
+  const old = await deps.db.all("SELECT id, attachments, object_generation FROM problem_reports WHERE received_at < ? LIMIT 200", now - KEEP);
+  if (old.length) {
+    const keys = [];
+    for (const r of old) {
+      let names = [];
+      try { names = JSON.parse(r.attachments).map((a) => a.name); } catch { names = []; }
+      for (const name of names) keys.push(blobKey(r.id, name, r.object_generation));
+    }
+    await deleteBlobs(deps.blobs, keys);
+    await deps.db.run(
+      "DELETE FROM problem_reports WHERE id IN (SELECT value FROM json_each(?))",
+      JSON.stringify(old.map((r) => r.id)),
+    );
   }
   return old.length;
 }

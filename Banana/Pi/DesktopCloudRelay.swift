@@ -53,53 +53,6 @@ enum DesktopCloudRelay {
         return Data(frame.dropFirst(33))
     }
 
-    static func seal<Value: Encodable>(_ value: Value, id: String, challenge: String,
-                                       pairing: DesktopPeerLink.Pairing, response: Bool) throws -> Data {
-        guard valid(id), valid(challenge) else { throw DesktopPeerLink.Failure.invalidMessage }
-        let encoded = try JSONEncoder().encode(value)
-        let sealed = try ChaChaPoly.seal(encoded, using: key(pairing), authenticating: context(id, challenge, response))
-        return try packFrame(id: id, payload: sealed.combined)
-    }
-
-    static func open<Value: Decodable>(_ type: Value.Type, frame: Data, id: String, challenge: String,
-                                        pairing: DesktopPeerLink.Pairing, response: Bool) throws -> Value {
-        let payload = try unpackFrame(frame, id: id, challenge: challenge)
-        let sealed = try ChaChaPoly.SealedBox(combined: payload)
-        return try JSONDecoder().decode(type, from: ChaChaPoly.open(sealed, using: key(pairing),
-                                       authenticating: context(id, challenge, response)))
-    }
-
-    private static func key(_ pairing: DesktopPeerLink.Pairing) -> SymmetricKey {
-        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: pairing.key),
-                              info: Data("banana-desktop-relay-v1".utf8), outputByteCount: 32)
-    }
-
-    private static func context(_ id: String, _ challenge: String, _ response: Bool) -> Data {
-        Data((challenge + id + (response ? "response" : "request")).utf8)
-    }
-
-    private static func chunkContext(_ id: String, _ challenge: String) -> Data {
-        Data((challenge + id + "chunk").utf8)
-    }
-
-    static func sealChunk(_ value: DesktopPeerLink.Response, id: String, challenge: String,
-                          pairing: DesktopPeerLink.Pairing) throws -> Data {
-        guard valid(id), valid(challenge) else { throw DesktopPeerLink.Failure.invalidMessage }
-        let encoded = try JSONEncoder().encode(value)
-        let sealed = try ChaChaPoly.seal(encoded, using: key(pairing), authenticating: chunkContext(id, challenge))
-        return try packFrame(id: id, payload: sealed.combined, chunk: true)
-    }
-
-    static func openChunk(frame: Data, id: String, challenge: String,
-                          pairing: DesktopPeerLink.Pairing) throws -> DesktopPeerLink.Response {
-        let payload = try unpackChunkFrame(frame, id: id, challenge: challenge)
-        let sealed = try ChaChaPoly.SealedBox(combined: payload)
-        return try JSONDecoder().decode(
-            DesktopPeerLink.Response.self,
-            from: ChaChaPoly.open(sealed, using: key(pairing), authenticating: chunkContext(id, challenge))
-        )
-    }
-
     private final class ActivityClock: @unchecked Sendable {
         private let lock = NSLock()
         private var last = ContinuousClock.now
@@ -135,21 +88,107 @@ enum DesktopCloudRelay {
         }
     }
 
-    private struct ExchangeCodec<State>: Sendable {
-        let sealRequest: @Sendable (_ id: String, _ challenge: String) throws -> (frame: Data, state: State)
-        let openChunk: @Sendable (_ frame: Data, _ id: String, _ challenge: String, _ state: inout State) throws -> DesktopPeerLink.Response
-        let openResponse: @Sendable (_ frame: Data, _ id: String, _ challenge: String, _ state: State) throws -> DesktopPeerLink.Response
-    }
-
-    private struct StreamStateV2: Sendable {
+    private struct StreamState: Sendable {
         let session: DesktopPeerCrypto.Session
         var expectedSequence: UInt32 = 0
     }
 
-    private static func runExchangeStream<State>(
+    static func sealRequest(
+        _ request: DesktopPeerLink.Request,
+        id: String,
+        challenge: String,
+        clientPrivateKey: Curve25519.KeyAgreement.PrivateKey,
+        hostPublicKey: Curve25519.KeyAgreement.PublicKey,
+        hostPQPublicKey: XWingMLKEM768X25519.PublicKey? = nil
+    ) throws -> (frame: Data, session: DesktopPeerCrypto.Session) {
+        guard valid(id), valid(challenge) else { throw DesktopPeerLink.Failure.invalidMessage }
+        let (payload, session) = try DesktopPeerCrypto.sealRequest(
+            request,
+            requestID: id,
+            challenge: challenge,
+            clientPrivateKey: clientPrivateKey,
+            hostPublicKey: hostPublicKey,
+            hostPQPublicKey: hostPQPublicKey
+        )
+        return (try packFrame(id: id, payload: payload), session)
+    }
+
+    static func openRequest(
+        frame: Data,
+        id: String,
+        challenge: String,
+        hostPrivateKey: Curve25519.KeyAgreement.PrivateKey,
+        hostPQPrivateKey: XWingMLKEM768X25519.PrivateKey? = nil,
+        authorize: (Data) -> DesktopPeerCrypto.PeerAuthorization
+    ) throws -> DesktopPeerCrypto.OpenedRequest<DesktopPeerLink.Request> {
+        let payload = try unpackFrame(frame, id: id, challenge: challenge)
+        return try DesktopPeerCrypto.openRequest(
+            DesktopPeerLink.Request.self,
+            payload: payload,
+            requestID: id,
+            challenge: challenge,
+            hostPrivateKey: hostPrivateKey,
+            hostPQPrivateKey: hostPQPrivateKey,
+            authorize: authorize
+        )
+    }
+
+    static func sealResponse(
+        _ response: DesktopPeerLink.Response,
+        id: String,
+        session: DesktopPeerCrypto.Session
+    ) throws -> Data {
+        guard valid(id) else { throw DesktopPeerLink.Failure.invalidMessage }
+        let payload = try DesktopPeerCrypto.sealResponse(response, session: session)
+        return try packFrame(id: id, payload: payload)
+    }
+
+    static func openResponse(
+        frame: Data,
+        id: String,
+        session: DesktopPeerCrypto.Session
+    ) throws -> DesktopPeerLink.Response {
+        let payload = try unpackFrame(frame, id: id)
+        return try DesktopPeerCrypto.openResponse(
+            DesktopPeerLink.Response.self,
+            payload: payload,
+            session: session
+        )
+    }
+
+    static func sealChunk(
+        _ chunk: DesktopPeerLink.Response,
+        id: String,
+        sequence: UInt32,
+        session: DesktopPeerCrypto.Session
+    ) throws -> Data {
+        guard valid(id) else { throw DesktopPeerLink.Failure.invalidMessage }
+        let payload = try DesktopPeerCrypto.sealChunk(chunk, sequence: sequence, session: session)
+        return try packFrame(id: id, payload: payload, chunk: true)
+    }
+
+    static func openChunk(
+        frame: Data,
+        id: String,
+        expectedSequence: UInt32,
+        session: DesktopPeerCrypto.Session
+    ) throws -> DesktopPeerLink.Response {
+        let payload = try unpackChunkFrame(frame, id: id)
+        return try DesktopPeerCrypto.openChunk(
+            DesktopPeerLink.Response.self,
+            payload: payload,
+            expectedSequence: expectedSequence,
+            session: session
+        )
+    }
+
+    static func exchangeStream(
+        _ request: DesktopPeerLink.Request,
         over url: URLRequest,
+        clientPrivateKey: Curve25519.KeyAgreement.PrivateKey,
+        hostPublicKey: Curve25519.KeyAgreement.PublicKey,
+        hostPQPublicKey: XWingMLKEM768X25519.PublicKey? = nil,
         timeout: Duration,
-        codec: ExchangeCodec<State>,
         onChunk: @escaping @Sendable (DesktopPeerLink.Response) async -> Void
     ) async throws -> DesktopPeerLink.Response {
         let socket = Socket(url)
@@ -163,8 +202,15 @@ enum DesktopCloudRelay {
                     }
                     clock.touch()
                     let id = nonce()
-                    let (requestFrame, initialState) = try codec.sealRequest(id, challenge)
-                    var state = initialState
+                    let (requestFrame, session) = try sealRequest(
+                        request,
+                        id: id,
+                        challenge: challenge,
+                        clientPrivateKey: clientPrivateKey,
+                        hostPublicKey: hostPublicKey,
+                        hostPQPublicKey: hostPQPublicKey
+                    )
+                    var state = StreamState(session: session)
                     try await socket.task.send(.data(requestFrame))
                     while true {
                         guard case .data(let frame) = try await socket.task.receive() else {
@@ -172,11 +218,17 @@ enum DesktopCloudRelay {
                         }
                         clock.touch()
                         if frame.first == DesktopPeerCrypto.chunkPrefixByte {
-                            let chunk = try codec.openChunk(frame, id, challenge, &state)
+                            let chunk = try openChunk(
+                                frame: frame,
+                                id: id,
+                                expectedSequence: state.expectedSequence,
+                                session: state.session
+                            )
+                            state.expectedSequence &+= 1
                             await onChunk(chunk)
                             continue
                         }
-                        return try codec.openResponse(frame, id, challenge, state)
+                        return try openResponse(frame: frame, id: id, session: state.session)
                     }
                 }
                 group.addTask {
@@ -197,149 +249,6 @@ enum DesktopCloudRelay {
         } onCancel: {
             socket.close()
         }
-    }
-
-    static func exchange(_ request: DesktopPeerLink.Request, over url: URLRequest, pairing: DesktopPeerLink.Pairing,
-                         timeout: Duration) async throws -> DesktopPeerLink.Response {
-        try await exchangeStream(request, over: url, pairing: pairing, timeout: timeout) { _ in }
-    }
-
-    static func exchangeStream(_ request: DesktopPeerLink.Request, over url: URLRequest, pairing: DesktopPeerLink.Pairing,
-                               timeout: Duration,
-                               onChunk: @escaping @Sendable (DesktopPeerLink.Response) async -> Void) async throws -> DesktopPeerLink.Response {
-        let codec = ExchangeCodec<Void>(
-            sealRequest: { id, challenge in
-                (try seal(request, id: id, challenge: challenge, pairing: pairing, response: false), ())
-            },
-            openChunk: { frame, id, challenge, _ in
-                try openChunk(frame: frame, id: id, challenge: challenge, pairing: pairing)
-            },
-            openResponse: { frame, id, challenge, _ in
-                try open(DesktopPeerLink.Response.self, frame: frame, id: id, challenge: challenge, pairing: pairing, response: true)
-            }
-        )
-        return try await runExchangeStream(over: url, timeout: timeout, codec: codec, onChunk: onChunk)
-    }
-
-    static func sealRequestV2(
-        _ request: DesktopPeerLink.Request,
-        id: String,
-        challenge: String,
-        clientPrivateKey: Curve25519.KeyAgreement.PrivateKey,
-        hostPublicKey: Curve25519.KeyAgreement.PublicKey
-    ) throws -> (frame: Data, session: DesktopPeerCrypto.Session) {
-        guard valid(id), valid(challenge) else { throw DesktopPeerLink.Failure.invalidMessage }
-        let (payload, session) = try DesktopPeerCrypto.sealRequest(
-            request,
-            requestID: id,
-            challenge: challenge,
-            clientPrivateKey: clientPrivateKey,
-            hostPublicKey: hostPublicKey
-        )
-        return (try packFrame(id: id, payload: payload), session)
-    }
-
-    static func openRequestV2(
-        frame: Data,
-        id: String,
-        challenge: String,
-        hostPrivateKey: Curve25519.KeyAgreement.PrivateKey,
-        authorize: (Data) -> DesktopPeerCrypto.PeerAuthorization
-    ) throws -> DesktopPeerCrypto.OpenedRequest<DesktopPeerLink.Request> {
-        let payload = try unpackFrame(frame, id: id, challenge: challenge)
-        return try DesktopPeerCrypto.openRequest(
-            DesktopPeerLink.Request.self,
-            payload: payload,
-            requestID: id,
-            challenge: challenge,
-            hostPrivateKey: hostPrivateKey,
-            authorize: authorize
-        )
-    }
-
-    static func sealResponseV2(
-        _ response: DesktopPeerLink.Response,
-        id: String,
-        session: DesktopPeerCrypto.Session
-    ) throws -> Data {
-        guard valid(id) else { throw DesktopPeerLink.Failure.invalidMessage }
-        let payload = try DesktopPeerCrypto.sealResponse(response, session: session)
-        return try packFrame(id: id, payload: payload)
-    }
-
-    static func openResponseV2(
-        frame: Data,
-        id: String,
-        session: DesktopPeerCrypto.Session
-    ) throws -> DesktopPeerLink.Response {
-        let payload = try unpackFrame(frame, id: id)
-        return try DesktopPeerCrypto.openResponse(
-            DesktopPeerLink.Response.self,
-            payload: payload,
-            session: session
-        )
-    }
-
-    static func sealChunkV2(
-        _ chunk: DesktopPeerLink.Response,
-        id: String,
-        sequence: UInt32,
-        session: DesktopPeerCrypto.Session
-    ) throws -> Data {
-        guard valid(id) else { throw DesktopPeerLink.Failure.invalidMessage }
-        let payload = try DesktopPeerCrypto.sealChunk(chunk, sequence: sequence, session: session)
-        return try packFrame(id: id, payload: payload, chunk: true)
-    }
-
-    static func openChunkV2(
-        frame: Data,
-        id: String,
-        expectedSequence: UInt32,
-        session: DesktopPeerCrypto.Session
-    ) throws -> DesktopPeerLink.Response {
-        let payload = try unpackChunkFrame(frame, id: id)
-        return try DesktopPeerCrypto.openChunk(
-            DesktopPeerLink.Response.self,
-            payload: payload,
-            expectedSequence: expectedSequence,
-            session: session
-        )
-    }
-
-    static func exchangeStreamV2(
-        _ request: DesktopPeerLink.Request,
-        over url: URLRequest,
-        clientPrivateKey: Curve25519.KeyAgreement.PrivateKey,
-        hostPublicKey: Curve25519.KeyAgreement.PublicKey,
-        timeout: Duration,
-        onChunk: @escaping @Sendable (DesktopPeerLink.Response) async -> Void
-    ) async throws -> DesktopPeerLink.Response {
-        let codec = ExchangeCodec<StreamStateV2>(
-            sealRequest: { id, challenge in
-                let (frame, session) = try sealRequestV2(
-                    request,
-                    id: id,
-                    challenge: challenge,
-                    clientPrivateKey: clientPrivateKey,
-                    hostPublicKey: hostPublicKey
-                )
-                return (frame, StreamStateV2(session: session))
-            },
-            openChunk: { frame, id, _, state in
-                let chunk = try openChunkV2(
-                    frame: frame,
-                    id: id,
-                    expectedSequence: state.expectedSequence,
-                    session: state.session
-                )
-                state.expectedSequence &+= 1
-                return chunk
-            },
-            openResponse: { frame, id, _, state in
-                try openResponseV2(frame: frame, id: id, session: state.session)
-            }
-        )
-        return try await runExchangeStream(over: url, timeout: timeout, codec: codec, onChunk: onChunk)
     }
 }
 #endif

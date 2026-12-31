@@ -69,6 +69,7 @@ final class WellnessStore: ObservableObject {
         try? FileManager.default.createDirectory(at: AppSupport.directory, withIntermediateDirectories: true)
         return AppSupport.directory.appending(path: "wellness.json")
     }()
+    private let persistence: WellnessPersistenceCoordinator
 
     private var isLoaded = false
     private var loadWaiters: [CheckedContinuation<Void, Never>] = []
@@ -81,8 +82,13 @@ final class WellnessStore: ObservableObject {
         await withCheckedContinuation { loadWaiters.append($0) }
     }
 
+    func flush() async {
+        await persistence.flush()
+    }
+
     private init() {
         let url = fileURL
+        self.persistence = WellnessPersistenceCoordinator(fileURL: url)
         let openedAt = Date()
         Task.detached(priority: .userInitiated) { [weak self] in
             MealRepeatPersistence.cleanAbandonedStages(beside: url, before: openedAt)
@@ -218,8 +224,10 @@ final class WellnessStore: ObservableObject {
             defer { try? FileManager.default.removeItem(at: staged) }
             try Task.checkCancellation()
             guard revision == saveRevision else { continue }
-            try MealRepeatPersistence.commit(staged, replacing: url)
             saveRevision &+= 1
+            let commitRevision = saveRevision
+            try await persistence.commitStaged(staged, revision: commitRevision)
+            guard saveRevision == commitRevision else { continue }
             meals = snapshot.meals
             switch edit {
             case .add(let meal):
@@ -232,7 +240,7 @@ final class WellnessStore: ObservableObject {
     }
 
     @discardableResult
-    func addAssistantMeal(_ meal: MealEntry) throws -> MealEntry {
+    func addAssistantMeal(_ meal: MealEntry) async throws -> MealEntry {
         guard FeatureAccessStore.fitnessAllowed else { throw AssistantFailure(message: "Food is unavailable for this account.") }
         guard isLoaded, !saveIsUnsafe else {
             throw AssistantFailure(message: "Meals are not ready to save. Try again after the existing meals have loaded.")
@@ -241,35 +249,54 @@ final class WellnessStore: ObservableObject {
         sanitized.name = String(meal.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
         sanitized.items = meal.items.map(MealEntry.sanitizedItem)
         guard !sanitized.items.isEmpty else { throw AssistantFailure(message: "Add at least one food before saving.") }
-        if let existing = meals.first(where: { $0.id == meal.id }) {
-            guard Calendar.current.isDate(existing.date, inSameDayAs: sanitized.date), existing.items.count == sanitized.items.count else {
-                throw AssistantFailure(message: "This draft was already saved with different contents. Prepare a new draft to save another meal.")
+        while true {
+            try Task.checkCancellation()
+            guard FeatureAccessStore.fitnessAllowed else { throw AssistantFailure(message: "Food is unavailable for this account.") }
+            guard isLoaded, !saveIsUnsafe else {
+                throw AssistantFailure(message: "Meals are not ready to save. Try again after the existing meals have loaded.")
             }
-            sanitized.date = existing.date
-            for index in sanitized.items.indices { sanitized.items[index].id = existing.items[index].id }
-            guard sanitized == existing else {
-                throw AssistantFailure(message: "This draft was already saved with different contents. Prepare a new draft to save another meal.")
+            if let existing = meals.first(where: { $0.id == meal.id }) {
+                var candidate = sanitized
+                guard Calendar.current.isDate(existing.date, inSameDayAs: candidate.date), existing.items.count == candidate.items.count else {
+                    throw AssistantFailure(message: "This draft was already saved with different contents. Prepare a new draft to save another meal.")
+                }
+                candidate.date = existing.date
+                for index in candidate.items.indices { candidate.items[index].id = existing.items[index].id }
+                guard candidate == existing else {
+                    throw AssistantFailure(message: "This draft was already saved with different contents. Prepare a new draft to save another meal.")
+                }
+                return existing
             }
-            return existing
+            let updated = [sanitized] + meals
+            let targetSnapshot = snapshot(meals: updated)
+            saveRevision &+= 1
+            let commitRevision = saveRevision
+            try await persistence.writeDurable(targetSnapshot, revision: commitRevision)
+            guard saveRevision == commitRevision else { continue }
+            meals = updated
+            saved(.meal(sanitized.id))
+            Telemetry.shared.record(.feature(.mealLogged, Self.telemetryDetail(sanitized.source)))
+            return sanitized
         }
-        let updated = [sanitized] + meals
-        try HealthFileProtection.write(JSONEncoder().encode(snapshot(meals: updated)), to: fileURL)
-        saveRevision &+= 1
-        meals = updated
-        saved(.meal(sanitized.id))
-        Telemetry.shared.record(.feature(.mealLogged, Self.telemetryDetail(sanitized.source)))
-        return sanitized
     }
 
     #if PI_DEVELOPMENT
-    func setPiSampleMeals(loaded: Bool) throws {
+    func setPiSampleMeals(loaded: Bool) async throws {
         guard isLoaded, !saveIsUnsafe else { throw AssistantFailure(message: "Meal storage is not ready to update sample data.") }
-        let updated = loaded ? PiSampleMeals.adding(to: meals) : PiSampleMeals.removing(from: meals)
-        guard updated.count <= 1_500 else { throw AssistantFailure(message: "There is not enough meal-history space for the sample dataset.") }
-        guard updated != meals else { return }
-        try HealthFileProtection.write(JSONEncoder().encode(snapshot(meals: updated)), to: fileURL)
-        saveRevision &+= 1
-        meals = updated
+        while true {
+            try Task.checkCancellation()
+            guard isLoaded, !saveIsUnsafe else { throw AssistantFailure(message: "Meal storage is not ready to update sample data.") }
+            let updated = loaded ? PiSampleMeals.adding(to: meals) : PiSampleMeals.removing(from: meals)
+            guard updated.count <= 1_500 else { throw AssistantFailure(message: "There is not enough meal-history space for the sample dataset.") }
+            guard updated != meals else { return }
+            let targetSnapshot = snapshot(meals: updated)
+            saveRevision &+= 1
+            let commitRevision = saveRevision
+            try await persistence.writeDurable(targetSnapshot, revision: commitRevision)
+            guard saveRevision == commitRevision else { continue }
+            meals = updated
+            return
+        }
     }
     #endif
 
@@ -474,8 +501,7 @@ final class WellnessStore: ObservableObject {
             return
         }
         let snapshot = currentSnapshot()
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        try? HealthFileProtection.write(data, to: fileURL)
+        persistence.scheduleSave(snapshot, revision: saveRevision)
     }
 
     private func currentSnapshot() -> WellnessSnapshot {

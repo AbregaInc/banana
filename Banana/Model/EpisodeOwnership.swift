@@ -29,11 +29,12 @@ enum EpisodeOwnership {
 }
 
 struct EpisodeReservations {
-    struct Claim {
+    struct Claim: Sendable {
         let feed: URL
         let ids: Set<String>
     }
     private var owners: [String: (feed: URL, count: Int)] = [:]
+    var isEmpty: Bool { owners.isEmpty }
     mutating func reserve(_ episodes: [Episode], for feed: URL) -> (kept: [Episode], claim: Claim) {
         let kept = episodes.filter { owners[$0.id].map { $0.feed == feed } ?? true }
         let ids = Set(kept.map(\.id))

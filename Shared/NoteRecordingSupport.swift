@@ -1,13 +1,13 @@
 import Foundation
 @preconcurrency import AVFoundation
 
-struct VoiceCaptureResult: Equatable, Sendable {
+struct NoteRecordingResult: Equatable, Sendable {
     let reportedDuration: TimeInterval
     let playableDuration: TimeInterval
     let fileBytes: Int
     let audioFrames: AVAudioFramePosition
 
-    static let empty = VoiceCaptureResult(
+    static let empty = NoteRecordingResult(
         reportedDuration: 0,
         playableDuration: 0,
         fileBytes: 0,
@@ -26,18 +26,18 @@ struct VoiceCaptureResult: Equatable, Sendable {
         ]
     }
 
-    static func inspect(url: URL, reportedDuration: TimeInterval) -> VoiceCaptureResult {
+    static func inspect(url: URL, reportedDuration: TimeInterval) -> NoteRecordingResult {
         let bytes = (try? FileManager.default.attributesOfItem(
             atPath: url.path(percentEncoded: false))[.size] as? Int) ?? 0
         guard let file = try? AVAudioFile(forReading: url),
               file.processingFormat.sampleRate > 0 else {
-            return VoiceCaptureResult(
+            return NoteRecordingResult(
                 reportedDuration: reportedDuration,
                 playableDuration: 0,
                 fileBytes: bytes,
                 audioFrames: 0)
         }
-        return VoiceCaptureResult(
+        return NoteRecordingResult(
             reportedDuration: reportedDuration,
             playableDuration: Double(file.length) / file.processingFormat.sampleRate,
             fileBytes: bytes,
@@ -45,7 +45,7 @@ struct VoiceCaptureResult: Equatable, Sendable {
     }
 }
 
-enum VoiceCaptureAudio {
+enum NoteRecordingAudio {
     static var aacRecorderSettings: [String: Any] {
         [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
@@ -69,7 +69,7 @@ enum VoiceCaptureAudio {
 }
 
 @MainActor
-final class VoiceRecorderDiagnosticDelegate: NSObject, AVAudioRecorderDelegate {
+final class NoteRecorderDiagnosticDelegate: NSObject, AVAudioRecorderDelegate {
     private let activeSpan: @MainActor () -> DiagnosticSpan?
     private let journal: DiagnosticJournal
 

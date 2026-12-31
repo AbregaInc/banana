@@ -15,7 +15,7 @@ struct WorkoutComparisonCard: View {
         WorkoutReviewCoordinator.recentPeers(of: subject, summaries: fitness.summaries, healthWorkouts: health.workouts)
     }
 
-    private var comparisons: [WorkoutComparison] {
+    private func comparisons(against peers: [WorkoutReviewSubject]) -> [WorkoutComparison] {
         WorkoutComparisons.compute(subject: subject, peers: peers,
                                     distanceUnit: settings.distanceUnit, usesPace: activityKind.usesPace)
     }
@@ -37,7 +37,7 @@ struct WorkoutComparisonCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            ForEach(comparisons) { comparison in
+            ForEach(comparisons(against: peers)) { comparison in
                 HStack(spacing: 10) {
                     Text(comparison.title).font(.subheadline)
                     Spacer()

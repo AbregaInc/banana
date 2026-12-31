@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {calendarAgenda,calendarSettings,includesCalendar,normalizedTitle,flightDestination,mirrorID,sourceKey} from '../src/web/calendar.js';
-import {visibleDays,eventOnDay,layoutEvents,calendarEventHeight,calendarEventStates,calendarEventLabel,allDayEventText} from '../public/app/assets/plan-model.js';
+import {visibleDays,eventOnDay,layoutEvents,calendarEventHeight,calendarEventStates,calendarEventLabel,allDayEventText,authoredEvents} from '../public/app/assets/plan-model.js';
 const cal=(id='personal',overrides={})=>{const accessRole=overrides.accessRole??'owner';return {id,summary:id,accessRole,...(accessRole==='owner'?{dataOwner:'me@example.com'}:{}),...overrides};};
 const event=(id='one',overrides={})=>({id,summary:'Design review',start:{dateTime:'2026-10-05T15:00:00Z'},end:{dateTime:'2026-10-05T16:00:00Z'},...overrides});
 const fetched=(e,calendar=cal())=>({event:e,calendar,email:'me@example.com'});
@@ -102,6 +102,83 @@ test('workout routine completion stays visible at its booked time and never comp
     overrides:[{id:'workout|main|2026-10-05',fields:{v:{completed:{at,scheduledStart:booked}}}}],days:['2026-10-05','2026-10-06']});
   assert.equal(rows.length,1);assert.equal(rows[0].completed,true);assert.equal(rows[0].skipped,false);
   assert.equal(rows[0].start.dateTime,'2026-10-05T12:00:00.000Z');assert.equal(rows[0].completedAt,at);
+});
+
+test('authoredEvents parity: wakeUp, earliestMeeting, self-excluding wake cue, and first-match wakePlan',()=>{
+  assert.deepEqual(authoredEvents({routines:[{id:'r',fields:{name:'Any',triggerKind:'time',hour:8,minute:0}}],days:[]}),[]);
+  const wakeOne={id:'w1',fields:{name:'Primary wake',enabled:true,triggerKind:'wakeUp',cueType:'wake',hour:6,minute:0,leadMinutes:15}};
+  const wakeTwo={id:'w2',fields:{name:'Backup wake',enabled:true,triggerKind:'time',cueType:'wake',hour:7,minute:10}};
+  const stretch={id:'stretch',fields:{name:'Stretch',enabled:true,triggerKind:'wakeUp',hour:9,minute:0,leadMinutes:20,weekdays:[2,3]}};
+  const earliest={id:'early',fields:{name:'Earliest',enabled:true,triggerKind:'earliestMeeting',hour:8,minute:30}};
+  const wakePlan={plan:{days:[
+    {date:+new Date('2026-10-05T12:00:00'),wake:+new Date('2026-10-05T06:30:00')},
+    {date:+new Date('2026-10-05T18:00:00'),wake:+new Date('2026-10-05T09:45:00')},
+  ]}};
+  const rows=authoredEvents({routines:[wakeOne,wakeTwo,stretch,earliest],wakePlan,days:['2026-10-05','2026-10-06']});
+  const byID=new Map(rows.map(e=>[e.id,e]));
+  assert.equal(byID.get('early:main:2026-10-05').start.dateTime,new Date('2026-10-05T06:30:00').toISOString());
+  assert.equal(byID.get('early:main:2026-10-06').start.dateTime,new Date('2026-10-06T08:30:00').toISOString());
+  assert.equal(byID.get('w1:main:2026-10-05').start.dateTime,new Date('2026-10-05T06:45:00').toISOString());
+  assert.equal(byID.get('w1:main:2026-10-06').start.dateTime,new Date('2026-10-06T07:25:00').toISOString());
+  assert.equal(byID.get('stretch:main:2026-10-05').start.dateTime,new Date('2026-10-05T06:50:00').toISOString());
+  assert.equal(byID.get('stretch:main:2026-10-06').start.dateTime,new Date('2026-10-06T06:20:00').toISOString());
+  const soloWake=authoredEvents({routines:[wakeOne],days:['2026-10-06']});
+  assert.equal(soloWake.length,1);
+  assert.equal(soloWake[0].start.dateTime,new Date('2026-10-06T06:00:00').toISOString());
+});
+
+test('authoredEvents parity: calendarMatch midnight lead shifts, multi-day spans, all-day exclusions, and non-contiguous days',()=>{
+  const prep={id:'prep',fields:{name:'Prep',enabled:true,triggerKind:'calendarMatch',leadMinutes:30,matchKeywords:['Design','Launch']}};
+  const meetings=[
+    {id:'late',title:'Design Review',allDay:false,start:{dateTime:new Date('2026-10-06T00:15:00').toISOString()},end:{dateTime:new Date('2026-10-06T01:00:00').toISOString()}},
+    {id:'span',title:'Launch Watch',allDay:false,start:{dateTime:new Date('2026-10-05T22:00:00').toISOString()},end:{dateTime:new Date('2026-10-06T02:00:00').toISOString()}},
+    {id:'allday',title:'Design Offsite',allDay:true,start:{date:'2026-10-05'},end:{date:'2026-10-07'}},
+    {id:'gap',title:'Design Sync',allDay:false,start:{dateTime:new Date('2026-10-07T10:00:00').toISOString()},end:{dateTime:new Date('2026-10-07T11:00:00').toISOString()}},
+  ];
+  const day6Only=authoredEvents({routines:[prep],meetings,days:['2026-10-06']});
+  assert.deepEqual(day6Only.map(e=>e.id),[]);
+  const bothDays=authoredEvents({routines:[prep],meetings,days:['2026-10-05','2026-10-06']});
+  assert.deepEqual(bothDays.map(e=>e.id).sort(),['prep:cal:late:2026-10-06','prep:cal:span:2026-10-05','prep:cal:span:2026-10-06']);
+  assert.equal(bothDays.find(e=>e.id==='prep:cal:late:2026-10-06').start.dateTime,new Date('2026-10-05T23:45:00').toISOString());
+  const nonContiguous=authoredEvents({routines:[prep],meetings,days:['2026-10-05','2026-10-08']});
+  assert.deepEqual(nonContiguous.map(e=>e.id),['prep:cal:span:2026-10-05']);
+});
+
+test('authoredEvents parity: historical alarms/extras filtering and overrides moving into or out of visible days',()=>{
+  const routine={id:'r1',fields:{name:'Walk',enabled:true,triggerKind:'manual',hour:8,minute:0}};
+  const alarms=[
+    {id:'old-plain',fields:{label:'Old',fire:+new Date('2026-09-01T08:00:00')}},
+    {id:'old-moved-in',fields:{label:'Moved in',fire:+new Date('2026-09-02T08:00:00')}},
+    {id:'in-moved-out',fields:{label:'Moved out',fire:+new Date('2026-10-05T09:00:00')}},
+    {id:'gap-alarm',fields:{label:'Gap',fire:+new Date('2026-10-06T09:00:00')}},
+    {id:'visible-alarm',fields:{label:'Visible',fire:+new Date('2026-10-08T09:00:00')}},
+  ];
+  const extras=[
+    {id:'ex-old',fields:{seriesID:'r1',start:+new Date('2026-09-01T10:00:00')}},
+    {id:'ex-moved-in',fields:{seriesID:'r1',start:+new Date('2026-09-02T10:00:00')}},
+    {id:'ex-moved-out',fields:{seriesID:'r1',start:+new Date('2026-10-05T11:00:00')}},
+    {id:'ex-gap',fields:{seriesID:'r1',start:+new Date('2026-10-06T11:00:00')}},
+  ];
+  const overrides=[
+    {id:'old-moved-in|main|2026-09-02',fields:{v:{reschedule:{_0:+new Date('2026-10-05T14:00:00')}}}},
+    {id:'in-moved-out|main|2026-10-05',fields:{v:{reschedule:{_0:+new Date('2026-10-06T14:00:00')}}}},
+    {id:'r1|extra:ex-moved-in|2026-09-02',fields:{v:{reschedule:{_0:+new Date('2026-10-08T15:00:00')}}}},
+    {id:'r1|extra:ex-moved-out|2026-10-05',fields:{v:{reschedule:{_0:+new Date('2026-10-07T15:00:00')}}}},
+  ];
+  const rows=authoredEvents({routines:[routine],alarms,extras,overrides,days:['2026-10-05','2026-10-08']});
+  assert.deepEqual(rows.map(e=>e.id).sort(),['extra:ex-moved-in','old-moved-in:main:2026-09-02','visible-alarm:main:2026-10-08']);
+  assert.equal(rows.find(e=>e.id==='old-moved-in:main:2026-09-02').start.dateTime,new Date('2026-10-05T14:00:00').toISOString());
+  assert.equal(rows.find(e=>e.id==='extra:ex-moved-in').start.dateTime,new Date('2026-10-08T15:00:00').toISOString());
+});
+
+test('plans and overview wire deduplicated matches filtering and indexed Set/Map lookups',()=>{
+  const appSource=readFileSync(new URL('../public/app/assets/app.js',import.meta.url),'utf8');
+  assert.match(appSource,/function completedOverrideKeys\(overrides\)/);
+  assert.match(appSource,/overrides instanceof Set\?overrides\.has\(key\):/);
+  assert.match(appSource,/if\(liveFilter\.terms\.some\(t=>t\.field!=='text'\)\)return calendarHTML;/);
+  assert.match(appSource,/const routineByID=new Map\(\);/);
+  assert.match(appSource,/routineByID\.get\(f\.seriesID\)/);
+  assert.doesNotMatch(appSource,/const filtered=\(rows\)=>rows\.filter\(matches\)/);
 });
 
 
