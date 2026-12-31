@@ -333,7 +333,7 @@ struct NewWhatsAppMessageSheet: View {
                     if query.isEmpty {
                         Text("Name or phone (+1\u{2026})")
                             .font(.system(size: 13))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Color(nsColor: .placeholderTextColor))
                             .allowsHitTesting(false)
                     }
                     TextField("", text: $query)

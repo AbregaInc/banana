@@ -1069,21 +1069,20 @@ struct MailMessageCard: View {
                 headerLines(.underSender)
             }
             if !actions.isEmpty {
-                let overflow = actions.filter { $0 != .reply }
+                let overflow = actions.filter { $0 != .reply && $0 != .showOriginal }
                 HStack(spacing: DS.Space.hair) {
+                    if actions.contains(.showOriginal), let layout {
+                        MailMessageOriginalButton(
+                            messageID: message.id.message,
+                            showsOriginal: layout == .original,
+                            toggle: toggleLayout
+                        )
+                    }
                     if actions.contains(.reply), let reply {
                         MailMessageReplyMenu(messageID: message.id.message, reply: reply)
                     }
                     if !overflow.isEmpty {
                         Menu {
-                            if overflow.contains(.showOriginal), let layout {
-                                Button {
-                                    toggleLayout()
-                                } label: {
-                                    Label(layout == .original ? "Show simplified" : "View original", systemImage: "doc.richtext")
-                                }
-                                .accessibilityIdentifier("mail.body.original." + message.id.message)
-                            }
                             if overflow.contains(.blockSender), let session {
                                 let ask = MailSenderBlockAsk(message: message, sender: message.senderAddress)
                                 let status = session.source.senderPolicyStatus(account: message.id.account, sender: message.senderAddress)

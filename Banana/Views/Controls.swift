@@ -795,7 +795,7 @@ struct RowChevron: View {
             #if os(iOS)
             .foregroundStyle(Color(uiColor: .tertiaryLabel))
             #else
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
             #endif
             .accessibilityHidden(true)
     }

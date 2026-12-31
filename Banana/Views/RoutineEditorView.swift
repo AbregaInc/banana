@@ -268,9 +268,7 @@ struct RoutineEditorView: View {
                     NavigationStack {
                         CueSourcesEditor(ids: $draft.podcastIDs, musicItem: $draft.musicItem)
                             .toolbar {
-                                ToolbarItem(placement: .confirmationAction) {
-                                    Button("Done") { showingSources = false }
-                                }
+                                SheetClose { showingSources = false }
                             }
                     }
                     .frame(width: 420, height: 480)

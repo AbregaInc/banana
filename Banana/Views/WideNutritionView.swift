@@ -622,7 +622,7 @@ struct WideNutritionView: View {
             ZStack(alignment: .leading) {
                 if phrase.isEmpty {
                     Text("What did you eat? \u{201C}2 eggs, toast and a flat white\u{201D}")
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color(nsColor: .placeholderTextColor))
                         .lineLimit(1)
                         .allowsHitTesting(false)
                 }

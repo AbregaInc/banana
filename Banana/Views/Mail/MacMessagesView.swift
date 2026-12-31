@@ -255,7 +255,7 @@ struct WhatsAppNewPoll: View {
                     ZStack(alignment: .leading) {
                         if question.isEmpty {
                             Text("Ask a question")
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Color(nsColor: .placeholderTextColor))
                                 .allowsHitTesting(false)
                         }
                         TextField("Question", text: $question, axis: .vertical)
@@ -269,7 +269,7 @@ struct WhatsAppNewPoll: View {
                         ZStack(alignment: .leading) {
                             if options[i].isEmpty {
                                 Text("Option \(i + 1)")
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Color(nsColor: .placeholderTextColor))
                                     .allowsHitTesting(false)
                             }
                             TextField("Option \(i + 1)", text: $options[i])
