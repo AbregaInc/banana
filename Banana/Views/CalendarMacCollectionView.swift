@@ -25,7 +25,6 @@ struct CalendarMacEnvironmentToken: Equatable, Hashable {
     let reduceTransparency: Bool
     let reduceMotion: Bool
     let differentiateWithoutColor: Bool
-    let isEnabled: Bool
     let displayScale: CGFloat
     let localeIdentifier: String
     let timeZoneIdentifier: String
@@ -41,7 +40,6 @@ struct CalendarMacEnvironmentToken: Equatable, Hashable {
         reduceTransparency = environment.accessibilityReduceTransparency
         reduceMotion = environment.accessibilityReduceMotion
         differentiateWithoutColor = environment.accessibilityDifferentiateWithoutColor
-        isEnabled = environment.isEnabled
         displayScale = environment.displayScale
         localeIdentifier = environment.locale.identifier
         timeZoneIdentifier = environment.timeZone.identifier
@@ -94,6 +92,10 @@ private final class CalendarMacCellView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         acceptsInput ? super.hitTest(point) : nil
     }
+}
+
+private final class CalendarMacPassthroughHostingView: NSHostingView<AnyView> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 struct CalendarMacPeriodSwipe {
@@ -213,6 +215,8 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
     let contentSize: CGSize
     let background: AnyView
     var backgroundKey: AnyHashable? = nil
+    var overlay: AnyView = AnyView(EmptyView())
+    var overlayKey: AnyHashable? = nil
     let initialOffset: CGFloat?
     var titleToReveal: CalendarTitleFrame? = nil
     var activeID: String?
@@ -235,6 +239,7 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
         private let collection = NSCollectionView()
         private let layout = CalendarMacCollectionLayout()
         private let backgroundHost = NSHostingView(rootView: AnyView(EmptyView()))
+        private let overlayHost = CalendarMacPassthroughHostingView(rootView: AnyView(EmptyView()))
         private var items: [CalendarMacViewportItem] { layout.items }
         private var environment = EnvironmentValues()
         private var environmentToken = CalendarMacEnvironmentToken(EnvironmentValues())
@@ -242,6 +247,9 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
         private var renderedBackgroundKey: AnyHashable?
         private var renderedBackgroundSize: CGSize?
         private var renderedBackgroundEnvironment: CalendarMacEnvironmentToken?
+        private var renderedOverlayKey: AnyHashable?
+        private var renderedOverlaySize: CGSize?
+        private var renderedOverlayEnvironment: CalendarMacEnvironmentToken?
         private(set) var backgroundAssignments = 0
         private var observer: NSObjectProtocol?
         private var scrollEndObserver: NSObjectProtocol?
@@ -266,6 +274,10 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
             backgroundHost.sizingOptions = []
             collection.backgroundView = backgroundHost
             collection.backgroundViewScrollsWithContent = true
+            overlayHost.sizingOptions = []
+            overlayHost.wantsLayer = true
+            overlayHost.layer?.zPosition = 100
+            collection.addSubview(overlayHost)
             scroll.documentView = collection
             scroll.contentView.postsBoundsChangedNotifications = true
             observer = NotificationCenter.default.addObserver(
@@ -331,6 +343,25 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
                 renderedBackgroundEnvironment = nextEnvironmentToken
                 backgroundAssignments += 1
                 RenderStats.note("Grid.background")
+            }
+            let shouldUpdateOverlay: Bool
+            if let overlayKey = input.overlayKey {
+                shouldUpdateOverlay = renderedOverlayKey != overlayKey
+                    || renderedOverlaySize != input.contentSize
+                    || renderedOverlayEnvironment != nextEnvironmentToken
+            } else {
+                shouldUpdateOverlay = renderedOverlayKey != nil
+            }
+            if shouldUpdateOverlay {
+                overlayHost.frame = CGRect(origin: .zero, size: input.contentSize)
+                overlayHost.rootView = AnyView(input.overlay
+                    .frame(width: input.contentSize.width, height: input.contentSize.height, alignment: .topLeading)
+                    .environment(\.self, environment))
+                renderedOverlayKey = input.overlayKey
+                renderedOverlaySize = input.contentSize
+                renderedOverlayEnvironment = nextEnvironmentToken
+            } else if overlayHost.frame.size != input.contentSize {
+                overlayHost.frame = CGRect(origin: .zero, size: input.contentSize)
             }
             let activeIndex = input.activeID.flatMap { id in input.items.firstIndex { $0.id.hasSuffix("|" + id) } }
             func updateLayout() {

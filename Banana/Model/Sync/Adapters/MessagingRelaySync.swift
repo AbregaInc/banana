@@ -141,6 +141,7 @@ struct MessagingRelayMessage: Codable, Equatable, Sendable {
     var edited: Bool?
     var isForwarded: Bool?
     var mentions: [MessagingRelayMention]?
+    var mimeType: String? = nil
 }
 
 struct MessagingRelayThread: Codable, Equatable, Sendable {
@@ -232,6 +233,8 @@ struct MessagingRelayMediaPayload: Codable, Equatable, Sendable {
     var mimeType: String
     var dataBase64: String
     var ownerJID: String?
+    var offset: Int? = nil
+    var totalBytes: Int? = nil
 }
 
 struct MessagingRelayHistoryRequest: Codable, Equatable, Sendable {
@@ -258,6 +261,8 @@ struct MessagingRelayMediaRequest: Codable, Equatable, Sendable {
     var chatJID: String
     var messageID: String
     var recover: Bool
+    var offset: Int? = nil
+    var maxChunkBytes: Int? = nil
 }
 
 typealias MessagingSyncEnvelope = SyncSealedEnvelope

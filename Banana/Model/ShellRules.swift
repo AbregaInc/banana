@@ -193,6 +193,55 @@ enum ShellRailVisibility {
     static func macShown(preference: Bool?, pages: [ShellPage], hasCalendars: Bool) -> Bool {
         preference ?? (pages.count > 1 || hasCalendars)
     }
+
+    struct MacToggleOutcome: Equatable, Sendable {
+        let preference: Bool
+        let closeDetails: Bool
+    }
+
+    static func macToggle(to shown: Bool, showsDetails: Bool, fitWithRail: PlanPanelLayout) -> MacToggleOutcome {
+        if !shown {
+            return MacToggleOutcome(preference: false, closeDetails: false)
+        }
+        return MacToggleOutcome(preference: true, closeDetails: showsDetails && fitWithRail == .tucked)
+    }
+}
+
+enum MacSessionRestore {
+    static let sectionKey = "macLastSection"
+    static let bodyPageKey = "macLastBodyPage"
+    static let planAnchorDayKey = "macPlanAnchorDay"
+
+    static func restorableSection(from rawValue: String?) -> AppSection? {
+        guard let rawValue,
+              let section = AppSection(rawValue: rawValue) ?? AppSection(legacyRawValue: rawValue)
+        else { return nil }
+        switch section {
+        case .plan, .mail, .workouts, .nutrition, .notes, .library, .review:
+            return section
+        case .sleep, .trends:
+            return .review
+        case .assistant, .routines, .settings:
+            return nil
+        }
+    }
+
+    static func encodedAnchorDay(offset: Int, visibleStart: Date, calendar: Calendar = .app) -> String {
+        guard offset != 0 else { return "" }
+        let comps = calendar.dateComponents([.year, .month, .day], from: visibleStart)
+        guard let year = comps.year, let month = comps.month, let day = comps.day else { return "" }
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    static func decodedAnchorDay(_ stored: String, today: Date = Date(), calendar: Calendar = .app) -> Date? {
+        let parts = stored.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+              let date = calendar.date(from: DateComponents(year: year, month: month, day: day))
+        else { return nil }
+        let distance = abs(calendar.dateComponents([.day], from: calendar.startOfDay(for: today), to: date).day ?? 0)
+        return distance <= 365 ? date : nil
+    }
 }
 
 enum ShellFieldMode: Equatable, Sendable {

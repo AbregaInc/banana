@@ -4,58 +4,110 @@ import SwiftUI
 import UIKit
 
 @MainActor
-final class ShellChrome: ObservableObject {
+final class ShellChrome {
     static let shared = ShellChrome()
 
-    @Published var switcherOpen = false
-    let fullPlayerRequests = PassthroughSubject<Void, Never>()
-    @Published var playerExpanded = ShellPlayerPlacement.expanded(
-        stored: UserDefaults.standard.object(forKey: ShellPlayerPlacement.expandedKey) as? Bool) {
-        didSet { UserDefaults.standard.set(playerExpanded, forKey: ShellPlayerPlacement.expandedKey) }
+    @MainActor
+    final class Presence: ObservableObject {
+        @Published var keyboardUp = false
+        @Published var mailComposing = false
+        @Published var mailChatOpen = false
     }
-    @Published private(set) var keyboardUp = false
-    @Published private(set) var barHeight: CGFloat = 76
-    @Published private(set) var skipNoticeHeight: CGFloat = 0
-    @Published private(set) var footerHeight: CGFloat = 0
+
+    @MainActor
+    final class Switcher: ObservableObject {
+        @Published var open = false
+    }
+
+    @MainActor
+    final class PlayerState: ObservableObject {
+        @Published var expanded = ShellPlayerPlacement.expanded(
+            stored: UserDefaults.standard.object(forKey: ShellPlayerPlacement.expandedKey) as? Bool) {
+            didSet { UserDefaults.standard.set(expanded, forKey: ShellPlayerPlacement.expandedKey) }
+        }
+    }
+
+    @MainActor
+    final class ComposerState: ObservableObject {
+        @Published var boxOpen = false
+        @Published var keyboardHeight: CGFloat = 0
+        @Published var titleRowBottom: CGFloat?
+    }
+
+    @MainActor
+    final class Metrics: ObservableObject {
+        @Published var barHeight: CGFloat = 76
+        @Published var skipNoticeHeight: CGFloat = 0
+        @Published var footerHeight: CGFloat = 0
+    }
+
+    @MainActor
+    final class SearchTuck: ObservableObject {
+        @Published var owner: UUID?
+    }
+
+    let presence = Presence()
+    let switcher = Switcher()
+    let player = PlayerState()
+    let composer = ComposerState()
+    let metrics = Metrics()
+    let searchTuck = SearchTuck()
+    let fullPlayerRequests = PassthroughSubject<Void, Never>()
+
+    var switcherOpen: Bool {
+        get { switcher.open }
+        set { if switcher.open != newValue { switcher.open = newValue } }
+    }
+
+    var playerExpanded: Bool {
+        get { player.expanded }
+        set { if player.expanded != newValue { player.expanded = newValue } }
+    }
+
+    var keyboardUp: Bool { presence.keyboardUp }
+    var barHeight: CGFloat { metrics.barHeight }
+    var skipNoticeHeight: CGFloat { metrics.skipNoticeHeight }
+    var footerHeight: CGFloat { metrics.footerHeight }
+    var keyboardHeight: CGFloat { composer.keyboardHeight }
+    var mailComposing: Bool { presence.mailComposing }
+    var mailBoxOpen: Bool { composer.boxOpen }
+    var mailChatOpen: Bool { presence.mailChatOpen }
+    var tuckedSearchOwner: UUID? { searchTuck.owner }
+    var titleRowBottom: CGFloat? { composer.titleRowBottom }
 
     func setFooterHeight(_ height: CGFloat) {
         guard height.isFinite else { return }
         let height = max(0, height)
-        if abs(footerHeight - height) >= 0.5 { footerHeight = height }
+        if abs(metrics.footerHeight - height) >= 0.5 { metrics.footerHeight = height }
     }
 
     func setSkipNoticeHeight(_ height: CGFloat) {
         guard height.isFinite else { return }
         let height = max(0, height)
-        if abs(skipNoticeHeight - height) >= 0.5 { skipNoticeHeight = height }
+        if abs(metrics.skipNoticeHeight - height) >= 0.5 { metrics.skipNoticeHeight = height }
     }
-    @Published private(set) var keyboardHeight: CGFloat = 0
-    @Published private(set) var mailComposing = false
-    @Published private(set) var mailBoxOpen = false
 
-    @Published private(set) var mailChatOpen = false
-    @Published private(set) var tuckedSearchOwner: UUID?
     var allowsSearchTuck = false {
         didSet { if !allowsSearchTuck { revealMailSearch() } }
     }
 
     func setSearchTucked(_ tucked: Bool, owner: UUID) {
-        guard tucked ? allowsSearchTuck : tuckedSearchOwner == owner else { return }
+        guard tucked ? allowsSearchTuck : searchTuck.owner == owner else { return }
         let next = tucked ? owner : nil
-        if next != tuckedSearchOwner { tuckedSearchOwner = next }
+        if next != searchTuck.owner { searchTuck.owner = next }
     }
 
     func revealMailSearch() {
-        if tuckedSearchOwner != nil { tuckedSearchOwner = nil }
+        if searchTuck.owner != nil { searchTuck.owner = nil }
     }
 
     func setMailChat(open: Bool) {
-        if mailChatOpen != open { mailChatOpen = open }
+        if presence.mailChatOpen != open { presence.mailChatOpen = open }
     }
 
     func setMailComposer(composing: Bool, boxOpen: Bool) {
-        if mailComposing != composing { mailComposing = composing }
-        if mailBoxOpen != boxOpen { mailBoxOpen = boxOpen }
+        if presence.mailComposing != composing { presence.mailComposing = composing }
+        if composer.boxOpen != boxOpen { composer.boxOpen = boxOpen }
     }
 
     private var observers: [NSObjectProtocol] = []
@@ -63,16 +115,16 @@ final class ShellChrome: ObservableObject {
     private init() {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { if !ShellChrome.shared.keyboardUp { ShellChrome.shared.keyboardUp = true } }
+            MainActor.assumeIsolated { if !ShellChrome.shared.presence.keyboardUp { ShellChrome.shared.presence.keyboardUp = true } }
         })
         observers.append(center.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { if ShellChrome.shared.keyboardUp { ShellChrome.shared.keyboardUp = false } }
+            MainActor.assumeIsolated { if ShellChrome.shared.presence.keyboardUp { ShellChrome.shared.presence.keyboardUp = false } }
         })
         observers.append(center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { note in
             let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
             MainActor.assumeIsolated {
                 let height = ShellChrome.windowHeight.map { max(0, $0 - end.minY) } ?? end.height
-                if abs(ShellChrome.shared.keyboardHeight - height) >= 1 { ShellChrome.shared.keyboardHeight = height }
+                if abs(ShellChrome.shared.composer.keyboardHeight - height) >= 1 { ShellChrome.shared.composer.keyboardHeight = height }
             }
         })
     }
@@ -87,20 +139,18 @@ final class ShellChrome: ObservableObject {
         guard let window = Self.keyWindow else { return 520 }
         return CGFloat(ShellComposerRoom.height(window: Double(window.bounds.height),
                                                 topInset: Double(window.safeAreaInsets.top),
-                                                titleRowBottom: titleRowBottom.map(Double.init),
-                                                keyboard: Double(keyboardHeight),
+                                                titleRowBottom: composer.titleRowBottom.map(Double.init),
+                                                keyboard: Double(composer.keyboardHeight),
                                                 bottomInset: Double(window.safeAreaInsets.bottom),
                                                 gap: Double(DS.Space.s)))
     }
 
-    @Published private(set) var titleRowBottom: CGFloat?
-
     func setTitleRowBottom(_ bottom: CGFloat?) {
         let rounded = bottom.flatMap { $0.isFinite ? $0.rounded() : nil }
-        if rounded != titleRowBottom { titleRowBottom = rounded }
+        if rounded != composer.titleRowBottom { composer.titleRowBottom = rounded }
     }
 
-    @Published private(set) var barShown = true
+    private(set) var barShown = true
 
     func setBarShown(_ shown: Bool) {
         if barShown != shown { barShown = shown }
@@ -108,7 +158,7 @@ final class ShellChrome: ObservableObject {
 
     func setBarHeight(_ height: CGFloat) {
         let rounded = height.rounded()
-        if abs(rounded - barHeight) >= 1 { barHeight = rounded }
+        if abs(rounded - metrics.barHeight) >= 1 { metrics.barHeight = rounded }
     }
 }
 
@@ -142,7 +192,7 @@ struct ShellSkipNoticeHost: ViewModifier {
 }
 
 struct ShellPlaybackNoticeOverlay: View {
-    @ObservedObject private var chrome = ShellChrome.shared
+    @ObservedObject private var switcher = ShellChrome.shared.switcher
     let anchor: Anchor<CGRect>?
 
     var body: some View {
@@ -155,9 +205,9 @@ struct ShellPlaybackNoticeOverlay: View {
                     .overlay(alignment: .top) {
                     #if BANANA_MODULE_PODCASTS
                     SkipNoticeBar()
-                        .opacity(chrome.switcherOpen ? 0 : 1)
-                        .allowsHitTesting(!chrome.switcherOpen)
-                        .accessibilityHidden(chrome.switcherOpen)
+                        .opacity(switcher.open ? 0 : 1)
+                        .allowsHitTesting(!switcher.open)
+                        .accessibilityHidden(switcher.open)
                         .frame(width: bar.width)
                         .background {
                             GeometryReader { notice in
@@ -178,18 +228,18 @@ struct ShellBarHost: View {
     let pages: [ShellPage]
     let open: (ShellPage) -> Void
     let expandPlayer: () -> Void
-    @ObservedObject private var chrome = ShellChrome.shared
+    @ObservedObject private var presence = ShellChrome.shared.presence
     @ObservedObject private var field = ShellSearch.shared.fieldMode
 
     var body: some View {
         VStack(spacing: 0) {
-            if ShellBarPresence.shows(keyboardUp: chrome.keyboardUp, fieldInUse: field.mode.hidesSideButtons,
-                                      mailComposing: section == .mail && chrome.mailComposing,
-                                      chatOpen: section == .mail && chrome.mailChatOpen) {
+            if ShellBarPresence.shows(keyboardUp: presence.keyboardUp, fieldInUse: field.mode.hidesSideButtons,
+                                      mailComposing: section == .mail && presence.mailComposing,
+                                      chatOpen: section == .mail && presence.mailChatOpen) {
                 ShellBottomBar(section: section, pages: pages, open: open, expandPlayer: expandPlayer)
                     .modifier(ShellSkipNoticeHost())
-                    .onAppear { chrome.setBarShown(true) }
-                    .onDisappear { chrome.setBarShown(false) }
+                    .onAppear { ShellChrome.shared.setBarShown(true) }
+                    .onDisappear { ShellChrome.shared.setBarShown(false) }
             }
         }
         .onChange(of: section, initial: true) { _, section in ShellSearch.shared.show(page: ShellPageSearch.of(section)) }
@@ -203,43 +253,42 @@ struct ShellBottomBar: View {
     let open: (ShellPage) -> Void
     let expandPlayer: () -> Void
 
-    @ObservedObject private var chrome = ShellChrome.shared
+    @ObservedObject private var presence = ShellChrome.shared.presence
+    @ObservedObject private var switcher = ShellChrome.shared.switcher
+    @ObservedObject private var playerState = ShellChrome.shared.player
     @ObservedObject private var field = ShellSearch.shared.fieldMode
-    @ObservedObject private var badges = ActionBadges.shared
     #if BANANA_MODULE_PODCASTS
-    @EnvironmentObject private var player: PlayerController
-    @EnvironmentObject private var music: MusicController
+    @State private var episodeLoaded = WakeCoordinator.shared.player.currentEpisode != nil
+    @State private var wakeMusicPlaying = WakeCoordinator.shared.music.wakePlaying != nil
     #endif
+    @State private var mailBoxOpen = ShellChrome.shared.composer.boxOpen
     @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.verticalBarShell) private var verticalBar
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = RenderStats.note("ShellBottomBar")
         let mode = field.mode
-        let composing = section == .mail && chrome.mailComposing
+        let composing = section == .mail && presence.mailComposing
         #if BANANA_MODULE_PODCASTS
-        let loaded = player.currentEpisode != nil
+        let loaded = episodeLoaded
         #else
         let loaded = false
         #endif
         let allowsTuck = section == .mail && mode == .idle && !composing && !loaded
-            && !chrome.keyboardUp && !chrome.switcherOpen && !chrome.mailChatOpen
+            && !presence.keyboardUp && !switcher.open && !presence.mailChatOpen
         let placement = ShellPlayerPlacement.of(loaded: loaded,
-                                                expanded: chrome.playerExpanded,
+                                                expanded: playerState.expanded,
                                                 fieldInUse: mode != .idle || composing)
         let shortcuts = composing ? [] : ShellPage.shortcuts(pages)
         let shownShortcuts = composing ? [] : ShellPage.shortcutsShown(pages)
         let remaining = pages.filter { !shortcuts.contains($0) }
-        let waiting = ShellBadge.total(remaining, badges.counts, mail: badges.mailInbox)
-        let switcherShown = !verticalBar && !mode.hidesSideButtons && !(composing && chrome.mailBoxOpen && widthClass != .regular)
+        let switcherShown = !verticalBar && !mode.hidesSideButtons && !(composing && mailBoxOpen && widthClass != .regular)
         VStack(spacing: DS.Space.s) {
             #if BANANA_MODULE_PODCASTS
             if placement == .capsule {
                 ShellPlayerCapsule(expand: expandPlayer)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if player.currentEpisode == nil, music.wakePlaying != nil, !mode.hidesSideButtons, !composing {
+            } else if !loaded, wakeMusicPlaying, !mode.hidesSideButtons, !composing {
                 MusicWakeBar()
                     .frame(height: ShellMetrics.control)
                     .glassEffect(.regular, in: .capsule)
@@ -248,61 +297,119 @@ struct ShellBottomBar: View {
             GlassEffectContainer(spacing: ShellMetrics.spacing) {
                 HStack(alignment: .bottom, spacing: ShellMetrics.spacing) {
                     if switcherShown {
-                        if chrome.switcherOpen {
+                        if switcher.open {
                             Color.clear
                                 .frame(width: ShellMetrics.control, height: ShellMetrics.control)
                                 .accessibilityHidden(true)
                         } else {
-                            switcherButton(waiting: waiting, selected: remaining.contains { $0 == ShellPage.showing(section) })
+                            ShellSwitcherButton(
+                                remaining: remaining,
+                                selected: remaining.contains { $0 == ShellPage.showing(section) })
                         }
                     }
                     ShellFieldRow(section: section, search: ShellSearch.shared, showsChip: placement == .chip,
-                                  tucked: allowsTuck && chrome.tuckedSearchOwner != nil)
+                                  allowsTuck: allowsTuck)
                     if switcherShown && !shownShortcuts.isEmpty {
-                        shortcutBar(shownShortcuts)
+                        ShellShortcutBar(section: section, shortcuts: shownShortcuts, open: open)
                     }
                 }
             }
             .overlayPreferenceValue(ShellSwitcherAnchor.self) { anchor in
-                GeometryReader { proxy in
-                    if let anchor, !chrome.switcherOpen {
-                        let circle = proxy[anchor]
-                        ShellBadgeMark(count: waiting)
-                            .fixedSize()
-                            .position(x: circle.maxX - 8, y: circle.minY + 8)
-                    }
-                }
-                .allowsHitTesting(false)
+                ShellSwitcherBadgeOverlay(anchor: anchor, remaining: remaining, switcherOpen: switcher.open)
             }
         }
         .padding(.horizontal, ShellMetrics.gutter)
         .padding(.top, DS.Space.s)
         .padding(.bottom, DS.Space.xs)
-        .opacity(chrome.switcherOpen && UIDevice.current.userInterfaceIdiom == .pad ? 0 : 1)
-        .allowsHitTesting(!(chrome.switcherOpen && UIDevice.current.userInterfaceIdiom == .pad))
+        .opacity(switcher.open && UIDevice.current.userInterfaceIdiom == .pad ? 0 : 1)
+        .allowsHitTesting(!(switcher.open && UIDevice.current.userInterfaceIdiom == .pad))
         .animation(.snappy(duration: 0.25), value: placement)
         .animation(.snappy(duration: 0.25), value: mode.hidesSideButtons)
         .animation(.snappy(duration: 0.25), value: switcherShown)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chrome.setBarHeight($0) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { ShellChrome.shared.setBarHeight($0) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shell.bar")
         .onChange(of: allowsTuck, initial: true) { _, allowed in
-            chrome.allowsSearchTuck = allowed
+            ShellChrome.shared.allowsSearchTuck = allowed
         }
-        .onDisappear { chrome.allowsSearchTuck = false }
+        .onReceive(ShellChrome.shared.composer.$boxOpen.removeDuplicates()) { open in
+            if mailBoxOpen != open { mailBoxOpen = open }
+        }
+        #if BANANA_MODULE_PODCASTS
+        .onReceive(WakeCoordinator.shared.player.$currentEpisode.map { $0 != nil }.removeDuplicates()) { hasEpisode in
+            if episodeLoaded != hasEpisode { episodeLoaded = hasEpisode }
+        }
+        .onReceive(WakeCoordinator.shared.music.$wakePlaying.map { $0 != nil }.removeDuplicates()) { playing in
+            if wakeMusicPlaying != playing { wakeMusicPlaying = playing }
+        }
+        #endif
+        .onDisappear { ShellChrome.shared.allowsSearchTuck = false }
     }
+}
 
-    private func shortcutBar(_ shortcuts: [ShellPage]) -> some View {
+private struct ShellSwitcherBadgeOverlay: View {
+    let anchor: Anchor<CGRect>?
+    let remaining: [ShellPage]
+    let switcherOpen: Bool
+    @ObservedObject private var badges = ActionBadges.shared
+
+    var body: some View {
+        let waiting = ShellBadge.total(remaining, badges.counts, mail: badges.mailInbox)
+        GeometryReader { proxy in
+            if let anchor, !switcherOpen {
+                let circle = proxy[anchor]
+                ShellBadgeMark(count: waiting)
+                    .fixedSize()
+                    .position(x: circle.maxX - 8, y: circle.minY + 8)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct ShellSwitcherButton: View {
+    let remaining: [ShellPage]
+    let selected: Bool
+    @ObservedObject private var switcher = ShellChrome.shared.switcher
+    @ObservedObject private var badges = ActionBadges.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let waiting = ShellBadge.total(remaining, badges.counts, mail: badges.mailInbox)
+        Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { switcher.open.toggle() }
+        } label: {
+            shellBarButtonLabel(symbol: switcher.open ? "xmark" : "square.grid.2x2", selected: selected)
+                .padding(3)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .anchorPreference(key: ShellSwitcherAnchor.self, value: .bounds) { $0 }
+        .accessibilityLabel(switcher.open ? "Close pages" : ["More", ShellBadge.spoken(waiting)].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("shell.switcher")
+        .accessibilityValue(switcher.open ? "Open" : "Closed")
+    }
+}
+
+private struct ShellShortcutBar: View {
+    let section: AppSection
+    let shortcuts: [ShellPage]
+    let open: (ShellPage) -> Void
+    @ObservedObject private var badges = ActionBadges.shared
+    @Environment(\.horizontalSizeClass) private var widthClass
+
+    var body: some View {
         HStack(spacing: 3) {
             ForEach(shortcuts) { page in
                 let selected = ShellPage.showing(section) == page
                 let count = ShellBadge.count(page, badges.counts, mail: badges.mailInbox)
                 ZStack(alignment: .topTrailing) {
                     Button {
-                        chrome.switcherOpen = false
+                        ShellChrome.shared.switcherOpen = false
                         if !selected { open(page) }
                     } label: {
-                        buttonLabel(symbol: page.symbol, selected: selected, width: widthClass == .regular ? 64 : 52)
+                        shellBarButtonLabel(symbol: page.symbol, selected: selected, width: widthClass == .regular ? 64 : 52)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(page.title)
@@ -319,32 +426,16 @@ struct ShellBottomBar: View {
         .padding(3)
         .glassEffect(.regular, in: .capsule)
     }
+}
 
-    private func buttonLabel(symbol: String, selected: Bool, width: CGFloat = 46) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 21, weight: .medium))
-            .symbolVariant(selected ? .fill : .none)
-            .foregroundStyle(selected ? DS.Palette.link : Color.primary)
-            .frame(width: width, height: 46)
-            .background(selected ? DS.Palette.accent.opacity(0.13) : Color.clear, in: Capsule())
-            .contentShape(Rectangle())
-    }
-
-    private func switcherButton(waiting: Int, selected: Bool) -> some View {
-        Button {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { chrome.switcherOpen.toggle() }
-        } label: {
-            buttonLabel(symbol: chrome.switcherOpen ? "xmark" : "square.grid.2x2", selected: selected)
-                .padding(3)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .anchorPreference(key: ShellSwitcherAnchor.self, value: .bounds) { $0 }
-        .accessibilityLabel(chrome.switcherOpen ? "Close pages" : ["More", ShellBadge.spoken(waiting)].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("shell.switcher")
-        .accessibilityValue(chrome.switcherOpen ? "Open" : "Closed")
-    }
+private func shellBarButtonLabel(symbol: String, selected: Bool, width: CGFloat = 46) -> some View {
+    Image(systemName: symbol)
+        .font(.system(size: 21, weight: .medium))
+        .symbolVariant(selected ? .fill : .none)
+        .foregroundStyle(selected ? DS.Palette.link : Color.primary)
+        .frame(width: width, height: 46)
+        .background(selected ? DS.Palette.accent.opacity(0.13) : Color.clear, in: Capsule())
+        .contentShape(Rectangle())
 }
 
 private struct ShellSwitcherAnchor: PreferenceKey {
@@ -358,9 +449,9 @@ private struct ShellFieldRow: View {
     let section: AppSection
     @ObservedObject var search: ShellSearch
     let showsChip: Bool
-    let tucked: Bool
+    let allowsTuck: Bool
+    @AppStorage(AppSettings.mailDefaultReplyAllKey) private var defaultReplyAll = true
     @Environment(\.verticalBarShell) private var verticalBar
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         #if BANANA_UNRELEASED
@@ -373,7 +464,7 @@ private struct ShellFieldRow: View {
                         if let reader {
                             replyField(reader)
                         } else {
-                            mailSearch
+                            ShellTuckableMailSearch(search: search, showsChip: showsChip, allowsTuck: allowsTuck)
                         }
                     }
                 }
@@ -387,36 +478,50 @@ private struct ShellFieldRow: View {
     }
 
     #if BANANA_UNRELEASED
-    private var mailSearch: some View {
-        ShellField(search: search, showsChip: showsChip)
-            .opacity(tucked ? 0 : 1)
-            .allowsHitTesting(!tucked)
-            .accessibilityHidden(tucked)
-            .overlay(alignment: .trailing) {
-                if tucked {
-                    Button {
-                        ShellChrome.shared.revealMailSearch()
-                        search.focusRequests.send(true)
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.title3.weight(.medium))
-                            .frame(width: ShellMetrics.control, height: ShellMetrics.control)
-                            .contentShape(Circle())
+    private struct ShellTuckableMailSearch: View {
+        @ObservedObject var search: ShellSearch
+        let showsChip: Bool
+        let allowsTuck: Bool
+        @ObservedObject private var searchTuck = ShellChrome.shared.searchTuck
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            let tucked = allowsTuck && searchTuck.owner != nil
+            ShellField(search: search, showsChip: showsChip)
+                .opacity(tucked ? 0 : 1)
+                .allowsHitTesting(!tucked)
+                .accessibilityHidden(tucked)
+                .overlay(alignment: .trailing) {
+                    if tucked {
+                        Button {
+                            ShellChrome.shared.revealMailSearch()
+                            search.focusRequests.send(true)
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.title3.weight(.medium))
+                                .frame(width: ShellMetrics.control, height: ShellMetrics.control)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .accessibilityLabel("Search")
+                        .accessibilityIdentifier("mail.search.compact")
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .accessibilityLabel("Search")
-                    .accessibilityIdentifier("mail.search.compact")
                 }
-            }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: tucked)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: tucked)
+        }
     }
 
     @ViewBuilder private func replyField(_ session: MailSession) -> some View {
+        let style: MailReplyStyle = defaultReplyAll ? .replyAll : .reply
+        let symbol = defaultReplyAll ? "arrowshape.turn.up.left.2" : "arrowshape.turn.up.left"
+        let spoken = defaultReplyAll
+            ? MailReplyAudience.spoken(MailReplyAudience.answeringEveryone(in: session.navigation.reader?.conversation))
+            : "Reply"
         HStack(spacing: 0) {
-            Button { session.reply(.replyAll) } label: {
+            Button { session.reply(style) } label: {
                 HStack(spacing: DS.Space.s) {
-                    Image(systemName: "arrowshape.turn.up.left").foregroundStyle(DS.Palette.quietText)
+                    Image(systemName: symbol).foregroundStyle(DS.Palette.quietText)
                     ViewThatFits(in: .horizontal) {
                         Text("Reply or ask").fixedSize()
                         Text("Reply").fixedSize()
@@ -431,7 +536,7 @@ private struct ShellFieldRow: View {
             }
             .buttonStyle(.plain)
             .disabled(!session.allowsComposing)
-            .accessibilityLabel(MailReplyAudience.spoken(MailReplyAudience.answeringEveryone(in: session.navigation.reader?.conversation)))
+            .accessibilityLabel(spoken)
             .accessibilityIdentifier("shell.reply")
             #if BANANA_MODULE_PODCASTS
             if showsChip { ShellPlayerChip().padding(.trailing, 4) }
@@ -486,20 +591,22 @@ private struct ShellMailComposer: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     @ObservedObject var navigation: MailNavigation
-    @ObservedObject private var chrome = ShellChrome.shared
+    @ObservedObject private var composer = ShellChrome.shared.composer
 
     var body: some View {
+        let _ = composer.keyboardHeight
+        let _ = composer.titleRowBottom
         let folded = navigation.dock?.isFolded ?? false
         Group {
             if folded {
                 MailComposerFoldedField(session: session, model: model, height: ShellMetrics.control)
             } else {
                 MailComposerBox(session: session, model: model, navigation: navigation,
-                                fullHeight: chrome.fullComposerHeight)
+                                fullHeight: ShellChrome.shared.fullComposerHeight)
             }
         }
-        .onChange(of: folded, initial: true) { _, folded in chrome.setMailComposer(composing: true, boxOpen: !folded) }
-        .onDisappear { chrome.setMailComposer(composing: false, boxOpen: false) }
+        .onChange(of: folded, initial: true) { _, folded in ShellChrome.shared.setMailComposer(composing: true, boxOpen: !folded) }
+        .onDisappear { ShellChrome.shared.setMailComposer(composing: false, boxOpen: false) }
     }
 }
 
@@ -531,7 +638,7 @@ struct ShellPageInteraction: ViewModifier {
         content
             .allowsHitTesting(!covered)
             .accessibilityHidden(covered)
-            .onReceive(ShellChrome.shared.$switcherOpen.removeDuplicates()) { covered = $0 }
+            .onReceive(ShellChrome.shared.switcher.$open.removeDuplicates()) { covered = $0 }
     }
 }
 
@@ -542,12 +649,12 @@ struct ShellSidebarDrawer: View {
     let bodyPages: [BodyPage]
     let bodyCurrent: BodyPage?
     let openBody: (BodyPage) -> Void
-    @ObservedObject private var chrome = ShellChrome.shared
+    @ObservedObject private var switcher = ShellChrome.shared.switcher
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if chrome.switcherOpen {
+        if switcher.open {
             ZStack(alignment: .leading) {
                 Color.black.opacity(0.22)
                     .ignoresSafeArea(.container)
@@ -573,7 +680,7 @@ struct ShellSidebarDrawer: View {
     }
 
     private func close() {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { chrome.switcherOpen = false }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { switcher.open = false }
     }
 }
 
@@ -581,7 +688,8 @@ struct ShellSwitcherOverlay: View {
     let pages: [ShellPage]
     let current: ShellPage?
     let open: (ShellPage) -> Void
-    @ObservedObject private var chrome = ShellChrome.shared
+    @ObservedObject private var switcher = ShellChrome.shared.switcher
+    @ObservedObject private var presence = ShellChrome.shared.presence
     @ObservedObject private var badges = ActionBadges.shared
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
@@ -594,8 +702,8 @@ struct ShellSwitcherOverlay: View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         let _ = featureAccess.whatsAppAvailable
         #endif
-        if chrome.switcherOpen {
-            let pinned = chrome.mailComposing ? [] : ShellPage.shortcuts(pages)
+        if switcher.open {
+            let pinned = presence.mailComposing ? [] : ShellPage.shortcuts(pages)
             ZStack(alignment: .bottomLeading) {
                 Color.black.opacity(0.22)
                     .ignoresSafeArea()
@@ -676,7 +784,7 @@ struct ShellSwitcherOverlay: View {
     }
 
     private func close() {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { chrome.switcherOpen = false }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { switcher.open = false }
     }
 }
 
@@ -693,7 +801,7 @@ struct ShellResultsOverlay: View {
     var headerBottom: CGFloat? = nil
     private static let topRow: CGFloat = 54
     @ObservedObject private var field = ShellSearch.shared.fieldMode
-    @ObservedObject private var chrome = ShellChrome.shared
+    @ObservedObject private var metrics = ShellChrome.shared.metrics
     @ObservedObject private var page = PageChrome.shared
 
     var body: some View {
@@ -701,7 +809,7 @@ struct ShellResultsOverlay: View {
             ShellSearchResults(search: ShellSearch.shared, section: section)
                 .background(Color(uiColor: .systemBackground))
                 .padding(.top, max(0, headerBottom ?? Self.topRow))
-                .padding(.bottom, chrome.barHeight - DS.Space.s)
+                .padding(.bottom, metrics.barHeight - DS.Space.s)
                 .transition(.opacity)
         }
     }
@@ -1022,13 +1130,14 @@ private struct TabBarHider: UIViewControllerRepresentable {
     }
 }
 private struct ShellToastInsetProvider: ViewModifier {
-    @ObservedObject private var chrome = ShellChrome.shared
+    @ObservedObject private var switcher = ShellChrome.shared.switcher
+    @ObservedObject private var metrics = ShellChrome.shared.metrics
 
     func body(content: Content) -> some View {
         content
-            .environment(\.toastObscured, chrome.switcherOpen)
+            .environment(\.toastObscured, switcher.open)
             .environment(\.toastBottomInset, CGFloat(ShellToastInset.bottom(
-                footerHeight: Double(chrome.footerHeight), noticeHeight: Double(chrome.skipNoticeHeight))))
+                footerHeight: Double(metrics.footerHeight), noticeHeight: Double(metrics.skipNoticeHeight))))
     }
 }
 

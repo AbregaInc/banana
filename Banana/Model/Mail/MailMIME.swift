@@ -70,7 +70,8 @@ extension MIMEStructure {
         for index in attachments.indices {
             let file = attachments[index]
             let placed = file.contentID.map { referenced.contains(MailInlinePictures.clean($0).lowercased()) } ?? false
-            attachments[index].isBodyImage = Self.isImage(file) && (placed || resources.contains(file.partID))
+            let inlineImage = html != nil && file.isInline
+            attachments[index].isBodyImage = Self.isImage(file) && (placed || resources.contains(file.partID) || inlineImage)
         }
     }
 
@@ -314,7 +315,10 @@ extension MIMEStructure {
             if invite == nil, mime == "text/calendar" { invite = Invite(partID: id) }
             let canSelect = bodyAllowed && !attached
             var selection = MIMEBodySelection()
-            if canSelect && mime == "text/plain" { selection.plain = text(part, id: id); selection.plainID = id }
+            if canSelect && mime == "text/plain" {
+                selection.plain = text(part, id: id).map(MailCharset.recoverUTF8Text)
+                selection.plainID = id
+            }
             if canSelect && mime == "text/html" {
                 selection.html = text(part, id: id).map(MailCharset.recoverUTF8HTML)
                 selection.htmlID = id

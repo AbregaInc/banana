@@ -721,12 +721,23 @@ enum MailCharset {
     static func text(_ bytes: [UInt8], charset: String?) -> String {
         if let charset, let encoding = encoding(named: charset) {
             if encoding == .utf8 { return String(decoding: bytes, as: UTF8.self) }
+            if (encoding == .isoLatin1 || encoding == .windowsCP1252 || encoding == .ascii),
+               hasHighUTF8PunctuationOrEmoji(bytes),
+               let utf8 = String(data: Data(bytes), encoding: .utf8) {
+                return utf8
+            }
             if let text = String(data: Data(bytes), encoding: encoding) { return text }
         }
         return unknownCharsetText(bytes)
     }
 
+    static func recoverUTF8Text(_ text: String) -> String {
+        recoverCP1252Mojibake(text)
+    }
+
     static func recoverUTF8HTML(_ html: String) -> String {
+        let cp1252Fixed = recoverCP1252Mojibake(html)
+        if cp1252Fixed != html { return cp1252Fixed }
         var input = html
         let mayNeedRepair = input.withUTF8 { bytes in
             guard let start = bytes.baseAddress else { return false }
@@ -741,6 +752,124 @@ enum MailCharset {
               let bytes = html.data(using: .isoLatin1),
               let repaired = String(data: bytes, encoding: .utf8) else { return html }
         return repaired
+    }
+
+    private static let cp1252ExtraBytes: [UInt32: UInt8] = [
+        0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
+        0x2020: 0x86, 0x2021: 0x87, 0x02C6: 0x88, 0x2030: 0x89, 0x0160: 0x8A,
+        0x2039: 0x8B, 0x0152: 0x8C, 0x017D: 0x8E, 0x2018: 0x91, 0x2019: 0x92,
+        0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97,
+        0x02DC: 0x98, 0x2122: 0x99, 0x0161: 0x9A, 0x203A: 0x9B, 0x0153: 0x9C,
+        0x017E: 0x9E, 0x0178: 0x9F,
+    ]
+
+    private static func cp1252Byte(for scalar: Unicode.Scalar) -> UInt8? {
+        let value = scalar.value
+        if value <= 0xFF { return UInt8(value) }
+        return cp1252ExtraBytes[value]
+    }
+
+    private static func containsCP1252UTF8Marker(_ text: String) -> Bool {
+        var input = text
+        return input.withUTF8 { bytes in
+            guard let base = bytes.baseAddress, bytes.count >= 4 else { return false }
+            let limit = bytes.count
+            var offset = 0
+            while offset < limit {
+                guard let hit = memchr(base.advanced(by: offset), 0xC3, limit - offset) else { return false }
+                let idx = UnsafeRawPointer(base).distance(to: hit)
+                if idx + 1 < limit {
+                    let b1 = bytes[idx + 1]
+                    if b1 == 0xA2, idx + 4 < limit, bytes[idx + 2] == 0xE2, bytes[idx + 3] == 0x82, bytes[idx + 4] == 0xAC {
+                        return true
+                    }
+                    if b1 == 0xB0, idx + 3 < limit, bytes[idx + 2] == 0xC5, bytes[idx + 3] == 0xB8 {
+                        return true
+                    }
+                }
+                offset = idx + 1
+            }
+            return false
+        }
+    }
+
+    private static func hasHighUTF8PunctuationOrEmoji(_ bytes: [UInt8]) -> Bool {
+        bytes.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress, buffer.count >= 3 else { return false }
+            let count = buffer.count
+            var offset = 0
+            while offset + 2 < count {
+                guard let hit = memchr(base.advanced(by: offset), 0xE2, count - offset) else { break }
+                let idx = UnsafeRawPointer(base).distance(to: hit)
+                if idx + 2 < count,
+                   (buffer[idx + 1] == 0x80 || buffer[idx + 1] == 0x81 || buffer[idx + 1] == 0x82),
+                   (0x80...0xBF).contains(buffer[idx + 2]) {
+                    return true
+                }
+                offset = idx + 1
+            }
+            offset = 0
+            while offset + 3 < count {
+                guard let hit = memchr(base.advanced(by: offset), 0xF0, count - offset) else { break }
+                let idx = UnsafeRawPointer(base).distance(to: hit)
+                if idx + 3 < count,
+                   buffer[idx + 1] == 0x9F,
+                   (0x80...0xBF).contains(buffer[idx + 2]),
+                   (0x80...0xBF).contains(buffer[idx + 3]) {
+                    return true
+                }
+                offset = idx + 1
+            }
+            return false
+        }
+    }
+
+    private static func decodeCP1252Span(_ scalars: Substring.UnicodeScalarView) -> String? {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(scalars.count)
+        for scalar in scalars {
+            guard let byte = cp1252Byte(for: scalar) else { return nil }
+            bytes.append(byte)
+        }
+        guard let decoded = String(data: Data(bytes), encoding: .utf8),
+              decoded.unicodeScalars.count < scalars.count else { return nil }
+        return decoded
+    }
+
+    private static func recoverCP1252Mojibake(_ text: String) -> String {
+        guard containsCP1252UTF8Marker(text) else { return text }
+        if let repaired = decodeCP1252Span(text[...].unicodeScalars) {
+            return repaired
+        }
+        var out = ""
+        out.reserveCapacity(text.count)
+        var runStart: String.Index?
+        var changed = false
+        func flushRun(upTo end: String.Index) {
+            guard let start = runStart else { return }
+            let slice = text[start..<end]
+            if containsCP1252UTF8Marker(String(slice)),
+               let repaired = decodeCP1252Span(slice.unicodeScalars) {
+                out.append(repaired)
+                changed = true
+            } else {
+                out.append(contentsOf: slice)
+            }
+            runStart = nil
+        }
+        var index = text.startIndex
+        while index < text.endIndex {
+            let scalar = text.unicodeScalars[index]
+            if cp1252Byte(for: scalar) != nil {
+                if runStart == nil { runStart = index }
+            } else {
+                flushRun(upTo: index)
+                out.unicodeScalars.append(scalar)
+            }
+            index = text.unicodeScalars.index(after: index)
+        }
+        flushRun(upTo: text.endIndex)
+        return changed ? out : text
     }
 
     static func unknownCharsetText(_ bytes: [UInt8]) -> String {

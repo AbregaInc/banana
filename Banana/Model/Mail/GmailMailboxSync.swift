@@ -9,6 +9,7 @@ actor GmailMailboxSync {
         var checkpoint: UInt64?
         var enumerationComplete: Bool? = nil
         var downloadingOlderMail = false
+        var waitingOnCloud = false
     }
     private let stores: MailStores
     private let history: GmailHistorySync

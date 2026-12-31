@@ -40,6 +40,7 @@ struct PlanPanelSizer: ViewModifier {
     let railShown: Bool
     let inspector: Double
     @Binding var layout: PlanPanelLayout
+    var layoutWithRail: Binding<PlanPanelLayout>? = nil
     @AppStorage(PlanPanelLayout.pinKey) private var pinned = false
     @AppStorage("planMode") private var mode: PlanMode = .day
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -55,9 +56,14 @@ struct PlanPanelSizer: ViewModifier {
     #endif
 
     func body(content: Content) -> some View {
+        let days = mode == .day ? 1 : weekDays
         let fit = PlanPanelLayout.choose(
-            width: Double(width), days: mode == .day ? 1 : weekDays,
+            width: Double(width), days: days,
             rail: railShown ? Double(ShellSidebar.width) : 0, inspector: inspector,
+            gutter: Double(gutter), pinned: pinned, accessibilityText: typeSize.isAccessibilitySize)
+        let fitWithRail = PlanPanelLayout.choose(
+            width: Double(width), days: days,
+            rail: Double(ShellSidebar.width), inspector: inspector,
             gutter: Double(gutter), pinned: pinned, accessibilityText: typeSize.isAccessibilitySize)
         content
             .environment(\.planEditorPresented, $editing)
@@ -66,6 +72,11 @@ struct PlanPanelSizer: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .onChange(of: editing || width <= 0 ? nil : fit, initial: true) { _, next in
                 if let next, next != layout { layout = next }
+            }
+            .onChange(of: editing || width <= 0 ? nil : fitWithRail, initial: true) { _, next in
+                if let next, let layoutWithRail, next != layoutWithRail.wrappedValue {
+                    layoutWithRail.wrappedValue = next
+                }
             }
     }
 }
@@ -786,7 +797,7 @@ struct ShellRailToggle: View {
 
     var body: some View {
         let visible = shown && peek == nil
-        Button {
+        let button = Button {
             if let peek { peek.presented.wrappedValue.toggle() }
             else { withAnimation(.snappy) { shown.toggle() } }
         } label: {
@@ -795,15 +806,18 @@ struct ShellRailToggle: View {
         #if os(iOS)
         .keyboardShortcut("s", modifiers: [.control, .command])
         #endif
-        .popover(isPresented: peek?.presented ?? .constant(false)) {
-            if let peek {
-                peek.sidebar()
-                    .frame(width: ShellSidebar.width, height: 500)
-            }
-        }
         .help(visible ? "Hide Sidebar" : "Show Sidebar")
         .accessibilityLabel(visible ? "Hide sidebar" : "Show sidebar")
         .accessibilityIdentifier("shell.railToggle")
+
+        if let peek {
+            button.popover(isPresented: peek.presented) {
+                peek.sidebar()
+                    .frame(width: ShellSidebar.width, height: 500)
+            }
+        } else {
+            button
+        }
     }
 }
 

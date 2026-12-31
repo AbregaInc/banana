@@ -1392,3 +1392,66 @@ private func mixedUnreadRun() -> [[String: Any]] {
     #expect(WhatsAppPendingMessage.mediaType(of: "clip.MOV") == "video")
     #expect(WhatsAppPendingMessage.mediaType(of: "notes.pdf") == "document")
 }
+
+@Test func inboundMediaPollAndLocationMessagesCountAsReadBoundaries() throws {
+    let rows: [[String: Any]] = [
+        ["ChatJID": "1@g.us", "MsgID": "photo-1", "SenderName": "Noor", "SenderJID": "1@lid",
+         "FromMe": false, "Text": "", "DisplayText": "(message)", "MediaType": "image", "Revoked": false, "DeletedForMe": false],
+        ["ChatJID": "1@g.us", "MsgID": "poll-1", "SenderName": "Noor", "SenderJID": "1@lid",
+         "FromMe": false, "Text": "", "DisplayText": "", "MediaType": "",
+         "BananaPoll": ["question": "Lunch?", "options": ["Tacos", "Sushi"], "limit": 1, "ballots": [:], "incomplete": false],
+         "Revoked": false, "DeletedForMe": false],
+        ["ChatJID": "1@g.us", "MsgID": "loc-1", "SenderName": "Noor", "SenderJID": "1@lid",
+         "FromMe": false, "Text": "", "DisplayText": "", "MediaType": "",
+         "BananaLocation": ["latitude": 40.74, "longitude": -74.0, "name": "Chelsea", "address": "", "live": false],
+         "Revoked": false, "DeletedForMe": false],
+        ["ChatJID": "1@g.us", "MsgID": "empty-1", "SenderName": "Noor", "SenderJID": "1@lid",
+         "FromMe": false, "Text": "", "DisplayText": "", "MediaType": "", "Revoked": false, "DeletedForMe": false],
+    ]
+    let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    #expect(try WhatsAppInbox.records(page).filter(\.isInboundReadBoundary).map(\.id) == ["photo-1", "poll-1", "loc-1"])
+}
+
+@Test func mediaDisplayNeverProducesAnEmptyFilenameLabel() throws {
+    func decode(_ payload: [String: Any]) throws -> WhatsAppText {
+        var full = payload
+        full["Revoked"] = false
+        full["DeletedForMe"] = false
+        let data = try JSONSerialization.data(withJSONObject: full)
+        return try JSONDecoder().decode(WhatsAppText.self, from: data)
+    }
+    let emptyAudio = try decode(["ChatJID": "1@g.us", "MsgID": "a1", "SenderName": "Noor", "SenderJID": "1@lid",
+                                 "FromMe": false, "Text": "", "DisplayText": "", "MediaType": "audio", "Filename": "", "MimeType": "audio/ogg"])
+    #expect(emptyAudio.mediaDisplay.title == "Voice message")
+    #expect(emptyAudio.mediaDisplay.symbol == "waveform")
+
+    let emptyDoc = try decode(["ChatJID": "1@g.us", "MsgID": "d1", "SenderName": "Noor", "SenderJID": "1@lid",
+                               "FromMe": false, "Text": "", "DisplayText": "", "MediaType": "document", "Filename": "  ", "MimeType": "application/pdf"])
+    #expect(emptyDoc.mediaDisplay.title == "Document")
+    #expect(emptyDoc.mediaDisplay.symbol == "doc")
+
+    let namedDoc = try decode(["ChatJID": "1@g.us", "MsgID": "d2", "SenderName": "Noor", "SenderJID": "1@lid",
+                               "FromMe": false, "Text": "", "DisplayText": "", "MediaType": "document", "Filename": "agenda.pdf", "MimeType": "application/pdf"])
+    #expect(namedDoc.mediaDisplay.title == "agenda.pdf")
+}
+
+@Test func quotesPreserveTargetMessageIDAndChatItemsMatchSingleAndAlbumMessages() throws {
+    let rows: [[String: Any]] = [
+        ["ChatJID": "1@g.us", "MsgID": "orig-1", "SenderName": "Sam", "SenderJID": "2@lid",
+         "FromMe": false, "Text": "Meet at noon", "DisplayText": "Meet at noon", "MediaType": "",
+         "Revoked": false, "DeletedForMe": false, "Timestamp": "2026-12-16T10:00:00Z"],
+        ["ChatJID": "1@g.us", "MsgID": "reply-1", "SenderName": "Noor", "SenderJID": "1@lid",
+         "FromMe": false, "Text": "Sounds good", "DisplayText": "Sounds good", "MediaType": "",
+         "quoted_msg_id": "orig-1", "quoted_sender_jid": "2@lid",
+         "Revoked": false, "DeletedForMe": false, "Timestamp": "2026-12-16T10:01:00Z"],
+    ]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    let timeline = WhatsAppInbox.timeline(records: try WhatsAppInbox.records(data), cursor: nil, in: "1@g.us", names: WhatsAppNames())
+    let reply = try #require(timeline.messages.first(where: { $0.id == "reply-1" }))
+    #expect(timeline.quotes[reply.id]?.messageID == "orig-1")
+
+    let items = WhatsAppInbox.chatItems(timeline.messages, names: WhatsAppNames())
+    #expect(items.contains(where: { $0.contains(messageID: "orig-1") }))
+    #expect(items.contains(where: { $0.contains(messageID: "reply-1") }))
+    #expect(!items.contains(where: { $0.contains(messageID: "missing-99") }))
+}

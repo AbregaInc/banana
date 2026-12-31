@@ -193,6 +193,26 @@ final class MailComposerDockTests: XCTestCase {
         XCTAssertEqual(layout(263).tools.width, 220)
     }
 
+    func testWrappedFooterMeasuresToolsOnlyOnceWhenSendCannotFitInline() {
+        for width in stride(from: CGFloat(180), through: 360, by: 10) {
+            let minimumTools: CGFloat = 132
+            let action = CGSize(width: 240, height: 44)
+            var probes: [CGFloat?] = []
+            let frames = MailComposerFooterFrames(width: width, gap: 4, send: action, minimumTools: minimumTools) { available in
+                probes.append(available)
+                let chosen: CGFloat = (available ?? .infinity) >= 220 ? 220 : minimumTools
+                return CGSize(width: chosen, height: 44)
+            }
+            XCTAssertEqual(probes.count, 1, "width \(width) should probe tools once without oscillating")
+            XCTAssertEqual(probes.first ?? nil, width)
+            XCTAssertEqual(frames.send.minY, 48)
+        }
+        XCTAssertEqual(MailComposerFooterFrames.toolSlots(width: 358, sendWidth: 130, gap: 4, target: 44, toolSpacing: 0, assistant: true), 3)
+        XCTAssertEqual(MailComposerFooterFrames.toolSlots(width: 358, sendWidth: 138, gap: 4, target: 44, toolSpacing: 0, assistant: true), 2)
+        XCTAssertEqual(MailComposerFooterFrames.toolSlots(width: 358, sendWidth: 230, gap: 4, target: 44, toolSpacing: 0, assistant: true), 4)
+        XCTAssertEqual(MailComposerFooterFrames.toolSlots(width: 600, sendWidth: 130, gap: 4, target: 44, toolSpacing: 0, assistant: true), 4)
+    }
+
     func testTheFooterKeepsTheFullSendTargetAndNeverOverlapsTheTools() {
         for width in stride(from: CGFloat(0), through: 1024, by: 2) {
             for action in [CGSize(width: 96, height: 28), CGSize(width: 120, height: 44), CGSize(width: 251, height: 64)] {

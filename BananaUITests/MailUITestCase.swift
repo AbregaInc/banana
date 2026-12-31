@@ -156,10 +156,14 @@ class MailUITestCase: XCTestCase {
     func reply(_ title: String) {
         let menu = element(MailID.replyMenu)
         XCTAssertTrue(menu.waitForExistence(timeout: 5), "the reply menu\n\(app.debugDescription)")
-        menu.tap()
-        let item = menuItem(title)
-        XCTAssertTrue(item.waitForExistence(timeout: 3), "\(title) in the menu")
-        item.tap()
+        if title == "Reply to all" {
+            menu.tap()
+        } else {
+            menu.press(forDuration: 0.6)
+            let item = menuItem(title)
+            XCTAssertTrue(item.waitForExistence(timeout: 3), "\(title) in the menu")
+            item.tap()
+        }
         XCTAssertTrue(body.waitForExistence(timeout: 10), "the composer came up\n\(app.debugDescription)")
     }
 

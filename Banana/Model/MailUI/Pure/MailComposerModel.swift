@@ -215,6 +215,7 @@ final class MailComposerModel: ObservableObject {
     private var isSettingText = false
     private var loading: Task<Void, Never>?
     private var initialRecipient: MailPerson?
+    private var initialPrefill: MailtoLink?
     private var suggesting: Task<Void, Never>?
     private var cancelSave: (() -> Void)?
     private var cancelCaretWait: (() -> Void)?
@@ -303,10 +304,12 @@ final class MailComposerModel: ObservableObject {
         }
     }
 
-    func load(recipient: MailPerson? = nil) {
+    func load(recipient: MailPerson? = nil, prefill: MailtoLink? = nil) {
         if let recipient { initialRecipient = recipient }
+        if let prefill { initialPrefill = prefill }
         failed = false
         let pendingRecipient = initialRecipient
+        let pendingPrefill = initialPrefill
         loading = Task { @MainActor [weak self] in
             guard let self else { return }
             let fetched = await self.fetch()
@@ -327,12 +330,37 @@ final class MailComposerModel: ObservableObject {
             if !self.isForeign {
                 if !earlySubject.isEmpty { self.subject = earlySubject }
                 self.restoreRecipients(earlyRecipients)
+                var prefilled = false
                 if let pendingRecipient {
                     self.initialRecipient = nil
                     self.add(pendingRecipient, to: .to)
+                    prefilled = true
                     if self.toText.isEmpty, self.lastField == nil { self.askForFocus(.subject) }
                 }
-                if !earlyBody.characters.isEmpty { self.edited() }
+                if let pendingPrefill {
+                    self.initialPrefill = nil
+                    for person in pendingPrefill.to { self.add(person, to: .to); prefilled = true }
+                    for person in pendingPrefill.cc { self.add(person, to: .cc); prefilled = true }
+                    for person in pendingPrefill.bcc { self.add(person, to: .bcc); prefilled = true }
+                    if !pendingPrefill.subject.isEmpty && self.subject.isEmpty {
+                        self.subject = pendingPrefill.subject
+                        prefilled = true
+                    }
+                    if !pendingPrefill.body.isEmpty && self.rich.characters.isEmpty {
+                        self.rich = AttributedString(pendingPrefill.body)
+                        prefilled = true
+                    }
+                    if self.lastField == nil {
+                        if self.to.isEmpty {
+                            self.askForFocus(.to)
+                        } else if self.subject.isEmpty {
+                            self.askForFocus(.subject)
+                        } else {
+                            self.askForFocus(.body)
+                        }
+                    }
+                }
+                if !earlyBody.characters.isEmpty || prefilled { self.edited() }
             }
             await self.refreshReplyChoices()
             if self.isClosed { _ = self.finishClosing() }
@@ -341,7 +369,7 @@ final class MailComposerModel: ObservableObject {
 
     func retryLoad() {
         guard failed, !isClosed else { return }
-        load(recipient: initialRecipient)
+        load(recipient: initialRecipient, prefill: initialPrefill)
     }
 
     func waitForDraft() async {

@@ -106,6 +106,13 @@ enum CalendarChangeEchoPolicy {
         guard elapsed >= 0, elapsed < selfCommitWindow else { return ordinaryDebounce }
         return selfCommitWindow - elapsed + boundaryAllowance
     }
+
+    static func pushDebounceDelay(lastSelfCommit: Date?, now: Date = Date()) -> TimeInterval {
+        guard let lastSelfCommit else { return pushDebounce }
+        let elapsed = now.timeIntervalSince(lastSelfCommit)
+        guard elapsed >= 0, elapsed < selfCommitWindow else { return pushDebounce }
+        return max(pushDebounce, selfCommitWindow - elapsed + boundaryAllowance)
+    }
 }
 
 enum GoogleCalendarRouting {
@@ -246,6 +253,11 @@ enum BusyCopyPass {
     static func verdict(calendarID: String, chosen: [String], enabled: Bool, started: Date, now: Date) -> Verdict {
         if now.timeIntervalSince(started) > longest { return .startAgain }
         return enabled && chosen.contains(calendarID) ? .go : .skipCalendar
+    }
+
+    static func coalescedRestartDelay(streak: Int) -> TimeInterval {
+        let step = max(0, min(streak - 1, 4))
+        return min(60, 5 * pow(2, Double(step)))
     }
 }
 

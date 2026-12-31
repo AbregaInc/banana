@@ -676,7 +676,10 @@ final class SmartScheduleStore: ObservableObject {
         await recompute()
     }
 
-    func recompute() async {
+    private var recomputeRequestsOccurrenceRecompute = false
+
+    func recompute(requestingOccurrenceRecompute: Bool = true) async {
+        if requestingOccurrenceRecompute { recomputeRequestsOccurrenceRecompute = true }
         recomputeAgain = true
         if let recomputeTask {
             await recomputeTask.value
@@ -693,7 +696,9 @@ final class SmartScheduleStore: ObservableObject {
     private func drainRecomputeRequests() async {
         while recomputeAgain {
             recomputeAgain = false
-            await performRecompute()
+            let notifyOccurrences = recomputeRequestsOccurrenceRecompute
+            recomputeRequestsOccurrenceRecompute = false
+            await performRecompute(requestingOccurrenceRecompute: notifyOccurrences)
         }
         recomputeTask = nil
     }
@@ -702,7 +707,7 @@ final class SmartScheduleStore: ObservableObject {
         await performRecompute(wakePlanOnly: true)
     }
 
-    private func performRecompute(wakePlanOnly: Bool = false) async {
+    private func performRecompute(wakePlanOnly: Bool = false, requestingOccurrenceRecompute: Bool = true) async {
         guard settings.enabled else { return }
         await GoogleCalendarService.shared.restoreIfNeeded()
         let authorized = GoogleCalendarService.shared.isConnected
@@ -758,7 +763,7 @@ final class SmartScheduleStore: ObservableObject {
         let wakesChanged = computed.days.map(\.wake) != (plan?.days.map(\.wake) ?? [])
         if plan != computed { plan = computed }
         guard !wakePlanOnly else { return }
-        if wakesChanged {
+        if wakesChanged && requestingOccurrenceRecompute {
             OccurrenceStore.shared.requestRecompute(reason: "plan wake times changed")
         }
         await NotificationService.scheduleBedtimes(computed, settings: settings)
@@ -1565,7 +1570,8 @@ final class SmartScheduleStore: ObservableObject {
         let changed = await askWhetherCalendarsChanged()
         PlaybackDiagnostics.shared.log("☁️ push", changed == nil ? "calendars not read" : changed == true ? "changes found" : "nothing new here")
         if changed == true {
-            calendarStoreChanged(after: CalendarChangeEchoPolicy.pushDebounce)
+            calendarStoreChanged(after: CalendarChangeEchoPolicy.pushDebounceDelay(
+                lastSelfCommit: CalendarWriteBack.shared.lastSelfCommit))
         }
     }
 
@@ -1602,13 +1608,13 @@ final class SmartScheduleStore: ObservableObject {
         #endif
     }
 
-    private func calendarStoreChanged(
-        after delay: TimeInterval = CalendarChangeEchoPolicy.ordinaryDebounce
-    ) {
+    private func calendarStoreChanged(after delay: TimeInterval? = nil) {
+        let wait = delay ?? CalendarChangeEchoPolicy.debounceDelay(
+            lastSelfCommit: CalendarWriteBack.shared.lastSelfCommit)
         calendarChangePending = true
         calendarChangeDebounce?.cancel()
         calendarChangeDebounce = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
             guard AppVisibility.shared.isActive else { return }
             await self?.processPendingCalendarChange()
@@ -1620,7 +1626,7 @@ final class SmartScheduleStore: ObservableObject {
         calendarChangePending = false
         refreshCalendarColors()
         if settings.enabled {
-            await recompute()
+            await recompute(requestingOccurrenceRecompute: false)
         } else {
             await refreshAgenda()
         }

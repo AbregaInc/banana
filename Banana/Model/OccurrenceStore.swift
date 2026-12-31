@@ -375,8 +375,13 @@ final class OccurrenceStore: ObservableObject {
         var phases: RecomputePhases
     }
 
+    private var lastTailWritten = 0
+
     private lazy var tailLane = LatestWorkLane<PassTail>(
-        run: { [weak self] tail in _ = await self?.finishPass(tail) },
+        run: { [weak self] tail in
+            guard let self else { return }
+            self.lastTailWritten = await self.finishPass(tail)
+        },
         superseded: { tail in Self.journal(tail.phases, reasons: tail.reasons, started: tail.started, note: "a newer pass takes over") })
 
     private static func journal(_ phases: RecomputePhases, reasons: String, started: Date, note: String? = nil) {
@@ -592,7 +597,10 @@ final class OccurrenceStore: ObservableObject {
         }
         await tailLane.idle()
         guard let tail = await showPass(reasons: "background write-back", started: Date(), bypassForegroundGate: true) else { return 0 }
-        return await finishPass(tail)
+        lastTailWritten = 0
+        tailLane.submit(tail)
+        await tailLane.idle()
+        return lastTailWritten
     }
     #endif
 

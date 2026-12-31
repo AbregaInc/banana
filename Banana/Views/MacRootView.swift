@@ -6,6 +6,8 @@ import SwiftUI
 @MainActor
 final class MacNavigator: ObservableObject {
     static let shared = MacNavigator()
+    private let persistsNavigation: Bool
+
     @Published var section: AppSection = .plan {
         didSet {
             if section == .workouts, bodyPage != .workouts { bodyPage = .workouts }
@@ -13,9 +15,18 @@ final class MacNavigator: ObservableObject {
             if oldValue == .plan, section != .plan {
                 setPanel(WorkspacePanel.afterLeavingPlan(current: workspacePanel))
             }
+            if persistsNavigation, MacSessionRestore.restorableSection(from: section.rawValue) != nil {
+                UserDefaults.standard.set(section.rawValue, forKey: MacSessionRestore.sectionKey)
+            }
         }
     }
-    @Published private(set) var bodyPage: BodyPage = .workouts
+    @Published private(set) var bodyPage: BodyPage = .workouts {
+        didSet {
+            if persistsNavigation {
+                UserDefaults.standard.set(bodyPage.rawValue, forKey: MacSessionRestore.bodyPageKey)
+            }
+        }
+    }
 
     func openBody(_ page: BodyPage) {
         if section != page.section { section = page.section }
@@ -61,6 +72,18 @@ final class MacNavigator: ObservableObject {
 
     private init() {
         let args = ProcessInfo.processInfo.arguments
+        #if PI_DEVELOPMENT
+        let deterministicLaunch = true
+        #elseif DEBUG
+        let deterministicLaunch = MailKeyDriver.requested
+            || args.contains("--ui-audit")
+            || args.contains("--snapshot-app-store")
+            || args.contains("--ui-preview")
+            || args.contains("--mac-section")
+        #else
+        let deterministicLaunch = args.contains("--mac-section")
+        #endif
+        persistsNavigation = !deterministicLaunch
         #if DEBUG
         if args.contains("--open-availability") { setPanel(.availability) }
         if args.contains("--open-event") { inspect(.detailPreview, explicitly: true) }
@@ -73,6 +96,16 @@ final class MacNavigator: ObservableObject {
             } else if let sec = AppSection(rawValue: raw) ?? AppSection(legacyRawValue: raw) {
                 section = sec
                 if sec == .nutrition { bodyPage = .food }
+            }
+        } else if persistsNavigation {
+            if let rawBody = UserDefaults.standard.string(forKey: MacSessionRestore.bodyPageKey),
+               let savedBody = BodyPage(rawValue: rawBody) {
+                bodyPage = savedBody
+            }
+            if let savedSection = MacSessionRestore.restorableSection(
+                from: UserDefaults.standard.string(forKey: MacSessionRestore.sectionKey)
+            ) {
+                section = savedSection
             }
         }
     }
@@ -183,19 +216,11 @@ struct MacRootView: View {
 
     @AppStorage(ShellRailVisibility.key) private var railPreference: Bool?
     @State private var panelFit = PlanPanelLayout.inline
-    @State private var peekingRail = false
+    @State private var panelFitWithRail = PlanPanelLayout.inline
 
     private var tucked: Bool { nav.showsDetails && panelFit == .tucked && wantsRail }
     private var detailsInSheet: Bool { nav.showsDetails && panelFit == .sheet }
     private var railShown: Bool { wantsRail && !tucked }
-
-    private var planRailPeek: PlanRailPeek? {
-        guard tucked else { return nil }
-        return PlanRailPeek(presented: $peekingRail) {
-            AnyView(ShellSidebar(pages: railPages, current: railCurrent, open: openRailPage,
-                                 dismiss: { peekingRail = false }, allowsPlanPin: true))
-        }
-    }
 
     private var wantsRail: Bool {
         ShellRailVisibility.macShown(preference: railPreference, pages: railPages,
@@ -203,14 +228,20 @@ struct MacRootView: View {
     }
 
     private func setRailShown(_ shown: Bool) {
-        if tucked {
-            if shown { peekingRail = true }
-        } else if shown != railShown { railPreference = shown }
+        let outcome = ShellRailVisibility.macToggle(
+            to: shown,
+            showsDetails: nav.showsDetails,
+            fitWithRail: panelFitWithRail
+        )
+        if outcome.closeDetails {
+            nav.closeDetails()
+        }
+        railPreference = outcome.preference
     }
 
     private var railVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(get: { railShown ? .all : .detailOnly },
-                set: { if !tucked { setRailShown($0 != .detailOnly) } })
+                set: { setRailShown($0 != .detailOnly) })
     }
 
     @ViewBuilder private var rightPanel: some View {
@@ -405,7 +436,6 @@ struct MacRootView: View {
             .sheet(isPresented: $nav.showFullPlayer) { NowPlayingView() }
             #endif
         }
-        .environment(\.planRailPeek, planRailPeek)
         .sheet(isPresented: Binding(get: { detailsInSheet }, set: { visible in
             if !visible && detailsInSheet { nav.closeDetails() }
         })) {
@@ -414,10 +444,8 @@ struct MacRootView: View {
                     .frame(minHeight: 430, idealHeight: 590, maxHeight: 760)
             }
         }
-        .modifier(PlanPanelSizer(railShown: wantsRail, inspector: ShellLayout.macDetailsColumn + 1, layout: $panelFit))
-        .onChange(of: tucked) { _, hidden in
-            if !hidden { peekingRail = false }
-        }
+        .modifier(PlanPanelSizer(railShown: wantsRail, inspector: ShellLayout.macDetailsColumn + 1,
+                                 layout: $panelFit, layoutWithRail: $panelFitWithRail))
         #if BANANA_AI
         .onChange(of: chrome.showAdd) { _, requested in
             guard requested else { return }

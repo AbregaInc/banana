@@ -12,6 +12,9 @@ final class NoteRepository: @unchecked Sendable {
     init(url: URL, legacyURL: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var configuration = Configuration()
+        #if os(iOS)
+        configuration.observesSuspensionNotifications = true
+        #endif
         configuration.prepareDatabase { db in
             try db.execute(sql: "PRAGMA cache_size = -2048")
             db.add(function: DatabaseFunction("localizedContains", argumentCount: 2, pure: false) { values in
@@ -23,6 +26,16 @@ final class NoteRepository: @unchecked Sendable {
             })
         }
         database = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration)
+        #if os(iOS)
+        for suffix in ["", "-wal", "-shm"] {
+            let path = url.path(percentEncoded: false) + suffix
+            if FileManager.default.fileExists(atPath: path) {
+                try? FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: path)
+            }
+        }
+        #endif
         var migrator = DatabaseMigrator()
         migrator.registerMigration("paged-notes-v1") { db in
             try db.execute(sql: """

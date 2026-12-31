@@ -975,4 +975,104 @@ final class MailHTMLPreparerTests: XCTestCase {
         """
         XCTAssertEqual(try MailHTMLPreparer.prepare(plain: nil, html: inlineQuoteBeforeAuthoredTable).prefersOriginal, true)
     }
+
+    func testWrapperRowKPIsAndDataTablesRenderAsNativeItemsAndGridsWhileImageCardsStayLayout() throws {
+        let html = """
+        <table>
+        <tr><td><div style="font-size:24px;font-weight:700">Weekly Report</div></td></tr>
+        <tr><td><table><tr>
+            <td><span style="font-weight:700">Active users</span></td>
+            <td><span style="font-weight:700">New users</span></td>
+            <td><span style="font-weight:700">Engagement</span></td>
+            <td><span style="font-weight:700">Events</span></td>
+        </tr></table></td></tr>
+        <tr><td><table><tr>
+            <td><table><tr><td>40.7K</td></tr><tr><td>57.1%</td></tr></table></td>
+            <td><table><tr><td>40.5K</td></tr><tr><td>59.5%</td></tr></table></td>
+            <td><table><tr><td>44s</td></tr><tr><td>2.5%</td></tr></table></td>
+            <td><table><tr><td>196.1K</td></tr><tr><td>63.2%</td></tr></table></td>
+        </tr></table></td></tr>
+        <tr><td><div style="font-size:20px;font-weight:700">Page metrics</div></td></tr>
+        <tr><td><table><tr>
+            <td><span style="font-weight:700">Page</span></td>
+            <td><span style="font-weight:700">Views</span></td>
+            <td><span style="font-weight:700">Users</span></td>
+            <td><span style="font-weight:700">Bounce</span></td>
+        </tr></table></td></tr>
+        <tr><td><table><tr><td>Guide</td><td>10,814</td><td>6,883</td><td>39.6%</td></tr></table></td></tr>
+        <tr><td><table><tr><td>Calculator</td><td>6,801</td><td>4,482</td><td>42.4%</td></tr></table></td></tr>
+        </table>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        XCTAssertFalse(prepared.prefersOriginal == true)
+        let headings = prepared.text.blocks.filter { if case .heading = $0.kind { return true }; return false }
+        XCTAssertEqual(headings.map { $0.runs.map(\.text).joined() }, ["Weekly Report", "Page metrics"])
+        let items = prepared.text.blocks.filter { if case .item = $0.kind { return true }; return false }
+        XCTAssertEqual(items.count, 4)
+        XCTAssertTrue(items[0].runs.map(\.text).joined().contains("Active users"))
+        XCTAssertTrue(items[0].runs.map(\.text).joined().contains("40.7K"))
+        let grid = try XCTUnwrap(table(prepared))
+        XCTAssertEqual(grid.rows.count, 3)
+        XCTAssertEqual(grid.rows[0].map(\.header), [true, true, true, true])
+        XCTAssertEqual(grid.rows[1].map { $0.runs.map(\.text).joined() }, ["Guide", "10,814", "6,883", "39.6%"])
+
+        let photoGridControl = """
+        <table>
+        <tr><td><table><tr><td><img src="https://img.example/a.jpg" width="180" height="120" alt="Photo A"></td><td>Caption A</td></tr></table></td></tr>
+        <tr><td><table><tr><td><img src="https://img.example/b.jpg" width="180" height="120" alt="Photo B"></td><td>Caption B</td></tr></table></td></tr>
+        </table>
+        """
+        let control = try MailHTMLPreparer.prepare(plain: nil, html: photoGridControl)
+        XCTAssertNil(table(control))
+    }
+
+    func testCardBordersEmitCleanRulesAndExactURLCardMetadataUnlinksWhileBoldCTAsStayLinked() throws {
+        let html = """
+        <div style="border-top:1px solid #ddd">
+            <p><a href="https://plan.example/p/1" style="font-weight:700">Noor Haddad</a></p>
+            <p><a href="https://plan.example/p/1">Principal Designer at Plan Studio</a></p>
+            <p><a href="https://plan.example/p/1">9 mutual connections</a></p>
+            <p><a href="https://plan.example/p/1" style="font-weight:700">Connect</a></p>
+        </div>
+        <div style="border-top:1px solid #ddd">
+            <p><a href="https://plan.example/p/2" style="font-weight:700">Sam Rivera</a></p>
+            <p><a href="https://plan.example/p/2">Systems Engineer</a></p>
+            <p><a href="https://plan.example/p/2">4 mutual connections</a></p>
+            <p><a href="https://plan.example/p/2" style="font-weight:700">Connect</a></p>
+        </div>
+        <div style="border:none"><p>Footer note</p></div>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        let blocks = prepared.text.blocks
+        XCTAssertNotEqual(blocks.first?.kind, .rule)
+        XCTAssertNotEqual(blocks.last?.kind, .rule)
+        XCTAssertTrue(blocks.contains { $0.kind == .rule })
+        let byText = Dictionary(blocks.compactMap { block -> (String, URL?)? in
+            let value = block.runs.map(\.text).joined()
+            guard !value.isEmpty else { return nil }
+            return (value, block.runs.first?.link)
+        }, uniquingKeysWith: { _, latest in latest })
+        XCTAssertEqual(byText["Noor Haddad"]??.absoluteString, "https://plan.example/p/1")
+        XCTAssertNil(byText["Principal Designer at Plan Studio"] ?? nil)
+        XCTAssertNil(byText["9 mutual connections"] ?? nil)
+        XCTAssertEqual(byText["Connect"]??.absoluteString, "https://plan.example/p/2")
+    }
+
+    func testInlineBlockPillsSquareMonogramsAndPlainMojibakeAreHandledCleanly() throws {
+        let html = """
+        <table><tr>
+            <td style="width:36px;height:36px;border-radius:18px;text-align:center">NH</td>
+            <td>
+                <p><span style="display:inline-block;padding:2px 6px;background:#eee">Rust</span><span style="display:inline-block;padding:2px 6px;background:#eee">Swift</span></p>
+            </td>
+        </tr></table>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        let shown = text(prepared)
+        XCTAssertFalse(shown.contains("NH"))
+        XCTAssertTrue(shown.contains("Rust · Swift"), shown)
+
+        let plain = try MailHTMLPreparer.prepare(plain: "Noor\u{00E2}\u{20AC}\u{2122}s notes \u{00E2}\u{20AC}\u{201D} caf\u{00C3}\u{00A9}", html: nil)
+        XCTAssertEqual(text(plain), "Noor\u{2019}s notes \u{2014} caf\u{00E9}")
+    }
 }

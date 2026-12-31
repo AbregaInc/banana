@@ -60,6 +60,8 @@ final class CalendarWriteBack: ObservableObject {
     }
     private var passInFlight = false
     private var passRequestedWhileBusy = false
+    private var coalescedRestartStreak = 0
+    private var coalescedRestartTask: Task<Void, Never>?
     private var removalGate: BlockRemovalGate {
         didSet {
             if let data = try? JSONEncoder().encode(removalGate) {
@@ -627,12 +629,24 @@ final class CalendarWriteBack: ObservableObject {
             passRequestedWhileBusy = true
             return 0
         }
+        coalescedRestartTask?.cancel()
+        coalescedRestartTask = nil
         passInFlight = true
         defer {
             passInFlight = false
             if passRequestedWhileBusy {
                 passRequestedWhileBusy = false
-                OccurrenceStore.shared.requestRecompute(reason: "write-back pass coalesced")
+                coalescedRestartStreak += 1
+                let delay = BusyCopyPass.coalescedRestartDelay(streak: coalescedRestartStreak)
+                coalescedRestartTask?.cancel()
+                coalescedRestartTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(delay))
+                    guard !Task.isCancelled, let self else { return }
+                    self.coalescedRestartTask = nil
+                    OccurrenceStore.shared.requestRecompute(reason: "write-back pass coalesced")
+                }
+            } else {
+                coalescedRestartStreak = 0
             }
         }
         guard !cleanupPending && !cleanupRunning else {
@@ -896,6 +910,7 @@ final class CalendarWriteBack: ObservableObject {
         }
         let readAt = Date()
         var answers = await OwnedBlockReads.together(toRead, read: readOwned)
+        var mustRestart = false
 
         for calendarID in toRead {
             if Date().timeIntervalSince(readAt) > OwnedBlockReads.answerTrustAge {
@@ -925,6 +940,7 @@ final class CalendarWriteBack: ObservableObject {
             for extra in plan.duplicates {
                 do {
                     try await google.deleteBusyBlock(calendarID: raw, eventID: extra.eventID, expectedETag: extra.etag)
+                    lastSelfCommit = Date()
                 } catch {
                     report("Couldn’t remove a duplicate busy block", error)
                 }
@@ -940,7 +956,10 @@ final class CalendarWriteBack: ObservableObject {
             }
             for write in plan.writes {
                 let verdict = self.verdict(for: calendarID, started: now)
-                if verdict == .startAgain { passRequestedWhileBusy = true }
+                if verdict == .startAgain {
+                    mustRestart = true
+                    passRequestedWhileBusy = true
+                }
                 guard verdict == .go else { break }
                 let (index, versionWritten): (Int, String?) = switch write {
                 case .update(let index, _, let etag): (index, etag)
@@ -980,6 +999,7 @@ final class CalendarWriteBack: ObservableObject {
                     report("Couldn’t write a busy block to a Google calendar", error)
                 }
             }
+            if mustRestart { break }
 
             for (itemID, planned) in plan.unwanted {
                 let removableIDs = Set(planned.map(\.eventID))
@@ -987,6 +1007,11 @@ final class CalendarWriteBack: ObservableObject {
                 guard !current.isEmpty else { continue }
                 unwanted[ledgerKey(appItemID: itemID, calendarID: calendarID)] = (calendarID, current)
             }
+        }
+
+        if mustRestart {
+            saveLedger()
+            return writtenCount
         }
 
         if heldTravel > 0 {

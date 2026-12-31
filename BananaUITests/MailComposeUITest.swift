@@ -55,7 +55,6 @@ final class MailComposeUITest: MailUITestCase {
         let action = app.buttons["mail.message.reply.q3~3"]
         XCTAssertTrue(action.waitForExistence(timeout: 8))
         action.tap()
-        menuItem("Reply").tap()
         XCTAssertTrue(chip("sam@lee.example").waitForExistence(timeout: 5))
         typeIntoBody("Thanks for the update.")
         XCTAssertTrue(bodyText.contains("Thanks for the update."))

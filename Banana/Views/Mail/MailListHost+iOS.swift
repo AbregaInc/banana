@@ -182,7 +182,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
                     Task { @MainActor [weak self] in self?.stopSearchTravel() }
                 }.store(in: &subscriptions)
         }
-        ShellChrome.shared.$tuckedSearchOwner.removeDuplicates()
+        ShellChrome.shared.searchTuck.$owner.removeDuplicates()
             .sink { [weak self] owner in
                 guard let self else { return }
                 collectionView.bottomEdgeEffect.isHidden = owner == scrollOwner

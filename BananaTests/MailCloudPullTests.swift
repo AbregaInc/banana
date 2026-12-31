@@ -642,6 +642,31 @@ final class MailCloudPullTests: XCTestCase {
         let attempts = await cloud.attempts
         XCTAssertEqual(attempts, 1)
     }
+
+    func testLaterResponsesBackOffPerIDInsteadOfTightSpinning() async throws {
+        let cloud = Cloud(), clock = Clock()
+        await cloud.set([entry("m-later", date: 2_000, content: true)])
+        await cloud.answerOnce([.later("m-later")])
+        let (_, pull) = try await setup(cloud, clock: clock)
+
+        let first = try await pull.step(fill: true)
+        XCTAssertEqual(first.tier, .fill)
+        XCTAssertTrue(first.stored.isEmpty)
+        let rawRetry = await pull.nextRetry()
+        let retryAt = try XCTUnwrap(rawRetry)
+        XCTAssertGreaterThan(retryAt, clock.now)
+
+        let immediatelyAgain = try await pull.step(fill: true)
+        XCTAssertFalse(immediatelyAgain.worked)
+        let attemptsWhileBackedOff = await cloud.attempts
+        XCTAssertEqual(attemptsWhileBackedOff, 1)
+
+        await cloud.hold([Self.full("m-later", date: 2_000)])
+        clock.now = retryAt + 1
+        let retried = try await pull.step(fill: true)
+        XCTAssertTrue(retried.worked)
+        XCTAssertEqual(retried.stored, [id("m-later")])
+    }
 }
 
 @MainActor final class MailCloudPullLiveTests: XCTestCase {

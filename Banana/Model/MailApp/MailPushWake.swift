@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 #if os(iOS)
+import GRDB
 import UIKit
 #endif
 
@@ -70,9 +71,13 @@ import UIKit
             self.completion = completion
         }
 
+        private var released = false
+
         func start() {
+            DatabaseSuspensionGuard.shared.beginBackgroundWork()
             assertion = AppBackgroundTask(named: "mail-push") { [weak self] in
                 PlaybackDiagnostics.shared.log("☁️ push", "mail window expired by the system")
+                DatabaseSuspensionGuard.shared.suspendImmediately()
                 self?.finish(.failed)
                 self?.release()
             }
@@ -85,6 +90,7 @@ import UIKit
                 do { try await Task.sleep(for: .seconds(25)) } catch { return }
                 PlaybackDiagnostics.shared.log("☁️ push", "mail window timed out")
                 finish(.failed)
+                release()
             }
         }
 
@@ -98,9 +104,12 @@ import UIKit
         }
 
         private func release() {
+            guard !released else { return }
+            released = true
             worker = nil
             assertion?.end()
             assertion = nil
+            DatabaseSuspensionGuard.shared.endBackgroundWork()
         }
     }
     #endif

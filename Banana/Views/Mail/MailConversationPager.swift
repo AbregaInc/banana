@@ -15,6 +15,7 @@ struct MailConversationPager: View {
     @State private var swiped = false
     @State private var stale = false
     @State private var sides = EdgeInsets()
+    @State private var pageWidth: CGFloat = 0
 
     init(session: MailSession, reader: MailReaderModel, feed: MailListFeed, inlineComposer: Bool) {
         self.session = session
@@ -34,6 +35,7 @@ struct MailConversationPager: View {
                         .padding(.leading, sides.leading)
                         .padding(.trailing, sides.trailing)
                         .containerRelativeFrame(.horizontal)
+                        .id(page.id)
                         .accessibilityHidden(page.id != reader.id)
                 }
             }
@@ -42,6 +44,11 @@ struct MailConversationPager: View {
         .scrollTargetBehavior(.paging)
         .ignoresSafeArea(.container, edges: .horizontal)
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { sides = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
+            guard width > 0, width != pageWidth else { return }
+            pageWidth = width
+            show(reader.id)
+        }
         .scrollPosition($scroll)
         .scrollIndicators(.hidden)
         .accessibilityIdentifier(MailID.pager)

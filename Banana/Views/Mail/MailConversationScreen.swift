@@ -418,7 +418,7 @@ struct MailConversationContent: View {
 
     private func restore(_ place: MailReadingPlace, using proxy: ScrollViewProxy) {
         if let message = place.message, reader.messages.contains(where: { $0.id == message }) {
-            proxy.scrollTo(message, anchor: UnitPoint(x: 0, y: place.progress))
+            proxy.scrollTo(message, anchor: UnitPoint(x: 0.5, y: place.progress))
         } else {
             position.scrollTo(y: place.offset)
         }
@@ -658,6 +658,15 @@ private struct MailConversationAnswerObserver: View {
 
 struct MailReplyMenu: View {
     let session: MailSession
+    @AppStorage(AppSettings.mailDefaultReplyAllKey) private var defaultReplyAll = true
+
+    private var defaultStyle: MailReplyStyle {
+        defaultReplyAll ? .replyAll : .reply
+    }
+
+    private var symbol: String {
+        defaultReplyAll ? "arrowshape.turn.up.left.2" : "arrowshape.turn.up.left"
+    }
 
     var body: some View {
         Menu {
@@ -665,19 +674,23 @@ struct MailReplyMenu: View {
             Button("Reply to all") { session.reply(.replyAll) }
             Button("Forward") { session.reply(.forward) }
         } label: {
-            Image(systemName: "arrowshape.turn.up.left")
+            Image(systemName: symbol)
                 .foregroundStyle(.primary)
                 .frame(width: DS.Row.minHeight, height: DS.Mail.header)
                 .contentShape(Rectangle())
+        } primaryAction: {
+            session.reply(defaultStyle)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .tint(.primary)
         .fixedSize()
         .disabled(!session.allowsComposing)
-        .accessibilityLabel("Reply")
+        .accessibilityLabel(defaultReplyAll ? "Reply to all" : "Reply")
         .accessibilityIdentifier(MailID.replyMenu)
-        .help("Reply (R), reply to all (Return), forward (F)")
+        .help(defaultReplyAll
+              ? "Reply to all (click or Return); hold for Reply or Forward"
+              : "Reply (click or R); hold for Reply to all or Forward")
     }
 }
 
@@ -787,6 +800,7 @@ private struct MailConversationHeader: View {
     let session: MailSession
     let open: MailConversationID
     @ObservedObject private var commands: MailCommandState
+    @AppStorage(AppSettings.mailDefaultReplyAllKey) private var defaultReplyAll = true
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.verticalBarShell) private var verticalBarShell
 
@@ -824,10 +838,12 @@ private struct MailConversationHeader: View {
             }
             .sideBarRole(.other)
             ToolbarItem(placement: .topBarTrailing) {
-                Button { session.reply(.replyAll) } label: { Image(systemName: "arrowshape.turn.up.left") }
-                    .disabled(!session.allowsComposing)
-                    .accessibilityLabel("Reply")
-                    .accessibilityIdentifier("mail.reader.reply")
+                Button { session.reply(defaultReplyAll ? .replyAll : .reply) } label: {
+                    Image(systemName: defaultReplyAll ? "arrowshape.turn.up.left.2" : "arrowshape.turn.up.left")
+                }
+                .disabled(!session.allowsComposing)
+                .accessibilityLabel(defaultReplyAll ? "Reply to all" : "Reply")
+                .accessibilityIdentifier("mail.reader.reply")
             }
             .sideBarRole(.other)
         }
@@ -1062,7 +1078,7 @@ struct MailMessageCard: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: DS.Space.s) {
+        HStack(alignment: .senderLine, spacing: DS.Space.s) {
             ViewThatFits(in: .horizontal) {
                 headerLines(.senderLineFull)
                 headerLines(.senderLineShort)
@@ -1084,16 +1100,9 @@ struct MailMessageCard: View {
                     if !overflow.isEmpty {
                         Menu {
                             if overflow.contains(.blockSender), let session {
-                                let ask = MailSenderBlockAsk(message: message, sender: message.senderAddress)
-                                let status = session.source.senderPolicyStatus(account: message.id.account, sender: message.senderAddress)
-                                let command = ask.command(status)
-                                Button {
-                                    session.block(command, for: ask)
-                                } label: {
-                                    Label(command.title, systemImage: command.icon)
+                                ForEach(MailSenderPolicyTarget.orderedBlockTargets(for: message.senderAddress), id: \.self) { target in
+                                    MailBlockSenderItem(session: session, message: message, sender: target)
                                 }
-                                .disabled(status.loading || !session.canPerform(.spam))
-                                .accessibilityIdentifier(command.quickIdentifier)
                             }
                             if overflow.contains(.reportSpam), let session {
                                 let state = session.commands.snapshot
@@ -1118,6 +1127,7 @@ struct MailMessageCard: View {
                         .accessibilityLabel("More message actions")
                     }
                 }
+                .alignmentGuide(.senderLine) { $0[VerticalAlignment.center] }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("mail.message.actions." + message.id.message)
             }
@@ -1380,23 +1390,34 @@ private struct MailMessageOriginalButton: View {
 private struct MailMessageReplyMenu: View {
     let messageID: String
     let reply: (MailReplyStyle) -> Void
+    @AppStorage(AppSettings.mailDefaultReplyAllKey) private var defaultReplyAll = true
     @State private var hovering = false
+
+    private var defaultStyle: MailReplyStyle {
+        defaultReplyAll ? .replyAll : .reply
+    }
+
+    private var symbol: String {
+        defaultReplyAll ? "arrowshape.turn.up.left.2" : "arrowshape.turn.up.left"
+    }
 
     var body: some View {
         Menu {
             Button("Reply") { reply(.reply) }
             Button("Reply to all") { reply(.replyAll) }
         } label: {
-            MailMessageHeaderActionLabel(symbol: "arrowshape.turn.up.left", hovering: hovering)
+            MailMessageHeaderActionLabel(symbol: symbol, hovering: hovering)
+        } primaryAction: {
+            reply(defaultStyle)
         }
         .onHover { hovering = $0 }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .tint(.primary)
         .fixedSize()
-        .accessibilityLabel("Reply to this message")
+        .accessibilityLabel(defaultReplyAll ? "Reply to all on this message" : "Reply to this message")
         .accessibilityIdentifier("mail.message.reply." + messageID)
-        .help("Reply to this message")
+        .help(defaultReplyAll ? "Reply to all (hold for Reply)" : "Reply to this message (hold for Reply to all)")
     }
 }
 
@@ -1406,6 +1427,7 @@ private struct MailReaderAddressActions: ViewModifier {
         let url: URL
     }
     @Environment(\.openURL) private var openURL
+    @Environment(\.mailSession) private var session
     @State private var selected: AddressLink?
     @State private var showsActions = false
 
@@ -1424,7 +1446,13 @@ private struct MailReaderAddressActions: ViewModifier {
             .confirmationDialog(selected?.address ?? "Email address", isPresented: $showsActions,
                                 titleVisibility: .visible, presenting: selected) { link in
                 Button("Copy address") { Self.copy(link.address) }
-                Button("Compose") { openURL(link.url) }
+                Button("Compose") {
+                    if let session, let parsed = MailtoLink.parse(link.url) {
+                        session.compose(mailto: parsed)
+                    } else {
+                        openURL(link.url)
+                    }
+                }
             }
     }
 

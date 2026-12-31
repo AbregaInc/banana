@@ -959,6 +959,7 @@ struct MailWhatsAppConversationScreen: View {
             #if os(iOS)
             MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
                 .id(id)
+                .onDisappear { anchor = nil }
             #elseif os(macOS)
             WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
                 .id(id)

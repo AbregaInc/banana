@@ -208,4 +208,12 @@ final class MailEncodedWordTests: XCTestCase {
         XCTAssertEqual(MailHeaderText.unfold("a\rb"), "a b")
         XCTAssertEqual(MailHeaderText.unfold("a\r\nb"), "a b")
     }
+
+    func testUTF8MojibakeRecoveryRepairsCP1252MisdecodedTextWithoutHarmingCleanUTF8() {
+        let broken = "Noor\u{00E2}\u{20AC}\u{2122}s caf\u{00C3}\u{00A9} \u{00E2}\u{20AC}\u{201D} ready"
+        XCTAssertEqual(MailCharset.recoverUTF8Text(broken), "Noor\u{2019}s caf\u{00E9} \u{2014} ready")
+        let clean = "Noor\u{2019}s caf\u{00E9} \u{2014} ready"
+        XCTAssertEqual(MailCharset.recoverUTF8Text(clean), clean)
+        XCTAssertEqual(MailCharset.recoverUTF8Text("Plain ASCII subject"), "Plain ASCII subject")
+    }
 }

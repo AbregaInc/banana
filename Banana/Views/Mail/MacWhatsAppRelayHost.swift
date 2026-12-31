@@ -246,7 +246,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         }
 
         if let anchor = query.anchor, !anchor.isEmpty, byID[anchor] == nil,
-           let contextData = try? await account.read(.context(chat: query.chatJID, message: anchor), account: accountID),
+           let contextData = try? await account.read(.context(chat: query.chatJID, message: anchor, before: desiredLimit / 2, after: desiredLimit / 2), account: accountID),
            let contextRows = try? WhatsAppInbox.records(contextData) {
             for row in contextRows {
                 byID[row.MsgID] = row
@@ -306,6 +306,9 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         return MessagingRelaySearchResponse(messages: rows.map(MessagingRelayMessage.init), nextCursor: nextCursor, ownerJID: owner)
     }
 
+    private static let mediaChunkBytes = 1_000_000
+    private static let maxDownloadMediaBytes = 100_000_000
+
     func liveMedia(_ query: MessagingRelayMediaRequest) async throws -> MessagingRelayMediaPayload {
         guard isAccessAllowed else {
             throw WhatsAppRelayHostError.unavailable
@@ -313,13 +316,42 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         let account = MacWhatsAppAccount.shared
         let accountID = try Self.linkedAccount()
         let message = try await findMessage(chatJID: query.chatJID, messageID: query.messageID, accountID: accountID)
-        let fileURL = try await account.inlineMedia(message, account: accountID, recover: query.recover)
+        let downloadedURL = try await account.inlineMedia(message, account: accountID, recover: query.recover)
+        let fileURL = await Self.playableMediaURL(for: downloadedURL, mediaType: message.MediaType)
         var prepared = try await Task.detached(priority: .utility) {
-            try Self.encodeMediaFile(at: fileURL, maxBytes: Self.maxMediaBytes)
+            if let offset = query.offset {
+                let chunkBytes = min(max(64_000, query.maxChunkBytes ?? Self.mediaChunkBytes), Self.maxMediaBytes)
+                return try Self.encodeMediaChunk(at: fileURL, offset: max(0, offset), maxChunkBytes: chunkBytes, maxTotalBytes: Self.maxDownloadMediaBytes)
+            }
+            return try Self.encodeMediaFile(at: fileURL, maxBytes: Self.maxMediaBytes)
         }.value
         prepared.ownerJID = await resolvedOwnerJID(accountID: accountID)
         guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
         return prepared
+    }
+
+    private static func playableMediaURL(for url: URL, mediaType: String) async -> URL {
+        guard mediaType.lowercased() == "audio" else { return url }
+        let cacheDir = hubDirectory.appending(path: "playable", directoryHint: .isDirectory)
+        let key = SHA256.hash(data: Data(url.path(percentEncoded: false).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        let cached = cacheDir.appending(path: key + ".m4a")
+        if FileManager.default.fileExists(atPath: cached.path(percentEncoded: false)) {
+            return cached
+        }
+        guard let converted = try? await WhatsAppAudio.playableURL(url, audio: true), converted != url else {
+            return url
+        }
+        do {
+            try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+            if FileManager.default.fileExists(atPath: cached.path(percentEncoded: false)) {
+                try? FileManager.default.removeItem(at: converted)
+                return cached
+            }
+            try FileManager.default.moveItem(at: converted, to: cached)
+            return cached
+        } catch {
+            return converted
+        }
     }
 
     private static let portraitWait: Duration = .seconds(12)
@@ -392,15 +424,30 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         let owner = await resolvedOwnerJID(accountID: accountID)
         guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
         if !FileManager.default.fileExists(atPath: Self.hubDirectory.path(percentEncoded: false)) { Self.ensureHubDirectory() }
-        return try await deliveries.execute(action, owner: owner, afterDelivery: { [self] in
+        let receipt = try await deliveries.execute(action, owner: owner, afterDelivery: { [self] in
             guard account.accountID == accountID else { return }
-            Task {
-                await account.refresh(account: accountID, force: false)
-                self.scheduleSync()
+            switch action.kind {
+            case .read, .markUnread, .archive, .unarchive:
+                break
+            default:
+                Task {
+                    await account.refresh(account: accountID, force: false)
+                    self.scheduleSync()
+                }
             }
         }) { [self] in
             await dispatch(action, accountID: accountID)
         }
+        if receipt.status == .done, account.accountID == accountID {
+            switch action.kind {
+            case .read, .markUnread, .archive, .unarchive:
+                await account.refresh(account: accountID, force: false)
+                scheduleSync()
+            default:
+                break
+            }
+        }
+        return receipt
     }
 
     private func dispatch(_ action: MessagingRelayAction, accountID: String) async -> MessagingRelayAction {
@@ -839,8 +886,13 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         await account.resolvePreviews(chats, account: accountID)
         guard account.accountID == accountID, account.listing.readFor == accountID else { return nil }
         let directory = account.names.relayDirectory(including: shown)
-        let mappedChats = chats.map { chat in
-            MessagingRelayChat(chat, title: account.names.title(chat), preview: account.preview(for: chat))
+        let mappedChats = chats.map { chat -> MessagingRelayChat in
+            var adjusted = chat
+            if let shownRead = account.shownRead(for: chat, account: accountID) {
+                adjusted.unread = !shownRead
+                if shownRead { adjusted.unread_count = 0 }
+            }
+            return MessagingRelayChat(adjusted, title: account.names.title(adjusted), preview: account.preview(for: adjusted))
         }
         return MessagingRelayState(
             ownerJID: ownerJID,
@@ -952,6 +1004,31 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         encoder.outputFormatting = .sortedKeys
         guard let data = try? encoder.encode(value) else { return UUID().uuidString }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static nonisolated func encodeMediaChunk(at url: URL, offset: Int, maxChunkBytes: Int, maxTotalBytes: Int) throws -> MessagingRelayMediaPayload {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
+        let total = (attributes[.size] as? NSNumber)?.intValue ?? 0
+        guard total > 0, total <= maxTotalBytes, offset >= 0, offset < total else {
+            throw WhatsAppRelayHostError.invalidMessage
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(offset))
+        let count = min(maxChunkBytes, total - offset)
+        guard let chunk = try handle.read(upToCount: count), !chunk.isEmpty else {
+            throw WhatsAppRelayHostError.invalidMessage
+        }
+        let ext = url.pathExtension
+        let filename = url.lastPathComponent
+        let defaultMime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+        return MessagingRelayMediaPayload(
+            filename: filename,
+            mimeType: defaultMime,
+            dataBase64: chunk.base64EncodedString(),
+            offset: offset,
+            totalBytes: total
+        )
     }
 
     private static nonisolated func encodeMediaFile(at url: URL, maxBytes: Int) throws -> MessagingRelayMediaPayload {

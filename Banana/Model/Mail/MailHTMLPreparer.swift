@@ -79,7 +79,7 @@ struct MailPreparedBody: Codable, Equatable, Sendable {
 }
 
 enum MailHTMLPreparer {
-    static let version = 20
+    static let version = 21
     static let maximumBytes = 2 * 1024 * 1024
     static let maximumNodes = 50_000
     static let maximumTags = 100_000
@@ -589,7 +589,7 @@ enum MailHTMLPreparer {
             }
         }
         func gutter(_ cell: Element) -> Bool {
-            elements(cell).isEmpty && !hasPanelText(cell, needs: needs)
+            isEmptyOrSpacerCell(cell, needs: needs)
         }
         guard (2...maximumTableColumns).contains(cells.count), cells.allSatisfy(unspanned) else { return nil }
         let columns = cells.indices.filter { !gutter(cells[$0]) }
@@ -703,8 +703,9 @@ enum MailHTMLPreparer {
     }
 
     private static func plainBody(_ value: String, shownAsText: Bool, editing: Bool) -> MailPreparedBody {
-        let blocks = editing ? [MailTextBlock(kind: .preformatted, runs: [MailTextRun(text: value.replacingOccurrences(of: "\0", with: ""), link: nil)])]
-            : MailPlainBody.blocks(value)
+        let repaired = MailCharset.recoverUTF8Text(value)
+        let blocks = editing ? [MailTextBlock(kind: .preformatted, runs: [MailTextRun(text: repaired.replacingOccurrences(of: "\0", with: ""), link: nil)])]
+            : MailPlainBody.blocks(repaired)
         return MailPreparedBody(version: version, text: MailText(blocks: blocks), shownAsText: shownAsText)
     }
 
@@ -772,9 +773,23 @@ enum MailHTMLPreparer {
         static let k_0 = Array("0".utf8)
         static let k_0_0 = Array("0.0".utf8)
         static let k_block = Array("block".utf8)
+        static let k_border = Array("border".utf8)
+        static let k_border_top = Array("border-top".utf8)
+        static let k_border_bottom = Array("border-bottom".utf8)
+        static let k_border_width = Array("border-width".utf8)
+        static let k_border_top_width = Array("border-top-width".utf8)
         static let k_border_bottom_width = Array("border-bottom-width".utf8)
         static let k_border_style = Array("border-style".utf8)
+        static let k_border_top_style = Array("border-top-style".utf8)
+        static let k_border_bottom_style = Array("border-bottom-style".utf8)
+        static let k_border_radius = Array("border-radius".utf8)
+        static let k_background = Array("background".utf8)
+        static let k_background_color = Array("background-color".utf8)
+        static let k_padding = Array("padding".utf8)
         static let k_solid = Array("solid".utf8)
+        static let k_dashed = Array("dashed".utf8)
+        static let k_dotted = Array("dotted".utf8)
+        static let k_double = Array("double".utf8)
         static let k_class = Array("class".utf8)
         static let k_colspan = Array("colspan".utf8)
         static let k_rowspan = Array("rowspan".utf8)
@@ -784,9 +799,15 @@ enum MailHTMLPreparer {
         static let k_flex = Array("flex".utf8)
         static let k_float = Array("float".utf8)
         static let k_font_size = Array("font-size".utf8)
+        static let k_font_weight = Array("font-weight".utf8)
+        static let k_bold = Array("bold".utf8)
+        static let k_bolder = Array("bolder".utf8)
+        static let k_normal = Array("normal".utf8)
+        static let k_lighter = Array("lighter".utf8)
         static let k_grid = Array("grid".utf8)
         static let k_hidden = Array("hidden".utf8)
         static let k_id = Array("id".utf8)
+        static let k_important = Array("!important".utf8)
         static let k_inline_block = Array("inline-block".utf8)
         static let k_left = Array("left".utf8)
         static let k_mail_editor_reference_message_container = Array("mail-editor-reference-message-container".utf8)
@@ -798,6 +819,8 @@ enum MailHTMLPreparer {
         static let k_background_image = Array("background-image".utf8)
         static let k_url = Array("url(".utf8)
         static let k_style = Array("style".utf8)
+        static let k_text_align = Array("text-align".utf8)
+        static let k_center = Array("center".utf8)
         static let k_visibility = Array("visibility".utf8)
     }
 
@@ -820,18 +843,17 @@ enum MailHTMLPreparer {
                 while i < n {
                     var c = b[i]; if c >= 65 && c <= 90 { c += 32 }
                     switch c {
-                    case UInt8(ascii: "b"): if match(i, "border-bottom-width") || match(i, "background-image") { style = true }
+                    case UInt8(ascii: "b"):
+                        if match(i, "border-bottom") || match(i, "border-top") || match(i, "border-width")
+                            || match(i, "border:") || match(i, "border-radius") || match(i, "background-image") {
+                            style = true
+                        }
                     case UInt8(ascii: "d"):
                         if match(i, "display") { style = true }
                         else if match(i, "divrplyfwdmsg") { outlook = true }
                         else if match(i, "data-smartmail") { signature = true }
                     case UInt8(ascii: "f"):
-                        if match(i, "float") { style = true }
-                        else if match(i, "font-size") {
-                            var j = i + 9
-                            while j < n, b[j] == 32 { j += 1 }
-                            if j < n, b[j] == 58 { j += 1; while j < n, b[j] == 32 { j += 1 }; if j < n, b[j] == 48 { style = true } }
-                        }
+                        if match(i, "float") || match(i, "font-weight") || match(i, "font-size") { style = true }
                     case UInt8(ascii: "v"): if match(i, "visibility") { style = true }
                     case UInt8(ascii: "o"): if match(i, "opacity") { style = true }
                     case UInt8(ascii: "m"):
@@ -865,8 +887,17 @@ enum MailHTMLPreparer {
         static let quoteHeader = Look(rawValue: 16)
         static let outlookReply = Look(rawValue: 32)
         static let backgroundImage = Look(rawValue: 64)
-        static let sectionRule = Look(rawValue: 128)
+        static let bottomRule = Look(rawValue: 128)
         static let signature = Look(rawValue: 256)
+        static let topRule = Look(rawValue: 512)
+        static let boxRule = Look(rawValue: 1024)
+        static let inlineBlock = Look(rawValue: 2048)
+        static let pill = Look(rawValue: 4096)
+        static let boldWeight = Look(rawValue: 8192)
+        static let normalWeight = Look(rawValue: 16384)
+        static let largeHeading = Look(rawValue: 32768)
+        static let mediumHeading = Look(rawValue: 65536)
+        static let monogramBox = Look(rawValue: 131072)
     }
 
     private static func contains(_ hay: [UInt8], _ needle: StaticString) -> Bool {
@@ -936,33 +967,130 @@ enum MailHTMLPreparer {
         var name: [UInt8] = [], value: [UInt8] = []
         var inValue = false
         var maxHeightZero = false, overflowHidden = false
-        var bottomWidth = false, solidBorder = false
+        var borderStyleVisible = false
+        var topStyleOverride: Bool? = nil, bottomStyleOverride: Bool? = nil
+        var topWidth = false, bottomWidth = false, boxWidth = false
+        var topShorthand = false, bottomShorthand = false, boxShorthand = false
+        var hasPillDecoration = false
+        var hasRadius = false, centeredText = false
+
+        func stripImportant(_ raw: [UInt8]) -> [UInt8] {
+            guard raw.count >= Bytes.k_important.count,
+                  raw.suffix(Bytes.k_important.count).elementsEqual(Bytes.k_important) else { return raw }
+            return Array(raw.dropLast(Bytes.k_important.count))
+        }
+
+        func isVisibleBorderStyle(_ raw: [UInt8]) -> Bool {
+            raw == Bytes.k_solid || raw == Bytes.k_dashed || raw == Bytes.k_dotted || raw == Bytes.k_double
+        }
+
+        func hasPositiveWidth(_ raw: [UInt8]) -> Bool {
+            var sawDigit = false
+            for byte in raw {
+                if (49...57).contains(byte) { return true }
+                if byte == 48 || byte == 46 { sawDigit = true; continue }
+                if sawDigit { break }
+            }
+            return false
+        }
+
+        func shorthandBorderState(_ raw: [UInt8]) -> (clears: Bool, visible: Bool) {
+            if raw == Bytes.k_0 || raw == Bytes.k_0_0 || raw == Bytes.k_none { return (true, false) }
+            if contains(raw, "none") || contains(raw, "hidden") { return (true, false) }
+            let styled = contains(raw, "solid") || contains(raw, "dashed") || contains(raw, "dotted") || contains(raw, "double")
+            let positive = hasPositiveWidth(raw)
+            if !positive { return (true, false) }
+            return (false, styled)
+        }
+
+        func parseFontSizePx(_ raw: [UInt8]) -> Double? {
+            let text = String(decoding: raw, as: UTF8.self)
+            var index = text.startIndex
+            while index < text.endIndex, text[index].isNumber || text[index] == "." {
+                index = text.index(after: index)
+            }
+            guard index > text.startIndex, let number = Double(text[..<index]) else { return nil }
+            let unit = text[index...]
+            if unit == "pt" { return number * 4.0 / 3.0 }
+            if unit == "px" || unit.isEmpty { return number }
+            return nil
+        }
+
         func finish() {
             defer { name.removeAll(keepingCapacity: true); value.removeAll(keepingCapacity: true); inValue = false }
             guard inValue else { return }
+            let clean = stripImportant(value)
+            guard !clean.isEmpty else { return }
             switch name.count {
             case 7 where name == Bytes.k_display:
-                if value == Bytes.k_none { look.insert(.hidden) }
-                else if value == Bytes.k_block || value == Bytes.k_flex || value == Bytes.k_grid { look.insert(.block) }
-                else if value == Bytes.k_inline_block { look.insert(.sideBySide) }
+                if clean == Bytes.k_none { look.insert(.hidden) }
+                else if clean == Bytes.k_block || clean == Bytes.k_flex || clean == Bytes.k_grid { look.insert(.block) }
+                else if clean == Bytes.k_inline_block { look.insert(.inlineBlock) }
             case 10 where name == Bytes.k_visibility:
-                if value == Bytes.k_hidden { look.insert(.hidden) }
+                if clean == Bytes.k_hidden { look.insert(.hidden) }
             case 7 where name == Bytes.k_opacity:
-                if value == Bytes.k_0 || value == Bytes.k_0_0 { look.insert(.hidden) }
+                if clean == Bytes.k_0 || clean == Bytes.k_0_0 { look.insert(.hidden) }
             case 10 where name == Bytes.k_max_height:
-                if value.first == 48, value.dropFirst().allSatisfy({ !($0 >= 49 && $0 <= 57) && $0 != 46 }) { maxHeightZero = true }
+                if clean.first == 48, clean.dropFirst().allSatisfy({ !($0 >= 49 && $0 <= 57) && $0 != 46 }) { maxHeightZero = true }
             case 8 where name == Bytes.k_overflow:
-                if value == Bytes.k_hidden { overflowHidden = true }
+                if clean == Bytes.k_hidden { overflowHidden = true }
             case 9 where name == Bytes.k_font_size:
-                if value.first == 48, value.dropFirst().allSatisfy({ !($0 >= 49 && $0 <= 57) && $0 != 46 }) { look.insert(.zeroFont) }
+                if clean.first == 48, clean.dropFirst().allSatisfy({ !($0 >= 49 && $0 <= 57) && $0 != 46 }) {
+                    look.insert(.zeroFont)
+                } else if let px = parseFontSizePx(clean) {
+                    if px >= 24 { look.insert(.largeHeading); look.remove(.mediumHeading) }
+                    else if px >= 17 { look.insert(.mediumHeading); look.remove(.largeHeading) }
+                }
+            case 11 where name == Bytes.k_font_weight:
+                if clean == Bytes.k_bold || clean == Bytes.k_bolder {
+                    look.insert(.boldWeight); look.remove(.normalWeight)
+                } else if clean == Bytes.k_normal || clean == Bytes.k_lighter {
+                    look.insert(.normalWeight); look.remove(.boldWeight)
+                } else if let weight = Int(String(decoding: clean, as: UTF8.self)) {
+                    if weight >= 600 { look.insert(.boldWeight); look.remove(.normalWeight) }
+                    else if weight > 0 { look.insert(.normalWeight); look.remove(.boldWeight) }
+                }
             case 16 where name == Bytes.k_background_image:
-                if value.starts(with: Bytes.k_url) { look.insert(.backgroundImage) }
+                if clean.starts(with: Bytes.k_url) { look.insert(.backgroundImage) }
+            case 10 where name == Bytes.k_background, 16 where name == Bytes.k_background_color, 7 where name == Bytes.k_padding:
+                hasPillDecoration = true
+            case 13 where name == Bytes.k_border_radius:
+                hasPillDecoration = true
+                if hasPositiveWidth(clean) { hasRadius = true }
+            case 10 where name == Bytes.k_text_align:
+                if clean == Bytes.k_center { centeredText = true }
+            case 6 where name == Bytes.k_border:
+                let state = shorthandBorderState(clean)
+                if state.clears {
+                    boxShorthand = false; topShorthand = false; bottomShorthand = false
+                    boxWidth = false; topWidth = false; bottomWidth = false
+                } else if state.visible {
+                    boxShorthand = true
+                }
+            case 10 where name == Bytes.k_border_top:
+                let state = shorthandBorderState(clean)
+                if state.clears { topShorthand = false; topWidth = false }
+                else if state.visible { topShorthand = true }
+            case 13 where name == Bytes.k_border_bottom:
+                let state = shorthandBorderState(clean)
+                if state.clears { bottomShorthand = false; bottomWidth = false }
+                else if state.visible { bottomShorthand = true }
+            case 12 where name == Bytes.k_border_width:
+                let positive = hasPositiveWidth(clean)
+                boxWidth = positive
+                if !positive { topWidth = false; bottomWidth = false }
+            case 16 where name == Bytes.k_border_top_width:
+                topWidth = hasPositiveWidth(clean)
             case 19 where name == Bytes.k_border_bottom_width:
-                bottomWidth = value.first.map { (49...57).contains($0) } == true
+                bottomWidth = hasPositiveWidth(clean)
             case 12 where name == Bytes.k_border_style:
-                solidBorder = value == Bytes.k_solid
+                borderStyleVisible = isVisibleBorderStyle(clean)
+            case 16 where name == Bytes.k_border_top_style:
+                topStyleOverride = isVisibleBorderStyle(clean)
+            case 19 where name == Bytes.k_border_bottom_style:
+                bottomStyleOverride = isVisibleBorderStyle(clean)
             case 5 where name == Bytes.k_float:
-                if value == Bytes.k_left || value == Bytes.k_right { look.insert(.sideBySide) }
+                if clean == Bytes.k_left || clean == Bytes.k_right { look.insert(.sideBySide) }
             default: break
             }
         }
@@ -978,7 +1106,14 @@ enum MailHTMLPreparer {
         }
         finish()
         if maxHeightZero && overflowHidden { look.insert(.hidden) }
-        if bottomWidth && solidBorder { look.insert(.sectionRule) }
+        let topVisible = topShorthand || (topWidth && (topStyleOverride ?? borderStyleVisible))
+        let bottomVisible = bottomShorthand || (bottomWidth && (bottomStyleOverride ?? borderStyleVisible))
+        let boxVisible = boxShorthand || (boxWidth && borderStyleVisible)
+        if topVisible { look.insert(.topRule) }
+        if bottomVisible { look.insert(.bottomRule) }
+        if boxVisible { look.insert(.boxRule) }
+        if look.contains(.inlineBlock) && hasPillDecoration { look.insert(.pill) }
+        if hasRadius && centeredText { look.insert(.monogramBox) }
         return look
     }
 
@@ -1010,7 +1145,10 @@ enum MailHTMLPreparer {
     private static let trackerPaths: [StaticString] = ["/open", "/o/", "/e/o", "pixel", "beacon", "/track", "/imp/", "impression", "spacer", "blank.gif", "clear.gif", "transparent.gif"]
 
     private static func pixels(_ value: String) -> Int? {
-        let text = value.trimmingCharacters(in: .whitespaces).lowercased()
+        var text = value.trimmingCharacters(in: .whitespaces).lowercased()
+        if text.hasSuffix("!important") {
+            text = String(text.dropLast("!important".count)).trimmingCharacters(in: .whitespaces)
+        }
         let digits = text.hasSuffix("px") ? String(text.dropLast(2)) : text
         guard let number = Double(digits), number >= 0, number < 10_000 else { return nil }
         return Int(number.rounded())
@@ -1059,9 +1197,164 @@ enum MailHTMLPreparer {
     static let maximumTableRows = 40
     static let maximumTableColumns = 8
     private static let layoutInCell: Set<String> = ["table", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "hr"]
+    private static let forbiddenInCompactCell: Set<String> = ["ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "hr"]
     private static let longestCell = 300
 
     private static func elements(_ node: Node) -> [Element] { node.getChildNodes().compactMap { $0 as? Element } }
+
+    private static func isDecorativeOrSpacerImage(_ element: Element) -> Bool {
+        var width = (try? element.attr("width")).flatMap(pixels)
+        var height = (try? element.attr("height")).flatMap(pixels)
+        if width == nil || height == nil, let style = try? element.attr(Bytes.k_style), !style.isEmpty {
+            let declared = declaredSize(style)
+            width = width ?? declared.width
+            height = height ?? declared.height
+        }
+        if let width, width <= 3 { return true }
+        if let height, height <= 3 { return true }
+        let alt = collapse((try? element.attr("alt")) ?? "").trimmingCharacters(in: .whitespaces)
+        if (try? element.attr("aria-hidden")) == "true" && alt.isEmpty { return true }
+        if alt.isEmpty, let side = width ?? height, let other = height ?? width, side <= 32, other <= 32 { return true }
+        return false
+    }
+
+    private static func isEmptyOrSpacerCell(_ cell: Element, needs: DocNeeds) -> Bool {
+        var count = 0
+        var stack: [Node] = cell.getChildNodes()
+        while let node = stack.popLast() {
+            count += 1
+            guard count <= 128 else { return false }
+            if let text = node as? TextNode {
+                for scalar in text.getWholeText().unicodeScalars where !isSpace(scalar.value) && !isInvisible(scalar.value) {
+                    return false
+                }
+            } else if let element = node as? Element {
+                let tag = element.tagNameNormal()
+                if look(of: element, tag: tag, needs: needs).contains(.hidden) { continue }
+                if tag == "img" {
+                    guard isDecorativeOrSpacerImage(element) else { return false }
+                    continue
+                }
+                if tag == "script" || tag == "style" { continue }
+                stack.append(contentsOf: element.getChildNodes())
+            }
+        }
+        return true
+    }
+
+    private static func isCompactMicroTable(_ table: Element, needs: DocNeeds) -> Bool {
+        guard let rows = ownRows(table, needs: needs), !rows.isEmpty else { return true }
+        var textRows = 0
+        for row in rows {
+            var textCols = 0
+            for cell in elements(row) {
+                let tag = cell.tagNameNormal()
+                guard tag == "td" || tag == "th" else { continue }
+                if look(of: cell, tag: tag, needs: needs).contains(.hidden) { continue }
+                if !isEmptyOrSpacerCell(cell, needs: needs) {
+                    textCols += 1
+                    if textCols > 1 { return false }
+                }
+            }
+            if textCols > 0 {
+                textRows += 1
+                if textRows > 2 { return false }
+            }
+        }
+        return true
+    }
+
+    private static func compactDataCellLength(_ cell: Element, needs: DocNeeds, allowMicroTables: Bool, allowImages: Bool = false) -> Int? {
+        var length = 0, visited = 0, stack: [Node] = cell.getChildNodes()
+        while let node = stack.popLast() {
+            visited += 1
+            guard visited <= 128 else { return nil }
+            if let text = node as? TextNode {
+                for scalar in text.getWholeText().unicodeScalars where !isSpace(scalar.value) && !isInvisible(scalar.value) {
+                    length += 1
+                }
+                guard length <= longestCell else { return nil }
+            } else if let element = node as? Element {
+                let tag = element.tagNameNormal()
+                if look(of: element, tag: tag, needs: needs).contains(.hidden) { continue }
+                if tag == "script" || tag == "style" { continue }
+                if tag == "img" {
+                    guard allowImages || isDecorativeOrSpacerImage(element) else { return nil }
+                    continue
+                }
+                if tag == "table" {
+                    guard allowMicroTables, isCompactMicroTable(element, needs: needs) else { return nil }
+                } else if forbiddenInCompactCell.contains(tag) {
+                    return nil
+                }
+                stack.append(contentsOf: element.getChildNodes())
+            }
+        }
+        return length
+    }
+
+    private static func wrapperRowCells(_ row: Element, needs: DocNeeds) -> [TableCell]? {
+        let visibleCells = elements(row).filter {
+            let tag = $0.tagNameNormal()
+            return (tag == "td" || tag == "th") && !look(of: $0, tag: tag, needs: needs).contains(.hidden)
+        }
+        guard visibleCells.count == 1 else { return nil }
+        let wrapper = visibleCells[0]
+        if needs.span {
+            for key in ["rowspan", "colspan"] where (Int((try? wrapper.attr(key)) ?? "1") ?? 1) > 1 { return nil }
+        }
+        var innerTable: Element?
+        for node in wrapper.getChildNodes() {
+            if let text = node as? TextNode {
+                if text.getWholeText().unicodeScalars.contains(where: { !isSpace($0.value) && !isInvisible($0.value) }) { return nil }
+            } else if let element = node as? Element {
+                let tag = element.tagNameNormal()
+                if look(of: element, tag: tag, needs: needs).contains(.hidden) || tag == "style" || tag == "script" { continue }
+                guard tag == "table", innerTable == nil else { return nil }
+                innerTable = element
+            }
+        }
+        guard let innerTable else { return nil }
+        for child in elements(innerTable) where child.tagNameNormal() == "caption" { return nil }
+        guard let innerRows = ownRows(innerTable, needs: needs), innerRows.count == 1 else { return nil }
+        let rawCells = elements(innerRows[0]).filter {
+            let tag = $0.tagNameNormal()
+            return (tag == "td" || tag == "th") && !look(of: $0, tag: tag, needs: needs).contains(.hidden)
+        }
+        guard (2...maximumTableColumns).contains(rawCells.count) else { return nil }
+        var kept: [TableCell] = []
+        var filled = 0
+        for cell in rawCells {
+            if needs.span {
+                for key in ["rowspan", "colspan"] where (Int((try? cell.attr(key)) ?? "1") ?? 1) > 1 { return nil }
+            }
+            if isEmptyOrSpacerCell(cell, needs: needs) { continue }
+            guard let length = compactDataCellLength(cell, needs: needs, allowMicroTables: true) else { return nil }
+            if length > 0 { filled += 1 }
+            kept.append(TableCell(element: cell, header: cell.tagNameNormal() == "th", span: 1))
+        }
+        guard (2...maximumTableColumns).contains(kept.count), filled >= 2 else { return nil }
+        return kept
+    }
+
+    private static func wrapperRowGrid(_ row: Element, needs: DocNeeds) -> (rows: [[TableCell]], columns: Int, consumed: [Element])? {
+        var parent = row.parent()
+        while let current = parent, current.tagNameNormal() != "table" { parent = current.parent() }
+        guard let table = parent, let allRows = ownRows(table, needs: needs),
+              let startIndex = allRows.firstIndex(where: { $0 === row }) else { return nil }
+        guard let firstCells = wrapperRowCells(row, needs: needs) else { return nil }
+        let columnCount = firstCells.count
+        var rows: [[TableCell]] = [firstCells]
+        var consumed: [Element] = [row]
+        for candidate in allRows[(startIndex + 1)...] {
+            guard rows.count < maximumTableRows else { break }
+            guard let cells = wrapperRowCells(candidate, needs: needs), cells.count == columnCount else { break }
+            rows.append(cells)
+            consumed.append(candidate)
+        }
+        guard rows.count >= 2 else { return nil }
+        return (rows, columnCount, consumed)
+    }
 
     static func tableShape(_ table: Element, needs: DocNeeds) -> (rows: [[TableCell]], columns: Int)? {
         var trs: [Element] = []
@@ -1080,16 +1373,7 @@ enum MailHTMLPreparer {
             for cell in elements(tr) {
                 let tag = cell.tagNameNormal()
                 guard tag == "td" || tag == "th" else { continue }
-                var length = 0, stack: [Node] = cell.getChildNodes()
-                while let node = stack.popLast() {
-                    if let text = node as? TextNode {
-                        for scalar in text.getWholeText().unicodeScalars where !isSpace(scalar.value) && !isInvisible(scalar.value) { length += 1 }
-                        guard length <= longestCell else { return nil }
-                    } else if let element = node as? Element {
-                        guard !layoutInCell.contains(element.tagNameNormal()) else { return nil }
-                        stack.append(contentsOf: element.getChildNodes())
-                    }
-                }
+                guard let length = compactDataCellLength(cell, needs: needs, allowMicroTables: true, allowImages: true) else { return nil }
                 cells += 1
                 if length > 0 { filled += 1; rowFilled += 1 }
                 row.append((cell, tag == "th"))
@@ -1120,15 +1404,32 @@ enum MailHTMLPreparer {
         return (rows, columns)
     }
 
+    private static func isSquareMonogram(_ element: Element, traits: Look) -> Bool {
+        guard traits.contains(.monogramBox) else { return false }
+        var width = (try? element.attr("width")).flatMap(pixels)
+        var height = (try? element.attr("height")).flatMap(pixels)
+        if width == nil || height == nil, let style = try? element.attr(Bytes.k_style), !style.isEmpty {
+            let declared = declaredSize(style)
+            width = width ?? declared.width
+            height = height ?? declared.height
+        }
+        guard let width, let height, (24...56).contains(width), abs(width - height) <= 4 else { return false }
+        let raw = collapse((try? element.text()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (1...2).contains(raw.count) && raw.allSatisfy { $0.isASCII && $0.isUppercase }
+    }
+
     private static func compactRowCells(_ row: Element, needs: DocNeeds, allowingHeadings: Bool = false) -> [Element]? {
         let cells = elements(row).filter { ["td", "th"].contains($0.tagNameNormal()) }
         guard (2...maximumTableColumns).contains(cells.count) else { return nil }
         var kept: [Element] = []
         for cell in cells {
-            if look(of: cell, tag: cell.tagNameNormal(), needs: needs).contains(.hidden) { continue }
+            let cellTag = cell.tagNameNormal()
+            let cellTraits = look(of: cell, tag: cellTag, needs: needs)
+            if cellTraits.contains(.hidden) || (cellTag == "td" && isSquareMonogram(cell, traits: cellTraits)) { continue }
             if needs.span {
                 for key in ["rowspan", "colspan"] where (Int((try? cell.attr(key)) ?? "1") ?? 1) > 1 { return nil }
             }
+            if isEmptyOrSpacerCell(cell, needs: needs) { continue }
             var length = 0, count = 0, nodes = cell.getChildNodes()
             while let node = nodes.popLast() {
                 count += 1
@@ -1138,25 +1439,17 @@ enum MailHTMLPreparer {
                     guard length <= 120 else { return nil }
                 } else if let element = node as? Element {
                     let tag = element.tagNameNormal()
+                    if look(of: element, tag: tag, needs: needs).contains(.hidden) { continue }
+                    if tag == "img" {
+                        guard isDecorativeOrSpacerImage(element) else { return nil }
+                        continue
+                    }
                     if tag == "table" {
-                        guard !allowingHeadings else { return nil }
-                        var rows = 0, columns = 0, visited = 0, descendants = element.getChildNodes()
-                        while let child = descendants.popLast() {
-                            visited += 1
-                            guard visited <= 128 else { return nil }
-                            if let child = child as? Element {
-                                let name = child.tagNameNormal()
-                                if name == "tr" { rows += 1 }
-                                if name == "td" || name == "th" { columns += 1 }
-                                descendants.append(contentsOf: child.getChildNodes())
-                            }
-                            if rows > 1 || columns > 1 { return nil }
-                        }
-                        guard rows == 1, columns == 1 else { return nil }
+                        guard !allowingHeadings, isCompactMicroTable(element, needs: needs) else { return nil }
                     }
                     let allowedHeading = allowingHeadings && panelHeadings.contains(tag)
                     guard (!layoutInCell.contains(tag) || tag == "table" || allowedHeading),
-                          tag != "img", tag != "br", tag != "script", tag != "style" else { return nil }
+                          tag != "br", tag != "script", tag != "style" else { return nil }
                     nodes.append(contentsOf: element.getChildNodes())
                 }
             }
@@ -1291,15 +1584,16 @@ enum MailHTMLPreparer {
         return out
     }
 
-    static func compactLinkedMetricCards(_ blocks: [MailTextBlock]) -> [MailTextBlock] {
-        func startsNumericValue(_ text: String) -> Bool {
-            guard let first = text.first else { return false }
-            if first.isASCII && first.isNumber { return true }
-            if "+-$€£~<>".contains(first) {
-                return text.dropFirst().contains { $0.isASCII && $0.isNumber }
-            }
-            return false
+    private static func startsNumericValue(_ text: String) -> Bool {
+        guard let first = text.first else { return false }
+        if first.isASCII && first.isNumber { return true }
+        if "+-$€£~<>".contains(first) {
+            return text.dropFirst().contains { $0.isASCII && $0.isNumber }
         }
+        return false
+    }
+
+    static func compactLinkedMetricCards(_ blocks: [MailTextBlock]) -> [MailTextBlock] {
         func singleLineParagraph(_ index: Int) -> (text: String, link: URL, runs: [MailTextRun])? {
             guard blocks.indices.contains(index), case .paragraph = blocks[index].kind else { return nil }
             let runs = blocks[index].runs
@@ -1360,11 +1654,13 @@ enum MailHTMLPreparer {
                 let run = blocks[index].runs[runIndex]
                 guard let link = run.link else { continue }
                 let length = run.text.utf8.count
-                guard length >= 24 else { continue }
                 let wholeParagraph = blocks[index].runs.count == 1
                 let host = link.host?.lowercased()
                 func hasLabel(_ block: MailTextBlock, maxLength: Int = 50, requireBold: Bool = false) -> Bool {
-                    guard case .paragraph = block.kind else { return false }
+                    switch block.kind {
+                    case .paragraph, .heading: break
+                    default: return false
+                    }
                     return block.runs.contains { label in
                         guard let labelLink = label.link else { return false }
                         let sameDestination = labelLink == link
@@ -1381,12 +1677,22 @@ enum MailHTMLPreparer {
                     let after = blocks[(index + 1)..<min(blocks.count, index + 6)].prefix { $0.kind != .rule }
                     hasAlternative = before.contains { hasLabel($0) } || after.contains { hasLabel($0) }
                 } else if index > 0 {
-                    let previous = blocks[index - 1]
-                    let exactLinkMatch = previous.runs.first?.link == link
-                    let trackedSubtitleMatch = run.style.contains(.italic)
-                    hasAlternative = wholeParagraph && previous.runs.count == 1
-                        && (exactLinkMatch || trackedSubtitleMatch)
-                        && hasLabel(previous, maxLength: exactLinkMatch ? min(40, length / 2) : 50, requireBold: !exactLinkMatch)
+                    let previous = out[index - 1]
+                    let exactNearby = wholeParagraph && !run.style.contains(.bold) && length >= 4
+                        && out[max(0, index - 3)..<index].reversed().prefix { $0.kind != .rule }.contains { candidate in
+                            candidate.runs.count == 1 && candidate.runs[0].link == link
+                                && hasLabel(candidate, maxLength: 60, requireBold: false)
+                        }
+                    if exactNearby {
+                        hasAlternative = true
+                    } else if length >= 24 {
+                        let trackedSubtitleMatch = run.style.contains(.italic)
+                        hasAlternative = wholeParagraph && previous.runs.count == 1
+                            && trackedSubtitleMatch
+                            && hasLabel(previous, maxLength: 50, requireBold: true)
+                    } else {
+                        hasAlternative = false
+                    }
                 } else { hasAlternative = false }
                 if hasAlternative { out[index].runs[runIndex].link = nil }
             }
@@ -1469,21 +1775,36 @@ enum MailHTMLPreparer {
         var atStart = true
         for var run in runs {
             if run.text == "\n" {
-                while let last = cleaned.last, last.text == " " { cleaned.removeLast() }
+                while let last = cleaned.last, last.text == " " || last.text == cellSeparator || last.text == " · " { cleaned.removeLast() }
                 if !atStart { cleaned.append(run) }
                 atStart = true
                 continue
             }
+            if run.text == cellSeparator {
+                while let last = cleaned.last, last.text == " " { cleaned.removeLast() }
+                if var last = cleaned.last, last.text.hasSuffix(" ") {
+                    while last.text.hasSuffix(" ") { last.text.removeLast() }
+                    if last.text.isEmpty { cleaned.removeLast() } else { cleaned[cleaned.count - 1] = last }
+                }
+                if atStart || cleaned.last?.text.hasSuffix(cellSeparator) == true { continue }
+                cleaned.append(run)
+                continue
+            }
             if atStart {
                 if run.text.hasPrefix(" ") { run.text = String(run.text.drop(while: { $0 == " " })) }
+            } else if run.text.hasPrefix(" "), let last = cleaned.last,
+                      last.text.hasSuffix(" ") || last.text.hasSuffix("\n") || last.text.hasSuffix(cellSeparator) {
+                run.text = String(run.text.drop(while: { $0 == " " }))
             }
-            else if run.text.hasPrefix(" "), let last = cleaned.last, last.text.hasSuffix(" ") || last.text.hasSuffix("\n") { run.text = String(run.text.dropFirst()) }
             if run.text.isEmpty { continue }
             atStart = false
             cleaned.append(run)
         }
-        while let last = cleaned.last, last.text.allSatisfy(\.isWhitespace) { cleaned.removeLast() }
-        if var last = cleaned.last, last.text.last?.isWhitespace == true { while last.text.last?.isWhitespace == true { last.text.removeLast() }; cleaned[cleaned.count - 1] = last }
+        while let last = cleaned.last, last.text.allSatisfy(\.isWhitespace) || last.text == " · " { cleaned.removeLast() }
+        if var last = cleaned.last, last.text.last?.isWhitespace == true {
+            while last.text.last?.isWhitespace == true { last.text.removeLast() }
+            cleaned[cleaned.count - 1] = last
+        }
         return cleaned.contains(where: { !$0.text.isEmpty }) ? cleaned : []
     }
 
@@ -1735,9 +2056,15 @@ enum MailHTMLPreparer {
             recordBlock(MailTextBlock(kind: .picture(picture), runs: []))
         }
 
+        struct SectionRule {
+            let start: Int
+            let top: Bool
+            let bottom: Bool
+        }
+
         enum Step {
             case enter(Node, MailTextStyle, URL?, Int, Bool, Int)
-            case finish(String, MailTextBlock.Kind, Int?, Bool)
+            case finish(String, MailTextBlock.Kind, SectionRule?, Bool)
             case restore(Bool, Bool?)
         }
 
@@ -1753,21 +2080,54 @@ enum MailHTMLPreparer {
                         paragraphDepth -= 1
                         paragraphHadBreak = paragraphBreak
                     }
-                case let .finish(tag, previous, sectionStart, isBlock):
-                    if let sectionStart, blocks.count >= sectionStart + 2 {
-                        flush()
-                        if blocks.count >= sectionStart + 3, blocks.last?.kind != .rule {
-                            blocks.append(MailTextBlock(kind: .rule, runs: []))
-                        }
-                    }
+                case let .finish(tag, previous, section, isBlock):
                     if isBlock {
                         flush()
                         kind = previous
                         if tag == "li" { pendingItem = nil }
                         if tag == "ul" || tag == "ol" { _ = lists.popLast() }
+                    } else if section != nil {
+                        flush()
+                    }
+                    if let section {
+                        let emitted = blocks.count - section.start
+                        if section.top, emitted >= 2, section.start > 0, blocks[section.start - 1].kind != .rule {
+                            blocks.insert(MailTextBlock(kind: .rule, runs: []), at: section.start)
+                        }
+                        if section.bottom, emitted >= 3, blocks.last?.kind != .rule {
+                            blocks.append(MailTextBlock(kind: .rule, runs: []))
+                        }
                     }
                 }
             }
+        }
+
+        func promotedLeafHeadingLevel(_ element: Element, tag: String, traits: Look) -> Int? {
+            guard (tag == "div" || tag == "p" || tag == "td"),
+                  traits.contains(.boldWeight),
+                  traits.contains(.largeHeading) || traits.contains(.mediumHeading) else { return nil }
+            var text = ""
+            var stack: [Node] = element.getChildNodes().reversed()
+            var count = 0
+            while let node = stack.popLast() {
+                count += 1
+                guard count <= 32 else { return nil }
+                if let textNode = node as? TextNode {
+                    text += textNode.getWholeText()
+                    if text.utf8.count > 160 { return nil }
+                } else if let child = node as? Element {
+                    let childTag = child.tagNameNormal()
+                    if blockTags.contains(childTag) || childTag == "td" || childTag == "th" || childTag == "a" || childTag == "img" {
+                        return nil
+                    }
+                    stack.append(contentsOf: child.getChildNodes().reversed())
+                }
+            }
+            let collapsed = collapse(text).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (3...120).contains(collapsed.utf8.count),
+                  collapsed.contains(where: \.isLetter),
+                  !startsNumericValue(collapsed) else { return nil }
+            return traits.contains(.largeHeading) ? 2 : 3
         }
 
         func enter(_ node: Node, style: MailTextStyle, link: URL?, quote: Int, pre: Bool,
@@ -1789,8 +2149,21 @@ enum MailHTMLPreparer {
             let tag = element.tagNameNormal()
             let traits = look(of: element, tag: tag, needs: needs)
             if traits.contains(.hidden) { return }
-            let sectionStart = tag == "td" && traits.contains(.sectionRule) && !inCell && !pre && quote == 0 && !outlookQuote
-                ? blocks.count : nil
+            if tag == "td", !pre, quote == 0, !outlookQuote, isSquareMonogram(element, traits: traits) {
+                return
+            }
+            let startsReplyQuote = traits.contains(.outlookReply)
+                || (!outlookQuote && quote == 0 && (!blocks.isEmpty || hasVisible) && isInlineReplyDividerElement(element, tag: tag))
+            let sectionTags = tag == "td" || tag == "div" || tag == "table" || tag == "section" || tag == "article"
+            let hasTopRule = traits.contains(.topRule)
+            let hasBottomRule = traits.contains(.bottomRule) || traits.contains(.boxRule)
+            let sectionRule: SectionRule?
+            if sectionTags, (hasTopRule || hasBottomRule), !inCell, !pre, quote == 0, !outlookQuote, !startsReplyQuote {
+                if hasTopRule { flush() }
+                sectionRule = SectionRule(start: blocks.count, top: hasTopRule, bottom: hasBottomRule)
+            } else {
+                sectionRule = nil
+            }
             if tag == "td", traits.contains(.backgroundImage), quote == 0, !outlookQuote, !inCell, !pre,
                let alternate = backgroundAlternate(in: element),
                let image = picture(of: alternate.image, link: link, counts: &counts) {
@@ -1799,6 +2172,14 @@ enum MailHTMLPreparer {
             }
             if tag == "table", quote == 0, !outlookQuote, !inCell, !pre, let found = try table(element, depth: depth) {
                 flush()
+                appendBlocks(found)
+                return
+            }
+            if tag == "tr", quote == 0, !outlookQuote, !inCell, !pre, lists.isEmpty,
+               let grid = wrapperRowGrid(element, needs: needs),
+               let found = try renderTable(rows: grid.rows, columns: grid.columns, depth: depth) {
+                flush()
+                for consumed in grid.consumed { emittedRecords.insert(ObjectIdentifier(consumed)) }
                 appendBlocks(found)
                 return
             }
@@ -1865,8 +2246,6 @@ enum MailHTMLPreparer {
                 return
             }
             let previous = kind
-            let startsReplyQuote = traits.contains(.outlookReply)
-                || (!outlookQuote && quote == 0 && (!blocks.isEmpty || hasVisible) && isInlineReplyDividerElement(element, tag: tag))
             let enteredParagraph = preserveBlankLines && tag == "p" && quote == 0 && !outlookQuote && !startsReplyQuote && !inCell && lists.isEmpty
             let previousParagraphHadBreak = paragraphHadBreak
             if enteredParagraph {
@@ -1877,9 +2256,6 @@ enum MailHTMLPreparer {
                 paragraphDepth += 1
                 paragraphHadBreak = false
             }
-            let sideBySide = traits.contains(.sideBySide)
-            let isBlock = blockTags.contains(tag) || (traits.contains(.block) && !sideBySide)
-            if sideBySide, hasVisible { append(cellSeparator, style: [], link: nil) }
             var quote = quote
             let isAttribution = traits.contains(.quoteHeader)
             let enteredSignature = traits.contains(.signature)
@@ -1905,6 +2281,25 @@ enum MailHTMLPreparer {
                 emitPicture(picture)
                 return
             }
+            let sideBySide = traits.contains(.sideBySide)
+            let isPillSpan = tag == "span" && traits.contains(.pill) && link == nil
+            let isBlock = blockTags.contains(tag) || (traits.contains(.block) && !sideBySide && !traits.contains(.inlineBlock))
+            if sideBySide, hasVisible {
+                append(cellSeparator, style: [], link: nil)
+            } else if isPillSpan, hasVisible {
+                while let last = runs.last, last.text == " " { runs.removeLast() }
+                if var last = runs.last, last.text.hasSuffix(" ") {
+                    while last.text.hasSuffix(" ") { last.text.removeLast() }
+                    if last.text.isEmpty { runs.removeLast() } else { runs[runs.count - 1] = last }
+                }
+                if runs.last?.text.hasSuffix(cellSeparator) != true && runs.last?.text.hasSuffix(" · ") != true {
+                    append(" · ", style: [], link: nil)
+                }
+            } else if tag == "a", traits.contains(.inlineBlock), hasVisible,
+                      let lastChar = runs.last?.text.last,
+                      !lastChar.isWhitespace && lastChar != "·" && lastChar != "|" {
+                append(" ", style: [], link: nil)
+            }
             if isBlock {
                 flush()
                 if tag == "blockquote" { quote += 1 }
@@ -1912,6 +2307,8 @@ enum MailHTMLPreparer {
             } else if isAttribution { quote = max(quote, 1) }
             let inQuote = quote > 0 || outlookQuote
             let quotedKind = MailTextBlock.Kind.quote(depth: min(5, max(1, quote)))
+            let promotedHeading = (!inQuote && !inCell && !pre && lists.isEmpty && !startsReplyQuote)
+                ? promotedLeafHeadingLevel(element, tag: tag, traits: traits) : nil
             if isBlock {
                 if tag == "blockquote" || isAttribution { kind = quotedKind }
                 else if tag == "pre" { kind = inQuote ? quotedKind : .preformatted }
@@ -1925,6 +2322,9 @@ enum MailHTMLPreparer {
                 else if tag.count == 2 && tag.hasPrefix("h"), let level = Int(tag.dropFirst()), level >= 1, level <= 6 {
                     kind = inQuote ? quotedKind : .heading(level: level)
                 }
+                else if let level = promotedHeading {
+                    kind = .heading(level: level)
+                }
                 else if tag == "ul" || tag == "ol" {
                     var start = 0
                     if tag == "ol", let s = try? element.attr("start"), let n = Int(s) { start = n - 1 }
@@ -1932,6 +2332,9 @@ enum MailHTMLPreparer {
                     kind = inQuote ? quotedKind : .paragraph
                 }
                 else { kind = inQuote ? quotedKind : .paragraph }
+            } else if let level = promotedHeading {
+                flush()
+                kind = .heading(level: level)
             }
             var nextStyle = style
             switch tag {
@@ -1943,7 +2346,9 @@ enum MailHTMLPreparer {
             case "th": nextStyle.insert(.bold)
             default: break
             }
-            if tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" {
+            if traits.contains(.boldWeight) { nextStyle.insert(.bold) }
+            else if traits.contains(.normalWeight) { nextStyle.remove(.bold) }
+            if tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" || promotedHeading != nil {
                 nextStyle = inQuote ? style.union(.bold) : style
             }
             var nextLink = link
@@ -1979,9 +2384,15 @@ enum MailHTMLPreparer {
                       element.getChildNodes().contains(where: { ($0 as? TextNode)?.getWholeText().contains("\u{00A0}") == true }) {
                 recordBlock(MailTextBlock(kind: .paragraph, runs: []))
             }
-            if tag == "td" || tag == "th", hasVisible, runs.last?.text.hasSuffix(cellSeparator) != true { append(cellSeparator, style: [], link: nil) }
-            if isBlock || sectionStart != nil {
-                steps.append(.finish(tag, previous, sectionStart, isBlock))
+            if tag == "td" || tag == "th", hasVisible {
+                while let last = runs.last, last.text == " " { runs.removeLast() }
+                if runs.last?.text.hasSuffix(cellSeparator) != true {
+                    append(cellSeparator, style: [], link: nil)
+                }
+            }
+            let restoresBlock = isBlock || promotedHeading != nil
+            if restoresBlock || sectionRule != nil {
+                steps.append(.finish(tag, previous, sectionRule, restoresBlock))
             }
             for child in element.getChildNodes().reversed() {
                 steps.append(.enter(child, nextStyle, nextLink, quote, pre || tag == "pre", depth + 1))
@@ -2037,19 +2448,23 @@ enum MailHTMLPreparer {
 
         func table(_ element: Element, depth: Int) throws -> [MailTextBlock]? {
             guard let shape = tableShape(element, needs: needs) else { return nil }
+            return try renderTable(rows: shape.rows, columns: shape.columns, depth: depth)
+        }
+
+        func renderTable(rows rawRows: [[TableCell]], columns: Int, depth: Int) throws -> [MailTextBlock]? {
             var grid: [[MailTable.Cell]] = []
-            for row in shape.rows {
+            for row in rawRows {
                 var cells: [MailTable.Cell] = []
                 for cell in row {
                     let runs = try cellRuns(cell.element, depth: depth)
                     cells.append(MailTable.Cell(runs: runs, header: cell.header))
                     for _ in 1..<max(1, cell.span) { cells.append(MailTable.Cell(runs: [], header: cell.header)) }
                 }
-                while cells.count < shape.columns { cells.append(MailTable.Cell(runs: [])) }
-                grid.append(Array(cells.prefix(shape.columns)))
+                while cells.count < columns { cells.append(MailTable.Cell(runs: [])) }
+                grid.append(Array(cells.prefix(columns)))
             }
             let words = grid.map { row in row.map { MailHTMLPreparer.plainText($0.runs).trimmingCharacters(in: .whitespaces) } }
-            let used = (0..<shape.columns).filter { column in words.contains { !$0[column].isEmpty } }
+            let used = (0..<columns).filter { column in words.contains { !$0[column].isEmpty } }
             let kept = grid.indices.filter { row in used.contains { !words[row][$0].isEmpty } }
             guard used.count >= 2, !kept.isEmpty else { return nil }
             grid = kept.map { row in used.map { grid[row][$0] } }
@@ -2060,12 +2475,59 @@ enum MailHTMLPreparer {
                     return MailTextBlock(kind: .item(ordered: number != nil, depth: 0, number: number), runs: row[1].runs)
                 }
             }
+            if !grid[0].contains(where: \.header), grid.count >= 2 {
+                func cellIsBold(_ cell: MailTable.Cell) -> Bool {
+                    let visible = cell.runs.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    return !visible.isEmpty && visible.allSatisfy { $0.style.contains(.bold) }
+                }
+                let firstRowBold = grid[0].enumerated().allSatisfy { index, cell in
+                    shown[0][index].isEmpty || cellIsBold(cell)
+                }
+                if firstRowBold {
+                    let shouldMarkHeader: Bool
+                    if grid.count >= 3 {
+                        let nonBoldRest = grid.dropFirst().flatMap { $0 }.filter { cell in
+                            let visible = cell.runs.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                            return !visible.isEmpty && !visible.allSatisfy { $0.style.contains(.bold) }
+                        }.count
+                        let totalRest = grid.dropFirst().flatMap { $0 }.filter { cell in
+                            cell.runs.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                        }.count
+                        shouldMarkHeader = totalRest > 0 && nonBoldRest * 2 >= totalRest
+                    } else {
+                        let labelsAreText = shown[0].allSatisfy { !$0.isEmpty && !startsNumericValue($0) }
+                        let valuesHaveDigits = shown[1].allSatisfy { $0.utf8.contains(where: { $0 >= 48 && $0 <= 57 }) }
+                        shouldMarkHeader = labelsAreText && valuesHaveDigits
+                    }
+                    if shouldMarkHeader {
+                        for index in grid[0].indices { grid[0][index].header = true }
+                    }
+                }
+            }
             if used.count >= 4, grid.count >= 2,
                grid[0].allSatisfy(\.header), shown[0].allSatisfy({ !$0.isEmpty }),
                grid.dropFirst().allSatisfy({ $0.allSatisfy { !$0.header } }),
                shown[1].allSatisfy({ !$0.isEmpty }),
-               kept.prefix(2).allSatisfy({ shape.rows[$0].allSatisfy { $0.span == 1 } }),
+               kept.prefix(2).allSatisfy({ rawRows[$0].allSatisfy { $0.span == 1 } }),
                shown.dropFirst(2).allSatisfy({ !$0[0].isEmpty && $0.dropFirst().allSatisfy(\.isEmpty) }) {
+                let isCompactKPI = grid.count == 2
+                    && shown[1].allSatisfy { $0.utf8.count <= 48 && $0.utf8.contains(where: { $0 >= 48 && $0 <= 57 }) }
+                if isCompactKPI {
+                    return zip(grid[0], grid[1]).map { label, value in
+                        let bold = label.runs.map { run in
+                            MailTextRun(text: run.text, style: run.style.union(.bold), link: run.link)
+                        }
+                        var merged = bold + [MailTextRun(text: cellSeparator, link: nil)]
+                        for run in value.runs {
+                            if run.text == "\n" {
+                                merged.append(MailTextRun(text: "\u{2003}", link: nil))
+                            } else {
+                                merged.append(run)
+                            }
+                        }
+                        return MailTextBlock(kind: .item(ordered: false, depth: 0, number: nil), runs: merged)
+                    }
+                }
                 let fields = zip(grid[0], grid[1]).map { label, value in
                     let bold = label.runs.map { run in
                         MailTextRun(text: run.text, style: run.style.union(.bold), link: run.link)
@@ -2095,13 +2557,34 @@ enum MailHTMLPreparer {
         return (text, pictures, seenQuote && !nonSignatureAfterLastQuote)
     }
 
+    private static func cleanRules(_ blocks: [MailTextBlock]) -> [MailTextBlock] {
+        var out: [MailTextBlock] = []
+        out.reserveCapacity(blocks.count)
+        var seenSubstantive = false
+        for block in blocks {
+            if case .rule = block.kind {
+                guard seenSubstantive, out.last?.kind != .rule else { continue }
+                out.append(block)
+            } else {
+                if case .picture = block.kind {
+                } else {
+                    seenSubstantive = true
+                }
+                out.append(block)
+            }
+        }
+        while out.last?.kind == .rule { out.removeLast() }
+        return out
+    }
+
     private static func finishNative(_ blocks: [MailTextBlock], counts initial: PictureCounts) -> (MailText, PictureCounts) {
         var counts = initial
         let joined = attributionsJoinedToTheirQuotes(blocks)
         let listed = listsFromLines(joined)
         let marked = markingFinePrint(picturesWithoutRepeatedLinks(listed), counts: &counts)
         let compacted = compactLinkedMetricCards(marked)
-        return (MailText(blocks: proseWithNearbyLinks(compacted)), counts)
+        let cleaned = cleanRules(proseWithNearbyLinks(compacted))
+        return (MailText(blocks: cleaned), counts)
     }
 
     private static func attributionsJoinedToTheirQuotes(_ blocks: [MailTextBlock]) -> [MailTextBlock] {

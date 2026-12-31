@@ -38,8 +38,24 @@ final class LocalEditJournal: @unchecked Sendable {
         try? marked.setResourceValues(excluded)
         var config = GRDB.Configuration()
         config.journalMode = .wal
+        #if os(iOS)
+        config.observesSuspensionNotifications = true
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: folder.path(percentEncoded: false))
+        #endif
         config.prepareDatabase { db in try db.execute(sql: "PRAGMA wal_autocheckpoint = 0") }
         let opened = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: config)
+        #if os(iOS)
+        for suffix in ["", "-wal", "-shm"] {
+            let path = url.path(percentEncoded: false) + suffix
+            if FileManager.default.fileExists(atPath: path) {
+                try? FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: path)
+            }
+        }
+        #endif
         try Self.migrator.migrate(opened)
         lastGen = try opened.read { try Int64.fetchOne($0, sql: "SELECT MAX(gen) FROM edit") } ?? 0
         try opened.writeWithoutTransaction { _ = try $0.cachedStatement(sql: Self.noteSQL) }

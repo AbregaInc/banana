@@ -816,6 +816,12 @@ struct SettingsView: View {
                     if on { Task { await MailPushes.requestPermissionIfUndecided() } }
                 }
                 .task { MailApplication.shared.start() }
+            Picker("Default reply", selection: $settings.mailDefaultReplyAll) {
+                Text("Reply to all").tag(true)
+                Text("Reply").tag(false)
+            }
+            .id("mail.defaultReply")
+            .accessibilityIdentifier("settings.mailDefaultReply")
         }
         #if os(macOS) && BANANA_AI
         MailOvernightDraftSettingsSection(accounts: googleCalendar.accounts).id("mail.overnight")

@@ -36,11 +36,24 @@ final class PodcastCatalog: @unchecked Sendable {
         self.url = url
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var configuration = Configuration()
+        #if os(iOS)
+        configuration.observesSuspensionNotifications = true
+        #endif
         configuration.prepareDatabase { db in
             try db.execute(sql: "PRAGMA cache_size = -4096")
             try db.execute(sql: "PRAGMA synchronous = FULL")
         }
         database = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration)
+        #if os(iOS)
+        for suffix in ["", "-wal", "-shm"] {
+            let path = url.path(percentEncoded: false) + suffix
+            if FileManager.default.fileExists(atPath: path) {
+                try? FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: path)
+            }
+        }
+        #endif
         var migrations = DatabaseMigrator()
         migrations.registerMigration("paged-podcasts-v1") { db in
             try db.execute(sql: """

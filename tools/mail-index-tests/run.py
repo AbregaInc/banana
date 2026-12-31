@@ -37,22 +37,28 @@ if args.archive_input:
 out.mkdir(parents=True, exist_ok=False)
 target = out / 'Tests'
 target.mkdir()
-sources = sorted((root / 'Banana/Model/Mail').glob('*.swift')) + [
+sources = [p for p in sorted((root / 'Banana/Model/Mail').glob('*.swift')) if p.name != 'MailVoiceCandidateSelector.swift'] + [
     root / 'Banana/Model/LiveFilter.swift',
     root / 'Banana/Model/RetryPause.swift',
     root / 'Banana/Model/PowerTrace.swift',
     root / 'Banana/Model/AppSupport.swift',
     root / 'Banana/Model/PersonalContextProfile.swift',
     root / 'Shared/SnapshotPersistence.swift',
+    root / 'Shared/URLPath.swift',
     root / 'Banana/Pi/AssistantCalendarIdentity.swift',
     root / 'Banana/Pi/AssistantCalendarQuery.swift',
     root / 'Banana/Pi/AssistantFailure.swift',
     root / 'Banana/Pi/AssistantMailQuery.swift',
+    root / 'Banana/Pi/AssistantSandboxRequest.swift',
 ]
 sources += [root / 'Banana/Model/Mail/Testing/Hostile/MailHostileMessages.swift']
 sources += [root / 'Banana/Model/Mail/Testing/MailLongReaderFixture.swift',
             root / 'tools/mail-index-tests/MailBodyReplayTests.swift']
-sources += [root / 'BananaTests' / (name + '.swift') for name in ['AssistantMailQueryTests', 'MailSenderTests', 'MailAuthRulesTests', 'MailSyncProgressTests', 'MailLegacyMigrationTests', 'MailDraftDriverTests', 'MailReadBackoffTests', 'GmailMailboxSyncTests', 'MailSyncFillTests', 'MailSyncCheckpointTests', 'MailRemovalCoordinatorTests', 'GmailVerificationSyncTests', 'MailVerificationIndexTests', 'GmailReconcileSyncTests', 'MailReconcileIndexTests', 'GmailHistorySyncTests', 'MailHistoryIndexTests', 'MailRemovalRulesTests', 'MailHistoryRulesTests', 'GmailWireTests', 'MailIndexSchemaTests', 'MailIndexReaderTests', 'MailIndexWriterTests', 'MailMessageImporterTests', 'MailMIMETests', 'MailBlobStoreTests', 'MailHTMLPreparerTests', 'GmailPageLoaderTests', 'MailLiveSourceTests', 'MailLocalSearchTests', 'MailLocalSearchReference', 'MailGmailSearchTests', 'MailConversationReaderTests', 'GmailConversationLoaderTests', 'MailIntentStoreTests', 'OutboxRulesTests', 'GmailIntentDeliveryTests', 'MailActionCoordinatorTests', 'MailLabelCatalogTests']]
+if args.archive_input:
+    sources += [root / 'BananaTests/MailHTMLPreparerTests.swift',
+                root / 'tools/reports/mail-review/ArchiveReplayTests.swift']
+else:
+    sources += [root / 'BananaTests' / (name + '.swift') for name in ['AssistantMailQueryTests', 'MailSenderTests', 'MailAuthRulesTests', 'MailSyncProgressTests', 'MailLegacyMigrationTests', 'MailDraftDriverTests', 'MailReadBackoffTests', 'GmailMailboxSyncTests', 'MailSyncFillTests', 'MailSyncCheckpointTests', 'MailRemovalCoordinatorTests', 'GmailVerificationSyncTests', 'MailVerificationIndexTests', 'GmailReconcileSyncTests', 'MailReconcileIndexTests', 'GmailHistorySyncTests', 'MailHistoryIndexTests', 'MailRemovalRulesTests', 'MailHistoryRulesTests', 'GmailWireTests', 'MailIndexSchemaTests', 'MailIndexReaderTests', 'MailIndexWriterTests', 'MailMessageImporterTests', 'MailMIMETests', 'MailBlobStoreTests', 'MailHTMLPreparerTests', 'GmailPageLoaderTests', 'MailLiveSourceTests', 'MailLocalSearchTests', 'MailLocalSearchReference', 'MailGmailSearchTests', 'MailConversationReaderTests', 'GmailConversationLoaderTests', 'MailIntentStoreTests', 'OutboxRulesTests', 'GmailIntentDeliveryTests', 'MailActionCoordinatorTests', 'MailLabelCatalogTests']]
 sources += [root / 'Banana/Model/MailUI/Pure' / name for name in [
     'MailAttachmentKind.swift', 'MailAttachmentText.swift', 'MailAttributedText.swift', 'MailBodyHTML.swift',
     'MailConversationFacts.swift', 'MailFace.swift', 'MailMessageDisplay.swift', 'MailPictureLoader.swift',
@@ -63,8 +69,6 @@ if args.trec_fixture:
     sources.append(root / 'tools/search-eval/TRECMailTests.swift')
 if args.ranked_fixture:
     sources.append(root / "tools/search-eval/RankedMailReplayTests.swift")
-if args.archive_input:
-    sources += [root / 'tools/reports/mail-review/ArchiveReplayTests.swift']
 identities = {}
 for source in sources:
     destination = target / source.name

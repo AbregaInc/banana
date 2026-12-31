@@ -229,19 +229,47 @@ struct MailComposerFooter: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     var onAsk: (() -> Void)? = nil
+    #if os(iOS)
+    @State private var footerWidth: CGFloat = 0
+    @State private var sendWidth: CGFloat = 0
+    #endif
 
     var body: some View {
         let spacing = box == nil ? DS.Space.xs : 0
+        #if os(iOS)
+        let slots = MailComposerFooterFrames.toolSlots(
+            width: footerWidth > 0 ? footerWidth : nil,
+            sendWidth: sendWidth,
+            gap: DS.Space.xs,
+            target: DS.Mail.controlTarget,
+            toolSpacing: spacing,
+            assistant: onAsk != nil
+        )
+        #endif
         MailComposerFooterLayout(assistant: onAsk != nil, toolSpacing: spacing) {
             HStack(spacing: spacing) {
                 discard
-                writingTools
+                #if os(iOS)
+                writingTools(maxSlots: slots)
+                #else
+                writingTools(maxSlots: nil)
+                #endif
                 #if os(macOS)
                 MailKeyHints(session: session, model: model, navigation: session.navigation)
                 #endif
             }
             MailSendSplitButton(session: session, model: model)
+                #if os(iOS)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.up) } action: { width in
+                    if width > 0, width != sendWidth { sendWidth = width }
+                }
+                #endif
         }
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
+            if width > 0, width != footerWidth { footerWidth = width }
+        }
+        #endif
         .coordinateSpace(name: Self.footerSpace)
         .environment(\.layoutDirection, DS.Mail.composerControlDirection)
         .foregroundStyle(DS.Palette.quietText)
@@ -259,9 +287,9 @@ struct MailComposerFooter: View {
         .help("Discard draft (⇧⌘,)")
     }
 
-    private var writingTools: some View {
+    private func writingTools(maxSlots: Int?) -> some View {
         HStack(spacing: 0) {
-            MailComposerTools(model: model)
+            MailComposerTools(model: model, maxSlots: maxSlots)
             if let onAsk {
                 Button(action: onAsk) {
                     GeometryReader { proxy in
@@ -300,15 +328,17 @@ private struct MailComposerFooterLayout: Layout {
 
     private func frames(width: CGFloat?, subviews: Subviews) -> MailComposerFooterFrames {
         #if os(iOS)
+        let minimumTools = DS.Mail.controlTarget * (assistant ? 3 : 2) + toolSpacing
         let minimumSend = subviews[1].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
         let proposal = MailComposerFooterFrames.sendProposal(
             width: width, gap: DS.Space.xs, target: DS.Mail.controlTarget,
             toolSpacing: toolSpacing, assistant: assistant, compactSend: minimumSend)
         #else
+        let minimumTools: CGFloat = 0
         let proposal = width
         #endif
         let send = subviews[1].sizeThatFits(ProposedViewSize(width: proposal, height: nil))
-        return MailComposerFooterFrames(width: width, gap: DS.Space.xs, send: send) { available in
+        return MailComposerFooterFrames(width: width, gap: DS.Space.xs, send: send, minimumTools: minimumTools) { available in
             subviews[0].sizeThatFits(ProposedViewSize(width: available, height: nil))
         }
     }

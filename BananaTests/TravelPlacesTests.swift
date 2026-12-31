@@ -273,4 +273,18 @@ final class TravelPlacesTests: XCTestCase {
         XCTAssertEqual(PlaceSearchHints.merge(model: nil, keywords: ["gym", "fitness"], location: "Chelsea"),
                        ["gym", "fitness"], "no model: the keyword table, as before")
     }
+
+    func testNonPhysicalLocationPlaceholdersNeverTriggerTravelWhileRealPlacesDo() {
+        for placeholder in ["TBD", "tba", "Zoom", "Google Meet", "Microsoft Teams", "Online", "Remote", "Virtual",
+                            "Call Alex", "Phone call", "Room 4B", "Conf Room A", "Desk 12", "N/A", "None", "?"] {
+            XCTAssertTrue(MeetingInfo.isNonPhysicalPlaceholder(placeholder), placeholder)
+            let meeting = MeetingInfo(start: Date(), address: placeholder, isVirtual: false)
+            XCTAssertFalse(meeting.hasPhysicalLocation, placeholder)
+        }
+        for venue in ["500 Howard St", "Blue Bottle, 66 Mint St", "Chelsea", "1600 Amphitheatre Parkway", "Central Park"] {
+            XCTAssertFalse(MeetingInfo.isNonPhysicalPlaceholder(venue), venue)
+            let meeting = MeetingInfo(start: Date(), address: venue, isVirtual: false)
+            XCTAssertTrue(meeting.hasPhysicalLocation, venue)
+        }
+    }
 }

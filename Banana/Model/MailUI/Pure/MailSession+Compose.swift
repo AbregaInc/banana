@@ -198,7 +198,20 @@ extension MailSession {
         }
     }
 
-    func begin(_ start: MailComposeStart, requestFocus: Bool = true, replyToMessage: MailMessageID? = nil, from account: String? = nil, recipient: MailPerson? = nil, host: MailConversationID? = nil, replyStyle: MailReplyStyle? = nil) {
+    func compose(mailto link: MailtoLink, requestFocus: Bool = true) {
+        guard allowsComposing else { explainComposingUnavailable(); return }
+        if composer != nil {
+            requestCloseComposer()
+            guard composer == nil else {
+                showToast(MailToast(text: "Finish or close your current draft first.", action: nil))
+                return
+            }
+        }
+        if pane.isActive, model.open != nil { send(.close) }
+        begin(.new, requestFocus: requestFocus, prefill: link)
+    }
+
+    func begin(_ start: MailComposeStart, requestFocus: Bool = true, replyToMessage: MailMessageID? = nil, from account: String? = nil, recipient: MailPerson? = nil, prefill: MailtoLink? = nil, host: MailConversationID? = nil, replyStyle: MailReplyStyle? = nil) {
         guard allowsComposing else { explainComposingUnavailable(); return }
         switch start {
         case .continuing(let id):
@@ -222,7 +235,7 @@ extension MailSession {
         default: break
         }
         navigation.setComposer(composer, full: isNew)
-        composer.load(recipient: recipient)
+        composer.load(recipient: recipient, prefill: prefill)
     }
 
     func prepareToOpen(_ conversation: MailConversationID) -> Bool {

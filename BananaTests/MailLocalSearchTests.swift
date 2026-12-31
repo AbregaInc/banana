@@ -752,4 +752,53 @@ final class MailLocalSearchTests: XCTestCase {
         print("RANKED_CONCURRENT_BENCHMARK samples=\(sorted.count) p50_ms=\(String(format: "%.2f", p50)) p95_ms=\(String(format: "%.2f", p95)) p99_ms=\(String(format: "%.2f", p99)) max_ms=\(String(format: "%.2f", maxMS))")
         XCTAssertLessThan(maxMS, 100)
     }
+
+    func testAdditiveBodyEnrichmentDestructiveEditAndBackgroundReleaseStayConsistent() async throws {
+        let stores = try await makeReader(count: 6).stores
+        let ranked = MailRankedIndex(stores)
+        try await ranked.synchronize()
+
+        try await stores.blobs.write { db in
+            let body = try MailBlobCodec.encode(Data("quarterly blueprint addendum".utf8))
+            try db.execute(sql: """
+                INSERT INTO prepared(account, gmail_id, prep_version, body, text, bytes, made_at)
+                VALUES ('a@example.com', 'm2', 1, ?, ?, 28, 1)
+                """, arguments: [body, body])
+            try db.execute(sql: """
+                INSERT INTO attachment(account, gmail_id, part_id, filename)
+                VALUES ('a@example.com', 'm2', '1', 'roadmap.pdf')
+                """)
+        }
+        try await stores.index.write { db in
+            try db.execute(sql: "UPDATE message SET fts_state = 2 WHERE msg_pk = 2")
+        }
+        try await ranked.synchronize()
+
+        let bodyHit = try await ranked.page("blueprint", allowed: ["a@example.com"], before: nil, limit: 20)
+        XCTAssertEqual(bodyHit?.rows.map(\.thread), ["t2"])
+        let attachmentHit = try await ranked.page("roadmap.pdf", allowed: ["a@example.com"], before: nil, limit: 20)
+        XCTAssertEqual(attachmentHit?.rows.map(\.thread), ["t2"])
+
+        try await stores.blobs.write { db in
+            try db.execute(sql: "UPDATE attachment SET filename = 'voyager-manifest.txt' WHERE account = 'a@example.com' AND gmail_id = 'm2'")
+        }
+        try await ranked.synchronize()
+
+        let oldNameHit = try await ranked.page("roadmap", allowed: ["a@example.com"], before: nil, limit: 20)
+        XCTAssertEqual(oldNameHit?.rows.map(\.thread), [])
+        let newNameHit = try await ranked.page("voyager-manifest.txt", allowed: ["a@example.com"], before: nil, limit: 20)
+        XCTAssertEqual(newNameHit?.rows.map(\.thread), ["t2"])
+
+        await ranked.releaseForBackground()
+        let readyWhileReleased = await ranked.ready
+        XCTAssertFalse(readyWhileReleased)
+        let whileReleased = try await ranked.page("blueprint", allowed: ["a@example.com"], before: nil, limit: 20)
+        XCTAssertNil(whileReleased)
+
+        try await ranked.synchronize()
+        let reopenedBody = try await ranked.page("blueprint", allowed: ["a@example.com"], before: nil, limit: 20)
+        XCTAssertEqual(reopenedBody?.rows.map(\.thread), ["t2"])
+        let reopenedFile = try await ranked.page("voyager-manifest.txt", allowed: ["a@example.com"], before: nil, limit: 20)
+        XCTAssertEqual(reopenedFile?.rows.map(\.thread), ["t2"])
+    }
 }

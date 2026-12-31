@@ -162,10 +162,52 @@ public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
         canInteract &&
             ["document","audio","video","gif"].contains(MediaType)
     }
+    public struct MediaDisplay: Equatable, Sendable {
+        public let title: String
+        public let symbol: String
+
+        public init(title: String, symbol: String) {
+            self.title = title
+            self.symbol = symbol
+        }
+    }
+
+    public var mediaDisplay: MediaDisplay {
+        let trimmedFilename = Filename?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let mime = (MimeType ?? "").lowercased()
+        switch MediaType.lowercased() {
+        case "image":
+            return MediaDisplay(title: trimmedFilename.isEmpty ? "Photo" : trimmedFilename, symbol: "photo")
+        case "sticker":
+            return MediaDisplay(title: "Sticker", symbol: "face.smiling")
+        case "video":
+            return MediaDisplay(title: trimmedFilename.isEmpty ? "Video" : trimmedFilename, symbol: "play.circle.fill")
+        case "gif":
+            return MediaDisplay(title: "GIF", symbol: "play.circle.fill")
+        case "audio":
+            if mime.contains("ogg") || mime.contains("opus") {
+                return MediaDisplay(title: "Voice message", symbol: "waveform")
+            }
+            return MediaDisplay(title: trimmedFilename.isEmpty ? "Audio" : trimmedFilename, symbol: "play.circle.fill")
+        case "document":
+            return MediaDisplay(title: trimmedFilename.isEmpty ? "Document" : trimmedFilename, symbol: "doc")
+        default:
+            let fallback = trimmedFilename.isEmpty ? (MediaType.isEmpty ? "Attachment" : MediaType.capitalized) : trimmedFilename
+            return MediaDisplay(title: fallback, symbol: "paperclip")
+        }
+    }
+
     public var isInboundReadBoundary: Bool {
-        !FromMe && !Revoked && !DeletedForMe && !isProtocolOnly && !id.isEmpty &&
-            (ReactionToID ?? "").isEmpty && (ReactionEmoji ?? "").isEmpty &&
-            (DisplayText != "(message)" || !Text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        let trimmedDisplay = DisplayText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasSubstantiveContent = (!trimmedDisplay.isEmpty && trimmedDisplay != "(message)")
+            || !Text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !MediaType.isEmpty
+            || !(MediaCaption?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(Filename?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || BananaPoll != nil
+            || BananaLocation != nil
+        return !FromMe && !Revoked && !DeletedForMe && !isProtocolOnly && !id.isEmpty &&
+            (ReactionToID ?? "").isEmpty && (ReactionEmoji ?? "").isEmpty && hasSubstantiveContent
     }
 
     public var countsAsUnread: Bool { isInboundReadBoundary && BananaNotice == nil && albumPhotoCount == nil }
@@ -617,9 +659,17 @@ public enum WhatsAppInbox {
     }
 
     public struct Quote: Equatable, Sendable {
+        public let messageID: String
         public let author: String?
         public let excerpt: String
         public var mentions: [WhatsAppMention] = []
+
+        public init(messageID: String = "", author: String?, excerpt: String, mentions: [WhatsAppMention] = []) {
+            self.messageID = messageID
+            self.author = author
+            self.excerpt = excerpt
+            self.mentions = mentions
+        }
     }
 
     public struct Timeline: Sendable {
@@ -803,6 +853,10 @@ public enum WhatsAppInbox {
         public var endsSenderRun = true
         public var startsDay = false
         public var id: String { message.id }
+
+        public func contains(messageID: String) -> Bool {
+            id == messageID || photos.contains { $0.id == messageID }
+        }
     }
 
     public static func chatItems(_ messages: [WhatsAppText], names: WhatsAppNames) -> [ChatItem] {
@@ -886,7 +940,7 @@ public enum WhatsAppInbox {
                     else if let snapshot, !snapshot.isEmpty, snapshot != "message", snapshot != "(message)" { excerpt = snapshot }
                     else { excerpt = original?.content ?? "Original message unavailable" }
                     let resolved = names.mentionText(excerpt)
-                    result.quotes[row.id] = Quote(author: author, excerpt: resolved.text, mentions: resolved.mentions)
+                    result.quotes[row.id] = Quote(messageID: id, author: author, excerpt: resolved.text, mentions: resolved.mentions)
                 }
             }
         }
@@ -1210,7 +1264,7 @@ public struct WhatsAppPendingMessage: Identifiable, Equatable, Codable, Sendable
 
     public var quote: WhatsAppInbox.Quote? {
         guard !quoteID.isEmpty, let excerpt = quoteExcerpt, !excerpt.isEmpty else { return nil }
-        return WhatsAppInbox.Quote(author: quoteAuthor, excerpt: excerpt, mentions: [])
+        return WhatsAppInbox.Quote(messageID: quoteID, author: quoteAuthor, excerpt: excerpt, mentions: [])
     }
 
     public static func mediaType(of name: String) -> String {

@@ -59,7 +59,6 @@ final class MailCaretTouchUITest: MailUITestCase {
         let menu = element(MailID.replyMenu)
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         menu.tap()
-        menuItem("Reply").tap()
         XCTAssertTrue(subjectField.waitForExistence(timeout: 10), "the composer came up")
         subjectField.tap()
         XCTAssertTrue(waitForCaret(in: MailID.composerSubject), "the caret is in Subject, not \(focusedIdentifier ?? "nowhere")")

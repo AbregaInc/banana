@@ -73,6 +73,7 @@ enum MacWhatsAppText {
 struct MacWhatsAppRichText: View {
     let text: String
     var mentions: [WhatsAppMention] = []
+    var selectable = true
     @Environment(\.colorScheme) private var colorScheme
     private struct Source: Equatable { let text: String; let mentions: [WhatsAppMention]; let dark: Bool }
     @State private var result: (source: Source, value: AttributedString)?
@@ -86,7 +87,7 @@ struct MacWhatsAppRichText: View {
     @ViewBuilder private var messageText: some View {
         let value = displayed
         Group {
-            if value.runs.count == 1, let destination = value.runs.first?.link {
+            if selectable, value.runs.count == 1, let destination = value.runs.first?.link {
                 if destination.scheme == "banana-mention" {
                     Link(destination: destination) { Text(verbatim: String(value.characters)).fontWeight(.semibold) }
                         .buttonStyle(.plain).foregroundStyle(.teal)
@@ -94,8 +95,10 @@ struct MacWhatsAppRichText: View {
                     Link(destination: destination) { Text(verbatim: String(value.characters)).underline() }
                         .foregroundStyle(.link)
                 }
-            } else {
+            } else if selectable {
                 Text(value).textSelection(.enabled)
+            } else {
+                Text(value)
             }
         }
     }

@@ -59,6 +59,7 @@
 			<array>
 				<string>com.googleusercontent.apps.$(BANANA_GOOGLE_CLIENT)</string>
 				<string>banananote</string>
+				<string>mailto</string>
 			</array>
 		</dict>
 	</array>

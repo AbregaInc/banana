@@ -102,6 +102,12 @@ import GRDB
         maintenance?.cancel()
     }
 
+    func releaseForBackground() async {
+        cancelAll()
+        if let maintenance { await maintenance.value }
+        await ranked?.releaseForBackground()
+    }
+
     func warm() {
         if let ranked { catchUp(ranked) }
     }

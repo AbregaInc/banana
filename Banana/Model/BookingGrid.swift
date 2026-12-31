@@ -16,8 +16,8 @@ enum BookingGrid {
                            calendar: Calendar = .current) -> Date {
         guard hourHeight > 0 else { return calendar.startOfDay(for: day) }
         let minutes = min(24 * 60, snappedEndMinutes(Double(max(0, y) / hourHeight) * 60))
-        return calendar.date(byAdding: .minute, value: minutes,
-                             to: calendar.startOfDay(for: day)) ?? day
+        return CalendarDayClockGeometry(day: day, calendar: calendar, startHour: 0, hourHeight: hourHeight)
+            .date(forWallMinutes: minutes)
     }
 
     static let lastStartMinuteOfDay = 23 * 60 + 30
@@ -45,7 +45,8 @@ enum BookingGrid {
                              rounding: Rounding,
                              calendar: Calendar = .current) -> Date {
         let minutes = snappedStartMinutes(atY: y, hourHeight: hourHeight, rounding: rounding)
-        return calendar.date(byAdding: .minute, value: minutes,
-                             to: calendar.startOfDay(for: day)) ?? day
+        guard hourHeight > 0 else { return calendar.startOfDay(for: day) }
+        return CalendarDayClockGeometry(day: day, calendar: calendar, startHour: 0, hourHeight: hourHeight)
+            .date(forWallMinutes: minutes)
     }
 }

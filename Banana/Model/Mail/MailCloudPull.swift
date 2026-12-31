@@ -30,8 +30,10 @@ actor MailCloudPull {
     private var screen: [MailMessageID] = []
     private var inFlight = Set<MailMessageID>()
     private var retryAt: [String: Int64] = [:]
+    private var emptyLaterStreak: [String: Int] = [:]
     private var noCloud: [String: Int64] = [:]
     private var arrivalRetry: [MailMessageID: (at: Int64, attempts: Int)] = [:]
+    private var laterRetry: [MailMessageID: (at: Int64, attempts: Int)] = [:]
     static let arrivalWindowMS: Int64 = 3 * 86_400_000
     static let transientRetryMS: Int64 = 5_000
     static let arrivalRetryMostMS: Int64 = 300_000
@@ -183,10 +185,19 @@ actor MailCloudPull {
         }
     }
 
+    private func deferLater(_ ids: [MailMessageID], now: Int64) {
+        for id in ids {
+            let attempts = (laterRetry[id]?.attempts ?? 0) + 1
+            let wait = min(Self.arrivalRetryMostMS, Self.transientRetryMS << Int64(min(attempts - 1, 10)))
+            laterRetry[id] = (at: now + wait, attempts: attempts)
+        }
+    }
+
     func nextRetry() -> Int64? {
         let now = clock()
         let arrivals = arrivalRetry.map { max($0.value.at, retryAt[$0.key.account] ?? 0) }
-        return (Array(retryAt.values) + arrivals).filter { $0 > now }.min()
+        let later = laterRetry.map { max($0.value.at, retryAt[$0.key.account] ?? 0) }
+        return (Array(retryAt.values) + arrivals + later).filter { $0 > now }.min()
     }
 
     private func postpone(_ account: String, delay: Int64 = transientRetryMS) {
@@ -198,10 +209,16 @@ actor MailCloudPull {
         let now = clock()
         let blocked = Set(retryAt.filter { $0.value > now }.keys).union(noCloud.filter { $0.value > now }.keys)
         let stopped = pause(0) == nil
+        laterRetry = laterRetry.filter { $0.value.at > now }
+        let deferredNow = Set(laterRetry.keys)
         let arrivals = try await arrivalCandidates(now: now, blocked: blocked, limit: Self.batch * 2)
         var candidates: [MailMessageID] = []
         if fill && !stopped { candidates = try await fillCandidates(limit: Self.batch * 2, blocked: blocked) }
-        guard let plan = Self.plan(opened: opened, arrivals: arrivals, screen: stopped ? [] : screen, fill: candidates,
+        let readyOpened = opened.filter { !deferredNow.contains($0) }
+        let readyArrivals = arrivals.filter { !deferredNow.contains($0) }
+        let readyScreen = stopped ? [] : screen.filter { !deferredNow.contains($0) }
+        let readyFill = candidates.filter { !deferredNow.contains($0) }
+        guard let plan = Self.plan(opened: readyOpened, arrivals: readyArrivals, screen: readyScreen, fill: readyFill,
                                    inFlight: inFlight, blocked: blocked) else {
             return Step(tier: nil)
         }
@@ -238,7 +255,7 @@ actor MailCloudPull {
             step.fallback = urgentFallback(take(plan.ids, tier: plan.tier == .opened ? .opened : .fill))
             return step
         }
-        var messages: [GmailMessage] = [], missing: [MailMessageID] = [], gone: [MailMessageID] = [], done = Set<MailMessageID>()
+        var messages: [GmailMessage] = [], missing: [MailMessageID] = [], gone: [MailMessageID] = [], later: [MailMessageID] = [], done = Set<MailMessageID>()
         var texts: [String: [MailCloudText.Part]] = [:]
         for answer in answers {
             let id = MailMessageID(account: account, message: answer.id)
@@ -246,16 +263,31 @@ actor MailCloudPull {
             switch answer {
             case .message(let message, let text):
                 messages.append(message)
+                laterRetry[id] = nil
                 if let text, let messageID = message.id { texts[messageID] = text }
-            case .missing: missing.append(id); done.insert(id)
-            case .gone: gone.append(id); done.insert(id)
-            case .later: break
+            case .missing:
+                missing.append(id); done.insert(id); laterRetry[id] = nil
+            case .gone:
+                gone.append(id); done.insert(id); laterRetry[id] = nil
+            case .later:
+                later.append(id)
             }
         }
+        if !later.isEmpty && messages.isEmpty && done.isEmpty && plan.tier >= .screen {
+            deferLater(later, now: clock())
+        }
         guard !messages.isEmpty || !done.isEmpty else {
-            postpone(account)
+            if plan.tier >= .screen {
+                let streak = (emptyLaterStreak[account] ?? 0) + 1
+                emptyLaterStreak[account] = streak
+                let backoff = min(Self.arrivalRetryMostMS, Self.transientRetryMS << Int64(min(streak - 1, 10)))
+                postpone(account, delay: backoff)
+            } else {
+                postpone(account)
+            }
             return step
         }
+        emptyLaterStreak[account] = nil
         let started = ContinuousClock.now
         let whole = try await stores.index.read { db in
             Set(try messages.compactMap(\.id).filter { id in
@@ -303,29 +335,28 @@ actor MailCloudPull {
             cleared = (missing + gone).map(\.message)
         }
         do {
-            if !answered.isEmpty || !cleared.isEmpty {
-                try await Task { [stores, cleared] in
-                    if !answered.isEmpty {
-                        try await stores.blobs.write { db in
-                            try MailCloudText.store(answered.compactMap { id in texts[id].map { (account, id, $0) } }, in: db)
-                        }
-                        try await stores.index.write { db in
-                            for id in answered {
-                                try db.execute(sql: """
-                                    UPDATE message SET cloud_text=? WHERE gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)
-                                    """, arguments: [texts[id] == nil ? 0 : 2, id, account])
-                            }
-                        }
+            if !answered.isEmpty {
+                try Task.checkCancellation()
+                try await stores.blobs.write { db in
+                    try MailCloudText.store(answered.compactMap { id in texts[id].map { (account, id, $0) } }, in: db)
+                }
+                try Task.checkCancellation()
+                try await stores.index.write { db in
+                    for id in answered {
+                        try db.execute(sql: """
+                            UPDATE message SET cloud_text=? WHERE gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)
+                            """, arguments: [texts[id] == nil ? 0 : 2, id, account])
                     }
-                    if !cleared.isEmpty {
-                        try await stores.index.write { db in
-                            for id in cleared {
-                                try db.execute(sql: "UPDATE message SET cloud_content=0, cloud_text=0 WHERE gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)",
-                                               arguments: [id, account])
-                            }
-                        }
+                }
+            }
+            if !cleared.isEmpty {
+                try Task.checkCancellation()
+                try await stores.index.write { db in
+                    for id in cleared {
+                        try db.execute(sql: "UPDATE message SET cloud_content=0, cloud_text=0 WHERE gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)",
+                                       arguments: [id, account])
                     }
-                }.value
+                }
             }
             if plan.tier >= .screen {
                 let work = started.duration(to: .now).components
