@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.1.0 (273)</title>
-      <description>On Mac, Banana AI can now run through local Claude Code, Codex, and Antigravity subscriptions alongside on-device models, with sandboxed execution and email attachment inspection.</description>
+      <title>Banana Beta 1.1.0 (274)</title>
+      <description>Major performance and battery improvements across Mail and Calendar: dramatically lower Mail search index disk writes, calmer background mail sync and body pull pacing, iOS SQLite suspension safety, reduced Mac Calendar and iPhone bottom-bar redraws, and a fix for a 100% CPU hang when scheduling sends or using large text on iPhone.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-273/Banana.dmg" length="424773580" type="application/octet-stream" sparkle:version="273" sparkle:shortVersionString="1.1.0" sparkle:edSignature="fa9b4F3CehjzmAe3NIii9wUSGy/DHixX0mFdR96v+k/MfhUBhiJ+Fd3FIXw3wNP9whNFKw6ZE9lWEcupSRWwBw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-274/Banana.dmg" length="424922933" type="application/octet-stream" sparkle:version="274" sparkle:shortVersionString="1.1.0" sparkle:edSignature="b1txAniytRhxwhkbAnkNvdg6/+SNsuDqlOvxi2TIpItYn1/HPbtiBA7c0oA77sM/EtEr9jhpnGn/Sib1Drh8Bg==" />
     </item>
   </channel>
 </rss>
