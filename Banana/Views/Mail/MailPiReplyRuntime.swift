@@ -11,7 +11,7 @@ extension MailAIModel {
         LocalModel.shared.refreshStatus()
         if let config = MacLocalInference.shared.resolvedConfiguration() {
             let local = MailAIModel(provider: "mac-local", modelId: config.modelId, contextWindow: config.contextWindow,
-                                   maxTokens: config.maxTokens, includeVoiceExemplars: LocalModel.shared.tier != .compact && config.loraAdapterDirectory == nil,
+                                   maxTokens: config.maxTokens, includeVoiceExemplars: config.isSubscription || (LocalModel.shared.tier != .compact && config.loraAdapterDirectory == nil),
                                    generate: { try await MacLocalInference.shared.generate($0) })
             let denial = MacLocalInference.shared.canEnqueueGeneration(config) ? nil : MacLocalInference.MemoryUnavailable()
             return selecting(local: local, denied: denial, overnight: overnight, fallback: apple)

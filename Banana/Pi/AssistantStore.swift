@@ -15,6 +15,7 @@ struct AssistantMessage: Decodable, Identifiable, Equatable, ReportConversationM
     var requiresBodyAccess: Bool? = nil
     var agenda: AssistantAgenda? = nil
     var card: AssistantCard? = nil
+    var actions: [AssistantAction]? = nil
     var canBranch: Bool? = nil
 
     static func currentReply(in messages: [Self]) -> Self? {
@@ -155,12 +156,16 @@ final class AssistantStore: ObservableObject {
     #endif
     private var host: AppleRuntimeHost?
     private var active = false
+    #if DEBUG
+    private var inDesignPreview = false
+    #endif
     private var started = false
     private var retryingInput = false
     private var transitions: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var diagnostic = false
     private var hostUsesLocalModel = false
+    private var hostUsesFrontierModel = false
     private var hostLocalModelId: String? = nil
     private var hostMailAvailable = false
     private var hostWorkoutsAvailable = false
@@ -193,8 +198,19 @@ final class AssistantStore: ObservableObject {
     var hasConnectedDesktopModel: Bool { desktopModel != nil }
     #endif
     var modelLocation: String {
+        #if os(macOS)
+        if !diagnostic, hostUsesLocalModel,
+           let provider = MacLocalInference.shared.resolvedConfiguration()?.resolvedSubscriptionProvider {
+            return provider.locationLabel
+        }
+        #endif
         #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-        if selectionUsesPeer { return "On your Mac" }
+        if selectionUsesPeer {
+            if let desktopModel, let provider = SubscriptionCLIProvider.from(modelId: desktopModel.modelId) {
+                return "\(provider.locationLabel) on your Mac"
+            }
+            return "On your Mac"
+        }
         #endif
         return "On this \(DeviceRole.current.name)"
     }
@@ -344,10 +360,19 @@ final class AssistantStore: ObservableObject {
                 self.refreshHostIfIdle()
             }
         })
+        observers.append(NotificationCenter.default.addObserver(forName: MacSubscriptionInference.didChangeConfiguration,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.active, !self.diagnostic else { return }
+                self.refreshHostPending = true
+                self.refreshHostIfIdle()
+            }
+        })
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if let host = self?.host { Task { await host.stop() } }
                 MacLocalInference.shared.stop()
+                MacSubscriptionInference.shared.stopAll()
             }
         })
         #endif
@@ -383,9 +408,29 @@ final class AssistantStore: ObservableObject {
         return (ModuleStore.shared.includes(.email), workouts, podcasts)
     }
 
-    private func executeToolRequest(_ request: String, generation: UInt64) async throws -> String {
-        AssistantStreamingState.shared.clear()
+    private func executeToolRequest(_ request: String, generation: UInt64, clearStreaming: Bool = true) async throws -> String {
+        if clearStreaming {
+            AssistantStreamingState.shared.clear()
+        }
         guard historyGeneration == generation else { throw AssistantFailure(message: "The assistant is unavailable.") }
+        #if os(macOS)
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "run_sandbox",
+           let args = value["arguments"] as? [String: Any] {
+            let sandboxRequest = try AssistantSandboxRequest.parse(args)
+            let result = try await MacSandboxRunner.shared.execute(
+                sandboxRequest,
+                stageMailAttachments: { specs, directory in
+                    #if !BANANA_PUBLIC
+                    try await AssistantWorkspace.stageMailAttachments(specs, into: directory)
+                    #else
+                    return []
+                    #endif
+                }
+            )
+            return String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
+        }
+        #endif
         #if !BANANA_PUBLIC
         if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
            let name = value["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments"].contains(name),
@@ -399,7 +444,7 @@ final class AssistantStore: ObservableObject {
             case "read_mail_inbox":
                 return try await AssistantWorkspace.readMailInbox(args)
             case "read_mail_attachments":
-                return try await AssistantWorkspace.readMailAttachments(args)
+                return try await AssistantWorkspace.readMailAttachments(args, frontier: hostUsesFrontierModel)
             default:
                 return try await AssistantWorkspace.readMailThread(args)
             }
@@ -566,7 +611,27 @@ final class AssistantStore: ObservableObject {
             return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
         #if os(macOS)
         case .local:
-            return try await MacLocalInference.shared.generate(raw, onTextDelta: emitDelta)
+            let emitStatus: @MainActor (String) -> Void = { status in
+                guard canPublish() else { return }
+                stream.updateStatus(status.isEmpty ? nil : status, for: origin?.conversation)
+            }
+            let mcpExecutor: BananaLocalMCPServer.ToolExecutor = { [weak self] name, arguments in
+                let payloadData = try JSONSerialization.data(withJSONObject: [
+                    "name": name,
+                    "arguments": arguments,
+                ])
+                let payloadJSON = String(decoding: payloadData, as: UTF8.self)
+                return try await MainActor.run { [weak self] in
+                    guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
+                    return self
+                }.executeToolRequest(payloadJSON, generation: generation, clearStreaming: false)
+            }
+            return try await MacLocalInference.shared.generate(
+                raw,
+                onTextDelta: emitDelta,
+                onStatus: emitStatus,
+                mcpToolExecutor: mcpExecutor
+            )
         #endif
         #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         case .peer:
@@ -632,15 +697,19 @@ final class AssistantStore: ObservableObject {
         var modelStatusHandler: AppleRuntimeHost.ModelStatusHandler?
         #if os(macOS)
         hostUsesLocalModel = false
+        hostUsesFrontierModel = false
         hostLocalModelId = nil
         if !diagnostic {
             LocalModel.shared.refreshStatus()
             if let local = MacLocalInference.shared.resolvedConfiguration(), MacLocalInference.shared.memoryAllows(local) {
                 configuration["localModel"] = local.agent
+                configuration["sandboxAvailable"] = MacSandboxRunner.isSupportedOnThisMac
                 hostUsesLocalModel = true
+                hostUsesFrontierModel = local.isSubscription
                 hostLocalModelId = local.modelId
                 if AppSupport.isPiVerification { configuration["compactionKeepRecentTokens"] = 0 }
                 modelHandler = handler(.local, generation: generation)
+                _ = MacLocalInference.shared.status
                 modelStatusHandler = { MacLocalInference.shared.statusSnapshot }
             } else {
                 modelHandler = handler(.foundation, generation: generation)
@@ -733,7 +802,7 @@ final class AssistantStore: ObservableObject {
 
     private func setActive(_ value: Bool) {
         #if DEBUG
-        if Self.isStoreCapture { return }
+        if Self.isStoreCapture || inDesignPreview { return }
         #endif
         let previous = transitions, generation = historyGeneration
         transitions = Task { [weak self] in
@@ -1014,7 +1083,14 @@ final class AssistantStore: ObservableObject {
             }
             if spoken {
                 try Task.checkCancellation()
-                let raw = try await call("send", ["conversationId": selected, "text": trimmed, "requestId": requestID, "spoken": true])
+                let savedActionIDs = liveSavedWorkspaceActionIDs()
+                let raw = try await call("send", [
+                    "conversationId": selected,
+                    "text": trimmed,
+                    "requestId": requestID,
+                    "spoken": true,
+                    "savedActionIds": savedActionIDs,
+                ])
                 try Task.checkCancellation()
                 guard historyGeneration == generation, self.selected == selected else { throw CancellationError() }
                 var messageID: String?
@@ -1058,7 +1134,13 @@ final class AssistantStore: ObservableObject {
         }
         _ = try await call("select", ["id": input.conversation])
         guard historyGeneration == generation else { throw CancellationError() }
-        _ = try await call("send", ["conversationId": input.conversation, "text": input.text, "requestId": input.requestId])
+        let savedActionIDs = liveSavedWorkspaceActionIDs()
+        _ = try await call("send", [
+            "conversationId": input.conversation,
+            "text": input.text,
+            "requestId": input.requestId,
+            "savedActionIds": savedActionIDs,
+        ])
         guard historyGeneration == generation else { throw CancellationError() }
         try FileManager.default.removeItem(at: url)
     }
@@ -1181,6 +1263,59 @@ final class AssistantStore: ObservableObject {
         await perform("surface", request)
     }
     #endif
+    func markWorkspaceActionsSaved(_ actionIDs: [String]) async {
+        let valid = actionIDs.filter { !$0.isEmpty }
+        guard !valid.isEmpty, active, !(workspace?.allActions.isEmpty ?? true) else { return }
+        _ = await perform("workspace", [
+            "fields": ["kind": "markSaved", "revision": workspace?.revision ?? 0, "actionIds": valid],
+            "requestId": UUID().uuidString,
+        ])
+    }
+
+    func isWorkspaceActionSaved(_ action: AssistantAction) -> Bool {
+        if action.saved == true { return true }
+        let entry = workspaceDrafts.entry(for: action)
+        switch action.kind {
+        case .event:
+            if entry.eventSubmitted { return true }
+            if let opID = UUID(uuidString: action.id) {
+                let writes = OccurrenceStore.shared.pendingWrites
+                if writes.hasAssistantReceipt(opID) { return true }
+                if let pending = writes.pending.first(where: { $0.input.assistantOperationID == opID }),
+                   pending.state == .awaitingReadBack {
+                    return true
+                }
+            }
+            return false
+        case .eventUpdate, .eventCancel, .eventRsvp, .mailDraft, .mailTriage:
+            return entry.phase == .saved
+        case .task:
+            return entry.taskSaved
+        case .meal:
+            #if BANANA_MODULE_FOOD
+            if let id = UUID(uuidString: action.id),
+               WellnessStore.shared.meals.contains(where: { $0.id == id }) {
+                return true
+            }
+            #endif
+            return false
+        case .note:
+            #if BANANA_MODULE_NOTES
+            if let id = UUID(uuidString: action.id),
+               VoiceNoteStore.shared.notes.contains(where: { $0.id == id }) {
+                return true
+            }
+            #endif
+            return false
+        case .search, .navigation:
+            return false
+        }
+    }
+
+    private func liveSavedWorkspaceActionIDs() -> [String] {
+        (workspace?.allActions ?? []).filter { isWorkspaceActionSaved($0) }.map(\.id)
+    }
+
     func dismissWorkspace(actionID: String? = nil) async {
         if let actionID {
             let currentIDs = workspace?.allActions.map(\.id) ?? []
@@ -1195,6 +1330,40 @@ final class AssistantStore: ObservableObject {
             workspaceDrafts.removeAll()
         }
     }
+    #if DEBUG
+    func injectDesignPreview(
+        messages: [AssistantMessage],
+        workspace: AssistantWorkspaceState? = nil,
+        busy: Bool = false,
+        streamingStatus: String? = nil,
+        streamingText: String = "",
+        conversations: [AssistantConversation] = [
+            .init(id: "preview-1", title: "Physical therapy schedule"),
+            .init(id: "preview-2", title: "Q1 planning notes"),
+        ]
+    ) {
+        self.inDesignPreview = true
+        self.transitions?.cancel()
+        self.transitions = nil
+        self.conversations = conversations
+        self.selected = conversations.first?.id ?? "preview-1"
+        self.messages = messages
+        self.workspace = workspace
+        self.busy = busy
+        self.available = true
+        self.checkingAvailability = false
+        self.active = true
+        self.error = nil
+        if let streamingStatus, !streamingStatus.isEmpty {
+            AssistantStreamingState.shared.updateStatus(streamingStatus, for: self.selected)
+        } else if !streamingText.isEmpty {
+            AssistantStreamingState.shared.update(text: streamingText, for: self.selected)
+        } else {
+            AssistantStreamingState.shared.clear()
+        }
+    }
+    #endif
+
     private func resetRuntime() {
         historyGeneration &+= 1
         interruptedVoice = nil

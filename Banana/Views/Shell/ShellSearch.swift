@@ -850,7 +850,14 @@ struct ShellSearchResults: View {
                 .accessibilityIdentifier(search.mode == .add ? "page.add.list" : "shell.results")
                 .onScrollGeometryChange(for: CGFloat?.self) { geometry in
                     fitsContent ? min(520, max(84, ceil(geometry.contentSize.height))) : nil
-                } action: { _, height in contentHeight = height }
+                } action: { _, height in
+                    guard let height else {
+                        if contentHeight != nil { contentHeight = nil }
+                        return
+                    }
+                    if let current = contentHeight, abs(current - height) < 2 { return }
+                    contentHeight = height
+                }
                 .frame(maxHeight: fitsContent ? contentHeight ?? 520 : nil)
                 .onChange(of: search.selection.selectedID) { _, id in
                     if let id { proxy.scrollTo(id) }

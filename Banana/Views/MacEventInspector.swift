@@ -4,7 +4,9 @@ import SwiftUI
 
 struct MacEventInspectorView: View {
     let meeting: MeetingInfo
+    var preloaded: GoogleCalendarEvent? = nil
     @Environment(\.weekSmartStore) private var smartRef
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var nav = MacNavigator.shared
 
     @State private var loader = EventDetailLoadTracker<GoogleCalendarEvent>()
@@ -46,7 +48,9 @@ struct MacEventInspectorView: View {
                        meeting.hasPhysicalLocation || meeting.hasDialInLocation || meeting.joinURL == nil {
                         infoRow(meeting.hasDialInLocation ? "phone" : "mappin.and.ellipse") {
                             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                                Text(address).foregroundStyle(.secondary).textSelection(.enabled)
+                                Text(address)
+                                    .foregroundStyle(.primary)
+                                    .textSelection(.enabled)
                                 if meeting.hasPhysicalLocation { DirectionsButton(meeting: meeting) }
                             }
                         }
@@ -76,13 +80,14 @@ struct MacEventInspectorView: View {
 
                 if let joinURL = meeting.joinURL {
                     Link(destination: joinURL) {
-                        Label(meeting.platform.map { "Join \($0.label)" } ?? "Join meeting",
-                              systemImage: "video.fill")
+                        Label(meeting.platform.map { "Join \($0.label)" } ?? "Join Meeting",
+                              systemImage: "video")
                     }
-                    .buttonStyle(.primaryPage)
+                    .buttonStyle(.primary)
                 }
 
                 if meeting.myResponse != nil || rsvpSelection.hasSelection {
+                    Divider()
                     rsvpRow
                 }
 
@@ -94,12 +99,13 @@ struct MacEventInspectorView: View {
                     accessibilityPrefix: "mac.eventInspector",
                     controlSize: .small,
                     loadingFont: .system(size: 13),
-                    errorFont: .system(size: 13),
-                    retryStyle: .inline,
+                    errorFont: .system(size: 12.5),
+                    retryStyle: .automatic,
                     onRetry: { loadAttempt += 1 }
                 )
 
                 if let attendees = details?.attendees, !attendees.isEmpty {
+                    Divider()
                     section("Guests · \(attendees.count)") {
                         VStack(alignment: .leading, spacing: DS.Space.s - 2) {
                             ForEach(attendees) { attendee in
@@ -122,15 +128,17 @@ struct MacEventInspectorView: View {
                     }
                 }
                 if let notesText {
+                    Divider()
                     section("Notes") {
                         Text(notesText)
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
                 }
                 #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
-                section("Meeting notes") {
+                Divider()
+                section("Meeting Notes") {
                     EventMeetingCaptureButton(
                         meeting: meeting,
                         attendeeNames: details?.attendees.map { $0.displayName ?? $0.email }
@@ -142,16 +150,11 @@ struct MacEventInspectorView: View {
                             Button {
                                 AssistantWorkspace.open(.notes, itemID: "note:\(note.id.uuidString)")
                             } label: {
-                                HStack(spacing: DS.Space.xs) {
-                                    Text(note.displayTitle)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
-                                }
-                                .contentShape(Rectangle())
+                                Text(note.displayTitle)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(.primary)
@@ -166,9 +169,10 @@ struct MacEventInspectorView: View {
                     }
                 }
                 #endif
+                Divider()
                 HStack(spacing: DS.Space.m) {
                     if canEdit {
-                        Button("Edit event") { editingGoogle = true }
+                        Button("Edit Event") { editingGoogle = true }
                             .buttonStyle(.secondary)
                             .accessibilityIdentifier("mac.eventInspector.edit")
                     }
@@ -187,6 +191,10 @@ struct MacEventInspectorView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onChange(of: meeting.id) { rsvpSelection.reset() }
         .task(id: EventDetailLoadKey(meetingID: meeting.id, attempt: loadAttempt)) {
+            if let preloaded {
+                loader.finishLoad(preloaded, notes: ShowNotes.attributed(preloaded.notes))
+                return
+            }
             await EventDetailLoadTracker<GoogleCalendarEvent>.reload(
                 override: debugLoadOverride,
                 fetch: { try await GoogleCalendarService.shared.event(for: meeting) },
@@ -214,18 +222,41 @@ struct MacEventInspectorView: View {
     }
 
     private var rsvpRow: some View {
-        HStack(spacing: DS.Space.m) {
-            Text("Going?").font(.system(size: 13, weight: .medium))
+        let current = rsvpSelection.isSelected(.accepted, fallback: meeting.myResponse) ? GoogleCalendarRSVP.accepted
+            : rsvpSelection.isSelected(.declined, fallback: meeting.myResponse) ? .declined
+            : rsvpSelection.isSelected(.tentative, fallback: meeting.myResponse) ? .tentative : nil
+        return HStack(spacing: DS.Space.m) {
+            Text("Going?")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
             Spacer(minLength: DS.Space.s)
-            HStack(spacing: DS.Space.xs) {
-                rsvpButton("Yes", .accepted)
-                rsvpButton("No", .declined)
-                rsvpButton("Maybe", .tentative)
+            HStack(spacing: 0) {
+                rsvpSegment("Yes", .accepted)
+                rsvpDivider(hidden: current == .accepted || current == .declined)
+                rsvpSegment("No", .declined)
+                rsvpDivider(hidden: current == .declined || current == .tentative)
+                rsvpSegment("Maybe", .tentative)
+            }
+            .frame(width: 174)
+            .padding(2)
+            .background(
+                colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.07),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09), lineWidth: 0.5)
             }
         }
     }
 
-    private func rsvpButton(_ title: String, _ rsvp: GoogleCalendarRSVP) -> some View {
+    private func rsvpDivider(hidden: Bool) -> some View {
+        Rectangle()
+            .fill(Color.primary.opacity(hidden ? 0 : (colorScheme == .dark ? 0.18 : 0.14)))
+            .frame(width: 0.5, height: 13)
+    }
+
+    private func rsvpSegment(_ title: String, _ rsvp: GoogleCalendarRSVP) -> some View {
         let selected = rsvpSelection.isSelected(rsvp, fallback: meeting.myResponse)
         return Button {
             guard !rsvpSelection.isPending else { return }
@@ -239,10 +270,20 @@ struct MacEventInspectorView: View {
                 }
             }
         } label: {
-            Text(title).fontWeight(selected ? .semibold : .regular)
+            Text(title)
+                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.82))
+                .frame(maxWidth: .infinity, minHeight: 22)
+                .background(
+                    selected
+                        ? (colorScheme == .dark ? Color.white.opacity(0.20) : Color(nsColor: .controlBackgroundColor))
+                        : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                )
+                .shadow(color: selected ? Color.black.opacity(0.14) : .clear, radius: 1.5, y: 0.5)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.secondarySmall)
-        .tint(selected ? DS.Palette.accent : .secondary)
+        .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .disabled(rsvpSelection.isPending || (rsvp == .declined && rsvpSelection.declined))
         .help("Reply \(title) (E then \(title.prefix(1)))")
@@ -269,10 +310,9 @@ struct MacEventInspectorView: View {
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
-            Text(title.uppercased())
-                .font(DS.Typeface.eyebrow)
-                .tracking(DS.Typeface.eyebrowTracking)
-                .foregroundStyle(DS.Palette.quietText)
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
             content()
         }
     }

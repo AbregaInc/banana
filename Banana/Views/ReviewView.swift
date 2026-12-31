@@ -7,6 +7,7 @@ struct ReviewView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.colorScheme) private var colorScheme
     #if BANANA_MODULE_WORKOUTS
     @EnvironmentObject private var fitness: FitnessStore
     @EnvironmentObject private var health: HealthKitStore
@@ -20,6 +21,7 @@ struct ReviewView: View {
     @EnvironmentObject private var smart: SmartScheduleStore
     @AppStorage("reviewSpan") private var span: ReviewSpan = .week
     @State private var offset = 0
+    @State private var selectedSubject: ReviewSubject?
     @State private var showingAnswer = false
     @ObservedObject private var modules = ModuleStore.shared
 
@@ -27,10 +29,33 @@ struct ReviewView: View {
 
     var body: some View {
         NavigationStack {
+            #if os(macOS)
+            macSplitView
+                .pageNavigationTitle("Review", presented: showsDoneButton)
+                #if BANANA_AI
+                .sheet(isPresented: $showingAnswer) { AssistantView(showsDoneButton: true) }
+                #endif
+                .macToolbarLeading {
+                    PageTitleMenu(title: "Review", identifier: "review.span") {
+                        Picker("Span", selection: spanSelection) {
+                            ForEach(ReviewSpan.allCases, id: \.self) { option in
+                                Text(option.title).tag(option)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    }
+                }
+                .toolbar {
+                    if showsDoneButton {
+                        SheetClose { dismiss() }
+                    }
+                }
+            #else
             List {
                 #if BANANA_AI
                 Section {
                     AgentAskRow { showingAnswer = true }
+                        .listRowInsets(EdgeInsets(top: DS.Space.xs, leading: 0, bottom: DS.Space.xs, trailing: 0))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                     AgentRecentQuestions { showingAnswer = true }
@@ -47,52 +72,167 @@ struct ReviewView: View {
             .readableColumn()
             .contentMargins(.top, DS.Space.s, for: .scrollContent)
             .safeAreaInset(edge: .top, spacing: 0) { dateLine }
-            .pageNavigationTitle("Review", presented: showsDoneButton)
+            .pageNavigationTitle("Review", presented: true)
             #if BANANA_AI
             .sheet(isPresented: $showingAnswer) { AssistantView(showsDoneButton: true) }
             #endif
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
-            #if os(macOS)
-            .macToolbarLeading {
-                PageTitleMenu(title: "Review", identifier: "review.span") {
-                    Picker("Span", selection: spanSelection) {
-                        ForEach(ReviewSpan.allCases, id: \.self) { option in
-                            Text(option.title).tag(option)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                }
-            }
-            #endif
             .toolbar {
-                #if os(iOS)
+                if !showsDoneButton {
+                    ToolbarItem(placement: .topBarLeading) {
+                        PageTitleText(title: "Review")
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
                 ToolbarItem(placement: .principal) {
                     PageSwitch(label: "Span", selection: spanSelection, choices: ReviewSpan.allCases, title: \.title)
                         .accessibilityIdentifier("review.span")
                 }
-                #endif
                 if showsDoneButton {
                     SheetClose { dismiss() }
                 }
             }
             .navigationDestination(for: ReviewSubject.self) { page($0) }
+            #endif
         }
         .environment(\.bottomBarShell, showsDoneButton ? false : bottomBarShell)
     }
+
+    #if os(macOS)
+    private var macSplitView: some View {
+        let subjects = ReviewSubject.ordered(for: from, with: modules.effectiveChoice)
+        let activeSubject = subjects.first(where: { $0 == selectedSubject }) ?? subjects.first
+        return WorkspaceColumns {
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Span", selection: spanSelection) {
+                        ForEach(ReviewSpan.allCases, id: \.self) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("review.span")
+
+                    HStack(spacing: 6) {
+                        Button { offset -= 1 } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
+                        Text(offset == 0 || span == .week ? period.rangeLabel() : period.label())
+                            .font(.system(size: 12.5, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                        Button { offset = min(0, offset + 1) } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!period.canGoForward)
+                    }
+                    .accessibilityIdentifier("review.period")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
+
+                Divider()
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(subjects) { subject in
+                            let isSelected = activeSubject == subject
+                            Button {
+                                selectedSubject = subject
+                            } label: {
+                                HStack(spacing: 10) {
+                                    IconTile(systemImage: subject.symbol, tint: tint(subject), style: .soft, size: 28)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(subject.title)
+                                            .font(.system(size: 13, weight: .medium))
+                                        Text(summary(subject))
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(
+                                    isSelected
+                                        ? DS.Palette.accent.opacity(colorScheme == .dark ? 0.24 : 0.14)
+                                        : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("review.\(subject.rawValue)")
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
+                }
+
+                #if BANANA_AI
+                Divider()
+                HStack {
+                    Button {
+                        showingAnswer = true
+                    } label: {
+                        Label("Ask Banana", systemImage: "sparkles")
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color(nsColor: .linkColor))
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                #endif
+            }
+            .background(colorScheme == .dark ? Color.white.opacity(0.055) : Color.black.opacity(0.03))
+        } detail: {
+            Group {
+                if let activeSubject {
+                    NavigationStack {
+                        subjectPage(activeSubject)
+                    }
+                    .id("\(activeSubject.rawValue)-\(span.rawValue)-\(offset)")
+                } else {
+                    ContentUnavailableView("No review modules enabled", systemImage: "chart.bar")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .textBackgroundColor))
+        }
+    }
+    #endif
 
     private var spanSelection: Binding<ReviewSpan> {
         Binding(get: { span }, set: { span = $0; offset = 0 })
     }
 
     private var dateLine: some View {
-        DateLine(current: "This \(span.rawValue)",
-                 dates: offset == 0 || span == .week ? period.rangeLabel() : period.label(),
-                 isCurrent: offset == 0, canGoForward: period.canGoForward, unit: span.rawValue,
-                 home: "Now", titleIdentifier: "review.period",
-                 step: { offset = min(0, offset + $0) }, toCurrent: { offset = 0 })
-            .background(DS.Palette.page)
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            if showsDoneButton {
+                Text("Review")
+                    .font(.title2.weight(.bold))
+                    .padding(.horizontal, DS.Space.l)
+                    .padding(.top, DS.Space.xs)
+            }
+            DateLine(current: "This \(span.rawValue)",
+                     dates: offset == 0 || span == .week ? period.rangeLabel() : period.label(),
+                     isCurrent: offset == 0, canGoForward: period.canGoForward, unit: span.rawValue,
+                     home: "Now", titleIdentifier: "review.period",
+                     step: { offset = min(0, offset + $0) }, toCurrent: { offset = 0 })
+        }
+        .frame(maxWidth: LayoutClass.readableWidth)
+        .frame(maxWidth: .infinity)
+        .background(DS.Palette.page)
     }
 
     private func row(_ subject: ReviewSubject) -> some View {
@@ -139,14 +279,16 @@ struct ReviewView: View {
             let days = ReviewMath.perDay(wellness.meals.map { ($0.date, $0.totals.calories) }, from: start, to: end)
             guard let average = ReviewMath.averageOfLoggedDays(days.map(\.value)) else { return "Nothing logged" }
             let logged = days.filter { $0.value > 0 }.count
-            return "\(Int(average.rounded()).formatted()) kcal per logged day \u{00B7} \(logged) \(logged == 1 ? "day" : "days") logged"
+            return "\(Int(average.rounded()).formatted()) kcal/day \u{00B7} \(logged) \(logged == 1 ? "day" : "days")"
         #endif
         #if BANANA_MODULE_PODCASTS
         case .listening:
             let events = history.events.filter { $0.date >= start && $0.date < end }
             guard !events.isEmpty else { return "Nothing played" }
             let minutes = events.reduce(0) { $0 + $1.duration } / 60
-            return "\(ReviewMath.clock(minutes: minutes)) \u{00B7} \(events.count) \(events.count == 1 ? "episode" : "episodes")"
+            let episodeCount = "\(events.count) \(events.count == 1 ? "episode" : "episodes")"
+            guard minutes >= 1 else { return episodeCount }
+            return "\(ReviewMath.clock(minutes: minutes)) \u{00B7} \(episodeCount)"
         #endif
         #if !(BANANA_MODULE_WORKOUTS && BANANA_MODULE_FOOD && BANANA_MODULE_PODCASTS)
         default: _ = (start, end); return ""
@@ -190,6 +332,60 @@ private struct ReviewFitnessPage: View {
         let trends = TrendsData.trends(health, current: spans.current, previous: spans.previous, now: now)
         let days = Calendar.app.dateComponents([.day], from: spans.current.start, to: spans.current.end).day ?? 7
         let window = TrendWindow(period.granularity)
+        #if os(macOS)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Fitness")
+                        .font(.system(size: 17, weight: .semibold))
+                    Spacer()
+                    Text(MetricTrends.comparisonLabel(for: period, calendar: .app, now: now))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                if trends.isEmpty {
+                    ContentUnavailableView("No Health data yet", systemImage: "heart.text.square")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 48)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 380), spacing: 12)], spacing: 12) {
+                        ForEach(trends) { trend in
+                            NavigationLink {
+                                TrendDetailView(kind: trend.kind, window: window)
+                            } label: {
+                                TrendCard(trend: trend, daily: trend.kind.series(health.trends), window: days)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .background(
+                                        Color.primary.opacity(0.035),
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    )
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    NavigationLink {
+                        TrendsView(window: window)
+                    } label: {
+                        Label("All measures", systemImage: "chart.line.uptrend.xyaxis")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color(nsColor: .linkColor))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                    .accessibilityIdentifier("review.fitness.all")
+                }
+            }
+            .padding(24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .textBackgroundColor))
+        #else
         List {
             if trends.isEmpty {
                 ContentUnavailableView("No Health data yet", systemImage: "heart.text.square",
@@ -217,10 +413,9 @@ private struct ReviewFitnessPage: View {
         .shellBottomBarClearance()
         .readableColumn()
         .navigationTitle("Fitness")
-        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #endif
         .refreshable { await health.refresh() }
+        #endif
     }
 }
 #endif
@@ -280,8 +475,6 @@ private struct ReviewFoodPage: View {
                         EnergyBalanceCard(balance: balance)
                     } header: {
                         Text(EnergyBalanceCard.title)
-                    } footer: {
-                        if balance.status != .gathering { Text(EnergyBalanceCard.footnote) }
                     }
                 }
             }

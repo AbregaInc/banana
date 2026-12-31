@@ -123,6 +123,7 @@ struct EventLocationField: View {
     var onLink: ((String) -> Void)? = nil
     @StateObject private var model = LocationSearchModel()
     @ObservedObject private var recents = EventLocationRecents.shared
+    @Environment(\.isEnabled) private var isEnabled
     @State private var resolving = false
     @FocusState private var locationFocused: Bool
 
@@ -130,11 +131,17 @@ struct EventLocationField: View {
         model.query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var showsRecents: Bool {
+        isEnabled && (locationFocused || searchesGivenText) && structuredLocation == nil
+    }
+
     private var matchingRecents: [CalendarEventLocation] {
+        guard showsRecents else { return [] }
         let candidates = cleanQuery.isEmpty
             ? Array(recents.locations.prefix(3))
             : recents.locations.filter {
                 $0.title.localizedCaseInsensitiveContains(cleanQuery)
+                    && $0.title.caseInsensitiveCompare(cleanQuery) != .orderedSame
             }
         return Array(candidates.prefix(3))
     }
@@ -142,40 +149,88 @@ struct EventLocationField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
+                #if os(macOS)
+                ZStack(alignment: .leading) {
+                    if model.query.isEmpty {
+                        Text("Location or room")
+                            .foregroundStyle(DS.Palette.quietText)
+                            .allowsHitTesting(false)
+                    }
+                    TextField("Location", text: $model.query)
+                        .labelsHidden()
+                        .textFieldStyle(.plain)
+                        .focused($locationFocused)
+                        .onSubmit(commitLink)
+                        .accessibilityIdentifier("event.location")
+                }
+                #else
                 TextField("Location", text: $model.query, prompt: Text("Location or room"))
                     .labelsHidden()
                     .focused($locationFocused)
                     .onSubmit(commitLink)
                     .accessibilityIdentifier("event.location")
+                #endif
                 if resolving { ProgressView().controlSize(.small) }
             }
 
+            if !matchingRecents.isEmpty {
+                Divider()
+                    .padding(.vertical, 2)
+            }
             ForEach(matchingRecents, id: \.self) { recent in
                 Button {
                     select(recent)
                 } label: {
-                    Label(recent.title, systemImage: "clock.arrow.circlepath")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: DS.Space.s) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Text(recent.title)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    #if os(iOS)
+                    .frame(minHeight: DS.Row.minHeight)
+                    #else
+                    .padding(.vertical, 3)
+                    #endif
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
 
-            ForEach(Array(model.results.prefix(5)), id: \.self) { result in
-                Button {
-                    resolve(result)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(result.title).foregroundStyle(.primary)
-                        if !result.subtitle.isEmpty {
-                            Text(result.subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+            if isEnabled {
+                ForEach(Array(model.results.prefix(5)), id: \.self) { result in
+                    Button {
+                        resolve(result)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(result.title).foregroundStyle(.primary)
+                            if !result.subtitle.isEmpty {
+                                Text(result.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        #if os(iOS)
+                        .frame(minHeight: DS.Row.minHeight)
+                        #else
+                        .padding(.vertical, 3)
+                        #endif
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .buttonStyle(.plain)
+                    .disabled(resolving)
                 }
-                .buttonStyle(.plain)
-                .disabled(resolving)
+                if model.results.isEmpty, let message = model.searchMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .onAppear {
@@ -251,17 +306,65 @@ struct HomeLocationPicker: View {
     @State private var lookup: Task<Void, Never>?
     @State private var lookupError: String?
     @State private var confirmingClear = false
+    @FocusState private var searchFocused: Bool
 
     private var clearTitle: String { "Clear \(kind.rawValue) address" }
 
     var body: some View {
-        NavigationStack {
-            List {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                Text("\(kind.title) Location")
+                    .font(.system(size: 15, weight: .semibold))
+                HStack(spacing: DS.Space.s) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DS.Palette.quietText)
+                    ZStack(alignment: .leading) {
+                        if model.query.isEmpty {
+                            Text("Search for an address")
+                                .font(.system(size: 13))
+                                .foregroundStyle(DS.Palette.quietText)
+                                .allowsHitTesting(false)
+                        }
+                        TextField("", text: $model.query)
+                            .labelsHidden()
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .focused($searchFocused)
+                            .disabled(lookup != nil)
+                            .accessibilityLabel("Search for an address")
+                    }
+                    if !model.query.isEmpty {
+                        Button { model.query = "" } label: {
+                            PaletteDismissIcon(size: 12.5)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(
+                    Color(nsColor: .controlBackgroundColor),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                }
+            }
+            .padding(.horizontal, DS.Space.xl)
+            .padding(.top, DS.Space.l)
+            .padding(.bottom, DS.Space.m)
+            Divider()
+            Form {
                 if let address = smart.settings.locationLabel(for: kind), model.query.isEmpty {
-                    Section {
+                    Section("Saved Address") {
                         Text(address)
                             .fixedSize(horizontal: false, vertical: true)
                         Button(clearTitle, role: .destructive) { confirmingClear = true }
+                            .disabled(lookup != nil)
                             .accessibilityIdentifier("schedule.\(kind.rawValue).clear")
                             .confirmationDialog("\(clearTitle)?", isPresented: $confirmingClear, titleVisibility: .visible) {
                                 Button(clearTitle, role: .destructive) {
@@ -270,17 +373,26 @@ struct HomeLocationPicker: View {
                                 }
                                 Button("Cancel", role: .cancel) {}
                             }
-                    } header: {
-                        Text("Saved address")
                     }
                 }
                 Section {
                     Button { pick(nil) } label: {
-                        Label("Use current location", systemImage: "location.fill")
+                        HStack(spacing: DS.Space.s) {
+                            Image(systemName: "location.fill")
+                                .foregroundStyle(DS.Palette.accent)
+                                .frame(width: 18)
+                            Text("Use Current Location")
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .disabled(lookup != nil)
                     .accessibilityIdentifier("schedule.\(kind.rawValue).current")
                     if lookup != nil {
-                        ProgressView("Finding location…")
+                        ProgressView("Finding location\u{2026}")
                     } else if let lookupError {
                         Text(lookupError)
                             .font(.footnote)
@@ -288,42 +400,124 @@ struct HomeLocationPicker: View {
                     }
                 }
                 if let message = model.searchMessage {
-                    Text(message).foregroundStyle(.secondary)
+                    Section {
+                        Text(message).foregroundStyle(.secondary)
+                    }
                 } else if !model.results.isEmpty {
                     Section("Results") {
                         ForEach(model.results, id: \.self) { result in
                             Button { pick(result) } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(result.title)
+                                    Text(result.title).foregroundStyle(.primary)
                                     if !result.subtitle.isEmpty {
                                         Text(result.subtitle).font(.subheadline).foregroundStyle(.secondary)
                                     }
                                 }
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .disabled(lookup != nil)
                         }
                     }
                 }
             }
-            .searchable(text: $model.query, prompt: "Search for an address")
+            .editingFormStyle()
+            .padding(.horizontal, 4)
             .disabled(lookup != nil)
-            .onChange(of: model.query) { lookupError = nil }
-            .navigationTitle("\(kind.title) location")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                SheetCancel {
+            MacSheetFooter {
+                Button("Cancel") {
                     lookup?.cancel()
                     dismiss()
                 }
+                .buttonStyle(.secondary)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("sheet.cancel")
             }
         }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear { searchFocused = true }
+        .onChange(of: model.query) { lookupError = nil }
         .onDisappear { lookup?.cancel() }
-        #if os(macOS)
-        .frame(minWidth: 520, minHeight: 520)
+        .frame(minWidth: 440, idealWidth: 460, maxWidth: .infinity, minHeight: 220, idealHeight: 224, maxHeight: .infinity)
+        #else
+        NavigationStack {
+            addressList
+                .searchable(text: $model.query, prompt: "Search for an address")
+                .onChange(of: model.query) { lookupError = nil }
+                .navigationTitle("\(kind.title) location")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    SheetCancel {
+                        lookup?.cancel()
+                        dismiss()
+                    }
+                }
+        }
+        .onDisappear { lookup?.cancel() }
         #endif
+    }
+
+    private var addressList: some View {
+        List {
+            if let address = smart.settings.locationLabel(for: kind), model.query.isEmpty {
+                Section {
+                    Text(address)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(clearTitle, role: .destructive) { confirmingClear = true }
+                        .disabled(lookup != nil)
+                        .accessibilityIdentifier("schedule.\(kind.rawValue).clear")
+                        .confirmationDialog("\(clearTitle)?", isPresented: $confirmingClear, titleVisibility: .visible) {
+                            Button(clearTitle, role: .destructive) {
+                                smart.settings.clearLocation(kind)
+                                dismiss()
+                            }
+                            Button("Cancel", role: .cancel) {}
+                        }
+                } header: {
+                    Text("Saved address")
+                }
+            }
+            Section {
+                Button { pick(nil) } label: {
+                    Label("Use current location", systemImage: "location.fill")
+                }
+                .disabled(lookup != nil)
+                .accessibilityIdentifier("schedule.\(kind.rawValue).current")
+                if lookup != nil {
+                    ProgressView("Finding location…")
+                } else if let lookupError {
+                    Text(lookupError)
+                        .font(.footnote)
+                        .foregroundStyle(DS.Palette.danger)
+                }
+            }
+            if let message = model.searchMessage {
+                Text(message).foregroundStyle(.secondary)
+            } else if !model.results.isEmpty {
+                Section("Results") {
+                    ForEach(model.results, id: \.self) { result in
+                        Button { pick(result) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(result.title)
+                                if !result.subtitle.isEmpty {
+                                    Text(result.subtitle).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            #if os(macOS)
+                            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                            #else
+                            .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight, alignment: .leading)
+                            #endif
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(lookup != nil)
+                    }
+                }
+            }
+        }
     }
 
     private func pick(_ result: MKLocalSearchCompletion?) {

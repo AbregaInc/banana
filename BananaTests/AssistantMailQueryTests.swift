@@ -111,6 +111,64 @@ final class AssistantMailQueryTests: XCTestCase {
         let dlAtt = try AssistantMailQuery.AttachmentRequest.parse(["filename": "report.pdf", "download": true])
         XCTAssertTrue(dlAtt.download)
         XCTAssertFalse(att.download)
+
+        let frontierAtt = try AssistantMailQuery.AttachmentRequest.parse(["filename": "schedule.pdf"], frontier: true)
+        XCTAssertTrue(frontierAtt.download)
+        XCTAssertEqual(frontierAtt.maxChars, 16_000)
+        XCTAssertEqual(frontierAtt.maxFiles, 6)
+        XCTAssertEqual(frontierAtt.maxPages, 24)
+        XCTAssertEqual(frontierAtt.maxExtractBytes, 10_485_760)
+        let frontierExplicitNoDl = try AssistantMailQuery.AttachmentRequest.parse(["filename": "schedule.pdf", "download": false, "maxChars": 99_999], frontier: true)
+        XCTAssertFalse(frontierExplicitNoDl.download)
+        XCTAssertEqual(frontierExplicitNoDl.maxChars, 32_000)
+    }
+
+    func testSandboxRequestParsingAndSmolVMCommandInvariants() throws {
+        let parsed = try AssistantSandboxRequest.parse([
+            "code": "print(1 + 1)",
+            "language": "python",
+            "mailAttachments": [["selectionKey": "abc123", "filename": "schedule.pdf"]],
+            "inlineFiles": [["name": "notes.json", "content": "{\"ok\":true}"]],
+            "timeoutSeconds": 120,
+        ])
+        XCTAssertEqual(parsed.language, .python)
+        XCTAssertEqual(parsed.timeoutSeconds, 60)
+        XCTAssertEqual(parsed.mailAttachments.count, 1)
+        XCTAssertEqual(parsed.inlineFiles.map(\.name), ["notes.json"])
+
+        XCTAssertThrowsError(try AssistantSandboxRequest.parse(["code": "   "]))
+        XCTAssertThrowsError(try AssistantSandboxRequest.parse(["code": "print(1)", "language": "ruby"]))
+        XCTAssertThrowsError(try AssistantSandboxRequest.parse([
+            "code": "print(1)",
+            "inlineFiles": [["name": "../escape.txt", "content": "x"]],
+        ]))
+        XCTAssertThrowsError(try AssistantSandboxRequest.parse([
+            "code": "print(1)",
+            "inlineFiles": [["name": "_banana_run.py", "content": "x"]],
+        ]))
+
+        let smolfile = SmolVMCommandBuilder.offlineSmolfileContent()
+        XCTAssertTrue(smolfile.contains("net = false"))
+
+        let base = URL(filePath: "/tmp/banana-sandbox-test")
+        let createArgs = SmolVMCommandBuilder.machineCreateArguments(
+            stateDir: base.appending(path: "state"),
+            sidecarPath: base.appending(path: "banana-offline.smolmachine"),
+            inputDir: base.appending(path: "in"),
+            outputDir: base.appending(path: "out"),
+            packagesDir: base.appending(path: "pkg")
+        )
+        XCTAssertFalse(createArgs.contains("--net"))
+        XCTAssertTrue(createArgs.contains("/tmp/banana-sandbox-test/in:/input:ro"))
+        XCTAssertTrue(createArgs.contains("/tmp/banana-sandbox-test/out:/output:rw"))
+        XCTAssertTrue(createArgs.contains("/tmp/banana-sandbox-test/pkg:/opt/banana-py:ro"))
+
+        let execArgs = SmolVMCommandBuilder.machineExecArguments(
+            stateDir: base.appending(path: "state"),
+            language: .python
+        )
+        XCTAssertTrue(execArgs.contains("PYTHONPATH=/opt/banana-py"))
+        XCTAssertEqual(Array(execArgs.suffix(2)), ["python3", "/input/_banana_run.py"])
     }
 
     func testMailDraftReplyAndTriageRequests() throws {

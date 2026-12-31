@@ -111,18 +111,8 @@ struct WorkoutThumbnail: View {
     var size: CGFloat = DS.Row.thumbnail
 
     var body: some View {
-        if route.count > 1, !route.isOnePlace {
-            let shape = RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-            RouteShape(route: route)
-                .stroke(Color.secondary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                .padding(size * 0.14)
-                .frame(width: size, height: size)
-                .background(Color.secondary.opacity(DS.Tint.soft), in: shape)
-                .accessibilityHidden(true)
-        } else {
-            IconTile(systemImage: WorkoutActivityKind(activity: activity).systemImage,
-                     tint: Color.secondary, style: .soft, size: size)
-        }
+        IconTile(systemImage: WorkoutActivityKind(activity: activity).systemImage,
+                 tint: DS.Palette.Feature.workouts, style: .soft, size: size)
     }
 }
 

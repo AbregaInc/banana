@@ -31,6 +31,15 @@ final class BookingSettingsUITest: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    private func toggleSwitch(_ control: XCUIElement) {
+        let inner = control.switches.firstMatch
+        if inner.exists, inner.frame.width < control.frame.width {
+            inner.tap()
+        } else {
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        }
+    }
+
     func testTheSuggestedLinkIsOneTap() throws {
         let app = launch()
         let field = app.textFields["booking.handle"]
@@ -88,13 +97,14 @@ final class BookingSettingsUITest: XCTestCase {
         keep("editor-places")
         let phone = element(app, "booking.editor.place.phone")
         let zoom = element(app, "booking.editor.place.zoom")
-        phone.tap()
-        XCTAssertFalse(zoom.isEnabled)
+        for _ in 0..<2 where !phone.isHittable { app.swipeUp() }
+        toggleSwitch(phone)
+        XCTAssertTrue(waitUntil { !zoom.isEnabled })
         XCTAssertEqual(zoom.value as? String, "1")
         XCTAssertTrue(app.textFields["Zoom link"].exists)
         keep("editor-required-zoom")
-        phone.tap()
-        XCTAssertTrue(zoom.isEnabled)
+        toggleSwitch(phone)
+        XCTAssertTrue(waitUntil { zoom.isEnabled })
 
         let more = element(app, "booking.editor.more")
         for _ in 0..<3 where !more.isHittable { app.swipeUp() }
@@ -199,16 +209,24 @@ final class BookingSettingsUITest: XCTestCase {
         XCTAssertTrue(waitUntil { save.isEnabled })
 
         cancel.tap()
-        let keepEditing = app.buttons["Keep editing"]
-        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        let discard = app.buttons["Discard"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
         keep("new-type-discard-dialog")
-        keepEditing.tap()
+        let keepEditing = app.buttons["Keep Editing"]
+        let dismissPopover = app.otherElements.matching(identifier: "PopoverDismissRegion").allElementsBoundByIndex.last
+        if keepEditing.exists {
+            keepEditing.tap()
+        } else if let dismissPopover, dismissPopover.exists {
+            dismissPopover.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.05)).tap()
+        } else {
+            XCTFail("no way to keep editing from discard dialog")
+        }
         XCTAssertTrue(title.exists)
 
         let zoom = element(app, "booking.editor.place.zoom")
         for _ in 0..<3 where !zoom.isHittable { app.swipeUp() }
         XCTAssertTrue(zoom.waitForExistence(timeout: 5))
-        zoom.tap()
+        toggleSwitch(zoom)
 
         let zoomField = app.textFields["Zoom link"]
         XCTAssertTrue(zoomField.waitForExistence(timeout: 5))

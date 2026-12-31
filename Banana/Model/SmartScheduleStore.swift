@@ -582,7 +582,7 @@ final class SmartScheduleStore: ObservableObject {
 
         let read = migrate(settings.excludedCalendarIDs, remote: remoteExcludedCalendars)
         var write = migrate(settings.writeBackExcludedCalendarIDs, remote: remoteWriteBackExcludedCalendars)
-        write.formUnion(CalendarWriteBack.shared.consumeLegacyExclusionIdentities(
+        write.formUnion(CalendarWriteBack.consumeLegacyExclusionIdentities(
             GoogleCalendarService.shared.writeBackCandidates))
         remoteExcludedCalendars = nil
         remoteWriteBackExcludedCalendars = nil

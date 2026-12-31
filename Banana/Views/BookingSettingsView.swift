@@ -64,8 +64,16 @@ struct BookingSettingsView: View {
     @ViewBuilder private var linkSection: some View {
         Section {
             if !center.isAvailable {
+                #if os(macOS)
+                LabeledContent("Google account") {
+                    Button(GoogleScopes.connectTitle) { Task { await GoogleCalendarService.shared.connect() } }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("booking.connect")
+                }
+                #else
                 Button(GoogleScopes.connectTitle) { Task { await GoogleCalendarService.shared.connect() } }
                     .accessibilityIdentifier("booking.connect")
+                #endif
             } else {
                 handleRow
                 if let link = center.link, !showsUse, center.pendingHandle == nil {
@@ -73,7 +81,7 @@ struct BookingSettingsView: View {
                 }
             }
         } header: {
-            Text("Your link")
+            Text("Your Link")
         } footer: {
             linkFooter
         }
@@ -102,6 +110,20 @@ struct BookingSettingsView: View {
     }
 
     @ViewBuilder private var handleRow: some View {
+        #if os(macOS)
+        LabeledContent("Address") {
+            HStack(spacing: DS.Space.xs) {
+                Text(center.sitePrefix)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                handleField
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 110, maxWidth: 170)
+                useButton
+            }
+        }
+        #else
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 Text(center.sitePrefix)
@@ -120,6 +142,7 @@ struct BookingSettingsView: View {
                 useButton
             }
         }
+        #endif
     }
 
     private var handleField: some View {
@@ -143,12 +166,35 @@ struct BookingSettingsView: View {
                 .accessibilityIdentifier("booking.claiming")
         } else if showsUse {
             Button("Use", action: use)
+                #if os(macOS)
+                .buttonStyle(.borderedProminent)
+                #else
                 .buttonStyle(.primarySmall)
+                #endif
                 .accessibilityIdentifier("booking.use")
         }
     }
 
     private func shareRow(_ link: URL) -> some View {
+        #if os(macOS)
+        return LabeledContent("Share link") {
+            HStack(spacing: DS.Space.s) {
+                Button(copied ? "Copied" : "Copy Link") {
+                    center.copyLink(confirm: false)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copied = false
+                    }
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("booking.copy")
+                ShareLink("Share…", item: link)
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("booking.shareLink")
+            }
+        }
+        #else
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: DS.Space.s)) : AnyLayout(HStackLayout(spacing: DS.Space.m))
         return layout {
             Button {
@@ -164,7 +210,6 @@ struct BookingSettingsView: View {
             }
             .buttonStyle(.secondary)
             .accessibilityIdentifier("booking.copy")
-            #if os(iOS)
             Button { shareAnchor.share(link) } label: {
                 Label("Share", systemImage: "square.and.arrow.up")
                     .frame(maxWidth: .infinity)
@@ -172,15 +217,8 @@ struct BookingSettingsView: View {
             .buttonStyle(.secondary)
             .background { ShareAnchorView(anchor: shareAnchor) }
             .accessibilityIdentifier("booking.shareLink")
-            #else
-            ShareLink(item: link) {
-                Label("Share", systemImage: "square.and.arrow.up")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.secondary)
-            .accessibilityIdentifier("booking.shareLink")
-            #endif
         }
+        #endif
     }
 
     private func use() {
@@ -199,31 +237,54 @@ struct BookingSettingsView: View {
     }
 
     private var typesSection: some View {
-        Section("Types") {
+        Section {
             ForEach(store.types) { entry in
                 HStack(spacing: DS.Space.m) {
                     let name = entry.type.title.isEmpty ? "Untitled" : entry.type.title
+                    let active = center.isAvailable && entry.type.active
                     Button { editing = entry.id } label: {
-                        SettingsValueLabel(title: name, value: DS.duration(minutes: Double(entry.type.minutes)))
-                            .foregroundStyle(entry.type.active ? .primary : .secondary)
-                            .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight, alignment: .leading)
-                            .contentShape(Rectangle())
+                        HStack(spacing: DS.Space.s) {
+                            SettingsValueLabel(title: name, value: DS.duration(minutes: Double(entry.type.minutes)))
+                                .foregroundStyle(active ? .primary : .secondary)
+                            RowChevron()
+                        }
+                        #if os(iOS)
+                        .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight, alignment: .leading)
+                        #else
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        #endif
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Edit")
                     .accessibilityIdentifier("booking.type.\(entry.type.slug)")
-                    Toggle(isOn: Binding(get: { entry.type.active },
+                    Toggle(isOn: Binding(get: { active },
                                          set: { on in store.update(entry.id) { $0.active = on } })) {
                         Text("Bookable, \(name)")
                     }
                     .labelsHidden()
+                    .disabled(!center.isAvailable)
                     .accessibilityIdentifier("booking.type.\(entry.type.slug).active")
                 }
             }
+            #if os(macOS)
+            HStack {
+                Spacer()
+                Button("Add Type…") { addingType = true }
+                    .accessibilityIdentifier("booking.addType")
+            }
+            #else
             Button { addingType = true } label: {
-                Label("Add type", systemImage: "plus")
+                Label("Add Type…", systemImage: "plus")
             }
             .accessibilityIdentifier("booking.addType")
+            #endif
+        } header: {
+            Text("Types")
+        } footer: {
+            if !center.isAvailable {
+                Text("Connect a Google account to activate your booking link.")
+            }
         }
     }
 }
@@ -268,13 +329,13 @@ struct BookingTypeEditor: View {
             moreSection
             if let id, store.types.count > 1 {
                 Section {
-                    Button("Delete type", role: .destructive) { delete(id) }
+                    Button("Delete Type", role: .destructive) { delete(id) }
                         .accessibilityIdentifier("booking.editor.delete")
                 }
             }
         }
         .editingFormStyle()
-        .navigationTitle(id == nil ? "New type" : draft.title.isEmpty ? "Type" : draft.title)
+        .navigationTitle(id == nil ? "New Type" : draft.title.isEmpty ? "Type" : draft.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -292,7 +353,7 @@ struct BookingTypeEditor: View {
         .interactiveDismissDisabled(hasUnsavedChanges)
         .confirmationDialog("Discard new type?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
             Button("Discard", role: .destructive) { dismiss() }
-            Button("Keep editing", role: .cancel) {}
+            Button("Keep Editing", role: .cancel) {}
         }
         .onAppear { if id == nil { titleFocused = true } }
         .onChange(of: draft) { _, changed in
@@ -357,13 +418,15 @@ struct BookingTypeEditor: View {
                                     meetingMinutes: draft.minutes)
                 }
             } label: {
-                if showsHours {
-                    Text("Hours")
-                } else {
-                    LabeledContent("Hours", value: BookingText.hoursSummary(draft.hours))
+                Group {
+                    if showsHours {
+                        Text("Hours")
+                    } else {
+                        LabeledContent("Hours", value: BookingText.hoursSummary(draft.hours))
+                    }
                 }
+                .accessibilityIdentifier("booking.editor.hours")
             }
-            .accessibilityIdentifier("booking.editor.hours")
         }
     }
 
@@ -375,7 +438,7 @@ struct BookingTypeEditor: View {
 
     private var moreSection: some View {
         Section {
-            DisclosureGroup("Booking limits & time zone", isExpanded: $showsMore) {
+            DisclosureGroup(isExpanded: $showsMore) {
                 Picker("Notice", selection: $draft.notice) {
                     ForEach(BookingText.notices, id: \.self) { Text(BookingText.notice($0)).tag($0) }
                     if !BookingText.notices.contains(draft.notice) { Text(BookingText.notice(draft.notice)).tag(draft.notice) }
@@ -407,8 +470,10 @@ struct BookingTypeEditor: View {
                     LabeledContent(zoneLabel, value: BookingText.city(draft.timeZone))
                 }
                 .accessibilityIdentifier("booking.editor.zone")
+            } label: {
+                Text("Booking limits & time zone")
+                    .accessibilityIdentifier("booking.editor.more")
             }
-            .accessibilityIdentifier("booking.editor.more")
         }
     }
 
@@ -444,11 +509,17 @@ private struct BookingDayHours: View {
                     Button { spans.remove(at: index) } label: { Image(systemName: "minus.circle.fill") }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
+                        #if os(iOS)
+                        .frame(minWidth: DS.Row.controlTarget, minHeight: DS.Row.controlTarget)
+                        #endif
                         .accessibilityLabel("Remove these hours")
                 } else {
                     Button { addSpan() } label: { Image(systemName: "plus.circle.fill") }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
+                        #if os(iOS)
+                        .frame(minWidth: DS.Row.controlTarget, minHeight: DS.Row.controlTarget)
+                        #endif
                         .accessibilityLabel("More hours on \(Calendar.current.weekdaySymbols[day])")
                 }
             }
@@ -604,11 +675,18 @@ struct BookingZonePicker: View {
                         Image(systemName: "checkmark").foregroundStyle(DS.Palette.accent).accessibilityHidden(true)
                     }
                 }
+                #if os(iOS)
+                .frame(minHeight: DS.Row.minHeight)
+                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(zone == selection ? .isSelected : [])
         }
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        .readableColumn()
+        #endif
         .overlay {
             if shown.isEmpty {
                 ContentUnavailableView.search(text: search)
@@ -778,6 +856,7 @@ struct CopyBookingLinkButton: View {
     @ObservedObject private var center = BookingCenter.shared
     @ObservedObject private var account = BananaAccount.shared
     var confirm = true
+    var label = "Copy booking link"
     @State private var copied = false
 
     var body: some View {
@@ -790,7 +869,7 @@ struct CopyBookingLinkButton: View {
                     copied = false
                 }
             } label: {
-                Label(copied ? "Copied" : "Copy booking link", systemImage: copied ? "checkmark" : "link")
+                Label(copied ? "Copied" : label, systemImage: copied ? "checkmark" : "link")
             }
             .accessibilityIdentifier("booking.copyLink")
         }

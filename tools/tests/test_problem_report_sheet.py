@@ -64,11 +64,20 @@ class MacReportSheetTests(unittest.TestCase):
         work = Path(cls.work.name)
         center = (ROOT / "Banana/Views/ProblemReports/ProblemReportCenter.swift").read_text()
         types = center[center.index("struct ProblemReportPageContext {"):center.index("#if os(iOS)\ntypealias PlatformImage")]
+        chrome = (ROOT / "Banana/Views/SheetChrome.swift").read_text()
+        mac_chrome = chrome[chrome.index("#if os(macOS)\nstruct MacSheetHeader"):]
+        controls = (ROOT / "Banana/Views/Controls.swift").read_text()
+        button_styles = controls[controls.index("struct AppButtonStyle:"):controls.index("extension View {\n    func iconButton()")]
         (work / "stubs.swift").write_text(
             "import SwiftUI\nimport AppKit\n"
-            "enum DS { enum Space { static let hair: CGFloat = 2; static let xs: CGFloat = 4; static let s: CGFloat = 8; "
-            "static let m: CGFloat = 12; static let l: CGFloat = 16; static let xl: CGFloat = 24 } }\n"
-            "typealias PlatformImage = NSImage\nextension View { func sheetConfirm() -> some View { self } }\n" + types)
+            "enum DS {\n"
+            "    enum Space { static let hair: CGFloat = 2; static let xs: CGFloat = 4; static let s: CGFloat = 8; "
+            "static let m: CGFloat = 12; static let l: CGFloat = 16; static let xl: CGFloat = 24 }\n"
+            "    enum Row { static let minHeight: CGFloat = 44 }\n"
+            "    enum Palette { static let accent = Color.accentColor; static let onAccent = Color.white; static let danger = Color.red }\n"
+            "}\n"
+            "typealias PlatformImage = NSImage\nextension View { func sheetConfirm() -> some View { self } }\n"
+            + types + "\n" + mac_chrome + "\n" + button_styles)
         shutil.copy(ROOT / "Banana/Model/ProblemReports/ProblemReport.swift", work / "ProblemReport.swift")
         shutil.copy(ROOT / "Banana/Model/ProblemReports/ProblemReportPreparation.swift", work / "ProblemReportPreparation.swift")
         sheet = SHEET.read_text().replace("struct ProblemReportSheet: View", "struct SheetUnderTest: View")

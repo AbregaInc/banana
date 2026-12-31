@@ -5,7 +5,7 @@ final class ModuleAvailabilityUITest: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--settings", "--modules", "everything", "--disable-icloud", "--no-space-sync", "-onboardingCompleted", "YES"]
         app.launch()
-        let modules = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Modules")).firstMatch
+        let modules = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Features")).firstMatch
         XCTAssertTrue(modules.waitForExistence(timeout: 15))
         modules.tap()
         XCTAssertTrue(app.switches["settings.module.workouts"].waitForExistence(timeout: 10))

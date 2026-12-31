@@ -4,6 +4,7 @@ import SwiftUI
 struct SleepView: View {
     @EnvironmentObject private var health: HealthKitStore
     @EnvironmentObject private var smart: SmartScheduleStore
+    @Environment(\.layoutClass) private var layoutClass
     @State private var expandedNight: Date?
 
     private var nights: [NightSummary] {
@@ -31,7 +32,7 @@ struct SleepView: View {
             let week = Array(health.trends.sleepHours.suffix(7))
             if !week.isEmpty {
                 Section {
-                    SleepWeekCard(sleep: week)
+                    SleepWeekCard(sleep: week, showsTitle: false)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
@@ -43,8 +44,9 @@ struct SleepView: View {
         #if os(iOS)
         .listStyle(.insetGrouped)
         #endif
+        .shellBottomBarClearance()
         .readableColumn()
-        .pageNavigationTitle("Sleep")
+        .pageNavigationTitle("Sleep", presented: true)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -73,28 +75,31 @@ struct SleepView: View {
                 }
             }
             .padding(.vertical, DS.Space.xs)
-            let unconfirmed = SleepNights.unconfirmed(night)
-            if !unconfirmed.isEmpty {
-                Button {
-                    for wake in unconfirmed { smart.labelNightWake(wake, as: wake.kind) }
-                } label: {
-                    Label(unconfirmed.count == 1 ? "That\u{2019}s right" : "These are right", systemImage: "checkmark")
-                }
-                .buttonStyle(.secondary)
-                .accessibilityIdentifier("sleep.confirmGuesses")
-            }
         }
         if !night.wakes.isEmpty {
             Section("Wake-ups") {
                 WakeList(wakes: night.wakes) { wake, kind in smart.labelNightWake(wake, as: kind) }
+                let unconfirmed = SleepNights.unconfirmed(night)
+                if !unconfirmed.isEmpty {
+                    Button {
+                        for wake in unconfirmed { smart.labelNightWake(wake, as: wake.kind) }
+                    } label: {
+                        Label(unconfirmed.count == 1 ? "That\u{2019}s right" : "These are right", systemImage: "checkmark")
+                    }
+                    .buttonStyle(.secondary)
+                    .accessibilityIdentifier("sleep.confirmGuesses")
+                }
             }
         }
     }
 
     private func averages(_ nights: [NightSummary]) -> some View {
         let recent = Array(nights.prefix(14))
+        let hasBaby = smart.settings.babyDutyAtNight || recent.contains(where: { $0.count(.baby) > 0 })
+        let count = layoutClass == .regular ? (hasBaby ? 6 : 5) : 3
+        let columns = Array(repeating: GridItem(.flexible(), spacing: DS.Space.s), count: count)
         return Section("Last \(recent.count) nights") {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: DS.Space.s)], spacing: DS.Space.m) {
+            LazyVGrid(columns: columns, spacing: DS.Space.m) {
                 tile("Asleep", SleepNights.averageAsleepMinutes(recent).map { SleepNights.duration($0) })
                 tile("Awake", SleepNights.averageMinutes(recent, SleepNights.awakeMinutes).map { SleepNights.duration($0) })
                 tile("Up a night", SleepNights.average(recent, \.timesUp).map { String(format: "%.1f", $0) })

@@ -6,7 +6,7 @@
       __defProp(target, name, { get: all[name], enumerable: true });
   };
 
-  // .build/pi-upstream-e5b8f276/packages/telemetry/src/metrics.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/telemetry/src/metrics.ts
   function createTypedMetrics(metrics, schemas) {
     const definitions = /* @__PURE__ */ new Map();
     for (const schema of schemas) {
@@ -19,7 +19,7 @@
     };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/telemetry/src/noop.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/telemetry/src/noop.ts
   async function startNoopSpan(_options, callback) {
     return callback(noopTelemetrySpan);
   }
@@ -54,10 +54,10 @@
   Object.freeze(noopTelemetrySpan);
   var NOOP_TELEMETRY_CONTEXT = noopTelemetrySpan;
 
-  // .build/pi-upstream-e5b8f276/packages/telemetry/src/memory.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/telemetry/src/memory.ts
   var anchor = performance.timeOrigin;
 
-  // .build/pi-upstream-e5b8f276/packages/telemetry/src/index.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/telemetry/src/index.ts
   function defineTelemetrySchema(schema) {
     return schema;
   }
@@ -75,7 +75,7 @@
     return bindTypedSpanStarter(telemetryContext);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/chord/src/context/index.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/chord/src/context/index.ts
   var ABORT_SIGNAL_CONTEXT_KEY = Object.freeze({
     token: /* @__PURE__ */ Symbol("chord.abortSignal")
   });
@@ -165,7 +165,7 @@
     return reason instanceof Error ? reason : new DOMException("The operation was aborted", "AbortError");
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/event-stream.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/event-stream.ts
   var FifoQueue = class {
     incoming = [];
     outgoing = [];
@@ -273,7 +273,7 @@
     return new AssistantMessageEventStream();
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/api/lazy.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/api/lazy.ts
   function createSetupErrorMessage(model2, error, timestamp, stopReason) {
     return {
       role: "assistant",
@@ -330,7 +330,7 @@
     return outer;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/auth/context.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/auth/context.ts
   var importNodeModule = (specifier) => import(specifier);
   function getProcessEnv() {
     const proc = globalThis.process;
@@ -359,7 +359,7 @@
     };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/abort.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/abort.ts
   function abortReason(signal) {
     if (signal.reason !== void 0) return signal.reason;
     const error = new Error("The operation was aborted");
@@ -403,7 +403,7 @@
     });
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/auth/credential-store.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/auth/credential-store.ts
   var InMemoryCredentialStore = class {
     credentials = /* @__PURE__ */ new Map();
     chains = /* @__PURE__ */ new Map();
@@ -457,14 +457,14 @@
     }
   };
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/diagnostics.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/diagnostics.ts
   function formatThrownValue(value2) {
     if (value2 instanceof Error) return value2.message || value2.name;
     if (typeof value2 === "string") return value2;
     return String(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/models-error.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/models-error.ts
   var ModelsError = class extends Error {
     code;
     constructor(code, message, options) {
@@ -480,7 +480,7 @@
     return `${message}: ${detail}`;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/auth/resolve.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/auth/resolve.ts
   function resolveProviderAuth(provider2, credentials, authContext, overrides) {
     const signal = operationSignal(overrides?.signal);
     return raceWithAbortSignal(
@@ -596,7 +596,7 @@
     }
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/models-store.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/models-store.ts
   var InMemoryModelsStore = class {
     entries = /* @__PURE__ */ new Map();
     async read(providerId, options) {
@@ -614,7 +614,7 @@
     }
   };
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/text.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/text.ts
   function contentText(content, separator = "\n") {
     if (typeof content === "string") return content;
     return content.filter((block) => block.type === "text").map((block) => block.text).join(separator);
@@ -630,7 +630,7 @@
     return `${text.slice(start, end)} `.slice(0, -1);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/telemetry.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/telemetry.ts
   var provider = { type: "string", description: "Provider identifier.", required: true };
   var model = { type: "string", description: "Requested model identifier.", required: true };
   var stop = {
@@ -816,7 +816,7 @@
     };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/identity.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/identity.ts
   var PI_ATTRIBUTION = { name: "pi", url: "https://pi.dev", categories: ["cli-agent"] };
   var OPENCODE_HOST = "opencode.ai";
   function mergeClientIdentity(...sources) {
@@ -884,7 +884,7 @@
     return mutable;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/model-operations.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/model-operations.ts
   function getModelType(model2) {
     return model2.type ?? "chat";
   }
@@ -934,7 +934,7 @@
     };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/transcript.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/transcript.ts
   function createInitialSystemMessage(systemPrompt, tools) {
     const hasSystemPrompt = systemPrompt !== void 0 && systemPrompt.length > 0;
     const hasTools = tools !== void 0 && tools.length > 0;
@@ -1003,7 +1003,7 @@
     return JSON.stringify(toToolDeclaration(left)) === JSON.stringify(toToolDeclaration(right));
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/models.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/models.ts
   var KNOWN_MODEL_TYPES = { chat: true, image: true, classifier: true };
   function hasKnownModelType(model2) {
     return Object.hasOwn(KNOWN_MODEL_TYPES, getModelType(model2));
@@ -1676,7 +1676,7 @@
     return provider2;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/chord/src/json.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/chord/src/json.ts
   var DATA_DESCRIPTOR = {
     value: void 0,
     writable: true,
@@ -1778,7 +1778,7 @@
     }
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/ids.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/ids.ts
   function idFromNumber(value2) {
     return value2;
   }
@@ -1786,7 +1786,7 @@
     return value2;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/documents.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/documents.ts
   function defineDoc(definition) {
     validateDefinition(definition);
     return { definition };
@@ -1869,7 +1869,7 @@
     return copyJson(definition.migrate(value2, version));
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/entries.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/entries.ts
   function defineEntry(kind) {
     if (typeof kind !== "string" || kind.length === 0) throw new TypeError("Entry kind must be a non-empty string");
     return {
@@ -1884,7 +1884,7 @@
   var ResetEntry = defineEntry("pi.reset");
   var CompactionEntry = defineEntry("pi.compaction");
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/errors.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/errors.ts
   function errorMessage(error) {
     if (error instanceof Error) return error.message;
     try {
@@ -1935,7 +1935,7 @@
     }
   };
 
-  // .build/pi-upstream-e5b8f276/packages/chord/src/delta/apply-immutable-trusted.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/chord/src/delta/apply-immutable-trusted.ts
   var DATA_DESCRIPTOR2 = {
     value: void 0,
     writable: true,
@@ -2044,7 +2044,7 @@
     return value2 !== null && typeof value2 === "object";
   }
 
-  // .build/pi-upstream-e5b8f276/packages/chord/src/delta/tracker.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/chord/src/delta/tracker.ts
   var NODE = /* @__PURE__ */ Symbol("chord.delta.overlay.node");
   var PREPARED = /* @__PURE__ */ new WeakMap();
   var RELEASED = {};
@@ -3902,7 +3902,7 @@
     return value2 !== null && typeof value2 === "object";
   }
 
-  // .build/pi-upstream-e5b8f276/packages/chord/src/delta/pending.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/chord/src/delta/pending.ts
   var MAX_PENDING_OPS = 1e4;
   var EMPTY = { kind: "empty" };
   var REPLACE = { kind: "replace" };
@@ -4010,7 +4010,7 @@
     return void 0;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/chord/src/delta/index.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/chord/src/delta/index.ts
   var isObj = (value2) => value2 !== null && typeof value2 === "object";
   function overlap(a, b, scan, probe = 64, maxCandidates = 8) {
     if (a.length === 0 || b.length === 0 || scan === 0) return 0;
@@ -4279,7 +4279,7 @@
     return node;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/chord/src/watch.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/chord/src/watch.ts
   var STOPPED = { kind: "stopped" };
   var ABORTED = { kind: "aborted" };
   var ENDED = { kind: "ended" };
@@ -4523,7 +4523,7 @@
     }
   };
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/timers.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/timers.ts
   var MAX_TIMER_DELAY = 2147483647;
   var inWorkers = typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
   var nativeTimer = (callback, delayMs, options) => {
@@ -4576,7 +4576,7 @@
     };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/session/cached-storage.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/session/cached-storage.ts
   var CachedStorage = class {
     #storage;
     #conversations = new Lru(4096);
@@ -4816,7 +4816,7 @@
     return Object.freeze(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/session/conversation-tails.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/session/conversation-tails.ts
   var LATEST_CAPACITY = 4096;
   var MARKER_CAPACITY = 256;
   var ConversationTails = class {
@@ -4894,7 +4894,7 @@
     return Object.freeze(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/session/keys.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/session/keys.ts
   function taskKey(id) {
     return `task:${id}`;
   }
@@ -5040,7 +5040,7 @@
     }
   };
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/builders.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/builders.ts
   function str(options = {}) {
     return { type: "string", ...options };
   }
@@ -5085,7 +5085,7 @@
     };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/checks.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/checks.ts
   var ALWAYS = () => true;
   var NEVER = () => false;
   var IS_STRING = (v) => typeof v === "string";
@@ -5519,7 +5519,7 @@
     return true;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/resolver.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/resolver.ts
   var DEFAULT_BASE = "https://json-schema.invalid/root.json";
   var Resolver = class {
     draft;
@@ -5689,7 +5689,7 @@
     return hash < 0 ? uri : uri.slice(0, hash);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/shared.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/shared.ts
   function sharedRegex(source) {
     const hit = regexes.get(source)?.deref();
     if (hit !== void 0) return hit;
@@ -5708,7 +5708,7 @@
     if (regexes.get(source)?.deref() === void 0) regexes.delete(source);
   });
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/coerce.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/coerce.ts
   var Coercer = class {
     c;
     schema;
@@ -6181,7 +6181,7 @@
     return typeof value2 === "object" && value2 !== null && !Array.isArray(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/annotations.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/annotations.ts
   function newAnnotations() {
     return { props: null, allProps: false, items: 0, allItems: false, indexes: null };
   }
@@ -6328,7 +6328,7 @@
     };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/compiler.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/compiler.ts
   var RESTART = /* @__PURE__ */ Symbol("restart");
   var Compiler = class {
     r;
@@ -6794,7 +6794,7 @@
     return isSchemaObject(value2) ? Object.entries(value2) : [];
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/explain.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/explain.ts
   var Explainer = class {
     c;
     schema;
@@ -7116,7 +7116,7 @@
     return typeof v;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/validator.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/validator.ts
   function compile(schema, options = NO_OPTIONS) {
     const check2 = compileCheck(schema, options);
     return options.coerce === true ? new CoercingValidator(schema, options, check2) : new Validator(schema, options, check2);
@@ -7185,7 +7185,7 @@
     }
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/signals.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/signals.ts
   var internals = /* @__PURE__ */ new WeakMap();
   function defineSignal(definition) {
     const { name, version, schema } = definition;
@@ -7364,10 +7364,10 @@
     return memos !== void 0 && Object.hasOwn(memos, name) ? memos[name] : void 0;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/types.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/types.ts
   var ROOT_CONVERSATION_ID = 1;
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/session/forks.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/session/forks.ts
   var SCAN_PAGE_SIZE = 256;
   async function prepareForkDocumentCopies(storage, parentConversationId, at, childConversationId, context) {
     const entry2 = await storage.entry(parentConversationId, at, context);
@@ -7422,7 +7422,7 @@
     } while (cursor !== void 0);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/session/transaction.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/session/transaction.ts
   function applySubmissionChange(current, change) {
     if (current.status === "done" || current.status === "unanswered") return current;
     if (change.status === "placed") {
@@ -8342,7 +8342,7 @@
     return plan.retire || plan.change?.loaded === void 0 || plan.content !== void 0;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/session/writer.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/session/writer.ts
   var SESSION_FAILED = { kind: "failed" };
   var Writer = class {
     #host;
@@ -8575,7 +8575,7 @@
     });
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/session/session.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/session/session.ts
   var NO_HOLDS = [];
   var NO_OPERATIONS = [];
   var NO_KEYS = [];
@@ -10025,7 +10025,7 @@
     }
   };
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/parks.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/parks.ts
   function isPark(returned) {
     return returned.kind !== void 0;
   }
@@ -10056,7 +10056,7 @@
     return composite;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/agent.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/agent.ts
   var DEFAULT_RETRY_POLICY = {
     enabled: true,
     maxRetries: 3,
@@ -10337,7 +10337,7 @@
     }
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/estimate.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/estimate.ts
   var CHARS_PER_TOKEN = 3.5;
   var ESTIMATED_IMAGE_CHARS = 4800;
   function calculateContextTokens(usage) {
@@ -10385,7 +10385,7 @@
     return estimateTextTokens(safeJsonStringify(tools));
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/retry.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/retry.ts
   function buildProviderErrorPattern(patterns) {
     return new RegExp(patterns.join("|"), "i");
   }
@@ -10553,12 +10553,12 @@
     return RETRYABLE_PROVIDER_ERROR_PATTERN.test(errorMessage2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/tasks.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/tasks.ts
   function defineTask(definition) {
     return { definition };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/context.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/context.ts
   var SCAN_PAGE_SIZE2 = 256;
   var EXCLUDED_STOP_REASONS = /* @__PURE__ */ new Set(["aborted", "error", "deferred"]);
   var MISSING_RESULT_TEXT = "Tool result unavailable: history ends before this call completed.";
@@ -10770,7 +10770,7 @@
     });
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/overflow.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/overflow.ts
   var OVERFLOW_PATTERNS = [
     /prompt (?:is )?too long/i,
     // Anthropic and z.ai token overflow
@@ -10864,7 +10864,7 @@
     return false;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/inbox.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/inbox.ts
   var InboxDoc = defineDoc({
     kind: "pi.inbox",
     version: 1,
@@ -10961,7 +10961,7 @@
     }
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/streaming-json.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/streaming-json.ts
   var MAX_REPORTED_DEPTH = 32;
   var ROOT_SLOT = { kind: "root" };
   var CREDIT_PER_APPEND = 256;
@@ -11317,7 +11317,7 @@
     }
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/json.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/json.ts
   function assignJson(target, key, value2, plan) {
     if (plan?.kind === "keep") return;
     const slots = target;
@@ -11346,7 +11346,7 @@
     return typeof value2 === "object" && value2 !== null && !Array.isArray(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/partial-changes.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/partial-changes.ts
   var PartialChanges = class {
     #text = /* @__PURE__ */ new Map();
     #toolCalls = /* @__PURE__ */ new Map();
@@ -11473,7 +11473,7 @@
     return typeof value2 === "object" && value2 !== null && !Array.isArray(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/prompt.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/prompt.ts
   function replaySections(messages) {
     const shown = /* @__PURE__ */ new Map();
     for (const message of messages) {
@@ -11575,7 +11575,7 @@ ${text}
     return { model: [message] };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/uuid.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/uuid.ts
   var MAX_UUID_V7_TIMESTAMP = 281474976710655;
   var MAX_SEQUENCE = (1n << 41n) - 1n;
   var lastOrdinaryTimestamp = -1;
@@ -11609,7 +11609,7 @@ ${text}
     return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/provider.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/provider.ts
   var ProviderDoc = defineDoc({
     kind: "pi.provider",
     version: 1,
@@ -11634,7 +11634,7 @@ ${text}
     return sessionId;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/telemetry.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/telemetry.ts
   var entry = {
     description: "A transcript entry was committed; content remains in the transcript.",
     attributes: {
@@ -11769,7 +11769,7 @@ ${text}
     }
   });
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/util.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/util.ts
   var Waiters = class {
     #sets = /* @__PURE__ */ new Map();
     add(key, context) {
@@ -11835,7 +11835,7 @@ ${text}
     };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/scheduler.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/scheduler.ts
   var SCAN_PAGE_SIZE3 = 256;
   var NO_KEYS2 = [];
   var LIVE_STATUSES = ["pending", "running", "waiting", "sleeping", "completing"];
@@ -14435,7 +14435,7 @@ ${text}
     return keys.every((key) => Object.hasOwn(right, key) && jsonEqual(left[key], right[key]));
   }
 
-  // .build/pi-upstream-e5b8f276/packages/chord/src/output.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/chord/src/output.ts
   var NEWLINE = 10;
   var INVALID_OUTPUT = /[\x00-\x08\x0b-\x1f\ufff9-\ufffb]/g;
   var ESCAPE_SEQUENCE = /\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\x1b[\x20-\x2f]*[\x30-\x7e]/g;
@@ -14729,7 +14729,7 @@ ${text}
     }
   };
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/date.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/date.ts
   var DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   var DATE = /^(\d\d\d\d)-(\d\d)-(\d\d)$/;
   function IsLeapYear(year) {
@@ -14744,7 +14744,7 @@ ${text}
     return month >= 1 && month <= 12 && day >= 1 && day <= (month === 2 && IsLeapYear(year) ? 29 : DAYS[month]);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/time.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/time.ts
   var TIME = /^(\d\d):(\d\d):(\d\d)(?:\.\d+)?(?:([Zz])|([+-])(\d\d):(\d\d))?$/;
   function IsTime(value2, strictTimeZone = true) {
     const matches = TIME.exec(value2);
@@ -14767,25 +14767,25 @@ ${text}
     return (totalUtcMin % 1440 + 1440) % 1440 === 1439;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/date_time.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/date_time.ts
   function IsDateTime(value2) {
     const dateTime = value2.split(/T/i);
     return dateTime.length === 2 && IsDate(dateTime[0]) && IsTime(dateTime[1]);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/duration.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/duration.ts
   var Duration = /^P((\d+Y(\d+M(\d+D)?)?|\d+M(\d+D)?|\d+D)(T(\d+H(\d+M(\d+S)?)?|\d+M(\d+S)?|\d+S))?|T(\d+H(\d+M(\d+S)?)?|\d+M(\d+S)?|\d+S)|\d+W)$/;
   function IsDuration(value2) {
     return Duration.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/email.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/email.ts
   var Email = /^(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[^"\\]|\\[\x20-\x7e])*")@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*|\[(?:IPv6:[a-f0-9:]+|(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3})\])$/i;
   function IsEmail(value2) {
     return Email.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/idna/pattern/pattern.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/idna/pattern/pattern.ts
   var RE_RULE_HYPHEN_PLACEMENT = /^(?!-).*(?<!-)$/;
   var RE_RULE_NOT_RESERVED_ACE = /^(?!..--)/;
   var RE_ASCII_LDH = /^[a-zA-Z0-9-]*$/;
@@ -14826,12 +14826,12 @@ ${text}
     "u"
   );
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/idna/label/ascii.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/idna/label/ascii.ts
   function IsAsciiLabel(value2) {
     return RE_RULE_HYPHEN_PLACEMENT.test(value2) && RE_RULE_NOT_RESERVED_ACE.test(value2) && RE_ASCII_LDH.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/idna/format/puny.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/idna/format/puny.ts
   var PUNYCODE_BASE = 36;
   var PUNYCODE_TMIN = 1;
   var PUNYCODE_TMAX = 26;
@@ -14940,7 +14940,7 @@ ${text}
     return result.join("");
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/idna/format/bidi.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/idna/format/bidi.ts
   var RE_RTL_ALLOWED = /^(?:R|AL|AN|EN|ES|CS|ET|ON|BN|NSM)$/;
   var RE_LTR_ALLOWED = /^(?:L|EN|ES|CS|ET|ON|BN|NSM)$/;
   var RE_RTL_CLASSES = /^(?:R|AL|AN)$/;
@@ -14988,7 +14988,7 @@ ${text}
     return true;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/idna/label/unicode.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/idna/label/unicode.ts
   function ExceedsMaxALabelLength(value2) {
     return RE_NON_ASCII.test(value2) && Encode(value2).length + 4 > 63;
   }
@@ -15040,7 +15040,7 @@ ${text}
     return true;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/idna/label/puny.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/idna/label/puny.ts
   function IsPunyLabel(value2) {
     if (!IsAcePrefixed(value2)) return false;
     try {
@@ -15054,7 +15054,7 @@ ${text}
     }
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/idna/hostname.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/idna/hostname.ts
   function IsValidLabelLength(value2) {
     return value2.length > 0 && value2.length <= 63;
   }
@@ -15067,7 +15067,7 @@ ${text}
     return value2.split(".").every((label) => IsLabel(label));
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/idna/idn-hostname.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/idna/idn-hostname.ts
   function IsValidLabelLength2(value2) {
     return value2.length > 0 && value2.length <= 63;
   }
@@ -15086,35 +15086,35 @@ ${text}
     return labels.every((label) => IsLabel2(label) && (!hasBidiChars || SatisfiesBidiRule(label)));
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/hostname.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/hostname.ts
   function IsHostname2(value2) {
     return IsHostname(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/idn_email.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/idn_email.ts
   var IdnEmail = /^(?:[A-Za-z0-9!#$%&'*+/=?^_`{|}~\u{0080}-\u{10FFFF}-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~\u{0080}-\u{10FFFF}-]+)*|"(?:[^"\\]|\\.)*")@[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,62})(?<!-)(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,62})(?<!-))*$/iu;
   function IsIdnEmail(value2) {
     return IdnEmail.test(value2.normalize("NFC"));
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/idn_hostname.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/idn_hostname.ts
   function IsIdnHostname2(value2) {
     return IsIdnHostname(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/ipv4.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/ipv4.ts
   var IPv4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
   function IsIPv4(value2) {
     return IPv4.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/ipv6.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/ipv6.ts
   var IPv6 = /^(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:)?[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)$/i;
   function IsIPv6(value2) {
     return IPv6.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/iri.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/iri.ts
   var IpvFutureMatchMaxLength = 2048;
   var IpvFutureMatch = /\[[vV][0-9a-fA-F]+\.[^\]]+\]/;
   var InvalidIriChars = /[\x00-\x20<>^`{|}\\]/;
@@ -15128,26 +15128,26 @@ ${text}
     return URL.canParse(NarrowIpvFuture(value2));
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/iri_reference.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/iri_reference.ts
   var InvalidIriChars2 = /[\x00-\x20\x7F\\]|%(?![0-9a-fA-F]{2})/;
   var MalformedScheme = /^[a-zA-Z][a-zA-Z0-9+\-.]*\/\//;
   function IsIriReference(value2) {
     return !InvalidIriChars2.test(value2) && !MalformedScheme.test(value2) && URL.canParse(value2, "http://example.com");
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/json_pointer.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/json_pointer.ts
   var JsonPointer = /^(?:\/(?:[^~/]|~0|~1)*)*$/;
   function IsJsonPointer(value2) {
     return JsonPointer.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/json_pointer_uri_fragment.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/json_pointer_uri_fragment.ts
   var JsonPointerUriFragment = /^#(?:\/(?:[a-z0-9_\-.!$&'()*+,;:=@]|%[0-9a-f]{2}|~0|~1)*)*$/i;
   function IsJsonPointerUriFragment(value2) {
     return JsonPointerUriFragment.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/regex.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/regex.ts
   function IsRegex(value2) {
     try {
       new RegExp(value2, "u");
@@ -15157,42 +15157,42 @@ ${text}
     }
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/relative_json_pointer.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/relative_json_pointer.ts
   var RelativeJsonPointer = /^(?:0|[1-9][0-9]*)(?:#|(?:\/(?:[^~/]|~0|~1)*)*)$/;
   function IsRelativeJsonPointer(value2) {
     return RelativeJsonPointer.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/uri.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/uri.ts
   var Uri = /^[a-z][a-z0-9+\-.]*:(?:\/\/(?:(?:[-a-z0-9._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:[\da-f]{1,4}:){6}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|::(?:[\da-f]{1,4}:){5}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:[\da-f]{1,4})?::(?:[\da-f]{1,4}:){4}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,1}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){3}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,2}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){2}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,3}[\da-f]{1,4})?::[\da-f]{1,4}:(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,4}[\da-f]{1,4})?::(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,5}[\da-f]{1,4})?::[\da-f]{1,4}|(?:(?:[\da-f]{1,4}:){0,6}[\da-f]{1,4})?::)|v[0-9a-f]+\.[-a-z0-9._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|(?:[-a-z0-9._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?(?:\?(?:[-a-z0-9._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[-a-z0-9._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i;
   function IsUri(value2) {
     return Uri.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/uri_reference.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/uri_reference.ts
   var UriReference = /^(?:[a-z][a-z0-9+\-.]*:(?:\/\/(?:(?:[-a-z0-9._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:[\da-f]{1,4}:){6}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|::(?:[\da-f]{1,4}:){5}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:[\da-f]{1,4})?::(?:[\da-f]{1,4}:){4}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,1}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){3}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,2}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){2}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,3}[\da-f]{1,4})?::[\da-f]{1,4}:(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,4}[\da-f]{1,4})?::(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,5}[\da-f]{1,4})?::[\da-f]{1,4}|(?:(?:[\da-f]{1,4}:){0,6}[\da-f]{1,4})?::)|v[0-9a-f]+\.[-a-z0-9._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|(?:[-a-z0-9._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:\/\/(?:(?:[-a-z0-9._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:[\da-f]{1,4}:){6}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|::(?:[\da-f]{1,4}:){5}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:[\da-f]{1,4})?::(?:[\da-f]{1,4}:){4}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,1}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){3}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,2}[\da-f]{1,4})?::(?:[\da-f]{1,4}:){2}(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,3}[\da-f]{1,4})?::[\da-f]{1,4}:(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,4}[\da-f]{1,4})?::(?:[\da-f]{1,4}:[\da-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:(?:[\da-f]{1,4}:){0,5}[\da-f]{1,4})?::[\da-f]{1,4}|(?:(?:[\da-f]{1,4}:){0,6}[\da-f]{1,4})?::)|v[0-9a-f]+\.[-a-z0-9._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|(?:[-a-z0-9._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[-a-z0-9._~!$&'()*+,;=@]|%[0-9a-f]{2})+(?:\/(?:[-a-z0-9._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?)(?:\?(?:[-a-z0-9._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[-a-z0-9._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i;
   function IsUriReference(value2) {
     return UriReference.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/uri_template.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/uri_template.ts
   var UriTemplate = /^(?:(?:[^\x00-\x20"<>%\\^`{|}\x7f]|%[0-9a-f]{2})|\{[+#./;?&=,!@|]?(?:[a-z0-9_]|%[0-9a-f]{2})+(?:\.(?:[a-z0-9_]|%[0-9a-f]{2})+)*(?::[1-9]\d{0,3}|\*)?(?:,(?:[a-z0-9_]|%[0-9a-f]{2})+(?:\.(?:[a-z0-9_]|%[0-9a-f]{2})+)*(?::[1-9]\d{0,3}|\*)?)*\})*$/i;
   function IsUriTemplate(value2) {
     return UriTemplate.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/url.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/url.ts
   function IsUrl(value2) {
     return URL.canParse(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/typebox/uuid.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/typebox/uuid.ts
   var Uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
   function IsUuid(value2) {
     return Uuid.test(value2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/schema/src/formats/index.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/schema/src/formats/index.ts
   var formats = Object.freeze({
     date: IsDate,
     "date-time": IsDateTime,
@@ -15217,7 +15217,7 @@ ${text}
     uuid: IsUuid
   });
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/utils/validation.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/utils/validation.ts
   var validatorCache = /* @__PURE__ */ new WeakMap();
   function getValidator(schema) {
     const cached = validatorCache.get(schema);
@@ -15249,11 +15249,11 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
     throw new Error(errorMessage2);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/truncate.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/truncate.ts
   var DEFAULT_MAX_LINES = 2e3;
   var DEFAULT_MAX_BYTES = 50 * 1024;
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/usage.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/usage.ts
   var UsageDoc = defineDoc({
     kind: "pi.usage",
     version: 1,
@@ -15300,7 +15300,7 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
     }
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/tool.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/tool.ts
   var MADE_NESTED_CALLS = "pi.tool.madeNestedCalls";
   var NestedCallDoc = defineDocFamily({
     kind: "pi.tool.nested-call",
@@ -16174,7 +16174,7 @@ ${diagnostics.map((diagnostic) => `[${diagnostic.severity}] ${diagnostic.message
     return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && jsonEqual2(a[key], b[key]));
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/generation.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/generation.ts
   var DEFAULT_POLL_AFTER_MS = 5e3;
   var GenerationTask = defineTask({
     name: "pi.generation",
@@ -17014,7 +17014,7 @@ ${diagnostics.map((diagnostic) => `[${diagnostic.severity}] ${diagnostic.message
     if (live.run?.taskId === from) live.run.taskId = to;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/live.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/live.ts
   var LiveDoc = defineDoc({
     kind: "pi.live",
     version: 3,
@@ -17189,7 +17189,7 @@ ${diagnostics.map((diagnostic) => `[${diagnostic.severity}] ${diagnostic.message
     );
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/submissions.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/submissions.ts
   var Submissions = class {
     #telemetry;
     #session;
@@ -17415,7 +17415,7 @@ ${diagnostics.map((diagnostic) => `[${diagnostic.severity}] ${diagnostic.message
     return { id, status: "placed" };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/compaction.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/compaction.ts
   var TOOL_RESULT_MAX_CHARS = 2e3;
   var SUMMARY_PREFIX = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
   var SUMMARY_SUFFIX = "\n</summary>";
@@ -17769,7 +17769,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     }, context);
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/define.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/define.ts
   function defineExtension(extension) {
     return extension;
   }
@@ -17780,7 +17780,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return { task: task.definition.name, handlers };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/ai/src/session-resources.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/ai/src/session-resources.ts
   var sessionResourceCleanups = /* @__PURE__ */ new Set();
   function cleanupSessionResources(sessionId) {
     const errors = [];
@@ -17796,7 +17796,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     }
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/registry.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/registry.ts
   var SECTION_KEY = /^[a-z][a-z0-9_-]*$/;
   var BUILTIN_TASKS = [GenerationTask, ToolTask, CompactionTask];
   var RegistryState = class {
@@ -17884,7 +17884,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return new RegistryImpl();
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/task-graph.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/task-graph.ts
   var LIVE_STATUSES2 = ["pending", "running", "waiting", "sleeping", "completing"];
   var SCAN_PAGE_SIZE4 = 256;
   var TaskGraphView = class {
@@ -18093,7 +18093,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return checkpoint.phase;
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/view.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/view.ts
   var DEFAULT_WINDOW_MIN = 50;
   var MOUNTED = [
     AgentDoc,
@@ -18325,7 +18325,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     }
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/harness/harness.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/harness/harness.ts
   var SCAN_PAGE_SIZE6 = 256;
   var SCHEDULER_INDEX_SIZES = /* @__PURE__ */ Symbol.for("pi-durable.schedulerIndexSizes");
   var SCHEDULER_IDLE_STATE = /* @__PURE__ */ Symbol.for("pi-durable.schedulerIdleState");
@@ -18721,7 +18721,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     }
   };
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/storage/scan.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/storage/scan.ts
   function scanStart(requested, cursor, fallback) {
     if (requested !== void 0 && requested !== "ascending" && requested !== "descending") {
       throw new StorageRequestError(`Invalid scan order: ${String(requested)}`);
@@ -18743,7 +18743,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return { after: id, order };
   }
 
-  // .build/pi-upstream-e5b8f276/packages/durable/src/storage/memory.ts
+  // .build/test-scratch/pi-upstream-pinned/packages/durable/src/storage/memory.ts
   function* documentDeltaBatches(id, version, revisions, start) {
     for (let index = start; index < revisions.length; index++) {
       const revision = revisions[index];

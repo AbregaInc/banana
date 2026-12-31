@@ -75,15 +75,24 @@ struct ShellBadgeMark: View {
 
     var body: some View {
         if let text = ShellBadge.text(count) {
+            #if os(macOS)
+            Text(text)
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .accessibilityHidden(true)
+            #else
             Text(text)
                 .font(.caption2.weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(.white)
                 .padding(.horizontal, 5)
                 .frame(minWidth: 18, minHeight: 18)
-                .background(Color.red, in: Capsule())
+                .background(Color(red: 0.78, green: 0.14, blue: 0.17), in: Capsule())
                 .fixedSize()
                 .accessibilityHidden(true)
+            #endif
         }
     }
 }
@@ -113,6 +122,7 @@ struct ShellSidebar: View {
     @AppStorage(PlanPanelLayout.pinKey) private var pinned = false
     @ObservedObject private var badges = ActionBadges.shared
     @SceneStorage("shell.sidebar.planExpanded") private var planExpanded = true
+    @Environment(\.colorScheme) private var colorScheme
     private let scope = ShellCalendarScope.shared
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
@@ -120,11 +130,20 @@ struct ShellSidebar: View {
 
     #if os(macOS)
     static let width = CGFloat(ShellLayout.macRailColumn)
-    private static let rowHeight: CGFloat = 30
+    private static let rowHeight: CGFloat = 28
     #else
     static let width = CGFloat(ShellLayout.railColumn)
     private static let rowHeight: CGFloat = 44
     #endif
+
+    private var hasContextualSelection: Bool {
+        if current == .plan, !scope.accounts.isEmpty { return true }
+        if current == .food, bodyPages.count > 1 { return true }
+        #if BANANA_UNRELEASED
+        if current == .mail { return true }
+        #endif
+        return false
+    }
 
     var body: some View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -132,6 +151,22 @@ struct ShellSidebar: View {
         #endif
         ScrollView {
             VStack(spacing: 2) {
+                #if os(macOS)
+                if pages.count == 2 || pages.count == 3 {
+                    MacWorkspaceSwitcher(
+                        pages: pages,
+                        current: current,
+                        badges: badges,
+                        allowsPlanPin: allowsPlanPin,
+                        pinned: $pinned,
+                        open: { page in open(page); dismiss() }
+                    )
+                } else {
+                    ForEach(pages) { page in
+                        pageButton(page, muteSelection: hasContextualSelection)
+                    }
+                }
+                #else
                 ForEach(pages) { page in
                     if allowsPlanPin && current == .plan && page == .plan {
                         HStack(spacing: 0) {
@@ -153,48 +188,75 @@ struct ShellSidebar: View {
                         pageButton(page)
                     }
                 }
+                #endif
                 contextRows
             }
+            #if os(macOS)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            #else
             .padding(.horizontal, DS.Space.s)
             .padding(.vertical, DS.Space.m)
+            #endif
         }
         .frame(width: Self.width)
+        #if os(macOS)
+        .background(sidebarSurface.ignoresSafeArea(.container, edges: .top))
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shell.rail")
     }
 
+    #if os(macOS)
+    private var sidebarSurface: Color {
+        colorScheme == .dark ? Color(white: 0.105) : Color(white: 0.955)
+    }
+    #endif
+
     @ViewBuilder private var contextRows: some View {
         if current == .plan, !scope.accounts.isEmpty {
-            Divider().padding(.vertical, DS.Space.s)
+            sectionSpacer
             Button {
-                planExpanded.toggle()
+                withAnimation(.snappy(duration: 0.18)) { planExpanded.toggle() }
             } label: {
-                HStack {
+                HStack(spacing: 4) {
                     Text("Calendars")
                     Spacer(minLength: 0)
-                    Image(systemName: planExpanded ? "chevron.down" : "chevron.forward")
+                    Image(systemName: planExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, DS.Space.s)
-                .frame(minHeight: Self.rowHeight)
+                .frame(minHeight: 24)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityValue(planExpanded ? "Expanded" : "Collapsed")
             .accessibilityIdentifier("shell.expand.plan")
             if planExpanded { planAccounts }
-        } else if current == .body, bodyPages.count > 1 {
-            Divider().padding(.vertical, DS.Space.s)
-            groupTitle("Body")
+        } else if current == .food, bodyPages.count > 1 {
+            sectionSpacer
+            groupTitle("Food")
             ForEach(bodyPages, id: \.self) { bodyRow($0) }
         }
         #if BANANA_UNRELEASED
         if current == .mail {
-            Divider().padding(.vertical, DS.Space.s)
+            sectionSpacer
+            #if !os(macOS)
             groupTitle("Mailboxes")
+            #endif
             ShellSidebarMail(active: true, open: { open(.mail) }, dismiss: dismiss)
         }
+        #endif
+    }
+
+    @ViewBuilder private var sectionSpacer: some View {
+        #if os(macOS)
+        Spacer().frame(height: 14)
+        #else
+        Divider().padding(.vertical, DS.Space.s)
         #endif
     }
 
@@ -225,66 +287,256 @@ struct ShellSidebar: View {
 
     private var planAccounts: some View {
         VStack(spacing: 2) {
-            calendarAccount(nil)
-            ForEach(scope.accounts) { account in calendarAccount(account.id) }
+            Self.row("All calendars", symbol: "square.grid.2x2",
+                     selected: current == .plan && scope.selected == nil, contextual: true) {
+                scope.select(nil)
+                open(.plan)
+                dismiss()
+            }
+            .help("All calendars")
+            .accessibilityIdentifier("shell.calendar.all")
+
+            ForEach(scope.accounts) { account in
+                ShellSidebarRow(
+                    title: account.id,
+                    selected: current == .plan && scope.selected == account.id,
+                    count: 0,
+                    contextual: true,
+                    rowHeight: Self.rowHeight,
+                    leading: {
+                        Circle()
+                            .fill(Self.calendarAccountColor(for: account, colorScheme: colorScheme))
+                            .overlay {
+                                Circle()
+                                    .strokeBorder(
+                                        colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.16),
+                                        lineWidth: 0.5
+                                    )
+                            }
+                            .frame(width: 8, height: 8)
+                            .frame(width: 18)
+                    },
+                    action: {
+                        scope.select(account.id)
+                        open(.plan)
+                        dismiss()
+                    }
+                )
+                .help(account.id)
+                .accessibilityIdentifier("shell.calendar.account")
+            }
         }
     }
 
-    private func calendarAccount(_ account: String?) -> some View {
-        Self.row(account ?? "All calendars", symbol: account == nil ? "calendar" : "person.crop.circle",
-                 selected: current == .plan && scope.selected == account, contextual: true) {
-            scope.select(account)
-            open(.plan)
-            dismiss()
+    private static func calendarAccountColor(for account: ShellCalendarScope.Account, colorScheme: ColorScheme) -> Color {
+        if let hex = account.colorHexes.first, let parsed = Self.parseHexColor(hex, colorScheme: colorScheme) {
+            return parsed
         }
-        .help(account ?? "All calendars")
-        .accessibilityIdentifier(account == nil ? "shell.calendar.all" : "shell.calendar.account")
+        let palette: [Color] = [.blue, .green, .orange, .purple, .pink, .teal, .indigo]
+        let hash = account.id.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+        return palette[abs(hash) % palette.count]
     }
 
-    private func pageButton(_ page: ShellPage) -> some View {
+    private static func parseHexColor(_ raw: String, colorScheme: ColorScheme) -> Color? {
+        let hex = raw.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard hex.count == 6, let value = UInt64(hex, radix: 16) else { return nil }
+        let r = CGFloat((value >> 16) & 0xFF) / 255
+        let g = CGFloat((value >> 8) & 0xFF) / 255
+        let b = CGFloat(value & 0xFF) / 255
+        #if os(macOS)
+        if colorScheme == .light,
+           let srgb = NSColor(srgbRed: r, green: g, blue: b, alpha: 1).usingColorSpace(.sRGB) {
+            var h: CGFloat = 0, s: CGFloat = 0, br: CGFloat = 0, a: CGFloat = 0
+            srgb.getHue(&h, saturation: &s, brightness: &br, alpha: &a)
+            let adapted = NSColor(
+                hue: h,
+                saturation: min(1, max(s, 0.58)),
+                brightness: min(br, 0.72),
+                alpha: 1
+            )
+            return Color(nsColor: adapted)
+        }
+        #endif
+        return Color(red: Double(r), green: Double(g), blue: Double(b))
+    }
+
+    private func pageButton(_ page: ShellPage, muteSelection: Bool = false) -> some View {
         let selected = current == page
         let count = ShellBadge.count(page, badges.counts, mail: badges.mailInbox)
-        return Self.row(page.title, symbol: page.symbol, selected: selected, count: count) {
+        return Self.row(page.title, symbol: page.symbol, selected: selected && !muteSelection, count: count) {
             open(page)
             dismiss()
         }
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("shell.page.\(page.rawValue)")
     }
 
     static func row(_ title: String, symbol: String, selected: Bool, count: Int = 0, contextual: Bool = false,
                     action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: DS.Space.s) {
+        ShellSidebarRow(
+            title: title,
+            selected: selected,
+            count: count,
+            contextual: contextual,
+            rowHeight: Self.rowHeight,
+            leading: {
                 Image(systemName: symbol)
                     .font(.subheadline)
-                    #if os(iOS)
-                    .foregroundStyle(selected ? DS.Palette.accent : DS.Palette.quietText)
-                    #else
-                    .foregroundStyle(DS.Palette.accent)
-                    #endif
+                    .foregroundStyle(Self.rowIconColor(selected: selected))
                     .frame(width: 18)
+            },
+            action: action
+        )
+    }
+
+    private static func rowIconColor(selected: Bool) -> Color {
+        #if os(macOS)
+        return selected ? Color(nsColor: .linkColor) : Color.secondary
+        #else
+        return selected ? DS.Palette.link : DS.Palette.quietText
+        #endif
+    }
+}
+
+private struct ShellSidebarRow<Leading: View>: View {
+    let title: String
+    let selected: Bool
+    let count: Int
+    let contextual: Bool
+    let rowHeight: CGFloat
+    @ViewBuilder let leading: () -> Leading
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.Space.s) {
+                leading()
                 Text(title)
+                    #if os(macOS)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    #else
                     .font(.subheadline.weight(selected ? .semibold : .regular))
                     .lineLimit(contextual ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
+                    #endif
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
                 ShellBadgeMark(count: count)
             }
             .padding(.horizontal, DS.Space.s)
-            .frame(minHeight: Self.rowHeight)
+            .frame(minHeight: rowHeight)
             .foregroundStyle(.primary)
-            .background(DS.Palette.accent.opacity(selected ? DS.Tint.soft * (contextual ? 0.65 : 1) : 0),
-                        in: RoundedRectangle(cornerRadius: 6))
+            .background(rowBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        #if os(macOS)
+        .onHover { hovering = $0 }
+        #endif
         .accessibilityLabel(title)
         .accessibilityValue(ShellBadge.spoken(count) ?? "")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
+
+    private var rowBackground: Color {
+        #if os(macOS)
+        if selected {
+            return colorScheme == .dark ? Color.white.opacity(0.12) : Color.primary.opacity(0.085)
+        }
+        return hovering ? Color.primary.opacity(0.045) : .clear
+        #else
+        return DS.Palette.accent.opacity(selected ? DS.Tint.soft * (contextual ? 0.65 : 1) : 0)
+        #endif
+    }
 }
+
+#if os(macOS)
+private struct MacWorkspaceSwitcher: View {
+    let pages: [ShellPage]
+    let current: ShellPage?
+    @ObservedObject var badges: ActionBadges
+    let allowsPlanPin: Bool
+    @Binding var pinned: Bool
+    let open: (ShellPage) -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredPage: ShellPage?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(pages) { page in
+                let selected = current == page
+                let count = ShellBadge.count(page, badges.counts, mail: badges.mailInbox)
+                Button {
+                    open(page)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(page.title)
+                            .font(.footnote.weight(selected ? .semibold : .medium))
+                            .lineLimit(1)
+                        if let countText = ShellBadge.text(count) {
+                            Text(countText)
+                                .font(.system(size: 10, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                                    in: Capsule()
+                                )
+                        }
+                    }
+                    .foregroundStyle(selected ? .primary : .secondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 26)
+                    .background(segmentBackground(selected: selected, hovering: hoveredPage == page),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 1)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { isHover in
+                    hoveredPage = isHover ? page : (hoveredPage == page ? nil : hoveredPage)
+                }
+                .accessibilityLabel(page.title)
+                .accessibilityValue(ShellBadge.spoken(count) ?? "")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("shell.page.\(page.rawValue)")
+                .contextMenu {
+                    if allowsPlanPin && page == .plan {
+                        Button {
+                            pinned.toggle()
+                        } label: {
+                            Label(pinned ? "Unpin Sidebar" : "Keep Sidebar Open with Details",
+                                  systemImage: pinned ? "pin.slash" : "pin")
+                        }
+                    }
+                }
+            }
+        }
+        .padding(2)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func segmentBackground(selected: Bool, hovering: Bool) -> Color {
+        if selected {
+            return colorScheme == .dark ? Color.white.opacity(0.14) : Color(nsColor: .controlBackgroundColor)
+        }
+        return hovering ? Color.primary.opacity(0.04) : .clear
+    }
+}
+#endif
 
 #if BANANA_UNRELEASED
 private struct ShellSidebarMail: View {
@@ -311,13 +563,22 @@ private struct ShellSidebarMailPlaces: View {
     let active: Bool
     let open: () -> Void
     let dismiss: () -> Void
+    @ObservedObject private var badges = ActionBadges.shared
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var controller = MessagesInboxController.shared
     #endif
-    #if !os(macOS)
+    #if os(macOS)
+    @SceneStorage("shell.sidebar.mailMoreExpanded") private var moreExpanded = false
+    #else
     @State private var accounts: [MailAccount] = []
     @State private var observation: MailObservation?
+    #endif
+
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    private static let primaryMessageFolders: [MessagesFolder] = [
+        .mailbox(.inbox), .secondary, .mailbox(.starred), .mailbox(.drafts), .mailbox(.sent),
+    ]
     #endif
 
     var body: some View {
@@ -326,19 +587,49 @@ private struct ShellSidebarMailPlaces: View {
             if featureAccess.whatsAppAvailable {
                 #if os(macOS)
                 MacMailSourceMenu(session: session, scope: navigation.scope)
+                    .padding(.bottom, 10)
+                let allFolders = controller.selection.folders
+                let primary = Self.primaryMessageFolders.filter { allFolders.contains($0) }
+                let secondary = allFolders.filter { !primary.contains($0) }
+                let currentFolder = MessagesFolder(navigation.scope, lane: controller.lane)
+                let showMore = moreExpanded || currentFolder.map { secondary.contains($0) } == true
+                ForEach(primary, id: \.self) { folder in
+                    messagesFolderRow(folder, selected: active && currentFolder == folder)
+                }
+                if !secondary.isEmpty {
+                    Spacer().frame(height: 12)
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) { moreExpanded.toggle() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("More")
+                            Spacer(minLength: 0)
+                            Image(systemName: showMore ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, DS.Space.s)
+                        .frame(minHeight: 24)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(showMore ? "Expanded" : "Collapsed")
+                    .accessibilityIdentifier("shell.mail.more")
+                    if showMore {
+                        ForEach(secondary, id: \.self) { folder in
+                            messagesFolderRow(folder, selected: active && currentFolder == folder)
+                        }
+                    }
+                }
                 #else
                 MessagesSourceMenu(session: session, navigation: navigation, open: open, dismiss: dismiss)
-                #endif
                 ForEach(controller.selection.folders, id: \.self) { folder in
                     let selected = MessagesFolder(navigation.scope, lane: controller.lane) == folder
-                    ShellSidebar.row(folder.title(for: controller.accountScope), symbol: folder.symbol,
-                                     selected: active && selected, contextual: true) {
-                        session.showMessagesFolder(folder)
-                        open()
-                        dismiss()
-                    }
-                    .accessibilityIdentifier("shell.mail." + folder.identifier)
+                    messagesFolderRow(folder, selected: active && selected)
                 }
+                #endif
             } else {
                 mailFolders
             }
@@ -359,6 +650,19 @@ private struct ShellSidebarMailPlaces: View {
         }
         #endif
     }
+
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    private func messagesFolderRow(_ folder: MessagesFolder, selected: Bool) -> some View {
+        let count = folder == .mailbox(.inbox) ? badges.mailInbox : 0
+        return ShellSidebar.row(folder.title(for: controller.accountScope), symbol: folder.symbol,
+                                selected: selected, count: count, contextual: true) {
+            session.showMessagesFolder(folder)
+            open()
+            dismiss()
+        }
+        .accessibilityIdentifier("shell.mail." + folder.identifier)
+    }
+    #endif
 
     #if !os(macOS)
     @ViewBuilder private var mobileAccountPicker: some View {

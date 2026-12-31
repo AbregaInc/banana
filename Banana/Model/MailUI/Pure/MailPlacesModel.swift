@@ -26,12 +26,12 @@ final class MailPlacesModel: ObservableObject {
         Place(mailbox: .inbox, title: "Inbox", symbol: "tray"),
         Place(mailbox: .starred, title: "Starred", symbol: "star"),
         Place(mailbox: .drafts, title: "Drafts", symbol: "square.and.pencil"),
-        Place(mailbox: .snoozed, title: "Snoozed", symbol: "alarm"),
-        Place(mailbox: .outbox, title: "Scheduled", symbol: "clock"),
+        Place(mailbox: .snoozed, title: "Snoozed", symbol: "moon.zzz"),
+        Place(mailbox: .outbox, title: "Scheduled", symbol: "calendar.badge.clock"),
         Place(mailbox: .done, title: "Archive", symbol: "archivebox"),
         Place(mailbox: .sent, title: "Sent", symbol: "paperplane"),
-        Place(mailbox: .all, title: "All mail", symbol: "tray.full"),
-        Place(mailbox: .spam, title: "Spam", symbol: "exclamationmark.shield"),
+        Place(mailbox: .all, title: "All mail", symbol: "mail.stack"),
+        Place(mailbox: .spam, title: "Spam", symbol: "exclamationmark.octagon"),
         Place(mailbox: .trash, title: "Trash", symbol: "trash"),
     ]
 

@@ -11,8 +11,15 @@ struct LiveFilter: Codable, Hashable, Sendable {
         var title: String {
             let name = heading ?? ["date":"Date", "calendar":"Calendar", "text":"Text", "person":"Person", "kind":"Type", "status":"Status", "duration":"Minutes", "archived":"Archive", "unread":"Read state", "starred":"Star", "important":"Important", "allDay":"All day"][field] ?? field
             let display = label ?? ["today":"Today", "yesterday":"Yesterday", "tomorrow":"Tomorrow", "thisWeek":"This week", "nextWeek":"Next week", "lastWeek":"Last week", "thisMonth":"This month", "lastMonth":"Last month", "7days":"Last 7 days", "30days":"Last 30 days"][value] ?? value
-            let bool = field == "archived" ? (value == "true" ? "Archived" : "Unarchived") : field == "unread" ? (value == "true" ? "Unread" : "Read") : value
-            let shown = ["archived", "unread"].contains(field) ? bool : display
+            let bool: String? = switch field {
+            case "archived": value == "true" ? "Archived" : "Unarchived"
+            case "unread": value == "true" ? "Unread" : "Read"
+            case "starred": value == "true" ? "Starred" : "Not starred"
+            case "important": value == "true" ? "Important" : "Not important"
+            case "allDay": value == "true" ? "All day" : "Timed"
+            default: nil
+            }
+            let shown = bool ?? display
             return name + ": " + (op == "not" ? "Not " : op == "gt" ? "Over " : op == "lt" ? "Under " : "") + shown
         }
     }

@@ -74,9 +74,11 @@ struct TrendChangeBadge: View {
     let trend: MetricTrend
 
     var body: some View {
-        Text(trend.changeText ?? DS.placeholder)
-            .font(.subheadline.weight(.semibold).monospacedDigit())
-            .foregroundStyle(trend.changeText == nil ? .secondary : trend.tint)
+        if let changeText = trend.changeText {
+            Text(changeText)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(trend.tint)
+        }
     }
 }
 

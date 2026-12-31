@@ -71,10 +71,18 @@ export interface NativeModelRequest {
   modelId?: string;
   sessionId?: string;
   pairedRecipient?: string;
+  frontier?: boolean;
+}
+
+export interface McpObservedEvidence {
+  eventKeys?: string[];
+  selectionKeys?: string[];
+  toolNames?: string[];
 }
 
 export interface NativeModelResult {
   content: NativeContentPart[];
+  mcpObserved?: McpObservedEvidence;
 }
 
 export interface NativePreviewOrigin {
@@ -182,5 +190,6 @@ export interface WorkspaceAction {
   nextCursor?: string | null;
   searchedRemote?: boolean | null;
   sourceRequest?: string;
+  saved?: boolean;
   [key: string]: any;
 }

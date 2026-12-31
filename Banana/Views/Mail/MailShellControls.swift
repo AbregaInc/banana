@@ -395,6 +395,8 @@ struct MailShellTopRow: View {
             }
             MailActionsMenu(session: session, conversationActions: false)
                 .font(.title3)
+                .foregroundStyle(.primary)
+                .tint(.primary)
                 .frame(width: 44, height: 44)
         }
         .padding(.leading, DS.Space.m)
@@ -428,6 +430,8 @@ struct MailWideTopRow: View {
             ShellToolbarField()
             MailActionsMenu(session: session)
                 .font(.title3)
+                .foregroundStyle(.primary)
+                .tint(.primary)
                 .frame(width: 44, height: 44)
                 .glassEffect(.regular.interactive(), in: .circle)
         }

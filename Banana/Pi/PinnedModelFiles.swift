@@ -181,12 +181,16 @@ enum LocalModelSelectionPolicy {
     static let automaticChoiceID = "auto"
     static let appleChoiceID = "apple"
 
+    static func subscriptionProvider(for choiceID: String?) -> SubscriptionCLIProvider? {
+        SubscriptionCLIProvider.from(choiceID: choiceID)
+    }
+
     static func resolve(choiceID: String?, physicalBytes: UInt64, supportsLargeEngine: Bool) -> MacInferenceTier? {
         let eligible = MacInferenceTier.eligibleTiers(physicalBytes: physicalBytes, supportsLargeEngine: supportsLargeEngine)
         guard let choiceID, !choiceID.isEmpty, choiceID != automaticChoiceID else {
             return eligible.first
         }
-        if choiceID == appleChoiceID { return nil }
+        if choiceID == appleChoiceID || subscriptionProvider(for: choiceID) != nil { return nil }
         if let requested = MacInferenceTier(rawValue: choiceID), eligible.contains(requested) {
             return requested
         }

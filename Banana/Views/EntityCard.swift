@@ -168,14 +168,9 @@ struct EntityCard: View {
             HStack(spacing: 10) {
                 Group {
                     if let jid = profile.portraitJID, directory != nil {
-                        Button { portrait = true } label: { WhatsAppProfilePhoto(jid: jid, savedOnly: usesSavedPhoto, thumbnailSize: 40) { fallbackPortrait } }
-                            .buttonStyle(.plain).accessibilityLabel("Open profile photo")
-                            .popover(isPresented: $portrait) {
-                                WhatsAppProfilePhoto(jid: jid, full: true, savedOnly: usesSavedPhoto) {
-                                    WhatsAppProfilePhoto(jid: jid, savedOnly: usesSavedPhoto) { fallbackPortrait }
-                                }
-                                    .aspectRatio(contentMode: .fit).frame(width: 300,height: 300).clipped()
-                            }
+                        Button { portrait.toggle() } label: { WhatsAppProfilePhoto(jid: jid, savedOnly: usesSavedPhoto, thumbnailSize: 40) { fallbackPortrait } }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(portrait ? "Collapse profile photo" : "Expand profile photo")
                     } else { fallbackPortrait }
                 }.frame(width: 40, height: 40).clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
@@ -185,6 +180,14 @@ struct EntityCard: View {
                     }
                     Text(verbatim: reference.context).font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            if portrait, let jid = profile.portraitJID, directory != nil {
+                WhatsAppProfilePhoto(jid: jid, full: true, savedOnly: usesSavedPhoto) {
+                    WhatsAppProfilePhoto(jid: jid, savedOnly: usesSavedPhoto) { fallbackPortrait }
+                }
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: 256, maxHeight: 256)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             let fields = profile.methods
             if !fields.isEmpty {
@@ -198,21 +201,24 @@ struct EntityCard: View {
                                 }
                                 Spacer()
                                 if case let .email(address) = field.endpoint {
-                                    Button { sendEmail(address) } label: { Image(systemName: "envelope") }
+                                    Button { sendEmail(address) } label: { Image(systemName: "envelope").foregroundStyle(.secondary) }
+                                        .iconButton()
                                         .help("Email " + address).accessibilityLabel("Email " + address)
                                 }
                                 if case .email = reference.endpoint, case let .phone(value) = field.endpoint,
                                    let number = EntityEndpoint.normalizedPhone(value),
                                    let chat = directory?.openDirectChat(for: String(number.dropFirst()) + "@s.whatsapp.net") {
-                                    Button { close(); chat() } label: { Image(systemName: "bubble.left") }
+                                    Button { close(); chat() } label: { Image(systemName: "bubble.left").foregroundStyle(.secondary) }
+                                        .iconButton()
                                         .help("Open chat with " + value).accessibilityLabel("Open chat with " + value)
                                 }
                                 Button {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(field.endpoint.value, forType: .string)
-                                } label: { Image(systemName: "doc.on.doc") }
+                                } label: { Image(systemName: "doc.on.doc").foregroundStyle(.secondary) }
+                                .iconButton()
                                 .help("Copy " + field.label).accessibilityLabel("Copy " + field.endpoint.value)
-                            }.buttonStyle(.borderless)
+                            }
                         }
                     }.padding(.vertical, 2)
                 }.frame(maxHeight: 210).fixedSize(horizontal: false, vertical: true)
@@ -260,6 +266,9 @@ struct EntityCard: View {
                     .help("Ask macOS for permission to match this person with your saved contacts.")
                 } else if permission == .authorized {
                     EntityContactPicker { changeLink($0) }
+                } else if permission == .denied || permission == .restricted {
+                    Link("Contacts Settings\u{2026}", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts")!)
+                        .font(.callout)
                 }
             }
         }

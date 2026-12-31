@@ -76,6 +76,7 @@ struct EventDetailView: View {
                             }
                     }
                 }
+                .ipadPageSheet()
             }
         }
         .task(id: EventDetailLoadKey(meetingID: meeting.id, attempt: loadAttempt)) {
@@ -129,13 +130,13 @@ struct EventDetailView: View {
                     .listRowInsets(EdgeInsets())
             }
             facts
+            if meeting.myResponse != nil || reply != nil { rsvp }
+            GettingThereView(meeting: meeting, style: .form)
             #if BANANA_AI
             if !meeting.isAvailabilityOnly {
                 Section { askAction }
             }
             #endif
-            if meeting.myResponse != nil || reply != nil { rsvp }
-            GettingThereView(meeting: meeting, style: .form)
             detailsStatus
             guests
             meetingNotesSection
@@ -150,6 +151,7 @@ struct EventDetailView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
+        .readableColumn()
     }
 
     private var inspectorPage: some View {
@@ -388,10 +390,9 @@ struct EventDetailView: View {
     private func rsvpActions(_ current: MeetingResponse?) -> some View {
         HStack(spacing: DS.Space.s) {
             rsvpButton("Yes", .accepted, response: .accepted, current: current)
-            declineButton
             rsvpButton("Maybe", .tentative, response: .tentative, current: current)
+            declineButton
         }
-        .buttonStyle(.borderless)
     }
 
     @ViewBuilder private var rsvpError: some View {
@@ -410,9 +411,9 @@ struct EventDetailView: View {
         } label: {
             rsvpLabel("No", selected: declined)
         }
-        .buttonStyle(usesWorkspaceLayout ? .inline : .secondarySmall)
-        .tint(declined ? DS.Palette.accent : .primary)
+        .buttonStyle(.plain)
         .disabled(declined)
+        .accessibilityAddTraits(declined ? .isSelected : [])
         .accessibilityIdentifier("event.rsvp.no")
     }
 
@@ -426,25 +427,22 @@ struct EventDetailView: View {
         } label: {
             rsvpLabel(title, selected: selected)
         }
-        .buttonStyle(usesWorkspaceLayout ? .inline : .secondarySmall)
-        .tint(selected ? DS.Palette.accent : .primary)
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder private func rsvpLabel(_ title: String, selected: Bool) -> some View {
-        if usesWorkspaceLayout {
-            Text(title)
-                .font(.subheadline.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? DS.Palette.accent : Color.primary)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, DS.Space.s)
-                .padding(.vertical, DS.Space.xs)
-                .background((selected ? DS.Palette.accent : Color.primary)
-                    .opacity(selected ? DS.Tint.soft : DS.Tint.wash), in: Capsule())
-                .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
-                .contentShape(Rectangle())
-        } else {
-            Text(title)
-        }
+        Text(title)
+            .font(.subheadline.weight(selected ? .semibold : .regular))
+            .foregroundStyle(selected ? DS.FilledControl.action.foreground : Color.primary)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, DS.Space.m)
+            .frame(minWidth: 58, minHeight: DS.Row.minHeight)
+            .background(
+                selected ? DS.FilledControl.action.background : Color.primary.opacity(DS.Tint.subtle),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
     }
 
     @ViewBuilder private var detailsStatus: some View {

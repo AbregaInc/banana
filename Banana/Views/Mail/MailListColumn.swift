@@ -350,25 +350,36 @@ struct MessagesAccountMenuItems: View {
     @ObservedObject private var controller = MessagesInboxController.shared
 
     var body: some View {
-        item(.init(.all))
-        Divider()
-        item(.init(.email))
-        ForEach(accounts) { account in
-            item(.init(.email, account: account.id), title: account.shortName.isEmpty ? account.id : account.shortName)
+        toggleItem(.init(.all), title: "All Accounts", symbol: "tray.2")
+        if !accounts.isEmpty {
+            Section("Email") {
+                if accounts.count > 1 {
+                    toggleItem(.init(.email), title: "All Email", symbol: "envelope")
+                }
+                ForEach(accounts) { account in
+                    let label = account.shortName.isEmpty ? account.id : account.shortName
+                    toggleItem(.init(.email, account: account.id), title: label, symbol: "envelope")
+                }
+            }
         }
         if linked {
-            Divider()
-            item(.init(.whatsApp))
+            Section("Messaging") {
+                toggleItem(.init(.whatsApp), title: "WhatsApp", symbol: "bubble.left.and.bubble.right")
+            }
         }
     }
 
-    private func item(_ choice: MessagesAccountSelection, title: String? = nil) -> some View {
-        Button {
-            controller.selection = choice
-            session.switchTo(choice.destination(from: scope))
-            didSelect()
-        } label: {
-            Label(title ?? choice.scope.title(email: nil), systemImage: controller.selection == choice ? "checkmark" : choice.symbol)
+    private func toggleItem(_ choice: MessagesAccountSelection, title: String, symbol: String) -> some View {
+        Toggle(isOn: Binding(
+            get: { controller.selection == choice },
+            set: { selected in
+                guard selected || controller.selection != choice else { return }
+                controller.selection = choice
+                session.switchTo(choice.destination(from: scope))
+                didSelect()
+            }
+        )) {
+            Label(title, systemImage: symbol)
         }
     }
 }
@@ -386,6 +397,7 @@ struct MacMailSourceMenu: View {
     @State private var accounts: [MailAccount] = []
     @State private var observation: MailObservation?
     @State private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var showsMenu: Bool {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -410,10 +422,14 @@ struct MacMailSourceMenu: View {
     private var activeSymbol: String {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if featureAccess.whatsAppAvailable {
-            return controller.selection.symbol
+            switch controller.accountScope {
+            case .all: return "tray.2"
+            case .email: return "envelope"
+            case .whatsApp: return "bubble.left.and.bubble.right"
+            }
         }
         #endif
-        return scope.account == nil ? "tray.2" : "person.crop.circle"
+        return scope.account == nil ? "tray.2" : "envelope"
     }
 
     private func displayName(for id: String) -> String {
@@ -427,27 +443,40 @@ struct MacMailSourceMenu: View {
                 Menu {
                     items
                 } label: {
-                    HStack(spacing: DS.Space.xs) {
+                    HStack(spacing: DS.Space.s) {
                         Image(systemName: activeSymbol)
                             .font(.subheadline)
-                            .foregroundStyle(DS.Palette.accent)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18)
                         Text(activeTitle)
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.semibold))
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, DS.Space.s)
-                    .frame(height: 28)
-                    .background(hovering ? Color.primary.opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(buttonSurface)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(hovering ? 0.2 : 0.13), lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0 : 0.05), radius: 1, y: 0.5)
                     .contentShape(Rectangle())
                 }
                 .onHover { hovering = $0 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel("Account")
                 .accessibilityIdentifier("shell.mail.account")
                 .help("Switch account or source")
@@ -465,11 +494,19 @@ struct MacMailSourceMenu: View {
         }
     }
 
+    private var buttonSurface: Color {
+        if colorScheme == .dark {
+            return Color.white.opacity(hovering ? 0.1 : 0.06)
+        }
+        return hovering ? Color(nsColor: .controlBackgroundColor).opacity(0.92) : Color(nsColor: .controlBackgroundColor)
+    }
+
     @ViewBuilder private var items: some View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if featureAccess.whatsAppAvailable {
             MessagesAccountMenuItems(session: session, scope: scope, accounts: accounts, linked: messaging.accountID != nil)
             if let source = session.source.liveMailSource {
+                Divider()
                 MessagesAddAccountMenu(source: source)
             }
         } else {
@@ -481,17 +518,22 @@ struct MacMailSourceMenu: View {
     }
 
     @ViewBuilder private var emailAccountItems: some View {
-        Button {
-            session.switchTo(MailScope(place: .mailbox(scope.mailbox ?? .inbox), filters: scope.filters, account: nil))
-        } label: {
-            Label("All accounts", systemImage: scope.account == nil ? "checkmark" : "tray.2")
+        Toggle(isOn: Binding(
+            get: { scope.account == nil },
+            set: { if $0 { session.switchTo(MailScope(place: .mailbox(scope.mailbox ?? .inbox), filters: scope.filters, account: nil)) } }
+        )) {
+            Label("All Accounts", systemImage: "tray.2")
         }
-        ForEach(accounts) { account in
-            let selected = scope.account == account.id
-            Button {
-                session.switchTo(MailScope(place: .mailbox(scope.mailbox ?? .inbox), filters: scope.filters, account: account.id))
-            } label: {
-                Label(displayName(for: account.id), systemImage: selected ? "checkmark" : "person.crop.circle")
+        if !accounts.isEmpty {
+            Section("Email") {
+                ForEach(accounts) { account in
+                    Toggle(isOn: Binding(
+                        get: { scope.account == account.id },
+                        set: { if $0 { session.switchTo(MailScope(place: .mailbox(scope.mailbox ?? .inbox), filters: scope.filters, account: account.id)) } }
+                    )) {
+                        Label(displayName(for: account.id), systemImage: "envelope")
+                    }
+                }
             }
         }
     }

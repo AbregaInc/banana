@@ -239,6 +239,11 @@ enum AssistantMailQuery {
         let filename: String?
         let maxChars: Int
         let download: Bool
+        let maxFiles: Int
+        let maxPages: Int
+        let maxExtractBytes: Int
+        let maxDownloadBytes: Int
+        let frontier: Bool
 
         init(
             selectionKey: String?,
@@ -246,7 +251,12 @@ enum AssistantMailQuery {
             sender: String?,
             filename: String?,
             maxChars: Int,
-            download: Bool = false
+            download: Bool = false,
+            maxFiles: Int = 3,
+            maxPages: Int = 6,
+            maxExtractBytes: Int = 524_288,
+            maxDownloadBytes: Int = 5_242_880,
+            frontier: Bool = false
         ) {
             self.selectionKey = selectionKey
             self.query = query
@@ -254,16 +264,24 @@ enum AssistantMailQuery {
             self.filename = filename
             self.maxChars = maxChars
             self.download = download
+            self.maxFiles = maxFiles
+            self.maxPages = maxPages
+            self.maxExtractBytes = maxExtractBytes
+            self.maxDownloadBytes = maxDownloadBytes
+            self.frontier = frontier
         }
 
-        static func parse(_ args: [String: Any]) throws -> AttachmentRequest {
+        static func parse(_ args: [String: Any], frontier: Bool = false) throws -> AttachmentRequest {
             let selectionKey = try cleanSelectionKey(args["selectionKey"])
             let query = try searchTerm(args["query"], maxLength: 120, message: "Use a shorter email search.")
             let sender = try searchTerm(args["sender"], maxLength: 120, message: "Use a shorter email sender.")
             let filename = try searchTerm(args["filename"], maxLength: 255, message: "Use a shorter attachment filename.")
-            let rawMaxChars = try intValue(args["maxChars"], message: "Choose a valid character limit.") ?? 3000
-            let maxChars = min(4000, max(500, rawMaxChars))
-            let download = try boolValue(args["download"], message: "The download option must be true or false.") ?? false
+            let defaultChars = frontier ? 16_000 : 3_000
+            let upperChars = frontier ? 32_000 : 4_000
+            let rawMaxChars = try intValue(args["maxChars"], message: "Choose a valid character limit.") ?? defaultChars
+            let maxChars = min(upperChars, max(500, rawMaxChars))
+            let explicitDownload = try boolValue(args["download"], message: "The download option must be true or false.")
+            let download = explicitDownload ?? frontier
 
             guard selectionKey != nil || query != nil || sender != nil || filename != nil else {
                 throw AssistantFailure(message: "Tell me which email thread or attachment filename to read.")
@@ -275,7 +293,12 @@ enum AssistantMailQuery {
                 sender: sender,
                 filename: filename,
                 maxChars: maxChars,
-                download: download
+                download: download,
+                maxFiles: frontier ? 6 : 3,
+                maxPages: frontier ? 24 : 6,
+                maxExtractBytes: frontier ? 10_485_760 : 524_288,
+                maxDownloadBytes: frontier ? 10_485_760 : 5_242_880,
+                frontier: frontier
             )
         }
     }

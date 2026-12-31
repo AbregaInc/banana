@@ -11,6 +11,7 @@ struct LiveFilterSearch: View {
     @State private var typing = false
     @State private var editing: LiveFilter.Term?
     @State private var editorIndex = 0
+    @State private var editorDraft = ""
     @State private var manualEdit = false
 
     private struct ParseKey: Hashable { var sentence: String; var sources: [LiveFilterParser.Source] }
@@ -67,10 +68,30 @@ struct LiveFilterSearch: View {
                     HStack(spacing: 8) {
                         ForEach(chips) { term in
                             HStack(spacing: 0) {
-                                Button { editorIndex = filter.terms.firstIndex(where: { $0.id == term.id }) ?? 0; editing = term } label: { Text(term.title).padding(.leading, 10).padding(.vertical, 9) }
-                                    .accessibilityLabel("Edit \(term.title)")
-                                Button { replace(term, with: nil) } label: { Image(systemName: "xmark").font(.caption).padding(10) }
-                                    .accessibilityLabel("Remove \(term.title)")
+                                Button {
+                                    editorIndex = filter.terms.firstIndex(where: { $0.id == term.id }) ?? 0
+                                    editorDraft = term.value
+                                    editing = term
+                                } label: {
+                                    Text(term.title)
+                                        .padding(.leading, 10)
+                                        .padding(.vertical, 9)
+                                        #if os(iOS)
+                                        .frame(minHeight: DS.Row.minHeight)
+                                        #endif
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("Edit \(term.title)")
+                                Button { replace(term, with: nil) } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption)
+                                        .padding(10)
+                                        #if os(iOS)
+                                        .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+                                        #endif
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("Remove \(term.title)")
                             }.buttonStyle(.plain).foregroundStyle(.tint)
                                 .background(.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                         }
@@ -82,54 +103,107 @@ struct LiveFilterSearch: View {
     }
 
     private var field: some View {
-        HStack {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(scope == "mail" ? "Search mail" : "Filter results", text: $ownSentence)
+        let placeholder = scope == "mail" ? "Search mail" : "Filter results"
+        return HStack(spacing: DS.Space.s) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+            #if os(macOS)
+            ZStack(alignment: .leading) {
+                if ownSentence.isEmpty {
+                    Text(placeholder)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.secondary.opacity(0.78))
+                        .allowsHitTesting(false)
+                }
+                TextField("", text: $ownSentence)
+                    .labelsHidden()
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .accessibilityLabel(placeholder)
+                    .accessibilityIdentifier(scope == "mail" ? "mail.search.query" : "filters.\(scope).query")
+            }
+            #else
+            TextField(placeholder, text: $ownSentence)
                 .textFieldStyle(.plain)
                 .accessibilityIdentifier(scope == "mail" ? "mail.search.query" : "filters.\(scope).query")
+            #endif
             if !sentence.isEmpty || !filter.isEmpty {
                 Button { manualEdit = !sentence.isEmpty; sentence = ""; filter = LiveFilter(scope: scope) } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }.buttonStyle(.plain).accessibilityLabel(scope == "mail" ? "Clear mail search" : "Clear filters")
+                    Image(systemName: "xmark.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.white, Color.secondary.opacity(0.65))
+                }
+                .iconButton()
+                .accessibilityLabel(scope == "mail" ? "Clear mail search" : "Clear filters")
             }
         }
-        .padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        }
     }
 
     private func editor(_ term: LiveFilter.Term) -> some View {
-        NavigationStack {
-            Form {
-                if term.field == "date" {
-                    ForEach(dateChoices, id: \.self) { value in choice(term, value: value) }
-                } else if term.field == "calendar" {
-                    ForEach(sources, id: \.self) { source in choice(term, value: source.id, label: source.name) }
-                } else if ["archived", "unread", "starred", "important", "allDay"].contains(term.field) {
-                    choice(term, value: "true"); choice(term, value: "false")
-                } else if term.field == "status" {
-                    ForEach(term.op == "not" ? ["accepted", "tentative", "declined", "canceled"] : ["accepted", "tentative", "declined"], id: \.self) { choice(term, value: $0) }
-                } else if term.field == "kind", scope == "workouts" {
-                    ForEach(["strength", "running", "walking", "cycling", "swimming", "yoga"], id: \.self) { choice(term, value: $0) }
-                } else {
-                    TextField(term.field == "duration" ? "Minutes" : "Contains", text: Binding(get: {
-                        filter.terms.indices.contains(editorIndex) ? filter.terms[editorIndex].value : term.value
-                    }, set: { value in
-                        guard !value.isEmpty else { return }
-                        var changed = term; changed.value = value; changed.label = nil
-                        guard filter.terms.indices.contains(editorIndex) else { return }
-                        replace(filter.terms[editorIndex], with: changed, close: false)
-                    }))
-                }
+        #if os(macOS)
+        VStack(spacing: 0) {
+            MacSheetHeader("Edit Filter")
+            editorForm(term)
+                .editingFormStyle()
+            MacSheetFooter {
+                Button("Done") { editing = nil }
+                    .buttonStyle(.primary)
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("sheet.close")
             }
-            .navigationTitle("Edit filter")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar { SheetClose { editing = nil } }
+        }
+        .frame(width: 380, height: 340)
+        #else
+        NavigationStack {
+            editorForm(term)
+                .navigationTitle("Edit filter")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { SheetClose { editing = nil } }
         }
         .presentationDetents([.medium, .large])
-        #if os(macOS)
-        .frame(minWidth: 380, minHeight: 340)
         #endif
+    }
+
+    private func editorForm(_ term: LiveFilter.Term) -> some View {
+        Form {
+            if term.field == "date" {
+                ForEach(dateChoices, id: \.self) { value in choice(term, value: value) }
+            } else if term.field == "calendar" {
+                ForEach(sources, id: \.self) { source in choice(term, value: source.id, label: source.name) }
+            } else if ["archived", "unread", "starred", "important", "allDay"].contains(term.field) {
+                choice(term, value: "true"); choice(term, value: "false")
+            } else if term.field == "status" {
+                ForEach(term.op == "not" ? ["accepted", "tentative", "declined", "canceled"] : ["accepted", "tentative", "declined"], id: \.self) { choice(term, value: $0) }
+            } else if term.field == "kind", scope == "workouts" {
+                ForEach(["strength", "running", "walking", "cycling", "swimming", "yoga"], id: \.self) { choice(term, value: $0) }
+            } else {
+                TextField(term.field == "duration" ? "Minutes" : "Contains", text: $editorDraft)
+                    .onChange(of: editorDraft) { _, value in
+                        let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !clean.isEmpty, filter.terms.indices.contains(editorIndex) else { return }
+                        var changed = filter.terms[editorIndex]
+                        changed.value = clean
+                        changed.label = nil
+                        replace(filter.terms[editorIndex], with: changed, close: false)
+                    }
+                    .onSubmit {
+                        let clean = editorDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if clean.isEmpty, filter.terms.indices.contains(editorIndex) {
+                            replace(filter.terms[editorIndex], with: nil, close: true)
+                        } else {
+                            editing = nil
+                        }
+                    }
+            }
+        }
     }
 
     private var chips: [LiveFilter.Term] { Self.chips(filter, sentence: sentence) }

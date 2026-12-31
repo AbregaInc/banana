@@ -13,7 +13,7 @@ enum BananaGaze: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .center: "Center (default)"
+        case .center: "Center"
         case .up: "Up"
         case .right: "Right"
         case .down: "Down"

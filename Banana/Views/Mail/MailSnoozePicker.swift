@@ -83,9 +83,32 @@ struct MailSnoozeSheet: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DS.Space.m) {
-                if custom { customPicker } else {
+        #if os(macOS)
+        Group {
+            if custom {
+                VStack(spacing: 0) {
+                    MacSheetHeader(picker.title)
+                    Form {
+                        Section {
+                            MomentField("Until", selection: $date, from: session.clock())
+                                .accessibilityIdentifier(MailID.snoozeCustomPicker)
+                        }
+                    }
+                    .editingFormStyle()
+                    MacSheetFooter {
+                        Button("Cancel") { session.closeSnoozePicker() }
+                            .buttonStyle(.secondary)
+                            .keyboardShortcut(.cancelAction)
+                        Button("Snooze") { session.snooze(until: date, on: ask.target) }
+                            .buttonStyle(.primary)
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(date <= session.clock())
+                            .accessibilityIdentifier(MailID.snoozeCustomDone)
+                    }
+                }
+                .frame(width: 400, height: 220)
+            } else {
+                ScrollView {
                     MailTimePickerPanel(picker: picker, choose: { session.snooze(until: $0, on: ask.target) },
                                         close: { session.closeSnoozePicker() }) {
                         MailDivider(axis: .horizontal)
@@ -94,16 +117,54 @@ struct MailSnoozeSheet: View {
                             row("Unsnooze", id: MailID.unsnooze) { session.unsnooze(ask.target) }
                         }
                     }
+                    .padding(DS.Space.m)
+                }
+                .frame(width: 420, height: 360)
+            }
+        }
+        .accessibilityIdentifier(MailID.snoozeSheet)
+        #else
+        Group {
+            if custom {
+                NavigationStack {
+                    ScrollView {
+                        DatePicker("", selection: $date, in: session.clock()..., displayedComponents: [.date, .hourAndMinute])
+                            .datePickerStyle(.graphical)
+                            .labelsHidden()
+                            .padding(DS.Space.m)
+                            .accessibilityIdentifier(MailID.snoozeCustomPicker)
+                    }
+                    .navigationTitle(picker.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        SheetCancel { session.closeSnoozePicker() }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Snooze") { session.snooze(until: date, on: ask.target) }
+                                .sheetConfirm()
+                                .disabled(date <= session.clock())
+                                .accessibilityIdentifier(MailID.snoozeCustomDone)
+                        }
+                    }
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: DS.Space.m) {
+                        MailTimePickerPanel(picker: picker, choose: { session.snooze(until: $0, on: ask.target) },
+                                            close: { session.closeSnoozePicker() }) {
+                            MailDivider(axis: .horizontal)
+                            row("Pick a date and time\u{2026}", id: MailID.snoozeCustom) { custom = true }
+                            if ask.isSnoozed {
+                                row("Unsnooze", id: MailID.unsnooze) { session.unsnooze(ask.target) }
+                            }
+                        }
+                    }
+                    .padding(DS.Space.m)
                 }
             }
-            .padding(DS.Space.m)
         }
-        #if os(iOS)
         .presentationDetents([.medium, .large])
-        #else
-        .frame(width: 420, height: custom ? 460 : 360)
-        #endif
         .accessibilityIdentifier(MailID.snoozeSheet)
+        #endif
     }
 
     private func row(_ title: String, id: String, action: @escaping () -> Void) -> some View {
@@ -118,26 +179,6 @@ struct MailSnoozeSheet: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(id)
-    }
-
-    private var customPicker: some View {
-        VStack(alignment: .leading, spacing: DS.Space.m) {
-            Text(picker.title).font(.headline)
-            DatePicker("", selection: $date, in: session.clock()..., displayedComponents: [.date, .hourAndMinute])
-                .datePickerStyle(.graphical)
-                .labelsHidden()
-                .accessibilityIdentifier(MailID.snoozeCustomPicker)
-            HStack {
-                Button("Cancel") { session.closeSnoozePicker() }
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("Snooze") { session.snooze(until: date, on: ask.target) }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(date <= session.clock())
-                    .accessibilityIdentifier(MailID.snoozeCustomDone)
-            }
-        }
     }
 }
 

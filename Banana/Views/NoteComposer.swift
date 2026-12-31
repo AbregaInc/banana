@@ -7,6 +7,8 @@ struct NoteComposer: View {
     @ObservedObject private var store = VoiceNoteStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
+    @State private var initialText: String
+    @State private var confirmingDiscard = false
     @State private var context: VoiceNote.Context?
     @State private var attachContext = true
     @FocusState private var focused: Bool
@@ -23,14 +25,106 @@ struct NoteComposer: View {
             VoiceNoteStore.shared.note(id)
         }
         let draft = Drafts.noteFor == target && !Drafts.note.isEmpty ? Drafts.note : nil
-        _text = State(initialValue: draft ?? existing?.transcript ?? "")
+        let initial = draft ?? existing?.transcript ?? ""
+        _text = State(initialValue: initial)
+        _initialText = State(initialValue: existing?.transcript ?? "")
         _context = State(initialValue: target == Self.new ? VoiceNoteStore.shared.currentPodcastContext() : nil)
+    }
+
+    private var hasUnsavedChanges: Bool {
+        trimmed != initialText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func requestClose() {
+        if hasUnsavedChanges {
+            confirmingDiscard = true
+        } else {
+            close()
+        }
     }
 
     private var isNew: Bool { target == Self.new }
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            MacSheetHeader(isNew ? "New Note" : "Edit Note")
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                if let context {
+                    Toggle(isOn: $attachContext) {
+                        HStack(spacing: DS.Space.s) {
+                            IconTile(systemImage: "headphones", tint: DS.Palette.Feature.podcasts)
+                            Text(Self.contextLine(context))
+                                .font(.subheadline)
+                                .lineLimit(2)
+                        }
+                    }
+                    .formControls()
+                    .padding(.horizontal, DS.Space.xl)
+                    .accessibilityHint("Keeps the episode and the moment with the note")
+                }
+                NoteTextEditor(text: $text, focused: $focused)
+                    .padding(.horizontal, DS.Space.xl - 5)
+                    .onChange(of: text) {
+                        Drafts.note = text
+                        Drafts.noteFor = target
+                        #if BANANA_FEATURE_VOICE
+                        correctionTracker.textDidChange(to: text)
+                        #endif
+                    }
+                    .accessibilityIdentifier("notes.composer")
+                #if BANANA_FEATURE_VOICE
+                if voice.phase != .idle {
+                    VoiceControls(voice: voice, start: startDictation, appendToDraft: true)
+                        .padding(.horizontal, DS.Space.xl)
+                }
+                #endif
+                if let error = store.storageError {
+                    Text(error)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, DS.Space.xl)
+                }
+            }
+            .padding(.vertical, DS.Space.l)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            MacSheetFooter {
+                #if BANANA_FEATURE_VOICE
+                if voice.phase == .idle {
+                    Button(action: startDictation) {
+                        Label("Dictate", systemImage: "mic.fill")
+                    }
+                    .buttonStyle(.secondary)
+                    .accessibilityIdentifier("voice.mic")
+                }
+                #endif
+            } trailing: {
+                Button("Cancel") { requestClose() }
+                    .buttonStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("sheet.cancel")
+                Button("Save") { save() }
+                    .buttonStyle(.primary)
+                    .disabled(trimmed.isEmpty)
+                    .keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(minWidth: 460, idealWidth: 500, maxWidth: .infinity, minHeight: 320, idealHeight: 380, maxHeight: .infinity)
+        .unsavedDraftGuard(hasUnsavedChanges: hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) { close() }
+        .onAppear { focused = true }
+        #if BANANA_FEATURE_VOICE
+        .onChange(of: target) {
+            correctionTracker.cancel()
+            voice.cancel()
+        }
+        .onDisappear {
+            correctionTracker.cancel()
+            voice.cancel()
+        }
+        #endif
+        #else
         NavigationStack {
             VStack(alignment: .leading, spacing: DS.Space.m) {
                 if let context {
@@ -49,14 +143,8 @@ struct NoteComposer: View {
                     .onChange(of: text) {
                         Drafts.note = text
                         Drafts.noteFor = target
-                        #if os(macOS) && BANANA_FEATURE_VOICE
-                        correctionTracker.textDidChange(to: text)
-                        #endif
                     }
                     .accessibilityIdentifier("notes.composer")
-                #if os(macOS) && BANANA_FEATURE_VOICE
-                VoiceControls(voice: voice, start: startDictation, appendToDraft: true)
-                #endif
             }
             .padding(DS.Space.l)
             .safeAreaInset(edge: .bottom) {
@@ -65,9 +153,7 @@ struct NoteComposer: View {
                 }
             }
             .navigationTitle(isNew ? "New note" : "Edit note")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 SheetCancel { close() }
                 ToolbarItem(placement: .confirmationAction) {
@@ -77,19 +163,8 @@ struct NoteComposer: View {
                 }
             }
             .onAppear { focused = true }
-            #if os(macOS) && BANANA_FEATURE_VOICE
-            .onChange(of: target) {
-                correctionTracker.cancel()
-                voice.cancel()
-            }
-            .onDisappear {
-                correctionTracker.cancel()
-                voice.cancel()
-            }
-            #endif
         }
-        #if os(macOS)
-        .frame(minWidth: 460, idealWidth: 520, minHeight: 320, idealHeight: 420)
+        .ipadPageSheet()
         #endif
     }
 

@@ -9,6 +9,7 @@ import UIKit
 struct FoodTextCaptureView: View {
     @EnvironmentObject private var wellness: WellnessStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     private let editingMealID: UUID?
     private let reviewingInboxID: UUID?
@@ -242,17 +243,63 @@ struct FoodTextCaptureView: View {
                     }
                 }
             } else {
+                #if os(macOS)
+                VStack(spacing: 0) {
+                    MacSheetHeader(
+                        reviewingInboxID != nil ? "Check Meal" : isEditingExisting ? "Edit Meal"
+                            : startsWithSearch ? "New Meal" : "Describe Meal"
+                    )
+                    ScrollViewReader { proxy in
+                        Form { editorFields }
+                            .onChange(of: scannedRow) { _, id in
+                                guard let id else { return }
+                                withAnimation { proxy.scrollTo(id, anchor: .top) }
+                                scannedRow = nil
+                            }
+                    }
+                    .editingFormStyle()
+                    MacSheetFooter {
+                        if let mealID = editingMealID {
+                            Button("Delete", role: .destructive) {
+                                deleteEditedMeal(mealID)
+                            }
+                            .buttonStyle(.secondary)
+                        }
+                    } trailing: {
+                        Button("Cancel") { requestCancel() }
+                            .buttonStyle(.secondary)
+                            .keyboardShortcut(.cancelAction)
+                            .accessibilityIdentifier("sheet.cancel")
+                        if FoodCaptureToolbar.showsToolbarEstimate(readsPhrase: readsPhrase, hasParsed: hasParsed) {
+                            Button("Estimate") { Task { await parse() } }
+                                .buttonStyle(.primary)
+                                .disabled(!canParse)
+                                .keyboardShortcut(.return, modifiers: .command)
+                                .accessibilityIdentifier("foodText.parse")
+                        } else {
+                            Button("Save") { save() }
+                                .buttonStyle(.primary)
+                                .disabled(!canSave || (isEditingExisting && !hasUnsavedChanges))
+                                .keyboardShortcut(.return, modifiers: .command)
+                        }
+                    }
+                }
+                .background(Color(nsColor: .windowBackgroundColor))
+                .frame(minWidth: 500, idealWidth: 520, maxWidth: .infinity,
+                       minHeight: 520, idealHeight: 700, maxHeight: .infinity)
+                .unsavedDraftGuard(hasUnsavedChanges: hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) {
+                    discardAndDismiss()
+                }
+                #else
                 NavigationStack {
                     ScrollViewReader { proxy in
                         Form { editorFields }
-                            #if os(iOS)
                             .onChange(of: focus) { _, target in
                                 if case let .name(id) = target { proxy.scrollTo(id, anchor: .top) }
                             }
                             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                                 if case let .name(id) = focus { proxy.scrollTo(id, anchor: .top) }
                             }
-                            #endif
                             .onChange(of: scannedRow) { _, id in
                                 guard let id else { return }
                                 withAnimation { proxy.scrollTo(id, anchor: .top) }
@@ -262,15 +309,9 @@ struct FoodTextCaptureView: View {
                     .editingFormStyle()
                     .navigationTitle(reviewingInboxID != nil ? "Check meal" : isEditingExisting ? "Edit meal"
                                      : startsWithSearch ? "New meal" : "Describe meal")
-                    #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
-                    #else
-                    .frame(minWidth: 460, idealWidth: 520, minHeight: 520, idealHeight: 640)
-                    #endif
                     .toolbar {
-                        #if os(iOS)
                         keyboardControls
-                        #endif
                         SheetCancel { requestCancel() }
                         ToolbarItem(placement: .confirmationAction) {
                             if FoodCaptureToolbar.showsToolbarEstimate(readsPhrase: readsPhrase, hasParsed: hasParsed) {
@@ -279,14 +320,18 @@ struct FoodTextCaptureView: View {
                                     .disabled(!canParse)
                                     .accessibilityIdentifier("foodText.parse")
                             } else {
-                                Button("Save") { save() }.sheetConfirm().disabled(!canSave)
+                                Button("Save") { save() }
+                                    .sheetConfirm()
+                                    .disabled(!canSave || (isEditingExisting && !hasUnsavedChanges))
                             }
                         }
                     }
                 }
+                .ipadPageSheet()
                 .unsavedDraftGuard(hasUnsavedChanges: hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) {
                     discardAndDismiss()
                 }
+                #endif
             }
         }
         .task {
@@ -324,13 +369,21 @@ struct FoodTextCaptureView: View {
     }
 
     @ViewBuilder private var editorFields: some View {
-        if !embedded && !isEditingExisting && !hasParsed {
-            Section { Button { showingRecentMeals = true } label: { Label("Recent meals", systemImage: "clock.arrow.circlepath") }.accessibilityIdentifier("capture.recentMeals") }
-        }
-        if editingMealID != nil {
-            Section { DatePicker("Ate at", selection: Binding(get: { eatenAt ?? Date() }, set: { eatenAt = $0 }), in: ...Date(), displayedComponents: [.date, .hourAndMinute]).accessibilityIdentifier("foodText.eatenAt") }
-        }
         if readsPhrase { phraseSection }
+        if !embedded && !isEditingExisting && !hasParsed {
+            Section {
+                Button { showingRecentMeals = true } label: {
+                    HStack(spacing: DS.Space.s) {
+                        Label("Recent meals", systemImage: "clock.arrow.circlepath")
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 0)
+                        RowChevron()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("capture.recentMeals")
+            }
+        }
         if hasParsed {
             nameSection
             mealSummarySection
@@ -346,11 +399,12 @@ struct FoodTextCaptureView: View {
                 if editingMealID == nil { Drafts.foodPhrase = $0 }
             }), prompt: Text("What did you eat?"), axis: .vertical)
                 .labelsHidden()
-                .lineLimit(1...4)
+                .lineLimit(3...6)
                 .submitLabel(.done)
                 .focused($focus, equals: .phrase)
                 .onSubmit { if canParse { Task { await parse() } } }
                 .accessibilityIdentifier("foodText.phrase")
+            usualRow
             if !embedded {
                 TimeField("Time", selection: Binding(get: { logDate }, set: { eatenAt = $0 }))
                     .accessibilityIdentifier("foodText.time")
@@ -371,7 +425,6 @@ struct FoodTextCaptureView: View {
             if thinking {
                 HStack { ProgressView(); Text(Intelligence.progressNote(for: parseRoute)) }
             }
-            usualRow
         }
     }
 
@@ -386,18 +439,32 @@ struct FoodTextCaptureView: View {
             !inMeal.contains($0.key) && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }.prefix(8)
         if !offered.isEmpty {
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text("Suggested").font(.caption).foregroundStyle(.secondary)
-                WrappingLayout(spacing: DS.Space.s, lineSpacing: DS.Space.xs, fitsWidth: true) {
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                Text("Suggested").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                WrappingLayout(spacing: DS.Space.s, lineSpacing: DS.Space.s, fitsWidth: true) {
                     ForEach(Array(offered), id: \.key) { food in
                         Button { addUsual(food) } label: {
-                            Text("\(Image(systemName: "plus")) \(food.name)").lineLimit(1)
+                            HStack(spacing: DS.Space.xs) {
+                                Image(systemName: "plus")
+                                    .font(.caption.weight(.semibold))
+                                Text(food.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, DS.Space.m)
+                            .frame(minHeight: 36)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                            .overlay {
+                                Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                            }
                         }
-                        .buttonStyle(.secondarySmall)
+                        .buttonStyle(.plain)
                         .accessibilityIdentifier("foodText.usual")
                     }
                 }
             }
+            .padding(.vertical, DS.Space.xs)
             .accessibilityElement(children: .contain)
         }
     }
@@ -413,63 +480,200 @@ struct FoodTextCaptureView: View {
 
     private var nameSection: some View {
         Section {
-            if embedded {
-                DatePicker("Eaten", selection: Binding(get: { reviewDay ?? day ?? Date() }, set: { reviewDay = $0 }),
-                           displayedComponents: approvesOnSave ? [.date, .hourAndMinute] : .date)
-                    .accessibilityIdentifier("foodText.day")
-            }
             LabeledContent("Name") {
+                #if os(macOS)
+                TextField("Name", text: $mealName, prompt: Text("Optional"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.leading)
+                    .focused($focus, equals: .mealName)
+                    .accessibilityLabel("Name")
+                    .accessibilityIdentifier("foodText.mealName")
+                    .frame(width: 210)
+                #else
                 TextField("Name", text: $mealName, prompt: Text("Optional"))
                     .multilineTextAlignment(.trailing)
                     .focused($focus, equals: .mealName)
                     .accessibilityIdentifier("foodText.mealName")
+                #endif
+            }
+            if editingMealID != nil {
+                #if os(macOS)
+                MomentField("Ate at", selection: Binding(get: { eatenAt ?? Date() }, set: { eatenAt = $0 }), upTo: Date())
+                    .accessibilityIdentifier("foodText.eatenAt")
+                #else
+                DatePicker("Ate at", selection: Binding(get: { eatenAt ?? Date() }, set: { eatenAt = $0 }), in: ...Date(), displayedComponents: [.date, .hourAndMinute])
+                    .accessibilityIdentifier("foodText.eatenAt")
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                #endif
+            } else if embedded {
+                #if os(macOS)
+                if approvesOnSave {
+                    MomentField("Eaten", selection: Binding(get: { reviewDay ?? day ?? Date() }, set: { reviewDay = $0 }))
+                        .accessibilityIdentifier("foodText.day")
+                } else {
+                    DateField("Eaten", selection: Binding(get: { reviewDay ?? day ?? Date() }, set: { reviewDay = $0 }))
+                        .accessibilityIdentifier("foodText.day")
+                }
+                #else
+                DatePicker("Eaten", selection: Binding(get: { reviewDay ?? day ?? Date() }, set: { reviewDay = $0 }),
+                           displayedComponents: approvesOnSave ? [.date, .hourAndMinute] : .date)
+                    .accessibilityIdentifier("foodText.day")
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                #endif
             }
         }
     }
 
     private var mealSummarySection: some View {
         Section {
-            VStack(alignment: .leading, spacing: DS.Space.m) {
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                #if os(macOS)
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.m) {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text("\(Int(mealTotals.calories.rounded()))")
+                            .font(.title3.weight(.semibold))
+                            .monospacedDigit()
+                        Text("kcal")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: DS.Space.s)
+                    HStack(spacing: DS.Space.m) {
+                        macMacroPill("P", grams: mealTotals.proteinGrams, color: DS.Palette.Macro.protein)
+                        macMacroPill("C", grams: mealTotals.carbohydrateGrams, color: DS.Palette.Macro.carbs)
+                        macMacroPill("F", grams: mealTotals.fatGrams, color: DS.Palette.Macro.fat)
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("foodText.total")
+                #else
                 NutritionSummary(macros: mealTotals, size: .tile)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("foodText.total")
+                #endif
                 if let saveBlockReason {
                     Label(saveBlockReason, systemImage: "info.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.vertical, DS.Space.xs)
+            .padding(.vertical, DS.Space.hair)
         }
     }
 
+    #if os(macOS)
+    private func macMacroPill(_ label: String, grams: Double, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+            Text("\(label) \(Int(grams.rounded())) g")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func deleteEditedMeal(_ id: UUID) {
+        let wellness = wellness
+        let title = mealName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = title.isEmpty ? (rows.first?.name.isEmpty == false ? rows.first!.name : "meal") : title
+        dismiss()
+        Task {
+            await ToastCenter.shared.deferRemoval(
+                id: id.uuidString,
+                message: "Deleted \u{201C}\(label)\u{201D}",
+                failure: { "Couldn\u{2019}t delete: \($0)" }
+            ) {
+                wellness.deleteMeal(id)
+                return nil
+            }
+        }
+    }
+    #endif
+
+    @ViewBuilder
     private var itemSections: some View {
-        Section {
-            ForEach($rows) { $row in
+        #if os(macOS)
+        if rows.isEmpty {
+            Section("0 items") {
+                macAddItemButtons
+            }
+        } else {
+            ForEach(Array($rows.enumerated()), id: \.element.id) { index, $row in
+                Section {
+                    itemRow($row)
+                } header: {
+                    if index == 0 {
+                        Text(rows.count == 1 ? "1 item" : "\(rows.count) items")
+                    }
+                }
+            }
+            Section {
+                macAddItemButtons
+            }
+        }
+        #else
+        ForEach(Array($rows.enumerated()), id: \.element.id) { index, $row in
+            Section {
                 itemRow($row)
+            } header: {
+                if index == 0 {
+                    Text(rows.count == 1 ? "1 item" : "\(rows.count) items")
+                        .foregroundStyle(DS.Palette.quietText)
+                }
             }
-            .onDelete { offsets in
-                for index in offsets { openRows.remove(rows[index].id) }
-                rows.remove(atOffsets: offsets)
-            }
+        }
+        Section {
+            let addBadge = DS.FilledControl(DS.Palette.link)
             Button {
                 focus = nil
                 searchRequest = ItemRequest()
             } label: {
-                WellnessTileLabel("Add item", systemImage: "plus")
+                Label {
+                    Text("Add item").foregroundStyle(DS.Palette.link)
+                } icon: {
+                    Image(systemName: "plus.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(addBadge.foreground, addBadge.background)
+                }
             }
+            .tint(DS.Palette.link)
             .accessibilityIdentifier("foodText.addItem")
             Button {
                 focus = nil
                 scanRequest = ItemRequest()
             } label: {
-                WellnessTileLabel("Scan package", systemImage: "barcode.viewfinder")
+                Label {
+                    Text("Scan package").foregroundStyle(DS.Palette.link)
+                } icon: {
+                    Image(systemName: "barcode.viewfinder")
+                        .foregroundStyle(DS.Palette.link)
+                }
             }
+            .tint(DS.Palette.link)
             .accessibilityIdentifier("foodText.scan")
-        } header: {
-            Text(rows.count == 1 ? "1 item" : "\(rows.count) items")
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    @ViewBuilder
+    private var macAddItemButtons: some View {
+        HStack(spacing: DS.Space.l) {
+            Button {
+                focus = nil
+                searchRequest = ItemRequest()
+            } label: {
+                Label("Add item", systemImage: "plus")
+                    .foregroundStyle(Color(nsColor: .linkColor))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("foodText.addItem")
+            Spacer(minLength: DS.Space.s)
         }
     }
+    #endif
 
     private var confirmSection: some View {
         Section {
@@ -483,6 +687,9 @@ struct FoodTextCaptureView: View {
         return Group {
             if openRows.contains(id) {
                 editor(row)
+                    #if os(iOS)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
+                    #endif
             } else {
                 HStack {
                     Button {
@@ -504,9 +711,9 @@ struct FoodTextCaptureView: View {
                         .accessibilityIdentifier("foodText.remove.\(id)")
                     }
                 }
+                .padding(.vertical, DS.Space.hair)
             }
         }
-        .padding(.vertical, DS.Space.hair)
     }
 
     private func collapsedLine(_ row: EditableFoodRow) -> some View {
@@ -520,74 +727,92 @@ struct FoodTextCaptureView: View {
                     Text("Check the portion \u{2014} over 2,000 kcal").font(.caption).foregroundStyle(DS.Palette.warning)
                 } else if let reason = row.guessReason {
                     Text("\(Text(reason).foregroundStyle(DS.Palette.warning).fontWeight(.semibold)) \u{00B7} \(row.macroLine)")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(DS.Palette.quietText)
                 } else {
-                    Text(row.macroLine).font(.caption).foregroundStyle(.secondary)
+                    Text(row.macroLine).font(.caption).foregroundStyle(DS.Palette.quietText)
                 }
             }
             Spacer(minLength: DS.Space.s)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text("\(Int(row.macros.calories.rounded()))")
                     .font(.body.weight(.semibold)).monospacedDigit()
-                Text("kcal").font(.caption2).foregroundStyle(.secondary)
+                Text("kcal").font(.caption2).foregroundStyle(DS.Palette.quietText)
             }
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.tertiary)
+            Image(systemName: "chevron.down")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DS.Palette.quietText)
         }
+        #if os(macOS)
+        .padding(.vertical, 2)
+        #else
         .frame(minHeight: DS.Row.minHeight)
+        #endif
         .contentShape(.rect)
     }
 
     @ViewBuilder
     private func editor(_ row: Binding<EditableFoodRow>) -> some View {
         let id = row.wrappedValue.id
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            HStack(spacing: DS.Space.xs) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: DS.Space.s) {
+                TextField("New item", text: row.name, axis: .vertical)
+                    .font(.body.weight(.semibold))
+                    .textFieldStyle(.plain)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .submitLabel(.done)
+                    .focused($focus, equals: .name(id))
+                    .onSubmit { focus = nil }
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #else
+                    .labelsHidden()
+                    #endif
+                    .accessibilityLabel("Food name")
+                    .accessibilityIdentifier("foodText.name")
+                if let reason = row.wrappedValue.guessReason, !row.wrappedValue.needsAmount {
+                    Text(reason)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(colorScheme == .dark ? DS.Palette.warning : Color(red: 0.58, green: 0.34, blue: 0.0))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(DS.Palette.warning.opacity(0.14), in: Capsule())
+                        .fixedSize()
+                }
+                itemMenu(id, name: row.wrappedValue.name)
                 Button {
                     withAnimation(.snappy(duration: 0.2)) { _ = openRows.remove(id) }
                 } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.footnote.weight(.semibold))
+                    Image(systemName: "chevron.up")
+                        #if os(macOS)
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+                        .frame(width: 20, height: 24, alignment: .trailing)
+                        #else
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(DS.Palette.quietText)
+                        .frame(width: 14, height: 32, alignment: .trailing)
+                        #endif
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Collapse item")
                 .accessibilityValue(row.wrappedValue.name)
                 .accessibilityIdentifier("foodText.collapse")
-                HStack(spacing: DS.Space.xs) {
-                    TextField("New item", text: row.name, axis: .vertical)
-                        .font(.body.weight(.semibold))
-                        .textFieldStyle(.plain)
-                        .lineLimit(nil)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .submitLabel(.done)
-                        .focused($focus, equals: .name(id))
-                        .onSubmit { focus = nil }
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #else
-                        .labelsHidden()
-                        #endif
-                        .accessibilityLabel("Food name")
-                        .accessibilityIdentifier("foodText.name")
-                    if focus != .name(id) {
-                        Image(systemName: "pencil").foregroundStyle(.secondary).accessibilityHidden(true)
-                    }
-                }
-                .frame(minHeight: DS.Row.minHeight)
-                .contentShape(Rectangle())
-                .onTapGesture { focus = .name(id) }
-                itemMenu(id, name: row.wrappedValue.name)
             }
-            if let reason = row.wrappedValue.guessReason, !row.wrappedValue.needsAmount {
-                Text(reason).font(.caption.weight(.semibold)).foregroundStyle(DS.Palette.warning)
-            }
+            #if os(iOS)
+            .frame(minHeight: 36)
+            #endif
+            Divider()
+            amountBlock(row)
             Divider()
             nutritionField("Calories", value: vouching(row, \.calories), suffix: "kcal", field: .calories(id))
-            amountBlock(row)
+                #if os(macOS)
+                .padding(.vertical, 2)
+                #else
+                .frame(minHeight: 36)
+                #endif
             if PortionScaling.isImplausible(row.wrappedValue.macros) {
                 Label("Over 2,000 kcal for one item \u{2014} check the portion.", systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
@@ -613,20 +838,46 @@ struct FoodTextCaptureView: View {
             } label: {
                 HStack {
                     if expanded {
-                        Text("Nutrients").font(.subheadline.weight(.medium))
+                        Text("Macros").font(.subheadline.weight(.medium))
                     } else {
+                        #if os(macOS)
+                        HStack(spacing: DS.Space.m) {
+                            Text("Protein \(macros.proteinGrams.formatted(.number.precision(.fractionLength(0...1)))) g")
+                            Text("Carbs \(macros.carbohydrateGrams.formatted(.number.precision(.fractionLength(0...1)))) g")
+                            Text("Fat \(macros.fatGrams.formatted(.number.precision(.fractionLength(0...1)))) g")
+                        }
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        #else
                         WrappingLayout(spacing: DS.Space.l, lineSpacing: DS.Space.s, fitsWidth: true) {
                             nutrient("Protein", grams: macros.proteinGrams)
                             nutrient("Carbs", grams: macros.carbohydrateGrams)
                             nutrient("Fat", grams: macros.fatGrams)
                         }
+                        #endif
                     }
                     Spacer(minLength: 0)
+                    #if os(macOS)
+                    HStack(spacing: 4) {
+                        Text(expanded ? "Done" : "Edit")
+                            .font(.callout)
+                            .foregroundStyle(Color(nsColor: .linkColor))
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color(nsColor: .linkColor))
+                            .accessibilityHidden(true)
+                    }
+                    #else
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        .font(.footnote.weight(.semibold)).foregroundStyle(DS.Palette.quietText)
                         .accessibilityHidden(true)
+                    #endif
                 }
+                #if os(macOS)
+                .padding(.vertical, 2)
+                #else
                 .frame(minHeight: DS.Row.minHeight)
+                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -642,7 +893,7 @@ struct FoodTextCaptureView: View {
 
     private func nutrient(_ title: String, grams: Double) -> some View {
         VStack(alignment: .leading, spacing: DS.Space.hair) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption).foregroundStyle(DS.Palette.quietText)
             Text("\(grams.formatted(.number.precision(.fractionLength(0...1)))) g")
                 .font(.subheadline.monospacedDigit())
         }
@@ -663,12 +914,30 @@ struct FoodTextCaptureView: View {
                     .accessibilityIdentifier("foodText.servingText")
             }
         } else {
+            amountControl(row)
+                #if os(macOS)
+                .padding(.vertical, 2)
+                #endif
+            Divider()
             LabeledContent("Serving") {
+                #if os(macOS)
+                TextField("Serving", text: row.serving, prompt: Text("1 cup"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.leading)
+                    .frame(width: 140)
+                    .focused($focus, equals: .serving(row.wrappedValue.id))
+                #else
                 TextField("Serving", text: row.serving, prompt: Text("1 cup"))
                     .multilineTextAlignment(.trailing)
                     .focused($focus, equals: .serving(row.wrappedValue.id))
+                #endif
             }
-            amountControl(row)
+            #if os(macOS)
+            .padding(.vertical, 2)
+            #else
+            .frame(minHeight: 36)
+            #endif
         }
     }
 
@@ -686,6 +955,7 @@ struct FoodTextCaptureView: View {
                 Label("Replace by searching", systemImage: "magnifyingglass")
             }
             .accessibilityIdentifier("foodText.searchItem")
+            #if os(iOS)
             Button {
                 focus = nil
                 scanRequest = ItemRequest(target: id)
@@ -693,6 +963,7 @@ struct FoodTextCaptureView: View {
                 Label("Replace by scanning", systemImage: "barcode.viewfinder")
             }
             .accessibilityIdentifier("foodText.scanItem")
+            #endif
             Divider()
             Button(role: .destructive) {
                 openRows.remove(id)
@@ -703,12 +974,24 @@ struct FoodTextCaptureView: View {
             .accessibilityIdentifier("foodText.deleteItem")
         } label: {
             Image(systemName: "ellipsis.circle")
-                .font(.title3)
-                .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+                .font(.system(size: 16))
+                .foregroundStyle(DS.Palette.quietText)
+                #if os(iOS)
+                .frame(width: 24, height: 32)
+                #else
+                .frame(minWidth: 28, minHeight: 28)
+                #endif
                 .contentShape(Rectangle())
         }
+        #if os(macOS)
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        #else
         .menuStyle(.borderlessButton)
         .buttonStyle(.borderless)
+        .tint(.secondary)
+        #endif
         .fixedSize()
         .accessibilityLabel("Item actions")
         .accessibilityValue(name)
@@ -781,20 +1064,33 @@ struct FoodTextCaptureView: View {
     }
 
     private func nutritionField(_ title: String, value: Binding<Double>, suffix: String, field: Field) -> some View {
+        #if os(macOS)
+        HStack(spacing: 6) {
+            Text(title)
+            Spacer(minLength: DS.Space.s)
+            TextField("0", value: value, format: .number.precision(.fractionLength(suffix == "kcal" ? 0...0 : 0...1)))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .font(.body.monospacedDigit())
+                .multilineTextAlignment(.trailing)
+                .frame(width: 72)
+                .focused($focus, equals: field)
+                .accessibilityLabel(title)
+            Text(suffix)
+                .foregroundStyle(.secondary)
+        }
+        #else
         HStack {
             Text(title)
             Spacer()
             TextField("0", value: value, format: .number.precision(.fractionLength(suffix == "kcal" ? 0...0 : 0...1)))
-                #if os(iOS)
                 .keyboardType(.decimalPad)
-                #else
-                .labelsHidden()
-                #endif
                 .multilineTextAlignment(.trailing).frame(width: 90)
                 .focused($focus, equals: field)
                 .accessibilityLabel(title)
-            Text(suffix).foregroundStyle(.secondary).frame(minWidth: 32, alignment: .leading)
+            Text(suffix).foregroundStyle(DS.Palette.quietText).frame(minWidth: 32, alignment: .leading)
         }
+        #endif
     }
 
     private var focusOrder: [Field] {

@@ -32,7 +32,9 @@ struct WideWorkoutDetailView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Color(uiColor: .systemGroupedBackground))
+            #if !os(macOS)
             .navigationTitle(workout.start.formatted(date: .abbreviated, time: .omitted))
+            #endif
             .focusable()
             .focusEffectDisabled()
             .focused($isFocused)
@@ -81,11 +83,21 @@ struct WideWorkoutDetailView: View {
                     .help(fitness.hasLocalSamples(workout.id) ? "Trim" : "Recording not here yet")
             }
         }
+        #if os(macOS)
+        ToolbarItem {
+            MoreMenu {
+                Button(role: .destructive) { delete() } label: {
+                    Label("Delete workout", systemImage: "trash")
+                }
+            }
+        }
+        #else
         ToolbarItem(placement: .destructiveAction) {
             Button(role: .destructive) { delete() } label: {
                 Label("Delete", systemImage: "trash")
             }
         }
+        #endif
     }
 
     private func delete() {

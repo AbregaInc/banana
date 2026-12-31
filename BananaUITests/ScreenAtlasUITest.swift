@@ -107,8 +107,8 @@ final class ScreenAtlasUITest: XCTestCase {
             if app.buttons["shell.switcher"].exists { app.buttons["shell.switcher"].tap() }
             if tap(app, "shell.page.settings", label: "Settings", step: "Settings") {
                 keep("settings/settings")
-                for page in ["Accounts & calendars", "Modules", "Calendar", "Booking", "Travel", "Wake & bedtime",
-                             "Mail", "Podcasts", "Workouts", "Food", "Desktop Link", "Apple Watch", "App icon",
+                for page in ["Accounts", "Modules", "Calendar", "Mail",
+                             "Workouts", "Food", "Podcasts", "Desktop Link", "Apple Watch", "App icon",
                              "Dictation", "Permissions", "About"] {
                     if ["Mail", "Desktop Link", "App icon", "Dictation"].contains(page),
                        !app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", page)).firstMatch.exists {
@@ -116,7 +116,7 @@ final class ScreenAtlasUITest: XCTestCase {
                     }
                     let byID = element(app, "settings.accounts")
                     func find(clearOf share: CGFloat = 0.8) -> XCUIElement? {
-                        if page == "Accounts & calendars" && byID.exists { return byID }
+                        if page == "Accounts" && byID.exists { return byID }
                         return app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", page))
                             .allElementsBoundByIndex.first { $0.isHittable && $0.frame.maxY < app.frame.height * share }
                     }

@@ -68,9 +68,12 @@ struct RepeatPicker: View {
             Text(title(for: $0))
         }
         .accessibilityIdentifier("\(identifier).recurrence")
+        .onAppear {
+            if EventRepeat.preset(of: recurrence) == .custom { customOpen = true }
+        }
 
         if case .unsupported = recurrence {
-            Text("A custom rule from Google Calendar. Pick another to replace it.")
+            Text("Custom rule. Pick another to replace.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -185,27 +188,34 @@ struct RepeatPicker: View {
     private enum EndKind: Hashable { case never, onDate, afterCount }
 
     @ViewBuilder private func endRows(_ value: EventRepeat) -> some View {
-        Picker("Ends", selection: Binding(
-            get: {
-                switch value.end {
-                case .never: return EndKind.never
-                case .onDate: return .onDate
-                case .afterCount: return .afterCount
-                }
-            },
-            set: { kind in
-                update { rule in
-                    switch kind {
-                    case .never: rule.end = .never
-                    case .onDate:
-                        rule.end = .onDate(calendar.date(byAdding: .month, value: 3, to: start) ?? start)
-                    case .afterCount: rule.end = .afterCount(10)
+        EventSchedulingPicker(
+            title: "End repeat",
+            selection: Binding(
+                get: {
+                    switch value.end {
+                    case .never: return EndKind.never
+                    case .onDate: return .onDate
+                    case .afterCount: return .afterCount
+                    }
+                },
+                set: { kind in
+                    update { rule in
+                        switch kind {
+                        case .never: rule.end = .never
+                        case .onDate:
+                            rule.end = .onDate(calendar.date(byAdding: .month, value: 3, to: start) ?? start)
+                        case .afterCount: rule.end = .afterCount(10)
+                        }
                     }
                 }
-            })) {
-            Text("Never").tag(EndKind.never)
-            Text("On a date").tag(EndKind.onDate)
-            Text("After a number of times").tag(EndKind.afterCount)
+            ),
+            choices: [EndKind.never, .onDate, .afterCount]
+        ) { kind in
+            switch kind {
+            case .never: Text("Never")
+            case .onDate: Text("On a date")
+            case .afterCount: Text("After")
+            }
         }
         .accessibilityIdentifier("\(identifier).recurrenceEnds")
 
@@ -213,10 +223,10 @@ struct RepeatPicker: View {
         case .never:
             EmptyView()
         case .onDate(let lastDay):
-            DatePicker("Last day", selection: Binding(
+            DateField("Last day", selection: Binding(
                 get: { lastDay },
                 set: { day in update { $0.end = .onDate(day) } }),
-                       in: start..., displayedComponents: .date)
+                from: start)
                 .accessibilityIdentifier("\(identifier).recurrenceEnd")
         case .afterCount(let count):
             Stepper(value: Binding(get: { count }, set: { number in update { $0.end = .afterCount(number) } }),
@@ -246,6 +256,7 @@ struct WeekdayToggleRow: View {
     @Binding var selection: Set<EventRepeat.Weekday>
     var identifier = "event"
     var allowsEmpty = false
+    @Environment(\.isEnabled) private var isEnabled
     private let calendar = Calendar.current
 
     var body: some View {
@@ -263,10 +274,10 @@ struct WeekdayToggleRow: View {
                         #else
                         .frame(minHeight: 28)
                         #endif
-                        .foregroundStyle(on ? DS.Palette.onAccent : Color.primary)
-                        .background(on ? DS.Palette.accent : Color.primary.opacity(DS.Tint.subtle),
-                                    in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
-                        .contentShape(Rectangle())
+                        .foregroundStyle(on ? DS.FilledControl.action.foreground : Color.primary)
+                        .background(on ? DS.FilledControl.action.background : Color.primary.opacity(DS.Tint.subtle),
+                                    in: Capsule())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(calendar.weekdaySymbols[day.rawValue - 1])
@@ -275,5 +286,7 @@ struct WeekdayToggleRow: View {
                 .disabled(!WeekdaySelection.canToggle(day, in: selection, allowsEmpty: allowsEmpty))
             }
         }
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .opacity(isEnabled ? 1 : 0.5)
     }
 }

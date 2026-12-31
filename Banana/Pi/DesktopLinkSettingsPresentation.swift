@@ -1,7 +1,18 @@
 import Foundation
 
 enum LocalModelSettingsPresentation {
-    static func capacitySummary(usesAppleIntelligence: Bool, contextWindow: Int?) -> String {
+    static func capacitySummary(
+        usesAppleIntelligence: Bool,
+        contextWindow: Int?,
+        subscriptionProvider: SubscriptionCLIProvider? = nil
+    ) -> String {
+        if let subscriptionProvider {
+            return capacitySummary(
+                usesAppleIntelligence: false,
+                contextWindow: subscriptionProvider.defaultContextWindow,
+                subscriptionProvider: nil
+            )
+        }
         guard !usesAppleIntelligence, let contextWindow else {
             return "Standard conversations"
         }
@@ -17,8 +28,12 @@ enum LocalModelSettingsPresentation {
     static func engineLabel(
         usesAppleIntelligence: Bool,
         serverModel: String?,
-        supportsMlxServe: Bool
+        supportsMlxServe: Bool,
+        subscriptionProvider: SubscriptionCLIProvider? = nil
     ) -> String {
+        if let subscriptionProvider {
+            return subscriptionProvider.engineLabel
+        }
         guard !usesAppleIntelligence, let serverModel else {
             return "Apple Intelligence"
         }
@@ -28,7 +43,18 @@ enum LocalModelSettingsPresentation {
         return supportsMlxServe ? "mlx-serve" : "Python MLX"
     }
 
-    static func contextLabel(usesAppleIntelligence: Bool, contextWindow: Int?) -> String {
+    static func contextLabel(
+        usesAppleIntelligence: Bool,
+        contextWindow: Int?,
+        subscriptionProvider: SubscriptionCLIProvider? = nil
+    ) -> String {
+        if let subscriptionProvider {
+            return contextLabel(
+                usesAppleIntelligence: false,
+                contextWindow: subscriptionProvider.defaultContextWindow,
+                subscriptionProvider: nil
+            )
+        }
         guard !usesAppleIntelligence, let contextWindow else {
             return "4K tokens"
         }

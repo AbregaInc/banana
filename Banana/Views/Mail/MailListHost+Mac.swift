@@ -248,6 +248,13 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         #endif
 
         if !id.isWhatsApp {
+            if let kind = session.marks.overnightKind(for: id) {
+                menu.addItem(NSMenuItem.separator())
+                let dismissTitle = kind == .questions ? "Dismiss Overnight Question" : "Dismiss Overnight Note"
+                let dismissItem = NSMenuItem(title: dismissTitle, action: #selector(menuDismissOvernight), keyEquivalent: "")
+                dismissItem.target = self
+                menu.addItem(dismissItem)
+            }
             menu.addItem(NSMenuItem.separator())
             let star = NSMenuItem(title: item.isStarred ? "Remove Star" : "Add Star",
                                   action: #selector(menuToggleStar), keyEquivalent: "")
@@ -280,6 +287,11 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         guard let id = menuTargetID else { return }
         session.send(.place(id))
         session.act(.toggleRead, on: id)
+    }
+
+    @objc private func menuDismissOvernight() {
+        guard let id = menuTargetID else { return }
+        session.dismissOvernightOutcome(for: id)
     }
 
     @objc private func menuSnoozePreset(_ sender: NSMenuItem) {

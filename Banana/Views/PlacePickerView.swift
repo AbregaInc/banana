@@ -5,6 +5,7 @@ struct PlacePickerView: View {
     let locationText: String
     var context: String? = nil
     var eventTitle: String? = nil
+    var isEditingSavedPlace = false
 
     @ObservedObject private var smart = SmartScheduleStore.shared
     @Environment(\.dismiss) private var dismiss
@@ -20,19 +21,142 @@ struct PlacePickerView: View {
     private var current: SavedPlace? { smart.settings.savedPlaces.place(for: locationText) }
 
     var body: some View {
-        NavigationStack {
-            List {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isEditingSavedPlace ? locationText : "Which \u{201C}\(locationText)\u{201D}?")
+                        .font(.system(size: 15, weight: .semibold))
+                    if let context {
+                        Text(context)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(DS.Palette.quietText)
+                    }
+                }
+                HStack(spacing: DS.Space.s) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DS.Palette.quietText)
+                    ZStack(alignment: .leading) {
+                        if query.isEmpty {
+                            Text("Business name or address")
+                                .font(.system(size: 13))
+                                .foregroundStyle(DS.Palette.quietText)
+                                .allowsHitTesting(false)
+                        }
+                        TextField("", text: $query)
+                            .labelsHidden()
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .onSubmit { startSearch() }
+                            .accessibilityLabel("Search places")
+                    }
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                            results = []
+                            searched = false
+                        } label: {
+                            PaletteDismissIcon(size: 12.5)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(
+                    Color(nsColor: .controlBackgroundColor),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                }
+            }
+            .padding(.horizontal, DS.Space.xl)
+            .padding(.vertical, DS.Space.l)
+
+            Divider()
+
+            Form {
                 Section {
+                    if searching && results.isEmpty {
+                        HStack(spacing: DS.Space.s) {
+                            ProgressView().controlSize(.small)
+                            Text("Searching\u{2026}").foregroundStyle(.secondary)
+                        }
+                    } else if results.isEmpty && searched && searchCenter != nil {
+                        Text("No places found").foregroundStyle(.secondary)
+                    } else if results.isEmpty && searchCenter == nil {
+                        Text("Add Home or Work to search nearby.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(DS.Palette.quietText)
+                    }
+                    ForEach(results) { candidate in
+                        Button { choose(candidate) } label: { row(candidate) }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("placePicker.result")
+                            .accessibilityAddTraits(isCurrent(candidate) ? .isSelected : [])
+                    }
+                    if smart.travelSearchCenter == nil {
+                        setLocationButton(.home).accessibilityIdentifier("placePicker.setHome")
+                        setLocationButton(.work).accessibilityIdentifier("placePicker.setWork")
+                    }
+                } header: {
+                    if query == locationText, let start = smart.settings.travelStart {
+                        Text(start == .home ? "Near Home" : "Near Work")
+                    } else {
+                        Text("Places")
+                    }
+                }
+
+                Section {
+                    Picker("Travel mode", selection: $mode) {
+                        Text("Automatic").tag(TransitMode?.none)
+                        ForEach(TransitMode.allCases) { mode in
+                            Text(mode.label).tag(TransitMode?.some(mode))
+                        }
+                    }
+                }
+            }
+            .editingFormStyle()
+            .padding(.horizontal, 4)
+
+            MacSheetFooter {
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("sheet.cancel")
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(minWidth: 440, idealWidth: 460, maxWidth: .infinity, minHeight: 340, idealHeight: 400, maxHeight: .infinity)
+        .task {
+            query = locationText
+            mode = current?.mode
+            startSearch()
+        }
+        .onDisappear { searchTask?.cancel() }
+        .sheet(item: $settingLocation, onDismiss: { startSearch() }) { kind in
+            HomeLocationPicker(kind: kind).environmentObject(smart)
+        }
+        #else
+        NavigationStack {
+            Form {
+                Section {} header: {
                     VStack(alignment: .leading, spacing: DS.Space.hair) {
-                        Text("Which \u{201C}\(locationText)\u{201D}?")
+                        Text(isEditingSavedPlace ? locationText : "Which \u{201C}\(locationText)\u{201D}?")
                             .font(.headline)
+                            .foregroundStyle(Color(uiColor: .label))
                         if let context {
                             Text(context)
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(DS.Palette.quietText)
                         }
                     }
-                    .padding(.vertical, DS.Space.xs)
+                    .textCase(nil)
+                    .padding(.top, DS.Space.xs)
                 }
 
                 Section {
@@ -56,26 +180,23 @@ struct PlacePickerView: View {
                     }
                 } header: {
                     if query == locationText, let start = smart.settings.travelStart {
-                        Text(start == .home ? "Near home" : "Near work")
+                        Text(start == .home ? "Near Home" : "Near Work")
                     } else {
                         Text("Places")
                     }
                 }
 
                 Section {
-                    Picker("Getting there", selection: $mode) {
+                    Picker("Travel mode", selection: $mode) {
                         Text("Automatic").tag(TransitMode?.none)
                         ForEach(TransitMode.allCases) { mode in
-                            Label(mode.label, systemImage: mode.systemImage).tag(TransitMode?.some(mode))
+                            Text(mode.label).tag(TransitMode?.some(mode))
                         }
                     }
                 }
             }
-            #if os(iOS)
-            .listStyle(.insetGrouped)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .navigationTitle("Where is this?")
+            .navigationTitle(isEditingSavedPlace ? "Change Place" : "Where is this?")
             .searchable(text: $query, prompt: "Business name or address")
             .onSubmit(of: .search) { startSearch() }
             .toolbar {
@@ -91,16 +212,32 @@ struct PlacePickerView: View {
                 HomeLocationPicker(kind: kind).environmentObject(smart)
             }
         }
-        #if os(macOS)
-        .frame(minWidth: 440, idealWidth: 480, minHeight: 520, idealHeight: 600)
         #endif
     }
 
     private func setLocationButton(_ kind: LocationKind) -> some View {
         Button { settingLocation = kind } label: {
-            Label("Set \(kind.rawValue) address", systemImage: kind == .home ? "house" : "briefcase")
-                .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight, alignment: .leading)
-                .contentShape(Rectangle())
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: kind == .home ? "house" : "briefcase")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                #if os(macOS)
+                Text("Set \(kind.title) Address\u{2026}")
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                #else
+                Text("Set \(kind.rawValue) address")
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                RowChevron()
+                #endif
+            }
+            #if os(macOS)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            #else
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #endif
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -207,10 +344,10 @@ struct GettingThereView: View {
             switch style {
             case .inspector:
                 VStack(alignment: .leading, spacing: DS.Space.s) {
-                    Text("GETTING THERE")
-                        .font(DS.Typeface.eyebrow)
-                        .tracking(DS.Typeface.eyebrowTracking)
-                        .foregroundStyle(DS.Palette.quietText)
+                    Divider()
+                    Text("Getting There")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
                     rows(leg)
                 }
             case .form:
@@ -348,48 +485,109 @@ struct SavedPlacesView: View {
     @ObservedObject private var smart = SmartScheduleStore.shared
     @State private var editing: SavedPlace?
 
+    private var sortedPlaces: [SavedPlace] {
+        smart.settings.savedPlaces.sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
     var body: some View {
-        List {
+        Group {
             if smart.settings.savedPlaces.isEmpty {
-                Text("When an event's location could be several places, Banana asks which one you mean and remembers it here.")
-                    .foregroundStyle(.secondary)
-            } else {
-                Section {
-                    ForEach(smart.settings.savedPlaces.sorted { $0.query < $1.query }) { place in
-                        HStack(spacing: DS.Space.m) {
-                            IconTile(systemImage: place.mode?.systemImage ?? "mappin",
-                                     tint: DS.Palette.travel, style: .soft)
-                            VStack(alignment: .leading, spacing: DS.Space.hair) {
-                                Text("\u{201C}\(place.query)\u{201D}")
-                                Text(place.name)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: DS.Space.s)
-                            Text(place.mode?.label ?? "Automatic")
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(minHeight: DS.Row.minHeight)
-                        .contentShape(Rectangle())
-                        .onTapGesture { editing = place }
-                        .contextMenu {
-                            Button("Change place…") { editing = place }
-                            Button("Forget", role: .destructive) { forget(place) }
-                        }
-                    }
-                    .onDelete { offsets in
-                        let sorted = smart.settings.savedPlaces.sorted { $0.query < $1.query }
-                        offsets.map { sorted[$0] }.forEach(forget)
-                    }
-                } footer: {
-                    Text("Each answer covers every event with that location, on all your devices.")
+                ContentUnavailableView {
+                    Label("No Saved Places", systemImage: "mappin.and.ellipse")
+                } description: {
+                    Text("Places you confirm or set a travel mode for appear here.")
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Form {
+                    Section {
+                        ForEach(sortedPlaces) { place in
+                            placeRow(place)
+                        }
+                        #if os(iOS)
+                        .onDelete { offsets in
+                            let current = sortedPlaces
+                            offsets.map { current[$0] }.forEach(forget)
+                        }
+                        #endif
+                    }
+                }
+                .settingsFormStyle()
             }
         }
-        .navigationTitle("Places")
+        .navigationTitle("Saved Places")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .sheet(item: $editing) { place in
-            PlacePickerView(locationText: place.query)
+            PlacePickerView(locationText: place.query, isEditingSavedPlace: true)
         }
+    }
+
+    private func placeRow(_ place: SavedPlace) -> some View {
+        let showsQuery = place.query.localizedCaseInsensitiveCompare(place.name) != .orderedSame
+        return HStack(spacing: DS.Space.m) {
+            IconTile(systemImage: place.mode?.systemImage ?? "mappin",
+                     tint: DS.Palette.travel, style: .soft)
+            VStack(alignment: .leading, spacing: DS.Space.hair) {
+                Text(place.name)
+                if showsQuery {
+                    Text(place.query)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: DS.Space.s)
+            #if os(macOS)
+            Picker("Travel mode", selection: modeBinding(for: place)) {
+                Text("Automatic").tag(TransitMode?.none)
+                ForEach(TransitMode.allCases) { mode in
+                    Text(mode.label).tag(TransitMode?.some(mode))
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+            Menu {
+                Button("Change Place…") { editing = place }
+                Button("Remove", role: .destructive) { forget(place) }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .tint(.secondary)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Actions for \(place.name)")
+            #else
+            Text(place.mode?.label ?? "Automatic")
+                .foregroundStyle(.secondary)
+            #endif
+        }
+        #if os(iOS)
+        .frame(minHeight: DS.Row.minHeight)
+        .contentShape(Rectangle())
+        .onTapGesture { editing = place }
+        .contextMenu {
+            Button("Change Place…") { editing = place }
+            Button("Remove", role: .destructive) { forget(place) }
+        }
+        #endif
+    }
+
+    private func modeBinding(for place: SavedPlace) -> Binding<TransitMode?> {
+        Binding(
+            get: { place.mode },
+            set: { newMode in
+                var places = smart.settings.savedPlaces
+                if let index = places.firstIndex(where: { $0.query == place.query }) {
+                    places[index].mode = newMode
+                    smart.settings.savedPlaces = places
+                }
+            }
+        )
     }
 
     private func forget(_ place: SavedPlace) {
@@ -398,7 +596,7 @@ struct SavedPlacesView: View {
         places.removeAll { $0.query == place.query }
         smart.settings.savedPlaces = places
         Task {
-            await ToastCenter.shared.offerUndo("Forgot \u{201C}\(place.query)\u{201D}") {
+            await ToastCenter.shared.offerUndo("Removed \(place.name)") {
                 var restored = smart.settings.savedPlaces
                 restored.remember(place)
                 smart.settings.savedPlaces = restored

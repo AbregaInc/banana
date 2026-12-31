@@ -1491,7 +1491,7 @@ final class FitnessStore: ObservableObject {
         let id = Self.previewSessionID
         guard !recordedSummaries.contains(where: { $0.id == id }) else { return }
         var samples: [FitnessSample] = []
-        for i in 0..<360 { samples.append(FitnessSample(t: Double(i) * 10, kind: .heartRate, v1: 142 + sin(Double(i) / 40) * 12, v2: nil, v3: nil)) }
+        for i in 0..<360 { samples.append(FitnessSample(t: Double(i) * 30, kind: .heartRate, v1: 142 + sin(Double(i) / 40) * 12, v2: nil, v3: nil)) }
         for (i, point) in Self.bananaRoute().enumerated() {
             samples.append(FitnessSample(t: Double(i) * 12.9, kind: .location,
                                          v1: point.latitude, v2: point.longitude, v3: 3.1))

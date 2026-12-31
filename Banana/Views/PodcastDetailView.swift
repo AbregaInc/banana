@@ -34,51 +34,64 @@ struct PodcastDetailView: View {
         let _ = RenderStats.note("PodcastDetailView")
         if let podcast {
             ScrollViewReader { scrollProxy in
-            List {
-                Section {
-                    header(podcast)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-
-                Section {
-                    Picker("Episodes", selection: $includingListened) {
-                        Text("Unplayed").tag(false)
-                        Text("All episodes").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("library.episodes.scope")
-                    if browser.isLoading {
-                        ProgressView("Loading episodes…")
-                    } else if let error = browser.error {
-                        Text("Episodes could not be loaded. \(error)").foregroundStyle(.secondary)
-                        Button("Try again") { retryPage += 1 }
-                    } else if browser.count == 0 {
-                        Text(includingListened ? "No episodes yet" : "You're all caught up")
-                            .foregroundStyle(.secondary)
-                        if !includingListened {
-                            Button("Show listened episodes") { includingListened = true }
-                        }
-                    }
-                    ForEach(0..<browser.count, id: \.self) { index in
-                        PodcastBrowserRow(browser: browser, index: index) { episode in
-                            episodeListRow(episode, in: podcast)
-                        }
-                    }
-                    #if DEBUG
-                    if ProcessInfo.processInfo.arguments.contains("--scroll-bottom") {
-                        Color.clear.frame(height: 1)
+            Group {
+                #if os(macOS)
+                macDetailContent(podcast)
+                #else
+                List {
+                    Section {
+                        header(podcast)
+                            .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
-                            .id("episodes-end")
                     }
-                    #endif
-                } header: {
-                    Text(browser.isLoading ? "Episodes" : "Episodes (\(browser.count))")
-                        .accessibilityIdentifier("library.episodes.heading")
+
+                    Section {
+                        Picker("Episodes", selection: $includingListened) {
+                            Text("Unplayed").tag(false)
+                            Text("All episodes").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                        .accessibilityIdentifier("library.episodes.scope")
+                    }
+
+                    Section {
+                        if browser.isLoading {
+                            ProgressView("Loading episodes…")
+                        } else if let error = browser.error {
+                            Text("Episodes could not be loaded. \(error)").foregroundStyle(.secondary)
+                            Button("Try again") { retryPage += 1 }
+                        } else if browser.count == 0 {
+                            Text(includingListened ? "No episodes yet" : "You're all caught up")
+                                .foregroundStyle(.secondary)
+                            if !includingListened {
+                                Button("Show listened episodes") { includingListened = true }
+                            }
+                        }
+                        ForEach(0..<browser.count, id: \.self) { index in
+                            PodcastBrowserRow(browser: browser, index: index) { episode in
+                                episodeListRow(episode, in: podcast)
+                            }
+                        }
+                        #if DEBUG
+                        if ProcessInfo.processInfo.arguments.contains("--scroll-bottom") {
+                            Color.clear.frame(height: 1)
+                                .listRowBackground(Color.clear)
+                                .id("episodes-end")
+                        }
+                        #endif
+                    } header: {
+                        Text(browser.isLoading ? "Episodes" : (includingListened ? "All episodes (\(browser.count))" : "Unplayed (\(browser.count))"))
+                            .foregroundStyle(DS.Palette.quietText)
+                            .accessibilityIdentifier("library.episodes.heading")
+                    }
                 }
+                .listStyle(.insetGrouped)
+                .contentMargins(.top, DS.Space.s, for: .scrollContent)
+                #endif
             }
-            .listStyle(.insetGrouped)
-            .contentMargins(.top, DS.Space.s, for: .scrollContent)
             .transaction(value: browser.count) { transaction in
                 transaction.animation = nil
                 transaction.disablesAnimations = true
@@ -139,6 +152,89 @@ struct PodcastDetailView: View {
         }
     }
 
+    #if os(macOS)
+    private func macDetailContent(_ podcast: Podcast) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header(podcast)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 20)
+                    .padding(.bottom, 18)
+
+                Divider()
+                    .padding(.horizontal, 24)
+
+                HStack(alignment: .center, spacing: 12) {
+                    Text(browser.isLoading ? "Episodes" : "Episodes (\(browser.count))")
+                        .font(.headline)
+                        .accessibilityIdentifier("library.episodes.heading")
+                    Spacer()
+                    Picker("Episodes", selection: $includingListened) {
+                        Text("Unplayed").tag(false)
+                        Text("All episodes").tag(true)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .accessibilityIdentifier("library.episodes.scope")
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+                .padding(.bottom, 8)
+
+                if browser.isLoading {
+                    ProgressView("Loading episodes…")
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 16)
+                } else if let error = browser.error {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Episodes could not be loaded. \(error)")
+                            .foregroundStyle(.secondary)
+                        Button("Try again") { retryPage += 1 }
+                            .buttonStyle(.secondary)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 16)
+                } else if browser.count == 0 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(includingListened ? "No episodes yet" : "You're all caught up")
+                            .foregroundStyle(.secondary)
+                        if !includingListened {
+                            Button("Show listened episodes") { includingListened = true }
+                                .buttonStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 16)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(0..<browser.count, id: \.self) { index in
+                            PodcastBrowserRow(browser: browser, index: index) { episode in
+                                episodeListRow(episode, in: podcast)
+                                    .padding(.horizontal, 24)
+                                    .padding(.vertical, 12)
+                            }
+                            if index + 1 < browser.count {
+                                Divider()
+                                    .padding(.horizontal, 24)
+                            }
+                        }
+                    }
+                }
+
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("--scroll-bottom") {
+                    Color.clear.frame(height: 1)
+                        .id("episodes-end")
+                }
+                #endif
+            }
+            .padding(.bottom, 20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    #endif
+
     @ViewBuilder private func episodeListRow(_ episode: Episode, in podcast: Podcast) -> some View {
         HStack(spacing: 8) {
             EpisodeRow(
@@ -190,7 +286,7 @@ struct PodcastDetailView: View {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 Text(podcast.title).font(.title3.bold()).lineLimit(3)
                 if let author = podcast.author {
-                    Text(author).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    Text(author).font(.subheadline).foregroundStyle(DS.Palette.quietText).lineLimit(2)
                 }
                 Spacer(minLength: DS.Space.s)
                 HStack(spacing: DS.Space.s) {
@@ -216,7 +312,7 @@ struct PodcastDetailView: View {
                     }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
-                    .tint(.secondary)
+                    .tint(DS.Palette.quietText)
                     .accessibilityLabel("Podcast settings")
                     .accessibilityIdentifier("podcast.settings.button")
                 }
@@ -256,9 +352,6 @@ struct PodcastDetailView: View {
                     }
                     .tint(.secondary)
                     .accessibilityIdentifier("podcast.settings.autoSkip")
-                    Text("Automatically skips publisher pre-roll when starting a new episode. Resuming keeps your saved position. Where Banana has worked out this show's real ad breaks, it uses those instead of this fixed amount.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
 
                 adSkippingSection(podcast)
@@ -332,9 +425,6 @@ struct PodcastDetailView: View {
                 }
             } header: {
                 Text("Narrators")
-            } footer: {
-                Text("Turn one off and their episodes stop being downloaded or offered up next. Episodes that don't name a narrator are always kept — not knowing who read one is no reason to hide it. While you're filtering by voice, each narrator shows what Banana decided; correct it and your answer sticks.")
-                    .font(.caption)
             }
         }
     }
@@ -350,9 +440,6 @@ struct PodcastDetailView: View {
             }
         } header: {
             Text("Narrator voice")
-        } footer: {
-            Text("Banana listens to about a minute of a downloaded episode and decides how its narrator sounds — including on shows that credit their narrators, so a new one every few weeks doesn't mean a new switch every few weeks. A narrator is judged once and it covers everything they read. It is a guess: roughly one in ten is wrong and sounds just as sure, so each narrator above shows its verdict and you can correct it. Nobody is skipped until they have been judged.")
-                .font(.caption)
         }
     }
 
@@ -676,7 +763,13 @@ struct PodcastDetailView: View {
         case .downloading:
             DownloadRing(episodeID: episodeID, ticker: downloads.progressTicker)
         case .downloaded:
-            labelIcon("arrow.down.circle.fill", Color.secondary)
+            let badge = DS.FilledControl(DS.Palette.success)
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 20, weight: .regular))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(badge.foreground, badge.background)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         case .waitingForWiFi:
             labelIcon("wifi.exclamationmark", .secondary)
         default:
@@ -780,7 +873,7 @@ struct EpisodeRow: View {
             if let date = episode.pubDate {
                 Text(EpisodeRowText.dateLine(date))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.Palette.quietText)
             }
             Text(episode.title)
                 .font(.subheadline.weight(.semibold))

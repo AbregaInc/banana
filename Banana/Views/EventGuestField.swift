@@ -7,6 +7,7 @@ struct EventGuestField: View {
     var identifier = "event"
     var validateAddress: ((String) -> Bool)? = nil
     let onSelect: (GuestPerson, String) -> Void
+    @State private var requestedContacts = false
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -23,24 +24,37 @@ struct EventGuestField: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        ZStack(alignment: .leading) {
+            if query.isEmpty {
+                Text("Add a guest \u{2014} name or email")
+                    .foregroundStyle(DS.Palette.quietText)
+                    .allowsHitTesting(false)
+            }
+            TextField("Guest", text: $query)
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .onSubmit(addTypedGuest)
+                .onChange(of: query) { _, value in
+                    loadContactsIfNeeded(for: value)
+                }
+                .accessibilityIdentifier("\(identifier).guestField")
+        }
+        #else
         TextField("Guest", text: $query, prompt: Text("Add a guest \u{2014} name or email"))
             .labelsHidden()
-            #if os(iOS)
             .textInputAutocapitalization(.never)
             .keyboardType(.emailAddress)
-            #endif
             .autocorrectionDisabled()
             .onSubmit(addTypedGuest)
             .onChange(of: query) { _, value in
-                guard !value.isEmpty, people.isEmpty || !GuestSources.contactsAllowed else { return }
-                Task {
-                    _ = await GuestSources.requestContactsIfNeeded()
-                    people = await GuestSources.people()
-                }
+                loadContactsIfNeeded(for: value)
             }
             .accessibilityIdentifier("\(identifier).guestField")
+        #endif
         if !trimmedQuery.isEmpty {
-            Text("Guest not added yet. Choose a suggestion or submit an email address.")
+            Text("Press Return to add")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("event.guestPending")
@@ -55,14 +69,29 @@ struct EventGuestField: View {
                     GuestAvatar(person: person)
                     VStack(alignment: .leading, spacing: DS.Space.hair) {
                         Text(person.displayName).foregroundStyle(.primary)
-                        Text(person.isFavorite ? "\(person.email) \u{00B7} you meet often" : person.email)
+                        Text(person.email)
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                 }
+                #if os(iOS)
+                .frame(minHeight: DS.Row.minHeight)
+                #else
+                .padding(.vertical, 3)
+                #endif
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("\(identifier).guest.suggestion")
+        }
+    }
+
+    private func loadContactsIfNeeded(for value: String) {
+        guard !value.isEmpty, !requestedContacts, people.isEmpty || !GuestSources.contactsAllowed else { return }
+        requestedContacts = true
+        Task {
+            _ = await GuestSources.requestContactsIfNeeded()
+            people = await GuestSources.people()
         }
     }
 

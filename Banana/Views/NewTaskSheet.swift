@@ -25,6 +25,9 @@ struct NewTaskSheet: View {
     @State private var saving = false
     @State private var errorMessage: String?
     @State private var loading = false
+    @State private var initialTitle = ""
+    @State private var initialNotes = ""
+    @State private var confirmingDiscard = false
     @FocusState private var titleFocused: Bool
     private let reminderID: String?
     private var editingOccurrenceID: AppItemID?
@@ -113,6 +116,18 @@ struct NewTaskSheet: View {
         ).filter { $0.id != editingOccurrenceID }
     }
 
+    private var hasUnsavedChanges: Bool {
+        title != initialTitle || notes != initialNotes || priority != 0 || recurrence != .never
+    }
+
+    private func requestCancel() {
+        if hasUnsavedChanges {
+            confirmingDiscard = true
+        } else {
+            dismiss()
+        }
+    }
+
     var body: some View {
         Group {
             if embedded {
@@ -136,6 +151,30 @@ struct NewTaskSheet: View {
                     }
                 }
             } else {
+                #if os(macOS)
+                VStack(spacing: 0) {
+                    MacSheetHeader(reminderID == nil ? "New Reminder" : "Edit Reminder")
+                    Form {
+                        taskSections
+                    }
+                    .editingFormStyle()
+                    MacSheetFooter {
+                        Button("Cancel") { requestCancel() }
+                            .buttonStyle(.secondary)
+                            .keyboardShortcut(.cancelAction)
+                            .accessibilityIdentifier("sheet.cancel")
+                        Button("Save") { save() }
+                            .buttonStyle(.primary)
+                            .disabled(cleanTitle.isEmpty || saving || loading)
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .accessibilityIdentifier("task.save")
+                    }
+                }
+                .background(Color(nsColor: .windowBackgroundColor))
+                .frame(minWidth: 460, idealWidth: 480, maxWidth: .infinity,
+                       minHeight: 480, idealHeight: 620, maxHeight: .infinity)
+                .unsavedDraftGuard(hasUnsavedChanges: saving || hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) { dismiss() }
+                #else
                 NavigationStack {
                     Form {
                         taskSections
@@ -144,7 +183,7 @@ struct NewTaskSheet: View {
                     .navigationTitle(reminderID == nil ? "New reminder" : "Edit reminder")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        SheetCancel { dismiss() }
+                        SheetCancel { requestCancel() }
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Save") { save() }
                                 .sheetConfirm()
@@ -152,8 +191,10 @@ struct NewTaskSheet: View {
                                 .keyboardShortcut(.return, modifiers: .command)
                         }
                     }
+                    .unsavedDraftGuard(hasUnsavedChanges: saving || hasUnsavedChanges, isConfirmingDiscard: $confirmingDiscard) { dismiss() }
                 }
-                .presentationDetents([.medium, .large])
+                .ipadPageSheet()
+                #endif
             }
         }
         .interactiveDismissDisabled(saving)
@@ -170,36 +211,31 @@ struct NewTaskSheet: View {
 
     @ViewBuilder private var taskSections: some View {
         Section {
-            TextField("Reminder title", text: $title, prompt: Text("What needs doing?"), axis: .vertical)
+            #if os(macOS)
+            ZStack(alignment: .topLeading) {
+                if title.isEmpty {
+                    Text("What needs doing?")
+                        .foregroundStyle(DS.Palette.quietText)
+                        .allowsHitTesting(false)
+                }
+                TextField("Reminder title", text: $title, axis: .vertical)
+                    .labelsHidden()
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...5)
+                    .focused($titleFocused)
+                    .accessibilityIdentifier("task.title")
+            }
+            #else
+            TextField("Reminder title", text: $title, prompt: Text("Title"), axis: .vertical)
                 .labelsHidden()
                 .lineLimit(1...5)
                 .focused($titleFocused)
                 .accessibilityIdentifier("task.title")
-            if embedded && !lists.isEmpty {
-                Picker("List", selection: $listID) {
-                    Text("Choose list").tag(String?.none)
-                    ForEach(lists) { list in
-                        Text("\(list.title) · \(list.sourceTitle)").tag(Optional(list.id))
-                    }
-                }
-                .accessibilityIdentifier("task.list.destination")
-            } else if let selectedList {
-                NavigationLink {
-                    ReminderDestinationPicker(lists: lists, selection: $listID)
-                } label: {
-                    LabeledContent("List") {
-                        VStack(alignment: .trailing, spacing: 1) {
-                            Text(selectedList.title).foregroundStyle(.primary)
-                            Text(selectedList.sourceTitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .accessibilityIdentifier("task.list.destination")
-            }
+            #endif
         } header: {
+            #if os(macOS)
             if !embedded { Text("Reminder") }
+            #endif
         }
 
         if let tick {
@@ -227,17 +263,12 @@ struct NewTaskSheet: View {
         }
 
         Section {
-            Toggle("Schedule a time", isOn: $hasTime)
             if reminderID == nil {
-                DatePicker(
-                    "Date",
-                    selection: $day,
-                    in: Calendar.current.startOfDay(for: Date())...,
-                    displayedComponents: .date
-                )
+                DateField("Date", selection: $day, from: Calendar.current.startOfDay(for: Date()))
             } else {
-                DatePicker("Date", selection: $day, displayedComponents: .date)
+                DateField("Date", selection: $day)
             }
+            Toggle("Specific time", isOn: $hasTime)
             if hasTime {
                 TimeField("Time", selection: $time)
                 Picker(smart.settings.reserveTaskTime ? "Block time" : "Takes", selection: $duration.minutes) {
@@ -248,14 +279,6 @@ struct NewTaskSheet: View {
                 .tint(.secondary)
                 .accessibilityIdentifier("task.duration")
             }
-            Picker("Priority", selection: $priority) {
-                Text("None").tag(0)
-                Text("High").tag(1)
-                Text("Medium").tag(5)
-                Text("Low").tag(9)
-            }
-            .tint(.secondary)
-            .accessibilityIdentifier("task.priority")
             Picker("Repeat", selection: $recurrence) {
                 ForEach(CalendarItemRecurrence.allCases) { choice in
                     Text(choice.title).tag(choice)
@@ -274,6 +297,51 @@ struct NewTaskSheet: View {
 
         if !conflicts.isEmpty {
             AuthoringConflictSection(conflicts: conflicts)
+        }
+
+        Section("Details") {
+            if embedded && !lists.isEmpty {
+                Picker("List", selection: $listID) {
+                    Text("Choose list").tag(String?.none)
+                    ForEach(lists) { list in
+                        Text("\(list.title) · \(list.sourceTitle)").tag(Optional(list.id))
+                    }
+                }
+                .accessibilityIdentifier("task.list.destination")
+            } else if let selectedList {
+                #if os(macOS)
+                Picker("List", selection: $listID) {
+                    ForEach(lists) { list in
+                        Text(list.sourceTitle.isEmpty || list.sourceTitle == list.title ? list.title : "\(list.title) · \(list.sourceTitle)")
+                            .tag(Optional(list.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("task.list.destination")
+                #else
+                NavigationLink {
+                    ReminderDestinationPicker(lists: lists, selection: $listID)
+                } label: {
+                    LabeledContent("List") {
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(selectedList.title).foregroundStyle(.primary)
+                            Text(selectedList.sourceTitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("task.list.destination")
+                #endif
+            }
+            Picker("Priority", selection: $priority) {
+                Text("None").tag(0)
+                Text("High").tag(1)
+                Text("Medium").tag(5)
+                Text("Low").tag(9)
+            }
+            .tint(.secondary)
+            .accessibilityIdentifier("task.priority")
         }
 
         Section("Notes") {
@@ -304,6 +372,8 @@ struct NewTaskSheet: View {
                 listID = lists.first(where: { $0.id == draft.listID })?.id
                     ?? lists.first(where: \.isDefault)?.id
                     ?? lists.first?.id
+                initialTitle = draft.title
+                initialNotes = draft.notes
             } else if !isPreviewSample {
                 couldNotOpen = true
                 errorMessage = "This reminder no longer exists."
@@ -313,6 +383,8 @@ struct NewTaskSheet: View {
             listID = lists.first(where: { $0.id == lastListID })?.id
                 ?? lists.first(where: \.isDefault)?.id
                 ?? lists.first?.id
+            initialTitle = title
+            initialNotes = notes
             if !embedded { titleFocused = true }
         }
     }

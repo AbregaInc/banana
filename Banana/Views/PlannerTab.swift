@@ -140,13 +140,14 @@ struct PlanStepButton: View {
         let name = delta < 0 ? labels.previous : labels.next
         Button { step(delta) } label: {
             Image(systemName: delta < 0 ? "chevron.left" : "chevron.right")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary)
                 .frame(width: framed ? 44 : nil, height: framed ? 44 : nil)
                 #if os(macOS)
                 .frame(minWidth: 28, minHeight: 28)
                 #endif
                 .contentShape(Rectangle())
         }
+        .tint(.primary)
         .help(showsPlanShortcut ? PlanPaging.help(name, key: delta < 0 ? "K" : "J") : name)
         .accessibilityLabel(name)
         .accessibilityIdentifier(delta < 0 ? "plan.previous" : "plan.next")

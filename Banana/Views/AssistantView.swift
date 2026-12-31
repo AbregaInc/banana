@@ -9,7 +9,6 @@ struct AssistantView: View {
     @FocusState private var composerFocused: Bool
     @State private var showingConversations = false
     @State private var confirmingClear = false
-    @State private var showingHistory = false
     @State var searchOrigin: String? = nil
     @State private var eventContext: MeetingInfo?
     @State private var noteContext: (id: UUID, header: String)?
@@ -46,7 +45,43 @@ struct AssistantView: View {
                     #else
                     titledContent
                         .toolbar {
-                            ToolbarItem(placement: .primaryAction) { desktopConversationControls }
+                            ToolbarItemGroup(placement: .primaryAction) {
+                                Button {
+                                    showingConversations = true
+                                } label: {
+                                    Label("History", systemImage: "clock.arrow.circlepath")
+                                }
+                                .disabled(conversationActionsDisabled)
+                                .help("Conversation history")
+                                .accessibilityIdentifier("assistant.conversations")
+
+                                Button {
+                                    guard !assistant.messages.isEmpty || hasObject || eventContext != nil || composerState.hasText else {
+                                        composerFocused = true
+                                        return
+                                    }
+                                    Task {
+                                        if await assistant.newConversation() { composerFocused = true }
+                                    }
+                                } label: {
+                                    Label("New Chat", systemImage: "square.and.pencil")
+                                }
+                                .disabled(conversationActionsDisabled)
+                                .help("New chat")
+                                .accessibilityIdentifier("assistant.new")
+
+                                PageMenu {
+                                    Button("Summarize context", systemImage: "text.append") {
+                                        Task { await assistant.compact() }
+                                    }
+                                    .disabled(conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty)
+                                } label: {
+                                    Label("More", systemImage: "ellipsis.circle")
+                                }
+                                .menuIndicator(.hidden)
+                                .help("Conversation options")
+                                .accessibilityIdentifier("assistant.options")
+                            }
                             if showsDoneButton {
                                 SheetClose { dismiss() }
                             }
@@ -185,7 +220,6 @@ struct AssistantView: View {
     private func resetComposer() {
         eventContext = nil
         noteContext = nil
-        showingHistory = false
         composerState.reset(legacyKey: assistant.legacyDraftKey, selected: assistant.selected)
     }
 
@@ -303,11 +337,35 @@ struct AssistantView: View {
     }
 
     #if os(macOS)
-    private var desktopConversationControls: some View {
-        HStack(spacing: DS.Space.s) {
-            conversationNavigation
-            conversationOptions
-                .glassEffect(.regular.interactive(), in: .circle)
+    private var desktopPanelHeaderControls: some View {
+        HStack(spacing: 2) {
+            MacPanelHeaderButton(
+                systemImage: "clock.arrow.circlepath",
+                label: "History",
+                identifier: "assistant.conversations",
+                disabled: conversationActionsDisabled
+            ) {
+                showingConversations = true
+            }
+            MacPanelHeaderButton(
+                systemImage: "square.and.pencil",
+                label: "New chat",
+                identifier: "assistant.new",
+                disabled: conversationActionsDisabled
+            ) {
+                guard !assistant.messages.isEmpty || hasObject || eventContext != nil || composerState.hasText else {
+                    composerFocused = true
+                    return
+                }
+                Task {
+                    if await assistant.newConversation() { composerFocused = true }
+                }
+            }
+            MacPanelHeaderMenu(
+                disabled: conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty
+            ) {
+                Task { await assistant.compact() }
+            }
         }
     }
     #endif
@@ -424,12 +482,24 @@ struct AssistantView: View {
                     } else {
                         Text("Chat")
                             .font(.headline)
+                            .foregroundStyle(.primary)
                             .fixedSize()
                             .accessibilityAddTraits(.isHeader)
                     }
                     Spacer(minLength: 0)
                     #if os(macOS)
-                    desktopConversationControls
+                    desktopPanelHeaderControls
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(width: 1, height: 14)
+                        .padding(.horizontal, 4)
+                    MacPanelHeaderButton(
+                        systemImage: "xmark",
+                        label: "Close chat",
+                        identifier: "assistant.panel.close",
+                        disabled: false,
+                        action: panelClose
+                    )
                     #else
                     #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
                     if !assistant.isDiagnostic && assistant.isDesktopPaired {
@@ -438,7 +508,6 @@ struct AssistantView: View {
                     #endif
                     conversationNavigation
                     conversationOptions
-                    #endif
                     Button(action: panelClose) {
                         Image(systemName: "xmark")
                             .frame(width: panelControlSize, height: panelControlSize)
@@ -446,10 +515,17 @@ struct AssistantView: View {
                     }
                     .accessibilityLabel("Close chat")
                     .accessibilityIdentifier("assistant.panel.close")
+                    #endif
                 }
+                #if os(macOS)
+                .padding(.horizontal, 16)
+                .frame(height: 38)
+                .background(conversationBackground)
+                #else
                 .buttonStyle(.borderless)
                 .padding(.horizontal, DS.Space.m)
                 .padding(.vertical, DS.Space.s)
+                #endif
                 Divider()
             }
             ScrollViewReader { proxy in
@@ -462,25 +538,22 @@ struct AssistantView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .background(conversationBackground)
                 .onChange(of: assistant.messages.last?.id) { _, id in
-                    if id != nil && !hasObject { proxy.scrollTo("assistant.bottom", anchor: .bottom) }
+                    if id != nil { proxy.scrollTo("assistant.bottom", anchor: .bottom) }
                 }
                 #if os(iOS)
                 .onChange(of: assistant.offline.waiting(in: assistant.selected).last?.id) { _, id in
-                    if id != nil && !hasObject { proxy.scrollTo("assistant.bottom", anchor: .bottom) }
+                    if id != nil { proxy.scrollTo("assistant.bottom", anchor: .bottom) }
                 }
                 #endif
                 .onChange(of: assistant.workspace?.allActions.map(\.id) ?? []) { _, ids in
-                    if !ids.isEmpty && compactReply == nil { proxy.scrollTo("assistant.workspace.top", anchor: .top) }
-                }
-                .onChange(of: compactReply?.id) { _, id in
-                    if id != nil { proxy.scrollTo("assistant.reply.top", anchor: .top) }
+                    if !ids.isEmpty { proxy.scrollTo("assistant.workspace.top", anchor: .top) }
                 }
                 #if BANANA_MODULE_FOOD
                 .onChange(of: assistant.surface?.draftID) { _, id in
                     if id != nil { proxy.scrollTo("assistant.copy.top", anchor: .top) }
                 }
                 .onChange(of: assistant.surface != nil) { _, visible in
-                    if visible && compactReply == nil { proxy.scrollTo("assistant.surface.top", anchor: .top) }
+                    if visible { proxy.scrollTo("assistant.surface.top", anchor: .top) }
                 }
                 #endif
             }
@@ -489,7 +562,9 @@ struct AssistantView: View {
             #endif
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    #if os(iOS)
+                    #if os(macOS)
+                    Divider()
+                    #else
                     if panelClose != nil { Divider() }
                     #endif
                     composer
@@ -497,9 +572,7 @@ struct AssistantView: View {
             }
         }
         .background {
-            #if os(iOS)
-            if panelClose != nil { conversationBackground }
-            #endif
+            conversationBackground
         }
     }
 
@@ -507,7 +580,7 @@ struct AssistantView: View {
         #if os(iOS)
         panelClose != nil ? Color(uiColor: .secondarySystemGroupedBackground) : DS.Palette.page
         #else
-        DS.Palette.page
+        panelClose != nil ? Color(nsColor: .windowBackgroundColor) : DS.Palette.page
         #endif
     }
 
@@ -518,6 +591,7 @@ struct AssistantView: View {
             eventContext: $eventContext,
             noteContext: $noteContext,
             conversationBackground: conversationBackground,
+            isPanel: panelClose != nil,
             composerScope: { composerScope },
             send: send,
             offlineChooser: offlineChooser
@@ -535,59 +609,98 @@ struct AssistantView: View {
         }
     }
 
-    static func settled(_ activity: String) -> String {
-        activity.components(separatedBy: " · ").map { step in
-            [
-                "Reading nutrition records": "Read nutrition records",
-                "Reading nutrient records": "Read nutrient records",
-                "Looking up notes": "Looked up notes", "Reading a note": "Read a note", "Saving a note": "Saved a note",
-                "Preparing a note": "Prepared a note draft", "Reading the day plan": "Read the day plan",
-                "Reading calendar events": "Read calendar events", "Updating nutrition view": "Updated the nutrition view",
-                "Preparing meal draft": "Prepared a meal draft", "Preparing event draft": "Prepared an event draft",
-                "Preparing reminder draft": "Prepared a reminder draft",
-                "Reading workouts": "Read workouts",
-                "Reading sleep and health trends": "Read sleep and health trends",
-                "Reading reminders": "Read reminders",
-                "Reading routines": "Read routines",
-                "Checking weather forecast": "Checked weather forecast",
-                "Reading podcasts": "Read podcasts",
-                "Searching Banana": "Searched Banana", "Searching Email": "Searched Email",
-                "Reading a thread": "Read a thread", "Checking the inbox": "Checked the inbox",
-                "Reading email attachments": "Read email attachments",
-                "Checking calendar availability": "Checked calendar availability",
-                "Finding tools": "Found tools",
-                "Opening Banana page": "Opened a Banana page",
-            ][step] ?? step
-        }.joined(separator: " · ")
+    static func settled(_ activity: String, omitPreparation: Bool = false) -> String {
+        let map: [String: (singular: String, plural: String)] = [
+            "Reading nutrition records": ("Read nutrition records", "Read nutrition records"),
+            "Reading nutrient records": ("Read nutrient records", "Read nutrient records"),
+            "Looking up notes": ("Looked up notes", "Looked up notes"),
+            "Reading a note": ("Read a note", "Read notes"),
+            "Saving a note": ("Saved a note", "Saved notes"),
+            "Preparing a note": ("Prepared a note draft", "Prepared note drafts"),
+            "Reading the day plan": ("Read the day plan", "Read the day plan"),
+            "Reading calendar events": ("Read calendar events", "Read calendar events"),
+            "Updating nutrition view": ("Updated the nutrition view", "Updated the nutrition view"),
+            "Preparing meal draft": ("Prepared a meal draft", "Prepared meal drafts"),
+            "Preparing event draft": ("Prepared an event draft", "Prepared event drafts"),
+            "Preparing event cancellation": ("Prepared an event cancellation", "Prepared event cancellations"),
+            "Preparing event update": ("Prepared an event update", "Prepared event updates"),
+            "Preparing event RSVP": ("Prepared an RSVP", "Prepared RSVPs"),
+            "Preparing mail draft": ("Prepared an email draft", "Prepared email drafts"),
+            "Preparing reminder draft": ("Prepared a reminder draft", "Prepared reminder drafts"),
+            "Preparing task draft": ("Prepared a task draft", "Prepared task drafts"),
+            "Reading workouts": ("Read workouts", "Read workouts"),
+            "Reading sleep and health trends": ("Read sleep and health trends", "Read sleep and health trends"),
+            "Reading reminders": ("Read reminders", "Read reminders"),
+            "Reading routines": ("Read routines", "Read routines"),
+            "Checking weather forecast": ("Checked weather forecast", "Checked weather forecast"),
+            "Reading podcasts": ("Read podcasts", "Read podcasts"),
+            "Searching Banana": ("Searched Banana", "Searched Banana"),
+            "Searching Email": ("Searched email", "Searched email"),
+            "Reading a thread": ("Read a thread", "Read threads"),
+            "Checking the inbox": ("Checked the inbox", "Checked the inbox"),
+            "Reading email attachments": ("Read email attachments", "Read email attachments"),
+            "Running isolated sandbox": ("Ran isolated sandbox", "Ran isolated sandbox"),
+            "Checking calendar availability": ("Checked calendar availability", "Checked calendar availability"),
+            "Finding tools": ("Found tools", "Found tools"),
+            "Opening Banana page": ("Opened a Banana page", "Opened Banana pages"),
+        ]
+        let steps = activity.components(separatedBy: " · ").compactMap { rawStep -> String? in
+            let trimmed = rawStep.trimmingCharacters(in: .whitespacesAndNewlines)
+            if omitPreparation, trimmed.hasPrefix("Preparing ") { return nil }
+            if let range = trimmed.range(of: #" \(×(\d+)\)$"#, options: .regularExpression) {
+                let base = String(trimmed[..<range.lowerBound])
+                let countDigits = trimmed[range].filter(\.isNumber)
+                if let count = Int(countDigits), let entry = map[base] {
+                    if entry.plural.hasPrefix("Prepared ") {
+                        return "Prepared \(count) " + entry.plural.dropFirst("Prepared ".count)
+                    }
+                    return "\(entry.plural) (\(count))"
+                }
+            }
+            return map[trimmed]?.singular ?? trimmed
+        }
+        return steps.joined(separator: " · ")
     }
 
     static func activitySymbol(for activity: String) -> String {
-        let lower = activity.lowercased()
-        if lower.contains("calendar") || lower.contains("day plan") || lower.contains("event") { return "calendar" }
-        if lower.contains("inbox") || lower.contains("email") || lower.contains("thread") || lower.contains("attachment") { return "envelope" }
-        if lower.contains("reminder") { return "checklist" }
-        if lower.contains("weather") { return "cloud.sun" }
-        if lower.contains("note") { return "doc.text" }
-        if lower.contains("availability") || lower.contains("free time") { return "clock" }
-        if lower.contains("workout") { return "figure.run" }
-        if lower.contains("sleep") || lower.contains("health") { return "heart" }
-        if lower.contains("routine") { return "repeat" }
-        if lower.contains("podcast") { return "headphones" }
-        if lower.contains("tool") { return "wrench.and.screwdriver" }
-        if lower.contains("search") { return "magnifyingglass" }
+        let firstStep = (activity.components(separatedBy: " · ").first ?? activity).lowercased()
+        if firstStep.contains("inbox") || firstStep.contains("email") || firstStep.contains("thread") || firstStep.contains("attachment") { return "envelope" }
+        if firstStep.contains("calendar") || firstStep.contains("day plan") || firstStep.contains("event") { return "calendar" }
+        if firstStep.contains("reminder") || firstStep.contains("task") { return "checklist" }
+        if firstStep.contains("weather") { return "cloud.sun" }
+        if firstStep.contains("note") { return "doc.text" }
+        if firstStep.contains("availability") || firstStep.contains("free time") { return "clock" }
+        if firstStep.contains("workout") { return "figure.run" }
+        if firstStep.contains("sleep") || firstStep.contains("health") { return "heart" }
+        if firstStep.contains("routine") { return "repeat" }
+        if firstStep.contains("podcast") { return "headphones" }
+        if firstStep.contains("sandbox") { return "terminal" }
+        if firstStep.contains("tool") { return "wrench.and.screwdriver" }
+        if firstStep.contains("search") { return "magnifyingglass" }
         return "checkmark"
     }
 
     @ViewBuilder private var workspaceStack: some View {
         #if os(macOS)
-        LazyVStack(alignment: .leading, spacing: 20) { workspaceContent }
-            .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
+        let inset: CGFloat = panelClose != nil ? 16 : 20
+        if assistant.messages.isEmpty && !hasTrailingObject && !assistant.busy {
+            emptyStateView
+                .padding(inset)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 10) { workspaceContent }
+                .padding(.horizontal, inset)
+                .padding(.vertical, 16)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity)
+        }
         #else
         if panelClose == nil && hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 20) { objectContent(showsRequest: false) }
                     .frame(maxWidth: 640, alignment: .leading)
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     Text("Conversation").font(.headline)
                     conversationMessages
                 }
@@ -596,14 +709,28 @@ struct AssistantView: View {
             }
             .padding(24).frame(maxWidth: 1080, alignment: .leading).frame(maxWidth: .infinity)
         } else {
-            LazyVStack(alignment: .leading, spacing: 20) { workspaceContent }
+            LazyVStack(alignment: .leading, spacing: 10) { workspaceContent }
                 .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         }
         #endif
     }
 
-    private var visibleActions: [AssistantAction] {
-        let actions = assistant.workspace?.allActions ?? []
+    private var emptyStateView: some View {
+        VStack(spacing: DS.Space.s) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(DS.Palette.accent.opacity(0.85))
+            Text("Ask Banana")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 140)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("assistant.empty")
+    }
+
+    private func filterVisibleActions(_ actions: [AssistantAction]) -> [AssistantAction] {
         guard !bodyAccess.fitnessEligible else { return actions }
         func requiresBody(_ raw: String?) -> Bool {
             raw.flatMap(AppSection.init(rawValue:))?.requiresBodyAccess == true
@@ -616,42 +743,52 @@ struct AssistantView: View {
         }
     }
 
-    private var hasObject: Bool { (bodyAccess.fitnessEligible && assistant.hasSurface) || !visibleActions.isEmpty }
-
-    private var compactReply: AssistantMessage? {
-        guard panelClose == nil, hasObject else { return nil }
-        #if !os(macOS)
-        if sizeClass == .regular { return nil }
-        #endif
-        return AssistantMessage.currentReply(in: assistant.messages)
+    private var visibleActions: [AssistantAction] {
+        filterVisibleActions(assistant.workspace?.allActions ?? [])
     }
 
+    private var inlineWorkspaceActionIDs: Set<String> {
+        Set(assistant.messages.flatMap { $0.actions ?? [] }.map(\.id))
+    }
+
+    private var trailingWorkspaceActions: [AssistantAction] {
+        let inlineIDs = inlineWorkspaceActionIDs
+        return visibleActions.filter { !inlineIDs.contains($0.id) }
+    }
+
+    private var hasObject: Bool { (bodyAccess.fitnessEligible && assistant.hasSurface) || !visibleActions.isEmpty }
+    private var hasTrailingObject: Bool { (bodyAccess.fitnessEligible && assistant.hasSurface) || !trailingWorkspaceActions.isEmpty }
+
     @ViewBuilder private var workspaceContent: some View {
-        if hasObject {
-            if panelClose != nil { conversationMessages }
-            else if let reply = compactReply {
-                messageView(reply).id("assistant.reply.top")
-            }
-            objectContent(showsRequest: panelClose == nil)
-            if panelClose == nil { conversationDisclosure }
-        } else {
-            conversationMessages
+        conversationMessages
+        if hasTrailingObject {
+            objectContent(actions: trailingWorkspaceActions, showsRequest: false)
         }
         Color.clear.frame(height: 1).id("assistant.bottom")
     }
 
-    @ViewBuilder private func objectContent(showsRequest: Bool = true) -> some View {
-        let actions = visibleActions
-        if !actions.isEmpty {
+    @ViewBuilder private func renderWorkspaceActionGroups(_ resolved: [AssistantAction], showsRequest: Bool) -> some View {
+        if !resolved.isEmpty {
             Color.clear.frame(height: 0).id("assistant.workspace.top")
-            ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
+            let groups = AssistantWorkspaceGroup.grouped(resolved)
+            ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                 if index > 0 { Divider() }
-                AssistantWorkspaceView(action: action, request: showsRequest && index == 0 ? action.sourceRequest : nil)
-                    .id(action.id)
+                switch group {
+                case .batch(let batchActions):
+                    AssistantBatchWorkspaceView(actions: batchActions)
+                case .single(let action):
+                    AssistantWorkspaceView(action: action, request: showsRequest && index == 0 ? action.sourceRequest : nil)
+                        .id(action.id)
+                }
             }
         }
+    }
+
+    @ViewBuilder private func objectContent(actions: [AssistantAction]? = nil, showsRequest: Bool = true) -> some View {
+        let resolved = actions ?? visibleActions
+        renderWorkspaceActionGroups(resolved, showsRequest: showsRequest)
         #if BANANA_MODULE_FOOD
-        if actions.isEmpty || assistant.surface?.hasMealReview == true { nutritionContent }
+        if resolved.isEmpty || assistant.surface?.hasMealReview == true { nutritionContent }
         #endif
     }
 
@@ -664,32 +801,23 @@ struct AssistantView: View {
         #endif
     }
 
-    @ViewBuilder private var conversationDisclosure: some View {
-        let count = assistant.messages.filter { $0.role == "user" || $0.role == "assistant" }.count
-        if count > 0 {
-            DisclosureGroup(isExpanded: $showingHistory) {
-                LazyVStack(alignment: .leading, spacing: 20) { conversationMessages }
-            } label: {
-                Text("Conversation · \(count) message\(count == 1 ? "" : "s")").font(.subheadline)
-            }
-            .accessibilityIdentifier("assistant.conversation.toggle")
-        }
-    }
-
     @ViewBuilder private var conversationMessages: some View {
         if assistant.hasEarlier {
             Button("Load earlier messages") { Task { await assistant.loadEarlier() } }
                 .accessibilityIdentifier("assistant.earlier")
         }
-        ForEach(assistant.messages) { message in
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                messageView(message)
+        ForEach(Array(assistant.messages.enumerated()), id: \.element.id) { index, message in
+            let isNewTurn = index > 0 && message.role == "user"
+        let nextMessage = assistant.messages.indices.contains(index + 1) ? assistant.messages[index + 1] : nil
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            messageView(message, followedBy: nextMessage)
                 #if os(iOS)
                 if let answer = assistant.offline.phoneAnswer(forMessage: message.id, in: assistant.selected) {
                     phoneAnswerRow(answer)
                 }
                 #endif
             }
+            .padding(.top, isNewTurn ? 14 : 0)
             .id(message.id)
         }
         if assistant.busy {
@@ -758,23 +886,39 @@ struct AssistantView: View {
     #endif
 
     private func userBubble(_ text: String) -> some View {
-        Text(text)
+        #if os(macOS)
+        let cornerRadius: CGFloat = 14
+        let verticalPad: CGFloat = 7
+        let horizontalPad: CGFloat = 12
+        let leadingPad: CGFloat = 28
+        #else
+        let cornerRadius: CGFloat = 16
+        let verticalPad = DS.Space.s
+        let horizontalPad = DS.Space.m
+        let leadingPad = DS.Space.xl
+        #endif
+        return Text(text)
             .font(.body)
-            .lineSpacing(3)
+            .lineSpacing(2)
             .textSelection(.enabled)
-            .padding(.vertical, DS.Space.s)
-            .padding(.horizontal, DS.Space.m)
-            .background(DS.Palette.selection, in: .rect(cornerRadius: DS.Radius.panel))
-            .padding(.leading, DS.Space.xl)
+            .padding(.vertical, verticalPad)
+            .padding(.horizontal, horizontalPad)
+            .background(DS.Palette.selection, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .padding(.leading, leadingPad)
             .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    @ViewBuilder private func messageView(_ message: AssistantMessage) -> some View {
+    @ViewBuilder private func messageView(_ message: AssistantMessage, followedBy nextMessage: AssistantMessage? = nil) -> some View {
         if let agenda = message.agenda {
             AssistantAgendaReply(agenda: agenda).equatable()
         } else if let card = message.card {
             AssistantCardView(card: card, pickSlot: pickSlot)
             .equatable()
+        } else if message.role == "workspace", let rawActions = message.actions {
+            let actions = filterVisibleActions(rawActions)
+            if !actions.isEmpty {
+                renderWorkspaceActionGroups(actions, showsRequest: false)
+            }
         } else if message.role == "activity" {
             let inFlight = assistant.busy && message.id == assistant.messages.last?.id
             if !inFlight, message.text.contains("Saving a note"), let note = savedNote(for: message) {
@@ -787,8 +931,12 @@ struct AssistantView: View {
                 .font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("assistant.working")
             } else {
-                Label(Self.settled(message.text), systemImage: Self.activitySymbol(for: message.text))
-                    .font(.caption).foregroundStyle(.secondary)
+                let showsActionCardNext = nextMessage?.role == "workspace" || nextMessage?.card?.kind == "action_receipt"
+                let settledText = Self.settled(message.text, omitPreparation: showsActionCardNext)
+                if !settledText.isEmpty {
+                    Label(settledText, systemImage: Self.activitySymbol(for: message.text))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         } else if message.role == "user" {
             userBubble(message.text)
@@ -826,7 +974,8 @@ struct AssistantView: View {
                         .equatable()
                         .accessibilityIdentifier("assistant.message.\(message.role)")
                     if message.role == "assistant" {
-                        AnswerRating(messageID: message.id, canBranch: message.canBranch == true,
+                        AnswerRating(messageID: message.id, answerText: message.text,
+                                     canBranch: message.canBranch == true,
                                      branchDisabled: conversationActionsDisabled) {
                             Task {
                                 if await assistant.branchConversation(from: message.id) { composerFocused = true }
@@ -1033,6 +1182,7 @@ private struct AssistantComposerView: View {
     @Binding var eventContext: MeetingInfo?
     @Binding var noteContext: (id: UUID, header: String)?
     let conversationBackground: Color
+    var isPanel: Bool = false
     let composerScope: () -> String
     let send: () -> Void
     let offlineChooser: ((AssistantOfflineChoice) -> Void)?
@@ -1106,8 +1256,13 @@ private struct AssistantComposerView: View {
             AgentInputField(text: composerText, focused: focused, send: send, choose: offlineChooser)
             #endif
         }
+        #if os(macOS)
+        .padding(.horizontal, isPanel ? 16 : DS.Space.l)
+        .padding(.vertical, 10)
+        #else
         .padding(.horizontal, DS.Space.l)
         .padding(.vertical, DS.Space.s)
+        #endif
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
         .background(conversationBackground)
@@ -1169,13 +1324,19 @@ private struct StreamingAssistantRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("assistant.streaming")
         } else if let status, !status.isEmpty {
-            Label { Text(status) } icon: { ProgressView().controlSize(.small) }
-                .font(.callout).foregroundStyle(.secondary)
-                .accessibilityIdentifier("assistant.working")
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text(status)
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            .accessibilityIdentifier("assistant.working")
         } else if !hasInFlightActivity {
-            Label { Text("Working…") } icon: { ProgressView().controlSize(.small) }
-                .font(.callout).foregroundStyle(.secondary)
-                .accessibilityIdentifier("assistant.working")
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Working…")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            .accessibilityIdentifier("assistant.working")
         }
     }
 }
@@ -1435,6 +1596,67 @@ private struct SpokenAssistantInput: View {
             try Task.checkCancellation()
             throw VoiceFailure.answer
         }
+    }
+}
+#endif
+
+#if BANANA_AI && os(macOS)
+private struct MacPanelHeaderButton: View {
+    let systemImage: String
+    let label: String
+    let identifier: String
+    let disabled: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(disabled ? Color.secondary.opacity(0.55) : (hovering ? Color.primary : Color.secondary))
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(hovering && !disabled ? Color.primary.opacity(0.08) : .clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { hovering = $0 }
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct MacPanelHeaderMenu: View {
+    let disabled: Bool
+    let compact: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        PageMenu {
+            Button("Summarize context", systemImage: "text.append", action: compact)
+                .disabled(disabled)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(hovering ? Color.primary : Color.secondary)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(hovering ? Color.primary.opacity(0.08) : .clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .help("Conversation options")
+        .accessibilityLabel("Conversation options")
+        .accessibilityIdentifier("assistant.options")
     }
 }
 #endif

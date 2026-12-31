@@ -218,42 +218,115 @@ struct ToastView: View {
     var body: some View {
         ZStack {
             if !obscured, let toast = current.toast, toast.isVisible(in: hostID) {
-                HStack(spacing: DS.Space.m) {
-                    Text(toast.message)
-                        .font(.callout)
-                        .lineLimit(2)
-                    if toast.canUndo {
-                        Button(toast.actionTitle) { center.undo() }
-                            .buttonStyle(.inline)
-                            #if os(iOS)
-                            .frame(minHeight: DS.Row.minHeight)
-                            .contentShape(Rectangle())
-                            .padding(.vertical, -DS.Space.m)
-                            .keyboardShortcut("z", modifiers: .command)
-                            #endif
-                            .accessibilityIdentifier(toast.actionTitle == "Undo" ? "toast.undo" : "toast.action")
-                    }
-                    Button { center.dismiss() } label: {
-                        Image(systemName: "xmark").foregroundStyle(.secondary)
-                    }
-                    .iconButton()
-                    .padding(.vertical, -DS.Space.m)
-                    .accessibilityLabel("Dismiss")
-                }
-                .padding(.horizontal, DS.Space.l)
-                .padding(.vertical, DS.Space.m)
-                .background(.background, in: .capsule)
-                .floatingCapsule()
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("toast")
-                .padding(.top, edge == .top ? DS.Space.m : 0)
-                .padding(.bottom, edge == .bottom ? (barInset > 0 ? barInset + DS.Space.s : 18) : 0)
-                .padding(.horizontal, DS.Space.l)
-                .transition(.move(edge: edge == .top ? .top : .bottom).combined(with: .opacity))
-                .id(toast.id)
+                #if os(macOS)
+                macToast(toast)
+                #else
+                iosToast(toast)
+                #endif
             }
         }
         .animation(.snappy(duration: 0.22), value: current.toast)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .top ? .top : .bottom)
     }
+
+    #if os(macOS)
+    private func macToast(_ toast: ToastCenter.Toast) -> some View {
+        HStack(alignment: .center, spacing: DS.Space.m) {
+            Text(toast.message)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+            if toast.canUndo {
+                Button(toast.actionTitle) { center.undo() }
+                    .buttonStyle(MacToastActionButtonStyle())
+                    .accessibilityIdentifier(toast.actionTitle == "Undo" ? "toast.undo" : "toast.action")
+            }
+            Button { center.dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+            .help("Dismiss")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .padding(.vertical, 9)
+        .background(
+            Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: 20, style: .circular)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .circular)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+        }
+        .shadow(color: Color.black.opacity(0.16), radius: 14, y: 5)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("toast")
+        .padding(.top, edge == .top ? DS.Space.m : 0)
+        .padding(.bottom, edge == .bottom ? (barInset > 0 ? barInset + DS.Space.s : 24) : 0)
+        .padding(.horizontal, DS.Space.l)
+        .transition(.move(edge: edge == .top ? .top : .bottom).combined(with: .opacity))
+        .id(toast.id)
+    }
+    #endif
+
+    private func iosToast(_ toast: ToastCenter.Toast) -> some View {
+        HStack(spacing: DS.Space.m) {
+            Text(toast.message)
+                .font(.callout)
+                .lineLimit(2)
+            if toast.canUndo {
+                Button(toast.actionTitle) { center.undo() }
+                    .buttonStyle(.inline)
+                    #if os(iOS)
+                    .frame(minHeight: DS.Row.minHeight)
+                    .contentShape(Rectangle())
+                    .padding(.vertical, -DS.Space.m)
+                    .keyboardShortcut("z", modifiers: .command)
+                    #endif
+                    .accessibilityIdentifier(toast.actionTitle == "Undo" ? "toast.undo" : "toast.action")
+            }
+            Button { center.dismiss() } label: {
+                Image(systemName: "xmark").foregroundStyle(.secondary)
+            }
+            .iconButton()
+            .padding(.vertical, -DS.Space.m)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, DS.Space.l)
+        .padding(.vertical, DS.Space.m)
+        .background(.background, in: .capsule)
+        .floatingCapsule()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("toast")
+        .padding(.top, edge == .top ? DS.Space.m : 0)
+        .padding(.bottom, edge == .bottom ? (barInset > 0 ? barInset + DS.Space.s : 18) : 0)
+        .padding(.horizontal, DS.Space.l)
+        .transition(.move(edge: edge == .top ? .top : .bottom).combined(with: .opacity))
+        .id(toast.id)
+    }
 }
+
+#if os(macOS)
+private struct MacToastActionButtonStyle: ButtonStyle {
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let link = Color(nsColor: .linkColor)
+        configuration.label
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(link)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(
+                link.opacity(configuration.isPressed ? 0.22 : (hovered ? 0.16 : 0.11)),
+                in: Capsule()
+            )
+            .onHover { hovered = $0 }
+    }
+}
+#endif

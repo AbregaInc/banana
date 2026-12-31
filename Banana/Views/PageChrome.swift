@@ -109,6 +109,7 @@ struct DateLine<Trailing: View>: View {
                         trailing
                     }
                     .buttonStyle(.borderless)
+                    .padding(.horizontal, 6)
                     .fixedSize()
                 }
             }
@@ -119,9 +120,7 @@ struct DateLine<Trailing: View>: View {
 
     private var line: some View {
         let words = DateLineWording.parts(current: current, dates: dates, isCurrent: isCurrent)
-        return HStack(spacing: 4) {
-            arrow("chevron.left", "Previous \(unit)") { step(-1) }
-
+        return HStack(spacing: DS.Space.s) {
             HStack(spacing: 6) {
                 periodLabel(name: words.name, dates: words.dates)
                 if loading {
@@ -138,16 +137,18 @@ struct DateLine<Trailing: View>: View {
             }
 
             Spacer(minLength: 0)
-            if isCurrent {
-                homeButton.hidden().accessibilityHidden(true)
-            } else {
+            if !isCurrent {
                 homeButton.accessibilityIdentifier("dateLine.home")
             }
             trailing
-            arrow("chevron.right", "Next \(unit)") { step(1) }
-                .disabled(!canGoForward)
+            HStack(spacing: 0) {
+                arrow("chevron.left", "Previous \(unit)") { step(-1) }
+                arrow("chevron.right", "Next \(unit)") { step(1) }
+                    .disabled(!canGoForward)
+            }
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, DS.Space.l)
+        .padding(.trailing, DS.Space.s)
         .frame(minHeight: textSize.isAccessibilitySize ? max(44, accessibleHeight) : 44)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 24).onEnded { value in
@@ -187,6 +188,10 @@ struct DateLine<Trailing: View>: View {
             .font(.caption.weight(.semibold))
             .buttonStyle(.bordered)
             .controlSize(.small)
+            #if os(iOS)
+            .frame(minHeight: DS.Row.minHeight)
+            .contentShape(Rectangle())
+            #endif
             .accessibilityLabel("Return to \(home.lowercased())")
     }
 
@@ -194,10 +199,15 @@ struct DateLine<Trailing: View>: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.subheadline.weight(.semibold))
-                .frame(width: 38, height: 38)
+                #if os(macOS)
+                .frame(width: 32, height: 32)
+                #else
+                .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                #endif
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .tint(.primary)
         .accessibilityLabel(name)
         .help(name)
     }
@@ -404,19 +414,16 @@ struct BodySwitch: View {
 }
 
 private struct BodySwitchToolbar: ViewModifier {
-    let wide: Bool
-    @Environment(\.addOpensList) private var inTabBar
+    let title: String
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
-    @ObservedObject private var modules = ModuleStore.shared
 
     func body(content: Content) -> some View {
         #if os(iOS)
         content.toolbar {
             if bottomBarShell || wideShell {
-                ToolbarItem(placement: .topBarLeading) { BodyTitleMenu(wide: wide) }
-            } else if inTabBar, BodyPage.choices(wide: wide, with: modules.effectiveChoice).count > 1 {
-                ToolbarItem(placement: .principal) { BodySwitch(wide: wide) }
+                ToolbarItem(placement: .topBarLeading) { PageTitleText(title: title, identifier: "body.title") }
+                    .sharedBackgroundVisibility(.hidden)
             }
         }
         #else
@@ -426,7 +433,7 @@ private struct BodySwitchToolbar: ViewModifier {
 }
 
 extension View {
-    func bodySwitch(wide: Bool = false) -> some View { modifier(BodySwitchToolbar(wide: wide)) }
+    func bodySwitch(title: String) -> some View { modifier(BodySwitchToolbar(title: title)) }
 }
 
 @MainActor
@@ -531,13 +538,16 @@ struct SideBarReviewItem: ToolbarContent {
 }
 
 struct PageMenu<Items: View, MenuLabel: View>: View {
+    var hasItems = true
     @ViewBuilder var items: Items
     @ViewBuilder var label: MenuLabel
 
     var body: some View {
         Menu {
-            items
-            Divider()
+            if hasItems {
+                items
+                Divider()
+            }
             ReportProblemMenuItem()
         } label: {
             label
@@ -548,25 +558,36 @@ struct PageMenu<Items: View, MenuLabel: View>: View {
 struct MoreMenu<Items: View>: View {
     var identifier = "page.more"
     var accessibilityName: LocalizedStringKey = "More"
+    var hasOwnItems = true
     @ViewBuilder var items: Items
     @Environment(\.addOpensList) private var tabBarShell
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
 
+    private var showsRoutines: Bool {
+        #if os(iOS)
+        tabBarShell || wideShell || bottomBarShell
+        #else
+        wideShell
+        #endif
+    }
+
     var body: some View {
-        PageMenu {
-            items
+        PageMenu(hasItems: hasOwnItems || showsRoutines) {
+            if hasOwnItems {
+                items
+            }
             #if os(iOS)
-            if tabBarShell || wideShell || bottomBarShell {
-                Divider()
+            if showsRoutines {
+                if hasOwnItems { Divider() }
                 Button { PageChrome.shared.showRoutines = true } label: {
                     Label("Routines", systemImage: "repeat")
                 }
                 .accessibilityIdentifier("page.more.routines")
             }
             #else
-            if wideShell {
-                Divider()
+            if showsRoutines {
+                if hasOwnItems { Divider() }
                 Button { MacNavigator.shared.section = .routines } label: {
                     Label("Routines", systemImage: "repeat")
                 }
@@ -575,7 +596,9 @@ struct MoreMenu<Items: View>: View {
             #endif
         } label: {
             Image(systemName: "ellipsis")
+                .foregroundStyle(.primary)
         }
+        .tint(.primary)
         .menuIndicator(.hidden)
         .accessibilityLabel(Text(accessibilityName))
         .accessibilityIdentifier(identifier)
@@ -584,7 +607,7 @@ struct MoreMenu<Items: View>: View {
 
 extension MoreMenu where Items == EmptyView {
     init(identifier: String = "page.more") {
-        self.init(identifier: identifier) { EmptyView() }
+        self.init(identifier: identifier, hasOwnItems: false) { EmptyView() }
     }
 }
 
@@ -689,47 +712,11 @@ private struct ShellPageTitle: ViewModifier {
         content.toolbar {
             if bottomBarShell || wideShell {
                 ToolbarItem(placement: .topBarLeading) { PageTitleText(title: title) }
+                    .sharedBackgroundVisibility(.hidden)
             }
         }
         #else
         content
         #endif
-    }
-}
-
-extension EnvironmentValues {
-    @Entry var bodySidebarVisible = false
-}
-
-struct BodyTitleMenu: View {
-    @Environment(\.bodySidebarVisible) private var bodySidebarVisible
-    var wide = false
-    @ObservedObject private var shell = ShellNavigation.shared
-    @ObservedObject private var badges = ActionBadges.shared
-    @ObservedObject private var modules = ModuleStore.shared
-
-    var body: some View {
-        let current = BodyPage(section: shell.state.tab,
-                               nutritionSection: shell.state.nutritionSection, wide: wide)
-        let choices = BodyPage.choices(wide: wide, with: modules.effectiveChoice)
-        let waiting = badges.counts.food + badges.counts.taken
-        if choices.count > 1, !bodySidebarVisible {
-            PageTitleMenu(title: current.title(wide: wide), badge: waiting, identifier: "body.title") {
-                Picker("Body section", selection: Binding(
-                    get: { current },
-                    set: { page in
-                        if !wide, let half = page.nutritionSection { shell.state.nutritionSection = half }
-                        shell.state.tab = page.section
-                    })) {
-                    ForEach(choices, id: \.self) { page in
-                        let count = page == .food ? badges.counts.food : page == .taken ? badges.counts.taken : 0
-                        Text(count > 0 ? "\(page.title(wide: wide)) · \(count)" : page.title(wide: wide)).tag(page)
-                    }
-                }
-                .pickerStyle(.inline)
-            }
-        } else {
-            PageTitleText(title: current.title(wide: wide), identifier: "body.title")
-        }
     }
 }

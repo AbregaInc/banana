@@ -130,6 +130,8 @@ final class StatValueSplitTests: XCTestCase {
         XCTAssertTrue(StatValue.split("1:02:03") == ("1:02:03", nil))
         XCTAssertTrue(StatValue.split("78%") == ("78%", nil))
         XCTAssertTrue(StatValue.split("Zone 4") == ("Zone 4", nil), "a word first is not a number and a unit")
+        XCTAssertTrue(StatValue.split("5h 15m") == ("5h 15m", nil))
+        XCTAssertTrue(StatValue.split("6h 49m") == ("6h 49m", nil))
     }
 
     func testADashIsNoValue() {

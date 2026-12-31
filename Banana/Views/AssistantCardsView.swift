@@ -106,6 +106,17 @@ struct AssistantCard: Decodable, Equatable {
         var url: String?
     }
 
+    struct ActionReceiptItem: Decodable, Equatable {
+        var id: String?
+        var title: String
+        var date: String?
+        var start: String?
+        var end: String?
+        var isAllDay: Bool?
+        var calendar: String?
+        var location: String?
+    }
+
     var kind: String
     var title: String
     var windowLabel: String?
@@ -130,6 +141,9 @@ struct AssistantCard: Decodable, Equatable {
     var hasConfirmedLink: Bool?
     var canShare: Bool?
     var bookingNote: String?
+    var actionKind: String?
+    var actionStatus: String?
+    var actionItems: [ActionReceiptItem]?
     var items: [EventItem]?
     var slots: [FreeSlot]?
     var tasks: [TaskItem]?
@@ -148,32 +162,58 @@ struct AssistantCardView: View, Equatable {
     var pickSlot: ((AssistantCard.FreeSlot) -> Void)? = nil
     @ScaledMetric(relativeTo: .headline) private var headingLineHeight: CGFloat = 20
     @Environment(\.locale) private var locale
+    @Environment(\.colorScheme) private var colorScheme
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.card == rhs.card
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.m) {
-            header
-            content
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+        VStack(alignment: .leading, spacing: card.kind == "action_receipt" ? DS.Space.s : DS.Space.m) {
+            if card.kind == "action_receipt" {
+                ActionReceiptCardContent(
+                    card: card,
+                    title: actionReceiptIsSaved && card.actionStatus != "saved" ? savedReceiptTitleFallback : card.title,
+                    isSaved: actionReceiptIsSaved,
+                    targetSection: targetSection
+                )
+            } else {
+                header
+                content
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background, in: .rect(cornerRadius: DS.Radius.card))
+        .background(cardSurface, in: shape)
         .overlay {
-            RoundedRectangle(cornerRadius: DS.Radius.card)
-                .strokeBorder(DS.Palette.separator)
+            shape.strokeBorder(cardBorderColor, lineWidth: 1)
                 .allowsHitTesting(false)
         }
         .textSelection(.enabled)
         .accessibilityIdentifier("assistant.card.\(card.kind)")
     }
 
+    private var cardSurface: Color {
+        #if os(macOS)
+        colorScheme == .dark ? Color.white.opacity(0.055) : Color(nsColor: .controlBackgroundColor)
+        #else
+        DS.Palette.page
+        #endif
+    }
+
+    private var cardBorderColor: Color {
+        #if os(macOS)
+        colorScheme == .dark ? Color.white.opacity(0.11) : Color.primary.opacity(0.1)
+        #else
+        DS.Palette.separator
+        #endif
+    }
+
     private var header: some View {
-        HStack(alignment: .top, spacing: DS.Space.s) {
+        HStack(alignment: .center, spacing: DS.Space.s) {
             Image(systemName: symbolName)
-                .foregroundStyle(DS.Palette.accent)
+                .foregroundStyle(headerIconTint)
                 .frame(minHeight: headingLineHeight)
             heading
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -181,11 +221,16 @@ struct AssistantCardView: View, Equatable {
                 Button {
                     AssistantWorkspace.open(section)
                 } label: {
-                    Image(systemName: "arrow.up.right")
+                    Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
-                        .frame(minHeight: headingLineHeight)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
+                #if os(macOS)
+                .help("Open \(section.title)")
+                #endif
                 .accessibilityLabel("Open \(section.title)")
                 .accessibilityIdentifier("assistant.card.\(card.kind).open")
             }
@@ -193,7 +238,13 @@ struct AssistantCardView: View, Equatable {
     }
 
     @ViewBuilder private var heading: some View {
-        let title = Text(card.kind == "free_slots" ? "Free time" : card.title).font(.headline)
+        let title = Text(
+            card.kind == "free_slots"
+                ? "Free time"
+                : (card.kind == "action_receipt" && actionReceiptIsSaved && card.actionStatus != "saved"
+                   ? savedReceiptTitleFallback
+                   : card.title)
+        ).font(.headline)
         if card.kind != "free_slots", let summaryBadge {
             let summary = Text(summaryBadge)
                 .font(.caption.monospacedDigit())
@@ -213,6 +264,24 @@ struct AssistantCardView: View, Equatable {
         } else {
             title.fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var actionReceiptIsSaved: Bool {
+        if card.actionStatus == "saved" { return true }
+        let items = card.actionItems ?? []
+        guard !items.isEmpty else { return false }
+        let writes = OccurrenceStore.shared.pendingWrites
+        return items.contains { item in
+            guard let raw = item.id, let uuid = UUID(uuidString: raw) else { return false }
+            return writes.hasAssistantReceipt(uuid)
+        }
+    }
+
+    private var headerIconTint: Color {
+        if card.kind == "action_receipt" {
+            return actionReceiptIsSaved ? .green : .secondary
+        }
+        return DS.Palette.accent
     }
 
     @ViewBuilder
@@ -238,6 +307,8 @@ struct AssistantCardView: View, Equatable {
             notesContent
         case "booking_link":
             bookingLinkContent
+        case "action_receipt":
+            EmptyView()
         default:
             EmptyView()
         }
@@ -255,7 +326,20 @@ struct AssistantCardView: View, Equatable {
         case "inbox": "tray.fill"
         case "notes": "note.text"
         case "booking_link": "link"
+        case "action_receipt": actionReceiptIsSaved ? "checkmark.circle.fill" : "calendar.badge.clock"
         default: "square.grid.2x2"
+        }
+    }
+
+    private var savedReceiptTitleFallback: String {
+        let count = card.actionItems?.count ?? card.totalCount ?? 1
+        switch card.actionKind {
+        case "event": return count == 1 ? "1 event added" : "\(count) events added"
+        case "eventCancel": return count == 1 ? "1 event cancelled" : "\(count) events cancelled"
+        case "eventUpdate": return count == 1 ? "1 event updated" : "\(count) events updated"
+        case "eventRsvp": return count == 1 ? "1 RSVP sent" : "\(count) RSVPs sent"
+        case "mixed": return count == 1 ? "1 change applied" : "\(count) changes applied"
+        default: return card.title
         }
     }
 
@@ -263,7 +347,9 @@ struct AssistantCardView: View, Equatable {
         switch card.kind {
         case "events":
             guard let total = card.totalCount else { return nil }
-            return card.hasMore == true ? "\(total)+" : "\(total)"
+            if card.hasMore == true { return "\(total)+" }
+            if let items = card.items, items.count == total { return nil }
+            return "\(total)"
         case "free_slots":
             guard let count = card.slots?.count else { return nil }
             return "\(count)"
@@ -300,6 +386,14 @@ struct AssistantCardView: View, Equatable {
         case "inbox": return ModuleStore.shared.includes(.email) ? .mail : nil
         case "notes": return .notes
         case "booking_link": return .settings
+        case "action_receipt":
+            switch card.actionKind {
+            case "event", "eventCancel", "eventUpdate", "eventRsvp", "task", "mixed": return .plan
+            case "mailDraft", "mailTriage": return ModuleStore.shared.includes(.email) ? .mail : nil
+            case "note": return .notes
+            case "meal": return ModuleStore.shared.includes(.food) ? .nutrition : nil
+            default: return nil
+            }
         default: return nil
         }
     }
@@ -309,48 +403,72 @@ struct AssistantCardView: View, Equatable {
         let items = card.items ?? []
         ForEach(Array(items.enumerated()), id: \.offset) { index, item in
             if index > 0 { Divider() }
-            HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+            HStack(alignment: .top, spacing: DS.Space.s) {
                 Button {
                     AssistantWorkspace.open(
                         .plan,
                         itemID: AssistantPlanTarget.eventItemID(eventKey: item.eventKey, date: item.date)
                     )
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(item.title)
                             .font(.subheadline.weight(.medium))
                             .multilineTextAlignment(.leading)
-                        HStack(spacing: DS.Space.s) {
-                            Text(dateTimeLabel(date: item.date, weekday: item.weekday, time: item.time))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.primary)
-                            if let calendar = item.calendar {
+                            .lineLimit(2)
+                        Text(dateTimeLabel(date: item.date, weekday: item.weekday, time: item.time))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if let calendar = item.calendar, !calendar.isEmpty {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(calendarDotColor(for: calendar))
+                                    .frame(width: 6, height: 6)
                                 Text(calendar)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(DS.Palette.quietText)
+                                    .lineLimit(1)
                             }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.plain)
-                if item.conflict == true {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(DS.Palette.warning)
-                        .accessibilityLabel("Conflict")
+                HStack(spacing: DS.Space.xs) {
+                    if item.conflict == true {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(DS.Palette.warning)
+                            .accessibilityLabel("Conflicts with another event")
+                            #if os(macOS)
+                            .help("Conflicts with another event")
+                            #endif
+                    }
+                    if let raw = item.joinURL, let parsed = URL(string: raw), let url = LinkPolicy.allowed(parsed) {
+                        Link("Join", destination: url)
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(DS.Palette.accent.opacity(0.12), in: Capsule())
+                    } else if item.hasJoinURL == true {
+                        Image(systemName: "video.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Video link")
+                            #if os(macOS)
+                            .help("Has video link")
+                            #endif
+                    }
                 }
-                if let raw = item.joinURL, let parsed = URL(string: raw), let url = LinkPolicy.allowed(parsed) {
-                    Link("Join", destination: url)
-                        .font(.caption.weight(.semibold))
-                } else if item.hasJoinURL == true {
-                    Image(systemName: "video.fill")
-                        .font(.caption)
-                        .foregroundStyle(DS.Palette.accent)
-                        .accessibilityLabel("Video link")
-                }
+                .padding(.top, 1)
             }
         }
+    }
+
+    private func calendarDotColor(for name: String) -> Color {
+        let palette: [Color] = [.blue, .green, .orange, .purple, .pink, .teal, .indigo]
+        let hash = name.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+        return palette[abs(hash) % palette.count]
     }
 
     @ViewBuilder
@@ -681,7 +799,9 @@ struct AssistantCardView: View, Equatable {
         let style = Date.FormatStyle(date: .omitted, time: .omitted, locale: locale,
                                      calendar: calendar, timeZone: calendar.timeZone)
             .weekday(.abbreviated).month(.abbreviated).day()
-        return day.formatted(calendar.isDate(day, equalTo: .now, toGranularity: .year) ? style : style.year())
+        let deltaDays = abs(calendar.dateComponents([.day], from: .now, to: day).day ?? 0)
+        let omitYear = calendar.isDate(day, equalTo: .now, toGranularity: .year) || deltaDays < 180
+        return day.formatted(omitYear ? style : style.year())
     }
 
     private func clockRange(date: String, start: String, end: String) -> String {
@@ -712,6 +832,150 @@ struct AssistantCardView: View, Equatable {
         let h = totalMinutes / 60
         let m = totalMinutes % 60
         return m == 0 ? "\(h)h asleep" : "\(h)h \(m)m asleep"
+    }
+}
+
+private struct ActionReceiptCardContent: View {
+    let card: AssistantCard
+    let title: String
+    let isSaved: Bool
+    let targetSection: AppSection?
+    @State private var expanded = false
+
+    private var items: [AssistantCard.ActionReceiptItem] {
+        card.actionItems ?? []
+    }
+
+    private var sharedTitle: String? {
+        let titles = items.map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard titles.count == items.count, let first = titles.first, titles.allSatisfy({ $0 == first }) else {
+            return nil
+        }
+        return first
+    }
+
+    private var formattedSubtitle: String? {
+        var parts: [String] = []
+        if let sharedTitle { parts.append(sharedTitle) }
+        let dates = items.compactMap { $0.start.flatMap { try? Date($0, strategy: .iso8601) } }.sorted()
+        if let first = dates.first {
+            if let last = dates.last, !Calendar.current.isDate(first, inSameDayAs: last) {
+                parts.append("\(first.formatted(.dateTime.month(.abbreviated).day())) – \(last.formatted(.dateTime.month(.abbreviated).day()))")
+            } else {
+                parts.append(first.formatted(.dateTime.month(.abbreviated).day()))
+            }
+        } else if let windowLabel = card.windowLabel, !windowLabel.isEmpty {
+            return windowLabel
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(alignment: .top, spacing: DS.Space.s) {
+                if isSaved {
+                    Image(systemName: "checkmark.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.white, DS.Palette.success)
+                        .font(.body)
+                        .padding(.top, 1)
+                } else {
+                    Image(systemName: "calendar.badge.clock")
+                        .foregroundStyle(Color.secondary)
+                        .font(.body)
+                        .padding(.top, 1)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let subtitle = formattedSubtitle {
+                        Text(subtitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+            }
+
+            if expanded, !items.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                        HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                            Text(formattedItemDate(item))
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            if sharedTitle == nil {
+                                Text(item.title)
+                                    .font(.footnote.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                        }
+                    }
+                }
+            }
+
+            if !items.isEmpty || targetSection != nil {
+                Divider()
+                HStack(spacing: DS.Space.m) {
+                        if !items.isEmpty {
+                            Button {
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    expanded.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                    Text(expanded ? "Hide details" : "Details")
+                                        .font(.footnote.weight(.medium))
+                                }
+                                .foregroundStyle(.secondary)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("assistant.card.action_receipt.details")
+                        }
+                        Spacer(minLength: 0)
+                        if let section = targetSection {
+                            Button("Show in \(section.title)") {
+                                AssistantWorkspace.open(section)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(adaptiveLinkTint)
+                            .accessibilityIdentifier("assistant.card.\(card.kind).open")
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var adaptiveLinkTint: Color {
+        #if os(macOS)
+        Color(nsColor: .linkColor)
+        #else
+        DS.Palette.accent
+        #endif
+    }
+
+    private func formattedItemDate(_ item: AssistantCard.ActionReceiptItem) -> String {
+        if let rawStart = item.start, let start = try? Date(rawStart, strategy: .iso8601) {
+            if item.isAllDay == true {
+                return start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) + " · All day"
+            }
+            let dayPart = start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+            let startTime = start.formatted(date: .omitted, time: .shortened)
+            if let rawEnd = item.end, let end = try? Date(rawEnd, strategy: .iso8601) {
+                return "\(dayPart) · \(startTime) – \(end.formatted(date: .omitted, time: .shortened))"
+            }
+            return "\(dayPart) · \(startTime)"
+        }
+        return item.date ?? ""
     }
 }
 

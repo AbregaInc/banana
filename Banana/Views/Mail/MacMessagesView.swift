@@ -14,15 +14,13 @@ struct MessagesAddAccountMenu: View {
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
 
     var body: some View {
-        if featureAccess.whatsAppAvailable {
-            Menu("Add account") {
-                Button("Google") { MailAccountActions.shared.add(source: source) }
-                if account.accountID == nil {
-                    Button("WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
-                }
+        Button("Add Google Account\u{2026}") {
+            MailAccountActions.shared.add(source: source)
+        }
+        if featureAccess.whatsAppAvailable && account.accountID == nil {
+            Button("Link WhatsApp\u{2026}") {
+                openWindow(id: WhatsAppSetupWindow.id)
             }
-        } else {
-            Button("Add account") { MailAccountActions.shared.add(source: source) }
         }
     }
 }
@@ -124,24 +122,75 @@ struct WhatsAppLinkView: View {
     let cancel: () -> Void
 
     var body: some View {
-        VStack(spacing: 16) {
-            switch account.connection {
-            case let .qr(code):
-                if let qr = Self.image(code) {
-                    Image(decorative: qr, scale: 1).interpolation(.none).resizable()
-                        .frame(width: 224, height: 224).padding(16).background(.white)
+        VStack(spacing: 0) {
+            HStack {
+                Text("Link WhatsApp")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+            }
+            .padding(.horizontal, DS.Space.xl)
+            .frame(height: 48)
+            Divider()
+            VStack(spacing: DS.Space.l) {
+                switch account.connection {
+                case let .qr(code):
+                    if let qr = Self.image(code) {
+                        Image(decorative: qr, scale: 1)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 204, height: 204)
+                            .padding(14)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                            }
+                            .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
+                    }
+                    Text("Open WhatsApp on your phone, go to Linked Devices, and scan this code.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 300)
+                case .linking:
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("Connecting to WhatsApp\u{2026}")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                default:
+                    Image(systemName: "message.badge.waveform.fill")
+                        .font(.system(size: 36))
+                        .foregroundStyle(DS.Palette.success)
+                    VStack(spacing: DS.Space.xs) {
+                        Text(account.connection == .failed ? "Couldn\u{2019}t Connect to WhatsApp" : "Connect WhatsApp on this Mac")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(account.connection == .failed
+                             ? "Check your connection and try linking again."
+                             : "Scan a QR code from WhatsApp on your phone to read and reply alongside email.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 300)
+                    }
                 }
-                Text("In WhatsApp on your phone, open Linked Devices and scan this code.")
+            }
+            .padding(DS.Space.xl)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            MacSheetFooter {
                 Button("Cancel", action: cancel)
-            case .linking:
-                ProgressView("Connecting to WhatsApp…")
-                Button("Cancel", action: cancel)
-            default:
-                if account.connection == .failed { Text("Couldn’t connect to WhatsApp.") }
-                Button("Link WhatsApp", action: retry)
+                    .buttonStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                if case .qr = account.connection {
+                    EmptyView()
+                } else if account.connection != .linking {
+                    Button(account.connection == .failed ? "Try Again" : "Link WhatsApp", action: retry)
+                        .buttonStyle(.primary)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     @MainActor private static let qrContext = CIContext()
@@ -187,36 +236,89 @@ struct WhatsAppNewPoll: View {
     private var choices: [String] { options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
 
     var body: some View {
-        VStack(alignment: .leading,spacing: 12) {
-            Text("Create poll").font(.headline)
-            TextField("Question",text: $question,axis: .vertical)
-            ScrollView {
-                VStack {
-                    ForEach(options.indices,id: \.self) { i in TextField("Option " + String(i+1),text: $options[i]) }
-                }
-            }.frame(maxHeight: min(300,CGFloat(options.count) * 34))
-            if options.count < 12 { Button("Add option") { options.append("") } }
-            Toggle("Allow multiple answers",isOn: $multiple)
-            if (failed || unconfirmed) && !sending {
-                WhatsAppUnconfirmedBar(actionKind: failed ? .poll : unconfirmedActionKind) {
-                    failed = false
-                    onUnlock()
-                }
-                .accessibilityIdentifier("whatsapp.mac.pollUnconfirmedBanner")
-            }
+        let canSend = !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && choices.count >= 2
+            && Set(choices).count == choices.count
+            && !failed
+            && !unconfirmed
+        VStack(spacing: 0) {
             HStack {
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Text("Create Poll")
+                    .font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Button("Send poll") {
+            }
+            .padding(.horizontal, DS.Space.xl)
+            .frame(height: 48)
+            Divider()
+            Form {
+                Section("Question") {
+                    ZStack(alignment: .leading) {
+                        if question.isEmpty {
+                            Text("Ask a question")
+                                .foregroundStyle(.tertiary)
+                                .allowsHitTesting(false)
+                        }
+                        TextField("Question", text: $question, axis: .vertical)
+                            .labelsHidden()
+                            .textFieldStyle(.plain)
+                            .lineLimit(1...4)
+                    }
+                }
+                Section("Options") {
+                    ForEach(options.indices, id: \.self) { i in
+                        ZStack(alignment: .leading) {
+                            if options[i].isEmpty {
+                                Text("Option \(i + 1)")
+                                    .foregroundStyle(.tertiary)
+                                    .allowsHitTesting(false)
+                            }
+                            TextField("Option \(i + 1)", text: $options[i])
+                                .labelsHidden()
+                                .textFieldStyle(.plain)
+                        }
+                    }
+                    if options.count < 12 {
+                        Button {
+                            options.append("")
+                        } label: {
+                            Label("Add Option", systemImage: "plus")
+                        }
+                        .buttonStyle(.secondarySmall)
+                    }
+                }
+                Section {
+                    Toggle("Allow multiple answers", isOn: $multiple)
+                }
+                if (failed || unconfirmed) && !sending {
+                    Section {
+                        WhatsAppUnconfirmedBar(actionKind: failed ? .poll : unconfirmedActionKind) {
+                            failed = false
+                            onUnlock()
+                        }
+                        .accessibilityIdentifier("whatsapp.mac.pollUnconfirmedBanner")
+                    }
+                }
+            }
+            .editingFormStyle()
+            MacSheetFooter {
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                Button("Send Poll") {
                     sending = true
                     Task {
-                        failed = !(await submit(question.trimmingCharacters(in: .whitespacesAndNewlines),choices,multiple))
+                        failed = !(await submit(question.trimmingCharacters(in: .whitespacesAndNewlines), choices, multiple))
                         sending = false
                     }
-                }.keyboardShortcut(.defaultAction)
-                    .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || choices.count < 2 || Set(choices).count != choices.count || failed || unconfirmed)
+                }
+                .buttonStyle(.primary)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSend)
             }
-        }.disabled(sending).padding().frame(width: 350)
+        }
+        .disabled(sending)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(width: 420, height: 420)
     }
 }
 

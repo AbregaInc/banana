@@ -6,11 +6,20 @@ struct EventAttendeeStatusIcon: View {
     var body: some View {
         switch status {
         case "accepted":
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.Palette.success)
+            let badge = DS.FilledControl(DS.Palette.success)
+            Image(systemName: "checkmark.circle.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(badge.foreground, badge.background)
         case "declined":
-            Image(systemName: "xmark.circle.fill").foregroundStyle(DS.Palette.danger)
+            let badge = DS.FilledControl(DS.Palette.danger)
+            Image(systemName: "xmark.circle.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(badge.foreground, badge.background)
         case "tentative":
-            Image(systemName: "questionmark.circle.fill").foregroundStyle(DS.Palette.warning)
+            let badge = DS.FilledControl(DS.Palette.warning)
+            Image(systemName: "questionmark.circle.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(badge.foreground, badge.background)
         default:
             Image(systemName: "circle").foregroundStyle(.secondary)
         }
@@ -45,6 +54,34 @@ struct EventDetailStatusView: View {
             .font(loadingFont)
             .accessibilityIdentifier("\(accessibilityPrefix).loading")
         case .failed(let message):
+            #if os(macOS)
+            HStack(alignment: .center, spacing: DS.Space.s) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Color.white, DS.Palette.danger)
+                Text(message)
+                    .font(errorFont)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: DS.Space.xs)
+                Button("Retry", action: onRetry)
+                    .buttonStyle(.secondarySmall)
+                    .accessibilityIdentifier("\(accessibilityPrefix).retry")
+            }
+            .padding(.horizontal, DS.Space.m)
+            .padding(.vertical, DS.Space.s + 2)
+            .background(
+                DS.Palette.danger.opacity(0.09),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(DS.Palette.danger.opacity(0.22), lineWidth: 0.5)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("\(accessibilityPrefix).loadError")
+            #else
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 Label {
                     Text(message)
@@ -58,6 +95,7 @@ struct EventDetailStatusView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("\(accessibilityPrefix).loadError")
+            #endif
         }
     }
 
@@ -107,11 +145,14 @@ struct EventMeetingCaptureButton: View {
                 noteStore.beginMeetingCapture(for: meeting, attendees: attendeeNames)
             }
         } label: {
-            Label(
-                recording ? "Stop recording" : "Record meeting",
-                systemImage: recording ? "stop.circle.fill" : "mic.circle.fill"
-            )
-            .foregroundStyle(recording ? .red : DS.Palette.accent)
+            Label {
+                Text(recording ? "Stop Recording" : "Record Meeting")
+                    .foregroundStyle(recording ? DS.Palette.danger : .primary)
+            } icon: {
+                Image(systemName: recording ? "stop.circle.fill" : "mic.circle.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Color.white, recording ? DS.Palette.danger : DS.Palette.accent)
+            }
         }
         .accessibilityIdentifier(recording ? "event.meeting.stop" : "event.meeting.record")
     }

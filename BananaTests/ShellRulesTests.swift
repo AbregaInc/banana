@@ -80,7 +80,7 @@ final class ShellRulesTests: XCTestCase {
     }
 
     func testMacSidebarStartsHiddenOnlyWhenPlanHasNoOtherDestinations() {
-        for pages: [ShellPage] in [[.plan], [.plan, .mail], [.plan, .body]] {
+        for pages: [ShellPage] in [[.plan], [.plan, .mail], [.plan, .workouts], [.plan, .food]] {
             for calendars in [false, true] {
                 XCTAssertEqual(ShellRailVisibility.macShown(preference: nil, pages: pages, hasCalendars: calendars),
                                pages != [.plan] || calendars)
@@ -180,17 +180,22 @@ final class ShellRulesTests: XCTestCase {
     func testOnlyTheModulesThatAreOnAreListedWithSettingsLast() {
         XCTAssertEqual(ShellPage.listed(.init()), [.plan, .settings])
         var on = ShellPage.Modules(mail: true, workouts: true, food: false, notes: true, library: true, review: true)
-        XCTAssertEqual(ShellPage.listed(on), [.plan, .mail, .body, .notes, .library, .review, .settings])
+        XCTAssertEqual(ShellPage.listed(on), [.plan, .mail, .workouts, .notes, .library, .review, .settings])
         on.workouts = false
         XCTAssertEqual(ShellPage.listed(on), [.plan, .mail, .notes, .library, .review, .settings],
-                       "Body goes with both of its pages switched off")
+                       "Workouts disappears when switched off")
         on.food = true
-        XCTAssertTrue(ShellPage.listed(on).contains(.body), "Food alone keeps Body")
+        XCTAssertEqual(ShellPage.listed(on), [.plan, .mail, .food, .notes, .library, .review, .settings],
+                       "Food sits directly in the switcher")
+        on.workouts = true
+        XCTAssertEqual(ShellPage.listed(on), [.plan, .mail, .workouts, .food, .notes, .library, .review, .settings],
+                       "Workouts and Food both sit directly in the switcher")
     }
 
     func testTheRailLightsTheSectionsOwnPageOrNone() {
         XCTAssertEqual(ShellPage.showing(.plan), .plan)
-        XCTAssertEqual(ShellPage.showing(.nutrition), .body)
+        XCTAssertEqual(ShellPage.showing(.workouts), .workouts)
+        XCTAssertEqual(ShellPage.showing(.nutrition), .food)
         XCTAssertEqual(ShellPage.showing(.sleep), .review)
         XCTAssertEqual(ShellPage.showing(.settings), .settings)
         XCTAssertNil(ShellPage.showing(.routines))
@@ -427,13 +432,14 @@ final class ShellRulesTests: XCTestCase {
         var counts = ActionItems.Counts()
         counts.plan = 2; counts.food = 1; counts.taken = 3
         XCTAssertEqual(ShellBadge.count(.plan, counts), 2)
-        XCTAssertEqual(ShellBadge.count(.body, counts), 4)
+        XCTAssertEqual(ShellBadge.count(.workouts, counts), 0)
+        XCTAssertEqual(ShellBadge.count(.food, counts), 4)
         XCTAssertEqual(ShellBadge.count(.mail, counts), 0)
         XCTAssertEqual(ShellBadge.count(.mail, counts, mail: 12), 12, "Mail: the Inbox\u{2019}s unread")
-        XCTAssertEqual(ShellBadge.total([.plan, .mail, .body], counts, mail: 12), 18)
-        XCTAssertEqual(ShellBadge.total([.plan, .body], counts, mail: 12), 6, "Mail off: not added")
-        XCTAssertEqual(ShellBadge.total([.plan, .mail, .body, .settings], counts), 6)
-        XCTAssertEqual(ShellBadge.total([.plan, .mail, .settings], counts), 2, "Body off: its count is not added")
+        XCTAssertEqual(ShellBadge.total([.plan, .mail, .workouts, .food], counts, mail: 12), 18)
+        XCTAssertEqual(ShellBadge.total([.plan, .workouts, .food], counts, mail: 12), 6, "Mail off: not added")
+        XCTAssertEqual(ShellBadge.total([.plan, .mail, .workouts, .food, .settings], counts), 6)
+        XCTAssertEqual(ShellBadge.total([.plan, .mail, .workouts, .settings], counts), 2, "Food off: its count is not added")
         XCTAssertNil(ShellBadge.text(0))
         XCTAssertEqual(ShellBadge.text(7), "7")
         XCTAssertEqual(ShellBadge.text(99), "99")
@@ -496,8 +502,9 @@ final class ShellRulesTests: XCTestCase {
     func testPageSymbolsComeFromTheSectionsTable() {
         XCTAssertEqual(ShellPage.library.symbol, "headphones")
         XCTAssertEqual(ShellPage.plan.symbol, "calendar")
+        XCTAssertEqual(ShellPage.workouts.symbol, AppSection.workouts.outlineSymbol)
+        XCTAssertEqual(ShellPage.food.symbol, AppSection.nutrition.outlineSymbol)
         XCTAssertEqual(ShellPage.notes.symbol, AppSection.notes.outlineSymbol)
-        XCTAssertEqual(ShellPage.body.symbol, "heart")
         for page in ShellPage.allCases { XCTAssertFalse(page.symbol.contains(".fill"), page.rawValue) }
     }
 

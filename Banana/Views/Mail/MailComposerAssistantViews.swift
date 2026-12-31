@@ -164,7 +164,7 @@ private struct MailComposerAssistantLifecycle: ViewModifier {
         content
             .onDisappear { assistant.tearDown() }
             .task(id: assistant.currentKey(for: model)) {
-                await assistant.showOvernightOutcome(session: session, model: model)
+                await assistant.showOvernightOutcome(session: session, model: model, reply: MailComposerAssistantRunner.reply)
             }
             .onChange(of: model.aiPicture, initial: true) { _, picture in
                 assistant.applyPicture(picture, for: model)

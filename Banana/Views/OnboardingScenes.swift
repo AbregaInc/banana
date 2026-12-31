@@ -68,15 +68,54 @@ struct BandShape: Shape {
     func path(in _: CGRect) -> Path {
         func p(_ point: CGPoint) -> CGPoint { art.point(point.x, point.y) }
         var path = Path()
-        path.move(to: art.point(-art.bleed, top[0].y))
-        path.addLine(to: p(top[0]))
-        path.addCurve(to: p(top[3]), control1: p(top[1]), control2: p(top[2]))
-        path.addLine(to: art.point(FirstRun.artWidth + art.bleed, top[3].y))
-        path.addLine(to: art.point(FirstRun.artWidth + art.bleed, bottom[0].y))
-        path.addLine(to: p(bottom[0]))
-        path.addCurve(to: p(bottom[3]), control1: p(bottom[1]), control2: p(bottom[2]))
-        path.addLine(to: art.point(-art.bleed, bottom[3].y))
-        path.closeSubpath()
+        if art.bleed > 1 {
+            let leftSpan = art.bleed
+            let rightSpan = art.bleed
+            let leftHandle = min(leftSpan * 0.42, 220)
+            let rightHandle = min(rightSpan * 0.42, 220)
+
+            let topLeftSlope = (top[1].y - top[0].y) / max(abs(top[1].x - top[0].x), 1)
+            let topLeftOuterY = top[0].y - topLeftSlope * leftHandle * 1.15
+            let topLeftC2 = CGPoint(x: top[0].x - leftHandle, y: top[0].y - topLeftSlope * leftHandle)
+            let topLeftC1 = CGPoint(x: -leftSpan + leftHandle, y: topLeftOuterY)
+
+            let topRightSlope = (top[3].y - top[2].y) / max(abs(top[3].x - top[2].x), 1)
+            let topRightOuterY = top[3].y + topRightSlope * rightHandle * 1.05
+            let topRightC1 = CGPoint(x: top[3].x + rightHandle, y: top[3].y + topRightSlope * rightHandle)
+            let topRightC2 = CGPoint(x: FirstRun.artWidth + rightSpan - rightHandle, y: topRightOuterY)
+
+            let bottomRightSlope = (bottom[0].y - bottom[1].y) / max(abs(bottom[0].x - bottom[1].x), 1)
+            let bottomRightOuterY = bottom[0].y + bottomRightSlope * rightHandle * 1.05
+            let bottomRightC1 = CGPoint(x: FirstRun.artWidth + rightSpan - rightHandle, y: bottomRightOuterY)
+            let bottomRightC2 = CGPoint(x: bottom[0].x + rightHandle, y: bottom[0].y + bottomRightSlope * rightHandle)
+
+            let bottomLeftSlope = (bottom[3].y - bottom[2].y) / max(abs(bottom[3].x - bottom[2].x), 1)
+            let bottomLeftOuterY = bottom[3].y + bottomLeftSlope * leftHandle * 1.15
+            let bottomLeftC1 = CGPoint(x: bottom[3].x - leftHandle, y: bottom[3].y + bottomLeftSlope * leftHandle)
+            let bottomLeftC2 = CGPoint(x: -leftSpan + leftHandle, y: bottomLeftOuterY)
+
+            path.move(to: art.point(-leftSpan, topLeftOuterY))
+            path.addCurve(to: p(top[0]), control1: p(topLeftC1), control2: p(topLeftC2))
+            path.addCurve(to: p(top[3]), control1: p(top[1]), control2: p(top[2]))
+            path.addCurve(to: art.point(FirstRun.artWidth + rightSpan, topRightOuterY),
+                          control1: p(topRightC1), control2: p(topRightC2))
+            path.addLine(to: art.point(FirstRun.artWidth + rightSpan, bottomRightOuterY))
+            path.addCurve(to: p(bottom[0]), control1: p(bottomRightC1), control2: p(bottomRightC2))
+            path.addCurve(to: p(bottom[3]), control1: p(bottom[1]), control2: p(bottom[2]))
+            path.addCurve(to: art.point(-leftSpan, bottomLeftOuterY),
+                          control1: p(bottomLeftC1), control2: p(bottomLeftC2))
+            path.closeSubpath()
+        } else {
+            path.move(to: art.point(-art.bleed, top[0].y))
+            path.addLine(to: p(top[0]))
+            path.addCurve(to: p(top[3]), control1: p(top[1]), control2: p(top[2]))
+            path.addLine(to: art.point(FirstRun.artWidth + art.bleed, top[3].y))
+            path.addLine(to: art.point(FirstRun.artWidth + art.bleed, bottom[0].y))
+            path.addLine(to: p(bottom[0]))
+            path.addCurve(to: p(bottom[3]), control1: p(bottom[1]), control2: p(bottom[2]))
+            path.addLine(to: art.point(-art.bleed, bottom[3].y))
+            path.closeSubpath()
+        }
         return path
     }
 }
@@ -85,6 +124,7 @@ struct MascotPicture: View {
     let name: String
     let rect: CGRect
     var rim: CGFloat = 3
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Image(name)
@@ -92,14 +132,20 @@ struct MascotPicture: View {
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
             .background {
-                Image(name)
-                    .resizable()
-                    .renderingMode(.template)
-                    .aspectRatio(contentMode: .fit)
-                    .foregroundStyle(FirstRun.page)
-                    .padding(-rim)
+                if colorScheme == .light {
+                    Image(name)
+                        .resizable()
+                        .renderingMode(.template)
+                        .aspectRatio(contentMode: .fit)
+                        .foregroundStyle(FirstRun.page)
+                        .padding(-rim)
+                }
             }
-            .shadow(color: .black.opacity(0.10), radius: 5, y: 3)
+            .shadow(
+                color: .black.opacity(colorScheme == .dark ? 0.32 : 0.10),
+                radius: colorScheme == .dark ? 12 : 5,
+                y: colorScheme == .dark ? 6 : 3
+            )
             .placed(rect)
     }
 }

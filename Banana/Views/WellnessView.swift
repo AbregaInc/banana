@@ -58,7 +58,7 @@ struct WellnessView: View {
     @Environment(\.addOpensList) private var addOpensList
     @Environment(\.bottomBarShell) private var bottomBarShell
 
-    private enum Section: String, CaseIterable { case nutrition = "Food", supplements = "Taken" }
+    fileprivate enum Section: String, CaseIterable { case nutrition = "Food", supplements = "Taken" }
 
     var body: some View {
         let _ = RenderStats.note("WellnessView")
@@ -83,12 +83,26 @@ struct WellnessView: View {
         .toolbar {
             ReviewToolbarItem(section: .nutrition)
             if bottomBarShell {
-                ToolbarItem(placement: .topBarLeading) { BodyTitleMenu() }
+                ToolbarItem(placement: .topBarLeading) {
+                    FoodTakenSwitch(
+                        selection: Binding(get: { section }, set: { section = $0 }),
+                        takenCount: badges.counts.taken
+                    )
+                }
+                .sharedBackgroundVisibility(.hidden)
+                if section == .supplements {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { addingSupplement = true } label: {
+                            Image(systemName: "plus")
+                                .foregroundStyle(.primary)
+                        }
+                        .tint(.primary)
+                        .accessibilityLabel("Add supplement")
+                        .accessibilityIdentifier("wellness.addSupplement")
+                    }
+                }
             } else {
-            ToolbarItem(placement: .principal) {
-                if addOpensList {
-                    BodySwitch()
-                } else {
+                ToolbarItem(placement: .principal) {
                     PageSwitch(label: "Food section", selection: Binding(get: { section }, set: { section = $0 }),
                                choices: Section.allCases) { item in
                         let count = item == .nutrition ? badges.counts.food : badges.counts.taken
@@ -96,9 +110,77 @@ struct WellnessView: View {
                     }
                 }
             }
-            }
             ToolbarItem(placement: .automatic) { MoreMenu() }
         }
+    }
+}
+
+private struct FoodTakenSwitch: View {
+    @Binding var selection: WellnessView.Section
+    let takenCount: Int
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var activePill
+
+    var body: some View {
+        HStack(spacing: 2) {
+            segment(.nutrition, title: "Food", showDot: false, id: "wellness.segment.food")
+            segment(.supplements, title: "Taken", showDot: takenCount > 0, id: "wellness.segment.taken")
+        }
+        .padding(4)
+        .frame(height: 44)
+        .fixedSize()
+        .glassEffect(.regular, in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("body.title")
+    }
+
+    private func segment(_ value: WellnessView.Section, title: String, showDot: Bool, id: String) -> some View {
+        let selected = selection == value
+        let dotColor = colorScheme == .dark
+            ? Color(red: 0.48, green: 0.78, blue: 1.0)
+            : DS.Palette.link
+        return Button {
+            withAnimation(.snappy(duration: 0.2)) {
+                selection = value
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color(uiColor: .label) : DS.Palette.quietText)
+                    .lineLimit(1)
+                    .fixedSize()
+                if showDot {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .fixedSize()
+            .background {
+                if selected {
+                    Capsule()
+                        .fill(colorScheme == .dark ? Color.white.opacity(0.18) : Color(uiColor: .systemBackground))
+                        .overlay {
+                            if colorScheme == .light {
+                                Capsule()
+                                    .strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5)
+                            }
+                        }
+                        .shadow(color: colorScheme == .dark ? .clear : Color.black.opacity(0.08), radius: 3, y: 1)
+                        .matchedGeometryEffect(id: "foodTakenActive", in: activePill)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(showDot ? "\(takenCount) due" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 }
 
@@ -126,6 +208,7 @@ private struct NutritionView: View {
     @State private var showingMyFoods = false
     @State private var scanningGroceries = false
     @ObservedObject private var myFoods = MyFoodsStore.shared
+    @Environment(\.bottomBarShell) private var bottomBarShell
     private var day: Date {
         get {
             let today = Calendar.current.startOfDay(for: Date())
@@ -149,6 +232,27 @@ private struct NutritionView: View {
                          step: { day = NutritionDays.step(day, by: $0) },
                          toCurrent: { day = Calendar.current.startOfDay(for: Date()) })
                 list
+            }
+            .toolbar {
+                if bottomBarShell {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button { captureMode = .text } label: { Label("Describe", systemImage: "text.bubble") }
+                            Button { searchingFood = true } label: { Label("Search", systemImage: "magnifyingglass") }
+                            Button { captureMode = .barcode } label: { Label("Scan", systemImage: "barcode.viewfinder") }
+                            Button { adding = MealDayRequest(day: day) } label: { Label("Photos", systemImage: "photo.on.rectangle.angled") }
+                            Button { showingRecentMeals = true } label: { Label("Recent meals", systemImage: "clock.arrow.circlepath") }
+                            Button { captureMode = .manual } label: { Label("By hand", systemImage: "square.and.pencil") }
+                            Button { scanningGroceries = true } label: { Label("Groceries", systemImage: "cart") }
+                        } label: {
+                            Image(systemName: "plus")
+                                .foregroundStyle(.primary)
+                        }
+                        .tint(.primary)
+                        .accessibilityLabel("Log meal")
+                        .accessibilityIdentifier("wellness.add")
+                    }
+                }
             }
             .addMenu(identifier: "wellness.add") {
                 Button { showingRecentMeals = true } label: { Label("Recent meals", systemImage: "clock.arrow.circlepath") }
@@ -551,7 +655,6 @@ private struct SupplementsView: View {
             },
             onEdit: { editing = supplement }
         )
-        .listRowBackground(dueSince == nil ? nil : DS.Palette.warning.opacity(DS.Tint.soft))
         .swipeActions { Button("Delete", role: .destructive) { SupplementActions.deferDelete(supplement, in: wellness) } }
         .contextMenu {
             Button("Edit", systemImage: "pencil") { editing = supplement }
@@ -623,27 +726,33 @@ private struct SupplementEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                if draft.isNew { fillIn }
                 SupplementKindSection(kind: $draft.kind)
                 Section {
                     fieldRow(title: "Name", prompt: "Vitamin D3", text: $draft.name, origin: nameOrigin)
                     fieldRow(title: "Dose", prompt: "1 capsule", text: $draft.dose, origin: doseOrigin)
                 }
+                fillIn
                 SupplementWhenSection(
                     anchor: $draft.anchor,
                     time: $draft.time,
                     enabled: $draft.enabled,
                     others: AnchoredTimingHub.otherMoments(excluding: draft.existingID, supplements: wellness.supplements)
                 )
-                NotesField(title: "Note (optional)", text: $draft.note)
-                if !draft.isNew { fillIn }
+                Section("Notes") {
+                    NotesField(title: "Notes", text: $draft.note, hasSectionTitle: true)
+                }
             }
             .editingFormStyle()
-            .navigationTitle(draft.isNew ? "Add" : "Edit")
+            .navigationTitle(draft.isNew ? "New \(draft.kind.label.lowercased())" : "Edit \(draft.kind.label.lowercased())")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 SheetCancel { lookupTask?.cancel(); dismiss() }
-                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.sheetConfirm().disabled(!draft.canSave) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .sheetConfirm()
+                        .disabled(!draft.canSave)
+                        .keyboardShortcut(.return, modifiers: .command)
+                }
             }
             .onDisappear { lookupTask?.cancel() }
             .sheet(isPresented: $showBarcodeScanner) {
@@ -676,29 +785,45 @@ private struct SupplementEditor: View {
                 Button("OK", role: .cancel) {}
             } message: { Text(errorMessage ?? "") }
         }
+        .ipadPageSheet()
     }
 
     private var fillIn: some View {
-        Section("Fill in") {
-            Button { Task { await beginBarcodeScan() } } label: {
-                Label("Scan barcode", systemImage: "barcode.viewfinder")
+        Section {
+            HStack(spacing: DS.Space.s) {
+                fillButton("Search", systemImage: "magnifyingglass", id: "wellness.searchSupplementCatalog") {
+                    showCatalogSearch = true
+                }
+                fillButton("Scan", systemImage: "barcode.viewfinder", id: "wellness.scanSupplementBarcode", disabled: lookingUpBarcode) {
+                    Task { await beginBarcodeScan() }
+                }
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    fillButton("Photo", systemImage: "camera.viewfinder", id: "wellness.photographSupplementLabel", disabled: analyzingLabel) {
+                        Task { await beginLabelPhoto() }
+                    }
+                }
             }
-            .accessibilityIdentifier("wellness.scanSupplementBarcode")
-            .disabled(lookingUpBarcode)
-            Button { showCatalogSearch = true } label: {
-                Label("Search by name", systemImage: "magnifyingglass")
-            }
-            .accessibilityIdentifier("wellness.searchSupplementCatalog")
-            Button { Task { await beginLabelPhoto() } } label: {
-                Label("Photograph label", systemImage: "camera.viewfinder")
-            }
-            .accessibilityIdentifier("wellness.photographSupplementLabel")
-            .disabled(analyzingLabel || !UIImagePickerController.isSourceTypeAvailable(.camera))
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             if lookingUpBarcode { HStack { ProgressView(); Text("Looking it up\u{2026}") } }
             if analyzingLabel { HStack { ProgressView(); Text("Reading the label\u{2026}") } }
             if !barcodeNote.isEmpty { barcodeNoteLabel(barcodeNote, kind: barcodeNoteKind) }
             if !labelNote.isEmpty { barcodeNoteLabel(labelNote, kind: labelNoteKind) }
         }
+    }
+
+    private func fillButton(_ title: String, systemImage: String, id: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityIdentifier(id)
     }
 
     private func fieldRow(title: String, prompt: String, text: Binding<String>, origin: SupplementFieldOrigin) -> some View {

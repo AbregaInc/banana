@@ -42,14 +42,20 @@ final class MacLocalInference: ObservableObject {
         var directToolUse: Bool? = nil
         var loraAdapterDirectory: String? = nil
         var loraAdapterDigest: String? = nil
+        var subscriptionProvider: SubscriptionCLIProvider? = nil
         var engine: String { String(serverModel.split(separator: "/", maxSplits: 1).first ?? "") }
         var usesMlxServe: Bool { engine == "mlxserve" }
+        var isSubscription: Bool { subscriptionProvider != nil || engine == "subscription" }
+        var resolvedSubscriptionProvider: SubscriptionCLIProvider? {
+            subscriptionProvider ?? SubscriptionCLIProvider.from(modelId: modelId)
+        }
         var agent: [String: Any] {
             var dict: [String: Any] = [
                 "modelId": modelId, "name": name, "contextWindow": contextWindow,
                 "maxTokens": maxTokens, "thinkingLevel": thinkingLevel,
             ]
             if directToolUse == true { dict["directToolUse"] = true }
+            if isSubscription { dict["frontier"] = true }
             return dict
         }
     }
@@ -61,7 +67,9 @@ final class MacLocalInference: ObservableObject {
     static let shared = MacLocalInference()
     var resolveVoiceAdapter: ((_ modelID: String, _ revision: String) -> VoiceAdapterSelection?)?
     var onVoiceAdapterLoadFailure: ((_ digest: String, _ reason: String) -> Void)?
-    var isGeneratingOrBusy: Bool { activeGenerations > 0 || generationBusy || startInFlight != nil }
+    var isGeneratingOrBusy: Bool {
+        activeGenerations > 0 || generationBusy || startInFlight != nil || MacSubscriptionInference.shared.isGeneratingOrBusy
+    }
     private let currentMemory: () -> MacInferenceMemory?
     private let now: () -> ContinuousClock.Instant
     private var retryAfter: ContinuousClock.Instant?
@@ -198,6 +206,34 @@ final class MacLocalInference: ObservableObject {
             return try? JSONDecoder().decode(Configuration.self, from: Data(contentsOf: url))
         }
         let store = LocalModel.shared
+        if let provider = store.selectedSubscriptionProvider {
+            guard case .available(let executablePath) = MacSubscriptionInference.shared.availability(for: provider) else {
+                return nil
+            }
+            let resolved = MacSubscriptionInference.shared.resolvedModel(for: provider)
+            let displayName = "\(provider.title) · \(resolved.displayName)"
+            let effortLevel = MacSubscriptionInference.shared.effort(for: provider).rawValue
+            var config = Configuration(
+                python: executablePath,
+                modelDirectory: "",
+                modelId: provider.modelId,
+                serverModel: "subscription/\(provider.rawValue)",
+                name: displayName,
+                revision: provider.rawValue,
+                port: 0,
+                contextWindow: provider.defaultContextWindow,
+                maxTokens: provider.defaultMaxTokens,
+                thinkingLevel: effortLevel,
+                promptCacheGiB: nil,
+                temperature: nil,
+                topP: nil,
+                topK: nil
+            )
+            config.server = executablePath
+            config.directToolUse = true
+            config.subscriptionProvider = provider
+            return config
+        }
         guard store.state == .ready, let manifest = store.manifest else { return nil }
         let profile = manifest.profile
         var server: String?
@@ -353,6 +389,7 @@ final class MacLocalInference: ObservableObject {
     }
 
     func memoryDenialDetail(_ config: Configuration) -> String? {
+        if config.isSubscription { return nil }
         if let retryAfter, now() < retryAfter {
             let detail = lastMemoryStopDetail ?? "cooling down after a recent memory pause"
             logThrottledDenial(detail, sample: { currentMemory() }, weightBytes: nil, modelId: config.modelId)
@@ -573,7 +610,12 @@ final class MacLocalInference: ObservableObject {
     private(set) var configuration: Configuration? { didSet { publishStatusSnapshot() } }
     private var process: Process?
     private var ready = false { didSet { publishStatusSnapshot() } }
-    var isProcessReady: Bool { ready && process?.isRunning == true }
+    var isProcessReady: Bool {
+        if let config = configuration ?? resolvedConfiguration(), config.isSubscription {
+            return true
+        }
+        return ready && process?.isRunning == true
+    }
     private let workerToken: String = {
         var bytes = [UInt8](repeating: 0, count: 32)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
@@ -612,6 +654,17 @@ final class MacLocalInference: ObservableObject {
     }
 
     private func publishStatusSnapshot() {
+        if let config = configuration ?? resolvedConfiguration(),
+           let provider = config.resolvedSubscriptionProvider {
+            let snapshot = StatusSnapshot(
+                available: true,
+                reason: "\(config.name) · \(provider.engineLabel)",
+                contextWindow: config.contextWindow,
+                modelName: config.name
+            )
+            statusLock.withLock { $0 = snapshot }
+            return
+        }
         let snapshot = StatusSnapshot(
             available: ready,
             reason: ready ? "\(configuration?.name ?? "Local model") · On this Mac" : (stoppedForMemory ? MemoryUnavailable(detail: lastMemoryStopDetail).localizedDescription : "Local model unavailable. Try again."),
@@ -622,10 +675,15 @@ final class MacLocalInference: ObservableObject {
     }
 
     var status: [String: Any] {
-        statusSnapshot
+        publishStatusSnapshot()
+        return statusSnapshot
     }
 
     func warmInBackground() {
+        if let config = resolvedConfiguration(), config.isSubscription {
+            publishStatusSnapshot()
+            return
+        }
         guard process?.isRunning != true || !ready else {
             scheduleIdleUnload()
             return
@@ -689,6 +747,19 @@ final class MacLocalInference: ObservableObject {
     }
 
     func startIfConfigured() async throws {
+        if let config = configuration ?? resolvedConfiguration(),
+           let provider = config.resolvedSubscriptionProvider {
+            switch MacSubscriptionInference.shared.availability(for: provider) {
+            case .available:
+                configuration = config
+                publishStatusSnapshot()
+                return
+            case .missingCLI:
+                throw AssistantFailure(message: "\(provider.title) CLI (\(provider.executableName)) is not installed.")
+            case .sandboxed:
+                throw AssistantFailure(message: "\(provider.title) requires direct Mac Banana.")
+            }
+        }
         if ready && process?.isRunning == true {
             scheduleIdleUnload()
             return
@@ -902,7 +973,8 @@ final class MacLocalInference: ObservableObject {
 
     func generate(_ raw: String,
                   onTextDelta: (@MainActor (String) -> Void)? = nil,
-                  onStatus: (@MainActor (String) -> Void)? = nil) async throws -> String {
+                  onStatus: (@MainActor (String) -> Void)? = nil,
+                  mcpToolExecutor: BananaLocalMCPServer.ToolExecutor? = nil) async throws -> String {
         guard let input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
             throw AssistantFailure(message: "Invalid local inference request.")
         }
@@ -911,6 +983,44 @@ final class MacLocalInference: ObservableObject {
         }
         guard input["backend"] as? String == "mac-local" else {
             throw AssistantFailure(message: "Unsupported inference backend. No fallback was used.")
+        }
+        if let config = resolvedConfiguration(), let provider = config.resolvedSubscriptionProvider {
+            guard input["modelId"] as? String == config.modelId else {
+                throw AssistantFailure(message: "The requested model is not configured on this Mac.")
+            }
+            publishStatusSnapshot()
+            let started = ContinuousClock.now
+            do {
+                let outcome = try await MacSubscriptionInference.shared.generate(
+                    input: input,
+                    provider: provider,
+                    onTextDelta: onTextDelta,
+                    onStatus: onStatus,
+                    mcpToolExecutor: mcpToolExecutor
+                )
+                lastMetrics = InferenceMetrics(
+                    ttftMs: outcome.ttftMs,
+                    decodeTokensPerSecond: nil,
+                    totalMs: outcome.durationMs,
+                    completionTokens: outcome.outputTokens,
+                    cachedPromptTokens: outcome.cachedTokens,
+                    modelName: config.name,
+                    engineLabel: provider.engineLabel
+                )
+                var summary = inferenceSummary(config, started: started, outcome: "success")
+                summary["promptTokens"] = PerformanceSummary.size(outcome.inputTokens)
+                summary["outputTokens"] = PerformanceSummary.size(outcome.outputTokens)
+                summary["cachedTokens"] = PerformanceSummary.size(outcome.cachedTokens)
+                summary["ttft"] = PerformanceSummary.firstToken(outcome.ttftMs, streaming: false)
+                summary["recovery"] = "no"
+                PerformanceTelemetry.shared.record(summary)
+                return outcome.output
+            } catch {
+                let failure = inferenceSummary(config, started: started, outcome: Task.isCancelled ? "cancelled" : "failure")
+                PerformanceTelemetry.shared.record(failure)
+                onTextDelta?("")
+                throw error
+            }
         }
         let requestedModel = PerformanceSummary.model(input["modelId"] as? String)
         let queueInterval = PerformanceTelemetry.shared.begin("queue")
@@ -1057,11 +1167,11 @@ final class MacLocalInference: ObservableObject {
     private func inferenceSummary(_ config: Configuration, started: ContinuousClock.Instant, outcome: String) -> [String: String] {
         ["operation": "inference", "name": PerformanceSummary.model(config.modelId), "outcome": outcome,
          "duration": PerformanceSummary.milliseconds(PerformanceSummary.elapsed(started)),
-         "engine": config.usesMlxServe ? "mlx-serve" : config.engine == "locals" ? "locals" : "mlx",
+         "engine": config.resolvedSubscriptionProvider?.engineLabel ?? (config.usesMlxServe ? "mlx-serve" : config.engine == "locals" ? "locals" : "mlx"),
          "thinking": ["off", "minimal", "low", "medium", "high"].contains(config.thinkingLevel) ? config.thinkingLevel : "other",
          "contextLimit": PerformanceSummary.size(config.contextWindow), "outputLimit": PerformanceSummary.size(config.maxTokens),
-         "runtime": config.usesMlxServe ? Self.telemetryRuntime : "unknown",
-         "quantization": PerformanceSummary.model(config.modelId) == "other" ? "unknown" : "4bit",
+         "runtime": config.isSubscription ? "subscription-cli" : (config.usesMlxServe ? Self.telemetryRuntime : "unknown"),
+         "quantization": config.isSubscription ? "cloud" : (PerformanceSummary.model(config.modelId) == "other" ? "unknown" : "4bit"),
          "adapter": config.loraAdapterDirectory == nil ? "no" : "yes"]
     }
 
@@ -1233,6 +1343,7 @@ final class MacLocalInference: ObservableObject {
         retryAfter = nil
         lastLoggedDenial = nil
         lastLoggedWarningAt = nil
+        publishStatusSnapshot()
     }
 
     private func stop(immediate: Bool) {
@@ -1250,6 +1361,9 @@ final class MacLocalInference: ObservableObject {
         memoryCheck?.cancel()
         memoryCheck = nil
         ready = false
+        if immediate {
+            MacSubscriptionInference.shared.stopAll()
+        }
         guard let child = process, child.isRunning else { return }
         stopping = true
         if immediate {
@@ -1270,6 +1384,9 @@ final class MacLocalInference: ObservableObject {
     }
 
     func activeRequestCount() async throws -> Int {
+        if let config = configuration ?? resolvedConfiguration(), config.isSubscription {
+            return MacSubscriptionInference.shared.activeRequestCount
+        }
         guard let config = configuration else { return 0 }
         let (data, response) = try await session.data(for: workerRequest(config, "/stats"))
         guard fromOwnWorker(response) else { throw AssistantFailure(message: "Cannot inspect the local inference worker.") }

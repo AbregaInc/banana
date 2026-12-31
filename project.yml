@@ -595,6 +595,7 @@ targets:
       - path: Banana/Pi/AssistantCalendarRecurrence.swift
       - path: Banana/Pi/AssistantContactQuery.swift
       - path: Banana/Pi/AssistantMailQuery.swift
+      - path: Banana/Pi/AssistantSandboxRequest.swift
       - path: Banana/Pi/AssistantDesktopIndicator.swift
       - path: Banana/Pi/AssistantOfflineRoute.swift
       - path: Banana/Pi/AssistantPlanRouting.swift
@@ -916,6 +917,8 @@ targets:
       - path: Banana/Model/CatalogFoodLink.swift
       - path: Banana/Model/EventWhere.swift
       - path: Banana/Pi/PinnedModelFiles.swift
+      - path: Banana/Pi/SubscriptionCLIProvider.swift
+      - path: Banana/Pi/AssistantSandboxRequest.swift
       - path: Banana/Model/PortionQuestion.swift
       - path: Banana/Model/EstimatorBenchScore.swift
       - path: BananaTests/GenericFoodCatalogTests.swift
@@ -1237,6 +1240,10 @@ targets:
         basedOnDependencyAnalysis: false
     settings:
       configs:
+        Debug:
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
+        Release:
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
         TestFlight:
           BANANA_RELEASE_CHANNEL: testflight
           BANANA_LOCAL_EMAIL: YES

@@ -243,7 +243,8 @@ struct BananaApp: App {
         #endif
         #if os(macOS)
         if !CalendarWriteBack.isDiagnosticLaunch && !isCalendarRig {
-            DispatchQueue.main.async {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
                 JoinMeetingHotKey.shared.register()
                 MenuBarAgendaItem.shared.start(smart: SmartScheduleStore.shared)
                 #if BANANA_FEATURE_VOICE
@@ -278,6 +279,7 @@ struct BananaApp: App {
         Settings {
             configured(SettingsView().toastHost())
         }
+        .windowToolbarStyle(.unified)
         #endif
     }
 
@@ -491,8 +493,12 @@ struct BananaApp: App {
         Task { @MainActor in
             let arguments = ProcessInfo.processInfo.arguments
             let compactWindow = arguments.contains("--compact-window")
-            let captureWidth: CGFloat = compactWindow ? 942 : 1120
+            var captureWidth: CGFloat = compactWindow ? 942 : 1120
             var captureHeight: CGFloat = compactWindow ? 655 : 780
+            if let flag = arguments.firstIndex(of: "--capture-width"),
+               arguments.indices.contains(flag + 1), let override = Double(arguments[flag + 1]) {
+                captureWidth = CGFloat(min(max(override, 240), 4000))
+            }
             if let flag = arguments.firstIndex(of: "--capture-height"),
                arguments.indices.contains(flag + 1), let override = Double(arguments[flag + 1]) {
                 captureHeight = CGFloat(min(max(override, 200), 6000))
@@ -1202,7 +1208,7 @@ struct BananaApp: App {
         if onboarding.completed {
             await smart.apply()
         }
-        Task { await occ.recomputeIfStale(maxAge: 0, reason: "launch") }
+        Task { await occ.recomputeIfStale(reason: "launch") }
 
         #if BANANA_MODULE_PODCASTS
         await library.whenLoaded()

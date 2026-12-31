@@ -48,7 +48,7 @@ private struct ReadableColumn: ViewModifier {
             .frame(maxWidth: .infinity)
         #else
         content
-            .contentMargins(.horizontal, margin > 0 ? margin : nil, for: .scrollContent)
+            .contentMargins(.horizontal, margin > DS.Space.l ? margin : nil, for: .scrollContent)
             .onGeometryChange(for: CGFloat.self) {
                 LayoutClass.readableMargin(width: $0.size.width, readable: readable)
             } action: { margin = $0 }
@@ -75,7 +75,7 @@ struct WorkspaceColumns<Content: View, Detail: View>: View {
     var body: some View {
         #if os(macOS)
         HSplitView {
-            content.frame(minWidth: 260, idealWidth: 320, maxWidth: 400, maxHeight: .infinity)
+            content.frame(minWidth: 220, idealWidth: 260, maxWidth: 300, maxHeight: .infinity)
             detail.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

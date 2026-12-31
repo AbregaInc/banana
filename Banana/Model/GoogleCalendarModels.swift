@@ -7,7 +7,7 @@ enum GoogleCalendarEventScope: String, Codable, Sendable, Equatable {
     case thisAndFollowing
 }
 
-struct GoogleCalendar: Decodable, Identifiable, Hashable {
+struct GoogleCalendar: Codable, Identifiable, Hashable {
     var accountEmail: String = ""
 
     private enum CodingKeys: String, CodingKey {
@@ -23,7 +23,7 @@ struct GoogleCalendar: Decodable, Identifiable, Hashable {
     let hidden: Bool?
     let deleted: Bool?
     var dataOwner: String? = nil
-    struct ConferenceProperties: Decodable, Hashable {
+    struct ConferenceProperties: Codable, Hashable {
         let allowedConferenceSolutionTypes: [String]?
     }
     var conferenceProperties: ConferenceProperties? = nil

@@ -325,3 +325,43 @@ final class CalendarListRetryTests: XCTestCase {
     }
 }
 
+final class GoogleCalendarListDiskCacheTests: XCTestCase {
+    private func makeCalendar(id: String, account: String, summary: String, primary: Bool = false) -> GoogleCalendar {
+        var calendar = GoogleCalendar(
+            id: id,
+            summary: summary,
+            summaryOverride: nil,
+            backgroundColor: "#1A73E8",
+            accessRole: "owner",
+            primary: primary,
+            hidden: false,
+            deleted: false
+        )
+        calendar.accountEmail = account
+        return calendar
+    }
+
+    func testRoundTripsAndFiltersDisconnectedAccounts() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "calendar-list-cache-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "google-calendars-cache.json")
+
+        let work = makeCalendar(id: "noor@plan.example", account: "noor@plan.example", summary: "Work", primary: true)
+        let team = makeCalendar(id: "team@group.calendar.google.com", account: "noor@plan.example", summary: "Team")
+        let personal = makeCalendar(id: "noor.home@plan.example", account: "noor.home@plan.example", summary: "Home", primary: true)
+
+        GoogleCalendarListDiskCache.save([team, personal, work], to: file)
+
+        let all = GoogleCalendarListDiskCache.load(forAccountIDs: ["noor@plan.example", "noor.home@plan.example"], from: file)
+        XCTAssertEqual(all.map(\.id), ["noor.home@plan.example", "noor@plan.example", "team@group.calendar.google.com"])
+        XCTAssertEqual(all.map(\.accountEmail), ["noor.home@plan.example", "noor@plan.example", "noor@plan.example"])
+
+        let filtered = GoogleCalendarListDiskCache.load(forAccountIDs: ["noor@plan.example"], from: file)
+        XCTAssertEqual(filtered.map(\.id), ["noor@plan.example", "team@group.calendar.google.com"])
+
+        GoogleCalendarListDiskCache.clear(at: file)
+        XCTAssertTrue(GoogleCalendarListDiskCache.load(forAccountIDs: ["noor@plan.example"], from: file).isEmpty)
+    }
+}
+

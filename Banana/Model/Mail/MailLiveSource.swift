@@ -466,7 +466,24 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     }
 
     private static let extractableAttachmentMimes: Set<String> = [
-        "application/pdf", "text/plain", "text/csv", "text/markdown",
+        "application/pdf",
+        "text/plain",
+        "text/csv",
+        "text/markdown",
+        "text/tab-separated-values",
+        "text/calendar",
+        "application/ics",
+        "application/json",
+        "text/xml",
+        "application/xml",
+        "image/png",
+        "image/jpeg",
+        "image/heic",
+        "image/webp",
+        "image/tiff",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ]
 
     private nonisolated static func selectionKey(account: String, thread: String) -> String {
@@ -1033,9 +1050,117 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     }
 
     private static func isExtractableAttachment(filename: String, mimeType: String) -> Bool {
-        guard extractableAttachmentMimes.contains(mimeType.lowercased()) else { return false }
-        let kind = MailAttachmentKind.of(name: filename, mimeType: mimeType)
+        let resolved = MailComposerEvidenceReader.effectiveAttachmentMime(filename: filename, mime: mimeType)
+        guard extractableAttachmentMimes.contains(resolved) else { return false }
+        let kind = MailAttachmentKind.of(name: filename, mimeType: resolved)
         return !kind.isProgram && kind.nameSays == nil
+    }
+
+    private struct ThreadAttachmentRecord: Sendable {
+        let messageID: String
+        let partID: String
+        let filename: String
+        let declaredMime: String
+        let sniffedMime: String
+        let state: Int64
+        let path: String
+        let bytes: Int64?
+        let declaredSize: Int64?
+
+        var effectiveMime: String {
+            let raw = sniffedMime.isEmpty ? declaredMime : sniffedMime
+            return MailComposerEvidenceReader.effectiveAttachmentMime(filename: filename, mime: raw)
+        }
+    }
+
+    private func loadThreadAttachments(account: String, messageIDs: [String]) async throws -> [ThreadAttachmentRecord] {
+        guard !messageIDs.isEmpty else { return [] }
+        let slots = Self.sqlSlots(messageIDs.count)
+        let args = StatementArguments([account] + messageIDs)
+        return try await stores.blobs.read { db in
+            let blobRows = try Row.fetchAll(db, sql: """
+                SELECT gmail_id, part_id, filename, declared_mime, sniffed_mime, state, path, bytes, size
+                FROM attachment
+                WHERE account=? AND gmail_id IN (\(slots)) AND inline=0
+                ORDER BY gmail_id, part_id
+                """, arguments: args)
+            var blobByKey: [String: Row] = [:]
+            var orderedBlobKeys: [String] = []
+            for row in blobRows {
+                let messageID: String = row["gmail_id"]
+                let partID: String = row["part_id"]
+                let key = "\(messageID)\u{0}\(partID)"
+                blobByKey[key] = row
+                orderedBlobKeys.append(key)
+            }
+
+            let structureRows = try Row.fetchAll(db, sql: """
+                SELECT gmail_id, structure
+                FROM content
+                WHERE account=? AND gmail_id IN (\(slots)) AND structure IS NOT NULL
+                """, arguments: args)
+            var structuresByMessage: [String: MIMEStructure] = [:]
+            for row in structureRows {
+                guard let messageID: String = row["gmail_id"],
+                      let blob: Data = row["structure"],
+                      let decoded = try? MailBlobCodec.decode(blob),
+                      let structure = try? JSONDecoder().decode(MIMEStructure.self, from: decoded) else { continue }
+                structuresByMessage[messageID] = structure
+            }
+
+            var records: [ThreadAttachmentRecord] = []
+            var seenKeys = Set<String>()
+            for messageID in messageIDs {
+                guard let structure = structuresByMessage[messageID] else { continue }
+                for attachment in structure.documents where !attachment.isInline {
+                    let key = "\(messageID)\u{0}\(attachment.partID)"
+                    seenKeys.insert(key)
+                    let cached = blobByKey[key]
+                    let cachedName = (cached?["filename"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let structName = attachment.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let filename = (cachedName?.isEmpty == false ? cachedName : nil) ?? (structName.isEmpty ? "attachment" : structName)
+                    let sniffed = (cached?["sniffed_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let declaredCached = (cached?["declared_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let declared = declaredCached.isEmpty ? attachment.mimeType.trimmingCharacters(in: .whitespacesAndNewlines) : declaredCached
+                    let state = cached?["state"] as Int64? ?? 0
+                    let path = cached?["path"] as String? ?? ""
+                    let bytes = cached?["bytes"] as Int64?
+                    let declaredSize = (cached?["size"] as Int64?) ?? attachment.size.map { Int64($0) }
+                    records.append(ThreadAttachmentRecord(
+                        messageID: messageID,
+                        partID: attachment.partID,
+                        filename: filename,
+                        declaredMime: declared,
+                        sniffedMime: sniffed,
+                        state: state,
+                        path: path,
+                        bytes: bytes,
+                        declaredSize: declaredSize
+                    ))
+                }
+            }
+
+            for key in orderedBlobKeys where !seenKeys.contains(key) {
+                guard let row = blobByKey[key] else { continue }
+                let messageID: String = row["gmail_id"]
+                let partID: String = row["part_id"]
+                let filename = ((row["filename"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "attachment"
+                let sniffed = (row["sniffed_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let declared = (row["declared_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                records.append(ThreadAttachmentRecord(
+                    messageID: messageID,
+                    partID: partID,
+                    filename: filename,
+                    declaredMime: declared,
+                    sniffedMime: sniffed,
+                    state: row["state"] as Int64? ?? 0,
+                    path: row["path"] as String? ?? "",
+                    bytes: row["bytes"] as Int64?,
+                    declaredSize: row["size"] as Int64?
+                ))
+            }
+            return records
+        }
     }
 
     func assistantThreadEvidence(_ request: AssistantMailQuery.ThreadRequest) async throws -> AssistantThreadEvidence {
@@ -1174,24 +1299,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
 
             var attachments: [AssistantThreadEvidence.AttachmentSummary] = []
             if request.includeAttachmentsList, !allMessageIDs.isEmpty {
-                let slots = Self.sqlSlots(allMessageIDs.count)
-                let attRows = try await stores.blobs.read { db in
-                    try Row.fetchAll(db, sql: """
-                        SELECT filename, declared_mime, sniffed_mime, state, bytes
-                        FROM attachment
-                        WHERE account=? AND gmail_id IN (\(slots)) AND inline=0
-                        ORDER BY gmail_id, part_id
-                        LIMIT 20
-                        """, arguments: StatementArguments([match.account] + allMessageIDs))
-                }
-                for att in attRows {
-                    let filename = (att["filename"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let records = try await loadThreadAttachments(account: match.account, messageIDs: allMessageIDs)
+                for record in records.prefix(20) {
+                    let filename = record.filename.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !filename.isEmpty else { continue }
-                    let sniffed = (att["sniffed_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let declared = (att["declared_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let mime = sniffed.isEmpty ? (declared.isEmpty ? "application/octet-stream" : declared) : sniffed
-                    let cached = (att["state"] as Int64? ?? 0) == 1
-                    let sizeBytes = (att["bytes"] as Int64?).map { Int($0) }
+                    let mime = record.effectiveMime
+                    let cached = record.state == 1 && !record.path.isEmpty
+                    let sizeBytes = (record.bytes ?? record.declaredSize).map { Int($0) }
                     attachments.append(.init(
                         filename: filename,
                         mimeType: mime,
@@ -1248,10 +1362,96 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             let sent: String
             let subject: String
             let downloadedNow: Bool?
+            var selectionKey: String? = nil
+            var sizeBytes: Int? = nil
         }
         let matches: [String]
         let choices: [AssistantThreadEvidence.Choice]
         let attachments: [ExtractedFile]
+    }
+
+    struct StagedMailAttachment: Encodable, Sendable, Equatable {
+        let stagedName: String
+        let originalFilename: String
+        let mimeType: String
+        let bytes: Int
+        let subject: String
+        let sender: String
+        let sent: String
+        let selectionKey: String
+    }
+
+    private func findMessagesMatchingFilename(_ filename: String, accounts: Set<String>) async throws -> [(account: String, gmailID: String)] {
+        let needle = filename.lowercased()
+        let escaped = needle
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        let sortedAccounts = accounts.sorted()
+        let accountSlots = Self.sqlSlots(sortedAccounts.count)
+        var hits: [(account: String, gmailID: String)] = try await stores.blobs.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT DISTINCT account, gmail_id
+                FROM attachment
+                WHERE account IN (\(accountSlots)) AND inline = 0
+                  AND filename IS NOT NULL AND lower(filename) LIKE ? ESCAPE '\\'
+                LIMIT 60
+                """, arguments: StatementArguments(sortedAccounts + ["%\(escaped)%"])).map {
+                    (account: $0["account"] as String, gmailID: $0["gmail_id"] as String)
+                }
+        }
+        var seen = Set(hits.map { "\($0.account)\u{0}\($0.gmailID)" })
+        if hits.count < 60 {
+            let hasAttachmentBit = MailMessageFlags.hasAttachment.rawValue
+            let candidateMessages: [(account: String, gmailID: String)] = try await stores.index.read { db in
+                try Row.fetchAll(db, sql: """
+                    SELECT a.email, m.gmail_id
+                    FROM message m
+                    JOIN account a ON a.account_pk = m.account_pk
+                    WHERE lower(a.email) IN (\(accountSlots)) AND m.vis = 0
+                      AND (m.flags & ?) != 0
+                    ORDER BY m.internal_date DESC
+                    LIMIT 200
+                    """, arguments: StatementArguments(sortedAccounts + [hasAttachmentBit])).map {
+                        (account: ($0["email"] as String).lowercased(), gmailID: $0["gmail_id"] as String)
+                    }
+            }
+            if !candidateMessages.isEmpty {
+                let ids = Array(Set(candidateMessages.map(\.gmailID)))
+                let idSlots = Self.sqlSlots(ids.count)
+                let candidateSet = Set(candidateMessages.map { "\($0.account)\u{0}\($0.gmailID)" })
+                let existingSeen = seen
+                let structureMatches: [(account: String, gmailID: String)] = try await stores.blobs.read { db in
+                    let rows = try Row.fetchAll(db, sql: """
+                        SELECT account, gmail_id, structure
+                        FROM content
+                        WHERE account IN (\(accountSlots)) AND gmail_id IN (\(idSlots)) AND structure IS NOT NULL
+                        """, arguments: StatementArguments(sortedAccounts + ids))
+                    var matched: [(account: String, gmailID: String)] = []
+                    for row in rows {
+                        let account = (row["account"] as String).lowercased()
+                        let gmailID = row["gmail_id"] as String
+                        let key = "\(account)\u{0}\(gmailID)"
+                        guard candidateSet.contains(key), !existingSeen.contains(key),
+                              let blob: Data = row["structure"],
+                              let decoded = try? MailBlobCodec.decode(blob),
+                              let structure = try? JSONDecoder().decode(MIMEStructure.self, from: decoded) else { continue }
+                        if structure.documents.contains(where: { !$0.isInline && $0.name.lowercased().contains(needle) }) {
+                            matched.append((account: account, gmailID: gmailID))
+                            if matched.count >= 60 { break }
+                        }
+                    }
+                    return matched
+                }
+                for item in structureMatches {
+                    let key = "\(item.account)\u{0}\(item.gmailID)"
+                    if seen.insert(key).inserted {
+                        hits.append(item)
+                    }
+                }
+            }
+        }
+        return Array(hits.prefix(60))
     }
 
     func assistantAttachmentEvidence(_ request: AssistantMailQuery.AttachmentRequest) async throws -> AssistantAttachmentEvidence {
@@ -1270,21 +1470,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 accounts: accounts
             )
         } else if let filename = request.filename {
-            let escaped = filename.lowercased()
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "%", with: "\\%")
-                .replacingOccurrences(of: "_", with: "\\_")
-            let sortedAccounts = accounts.sorted()
-            let accountSlots = Self.sqlSlots(sortedAccounts.count)
-            let blobHits = try await stores.blobs.read { db in
-                try Row.fetchAll(db, sql: """
-                    SELECT DISTINCT account, gmail_id
-                    FROM attachment
-                    WHERE account IN (\(accountSlots)) AND inline = 0
-                      AND filename IS NOT NULL AND lower(filename) LIKE ? ESCAPE '\\'
-                    LIMIT 60
-                    """, arguments: StatementArguments(sortedAccounts + ["%\(escaped)%"]))
-            }
+            let blobHits = try await findMessagesMatchingFilename(filename, accounts: accounts)
             if blobHits.isEmpty {
                 matches = []
             } else {
@@ -1296,8 +1482,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                     let msgPreds = Array(repeating: "(a.email = ? AND m.gmail_id = ?)", count: blobHits.count).joined(separator: " OR ")
                     var args: [(any DatabaseValueConvertible)?] = [viewPK]
                     for hit in blobHits {
-                        args.append(hit["account"] as String)
-                        args.append(hit["gmail_id"] as String)
+                        args.append(hit.account)
+                        args.append(hit.gmailID)
                     }
                     return try Row.fetchAll(db, sql: """
                         SELECT DISTINCT t.thread_pk, a.email, t.gmail_id, v.sort_key, v.tie, v.unread,
@@ -1345,9 +1531,11 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         guard !resolvedMatches.isEmpty else {
             return .init(matches: [], choices: [], attachments: [])
         }
-        guard resolvedMatches.count == 1, let match = resolvedMatches.first?.row else {
+        guard resolvedMatches.count == 1, let resolved = resolvedMatches.first else {
             return .init(matches: titles, choices: choices, attachments: [])
         }
+        let match = resolved.row
+        let threadSelectionKey = resolved.key
 
         let messageRows = try await stores.index.read { db in
             try Row.fetchAll(db, sql: """
@@ -1369,32 +1557,41 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
         let headerByID = Dictionary(uniqueKeysWithValues: messageRows.map { ($0.id, $0) })
         let msgIDs = messageRows.map(\.id)
-        let msgSlots = Self.sqlSlots(msgIDs.count)
-        let blobRows = try await stores.blobs.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT gmail_id, part_id, filename, declared_mime, sniffed_mime, state, path, bytes, size
-                FROM attachment
-                WHERE account=? AND gmail_id IN (\(msgSlots)) AND inline=0
-                ORDER BY part_id
-                """, arguments: StatementArguments([match.account] + msgIDs))
+        var records = try await loadThreadAttachments(account: match.account, messageIDs: msgIDs)
+        if records.isEmpty, request.download, access.mailGrant(accountID: match.account.lowercased()) == .granted {
+            let msgSlots = Self.sqlSlots(msgIDs.count)
+            let structuredIDs: Set<String> = try await stores.blobs.read { db in
+                Set(try String.fetchAll(db, sql: """
+                    SELECT gmail_id FROM content
+                    WHERE account=? AND gmail_id IN (\(msgSlots)) AND structure IS NOT NULL
+                    """, arguments: StatementArguments([match.account] + msgIDs)))
+            }
+            for messageID in msgIDs.prefix(4) where !structuredIDs.contains(messageID) {
+                let mailMsgID = MailMessageID(account: match.account, message: messageID)
+                let loader = self.conversationLoader
+                _ = try? await Self.withTimeout(seconds: 6) {
+                    try await loader.body(mailMsgID)
+                    return true
+                }
+            }
+            records = try await loadThreadAttachments(account: match.account, messageIDs: msgIDs)
         }
 
         var extractedFiles: [AssistantAttachmentEvidence.ExtractedFile] = []
         let subject = String(match.subject.prefix(160))
-        for row in blobRows {
-            guard extractedFiles.count < 3 else { break }
-            let messageID: String = row["gmail_id"]
-            let partID: String = row["part_id"]
+        let downloadLimitMB = max(1, request.maxDownloadBytes / 1_048_576)
+        for record in records {
+            guard extractedFiles.count < request.maxFiles else { break }
+            let messageID = record.messageID
+            let partID = record.partID
             guard let msgHeader = headerByID[messageID] else { continue }
-            let filename = ((row["filename"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "attachment"
+            let filename = record.filename
             if let needle = request.filename, !filename.localizedCaseInsensitiveContains(needle) { continue }
-            var sniffed = (row["sniffed_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            var declared = (row["declared_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            var effectiveMime = sniffed.isEmpty ? (declared.isEmpty ? "application/octet-stream" : declared) : sniffed
-            var state = row["state"] as Int64? ?? 0
-            var path = row["path"] as String? ?? ""
-            var bytes = row["bytes"] as Int64?
-            let declaredSize = row["size"] as Int64?
+            var effectiveMime = record.effectiveMime
+            var state = record.state
+            var path = record.path
+            var bytes = record.bytes
+            let declaredSize = record.declaredSize
             let sent = Date(timeIntervalSince1970: Double(msgHeader.date) / 1000).ISO8601Format()
             let sender = String(msgHeader.sender.prefix(100))
             var downloadedNow: Bool? = nil
@@ -1404,7 +1601,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                     extractedFiles.append(.init(
                         filename: filename, mimeType: effectiveMime, status: "not_downloaded", text: nil,
                         coverage: "Not downloaded locally yet. Call read_mail_attachments with download: true to fetch it on demand.",
-                        sender: sender, sent: sent, subject: subject, downloadedNow: nil
+                        sender: sender, sent: sent, subject: subject, downloadedNow: nil,
+                        selectionKey: threadSelectionKey, sizeBytes: (bytes ?? declaredSize).map { Int($0) }
                     ))
                     continue
                 }
@@ -1412,15 +1610,17 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                     extractedFiles.append(.init(
                         filename: filename, mimeType: effectiveMime, status: "download_failed", text: nil,
                         coverage: "Email permission is required to download this attachment.",
-                        sender: sender, sent: sent, subject: subject, downloadedNow: nil
+                        sender: sender, sent: sent, subject: subject, downloadedNow: nil,
+                        selectionKey: threadSelectionKey, sizeBytes: (bytes ?? declaredSize).map { Int($0) }
                     ))
                     continue
                 }
-                if let size = bytes ?? declaredSize, size > 5_242_880 {
+                if let size = bytes ?? declaredSize, size > Int64(request.maxDownloadBytes) {
                     extractedFiles.append(.init(
                         filename: filename, mimeType: effectiveMime, status: "too_large", text: nil,
-                        coverage: "Attachment exceeds the 5 MB on-demand download limit.",
-                        sender: sender, sent: sent, subject: subject, downloadedNow: nil
+                        coverage: "Attachment exceeds the \(downloadLimitMB) MB on-demand download limit.",
+                        sender: sender, sent: sent, subject: subject, downloadedNow: nil,
+                        selectionKey: threadSelectionKey, sizeBytes: Int(size)
                     ))
                     continue
                 }
@@ -1438,20 +1638,22 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 }
                 try Task.checkCancellation()
                 do {
-                    _ = try await attachmentFetcher.file(for: MailAttachmentID(message: mailMsgID, part: partID), deadline: 15)
+                    _ = try await attachmentFetcher.file(for: MailAttachmentID(message: mailMsgID, part: partID), deadline: 20)
                     downloadedNow = true
                 } catch MailAttachmentFetcher.Failure.tooLarge {
                     extractedFiles.append(.init(
                         filename: filename, mimeType: effectiveMime, status: "too_large", text: nil,
                         coverage: "Attachment exceeds the on-demand download size limit.",
-                        sender: sender, sent: sent, subject: subject, downloadedNow: nil
+                        sender: sender, sent: sent, subject: subject, downloadedNow: nil,
+                        selectionKey: threadSelectionKey, sizeBytes: (bytes ?? declaredSize).map { Int($0) }
                     ))
                     continue
                 } catch {
                     extractedFiles.append(.init(
                         filename: filename, mimeType: effectiveMime, status: "download_failed", text: nil,
                         coverage: "Couldn’t download this attachment right now; try again when online or open the email in Email.",
-                        sender: sender, sent: sent, subject: subject, downloadedNow: nil
+                        sender: sender, sent: sent, subject: subject, downloadedNow: nil,
+                        selectionKey: threadSelectionKey, sizeBytes: (bytes ?? declaredSize).map { Int($0) }
                     ))
                     continue
                 }
@@ -1461,9 +1663,12 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                         FROM attachment WHERE account=? AND gmail_id=? AND part_id=?
                         """, arguments: [match.account, messageID, partID])
                 }) {
-                    sniffed = (refreshed["sniffed_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? sniffed
-                    declared = (refreshed["declared_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? declared
-                    effectiveMime = sniffed.isEmpty ? (declared.isEmpty ? effectiveMime : declared) : sniffed
+                    let sniffed = (refreshed["sniffed_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let declared = (refreshed["declared_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    effectiveMime = MailComposerEvidenceReader.effectiveAttachmentMime(
+                        filename: filename,
+                        mime: sniffed.isEmpty ? (declared.isEmpty ? effectiveMime : declared) : sniffed
+                    )
                     state = refreshed["state"] as Int64? ?? state
                     path = refreshed["path"] as String? ?? path
                     bytes = refreshed["bytes"] as Int64? ?? bytes
@@ -1473,17 +1678,22 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 extractedFiles.append(.init(
                     filename: filename, mimeType: effectiveMime, status: "download_failed", text: nil,
                     coverage: "Attachment download did not complete; try opening the email in Email.",
-                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow,
+                    selectionKey: threadSelectionKey, sizeBytes: (bytes ?? declaredSize).map { Int($0) }
                 ))
                 continue
             }
-            if let bytes, bytes <= 0 || bytes > 524_288 {
+            if let bytes, bytes <= 0 || bytes > Int64(request.maxExtractBytes) {
+                let limitLabel = request.maxExtractBytes >= 1_048_576
+                    ? "\(request.maxExtractBytes / 1_048_576) MB"
+                    : "\(request.maxExtractBytes / 1024) KB"
                 extractedFiles.append(.init(
                     filename: filename, mimeType: effectiveMime, status: "too_large", text: nil,
                     coverage: downloadedNow == true
-                        ? "Attachment was downloaded but exceeds the 512 KB on-device text extraction limit."
-                        : "Attachment exceeds the 512 KB on-device text extraction limit.",
-                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
+                        ? "Attachment was downloaded but exceeds the \(limitLabel) text extraction limit."
+                        : "Attachment exceeds the \(limitLabel) text extraction limit.",
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow,
+                    selectionKey: threadSelectionKey, sizeBytes: Int(bytes)
                 ))
                 continue
             }
@@ -1491,15 +1701,17 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 extractedFiles.append(.init(
                     filename: filename, mimeType: effectiveMime, status: "unreadable", text: nil,
                     coverage: "The cached attachment size is unknown and couldn’t be read.",
-                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow,
+                    selectionKey: threadSelectionKey, sizeBytes: nil
                 ))
                 continue
             }
             guard Self.extractableAttachmentMimes.contains(effectiveMime.lowercased()) else {
                 extractedFiles.append(.init(
                     filename: filename, mimeType: effectiveMime, status: "unsupported", text: nil,
-                    coverage: "Only cached .txt, .csv, .md, and .pdf attachments can be read on this device.",
-                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
+                    coverage: "This attachment type cannot be directly read as text; use run_sandbox if available to inspect it.",
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow,
+                    selectionKey: threadSelectionKey, sizeBytes: bytes.map { Int($0) }
                 ))
                 continue
             }
@@ -1512,24 +1724,183 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 mime: effectiveMime,
                 path: path,
                 maxChars: request.maxChars,
-                maxPages: 6
+                maxPages: request.maxPages,
+                maxBytes: request.maxExtractBytes
             ) {
                 extractedFiles.append(.init(
                     filename: filename, mimeType: effectiveMime, status: "extracted", text: text,
                     coverage: downloadedNow == true ? "downloaded and extracted attachment excerpt" : "cached attachment excerpt",
-                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow,
+                    selectionKey: threadSelectionKey, sizeBytes: bytes.map { Int($0) }
                 ))
             } else {
                 extractedFiles.append(.init(
                     filename: filename, mimeType: effectiveMime, status: "unreadable", text: nil,
                     coverage: "The cached attachment could not be read as text on this device.",
-                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow,
+                    selectionKey: threadSelectionKey, sizeBytes: bytes.map { Int($0) }
                 ))
             }
         }
         try Task.checkCancellation()
         guard accounts == readAccounts else { throw MailAccessError.notGranted }
         return .init(matches: titles, choices: choices, attachments: extractedFiles)
+    }
+
+    func stageMailAttachments(
+        selectionKey: String?,
+        query: String?,
+        sender: String?,
+        filename: String?,
+        into directory: URL,
+        maxFiles: Int = 6
+    ) async throws -> [StagedMailAttachment] {
+        let accounts = readAccounts
+        guard !accounts.isEmpty else { throw MailAccessError.notGranted }
+        let matches: [(row: IndexRow, key: String)]
+        if selectionKey != nil || query != nil || sender != nil {
+            matches = try await resolveThreadCandidates(
+                selectionKey: selectionKey,
+                query: query,
+                sender: sender,
+                mailbox: nil,
+                label: nil,
+                hasAttachment: nil,
+                limit: 4,
+                accounts: accounts
+            )
+        } else if let filename {
+            let hits = try await findMessagesMatchingFilename(filename, accounts: accounts)
+            guard !hits.isEmpty else { return [] }
+            let allViewKey = try MailIndexReader.viewKey(.allMail(account: nil))
+            let rows = try await stores.index.read { db -> [IndexRow] in
+                guard let viewPK = try Int64.fetchOne(db, sql: "SELECT view_pk FROM view WHERE key=?", arguments: [allViewKey]) else {
+                    return []
+                }
+                let msgPreds = Array(repeating: "(a.email = ? AND m.gmail_id = ?)", count: hits.count).joined(separator: " OR ")
+                var args: [(any DatabaseValueConvertible)?] = [viewPK]
+                for hit in hits {
+                    args.append(hit.account)
+                    args.append(hit.gmailID)
+                }
+                return try Row.fetchAll(db, sql: """
+                    SELECT DISTINCT t.thread_pk, a.email, t.gmail_id, v.sort_key, v.tie, v.unread,
+                           t.message_count, t.flags, t.subject, t.snippet, t.people, t.people_total,
+                           t.labels, t.wake_at, t.returned_at, t.waiting_until, t.pending,
+                           t.last_date, t.recipients, t.recipients_total, t.arrival_seq
+                    FROM view_thread v
+                    JOIN thread t ON t.thread_pk = v.thread_pk
+                    JOIN account a ON a.account_pk = t.account_pk
+                    JOIN message m ON m.thread_pk = t.thread_pk
+                    WHERE v.view_pk = ? AND v.sort_key > 0 AND m.vis = 0
+                      AND (\(msgPreds))
+                    ORDER BY v.sort_key DESC, v.tie DESC
+                    LIMIT 4
+                    """, arguments: StatementArguments(args)).map(MailIndexReader.decode)
+            }
+            matches = rows.map { (row: $0, key: Self.selectionKey(account: $0.account, thread: $0.thread)) }
+        } else {
+            return []
+        }
+        guard matches.count == 1, let resolved = matches.first else {
+            throw AssistantFailure(message: matches.isEmpty
+                ? "Couldn’t find a matching email thread to stage attachments from."
+                : "Multiple email threads matched; specify selectionKey or a more specific subject.")
+        }
+        let match = resolved.row
+        guard access.mailGrant(accountID: match.account.lowercased()) == .granted else {
+            throw MailAccessError.notGranted
+        }
+        let messageRows = try await stores.index.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT m.gmail_id, m.internal_date, m.from_name, m.from_addr
+                FROM message m
+                WHERE m.thread_pk=? AND m.vis=0 AND NOT EXISTS (
+                    SELECT 1 FROM message_label ml JOIN label l ON ml.label_pk=l.label_pk
+                    WHERE ml.msg_pk=m.msg_pk AND l.gmail_id='DRAFT'
+                )
+                ORDER BY m.internal_date DESC
+                """, arguments: [match.threadPK]).map { row in
+                    (id: row["gmail_id"] as String,
+                     date: row["internal_date"] as Int64,
+                     sender: (row["from_name"] as String?) ?? (row["from_addr"] as String?) ?? "Unknown sender")
+                }
+        }
+        let headerByID = Dictionary(uniqueKeysWithValues: messageRows.map { ($0.id, $0) })
+        let msgIDs = messageRows.map(\.id)
+        var records = try await loadThreadAttachments(account: match.account, messageIDs: msgIDs)
+        if records.isEmpty {
+            for messageID in msgIDs.prefix(4) {
+                let mailMsgID = MailMessageID(account: match.account, message: messageID)
+                let loader = self.conversationLoader
+                _ = try? await Self.withTimeout(seconds: 6) {
+                    try await loader.body(mailMsgID)
+                    return true
+                }
+            }
+            records = try await loadThreadAttachments(account: match.account, messageIDs: msgIDs)
+        }
+
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var usedNames = Set<String>()
+        var staged: [StagedMailAttachment] = []
+        let subject = String(match.subject.prefix(160))
+        for record in records {
+            guard staged.count < maxFiles else { break }
+            if let needle = filename, !record.filename.localizedCaseInsensitiveContains(needle) { continue }
+            guard let msgHeader = headerByID[record.messageID] else { continue }
+            let kind = MailAttachmentKind.of(name: record.filename, mimeType: record.effectiveMime)
+            guard !kind.isProgram else { continue }
+            let mailMsgID = MailMessageID(account: match.account, message: record.messageID)
+            let localURL: URL
+            if record.state == 1, !record.path.isEmpty, MailInlinePictures.isSafe(record.path) {
+                let candidate = stores.directories.attachments.appending(path: record.path)
+                if FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false)) {
+                    localURL = candidate
+                } else {
+                    localURL = try await attachmentFetcher.file(for: MailAttachmentID(message: mailMsgID, part: record.partID), deadline: 25)
+                }
+            } else {
+                localURL = try await attachmentFetcher.file(for: MailAttachmentID(message: mailMsgID, part: record.partID), deadline: 25)
+            }
+            let baseSafe = MailFileName.safe(record.filename)
+            let safeName = uniqueStagedFilename(baseSafe, used: &usedNames)
+            let destination = directory.appending(path: safeName)
+            if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            try FileManager.default.copyItem(at: localURL, to: destination)
+            let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path(percentEncoded: false))
+            let byteCount = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+            staged.append(StagedMailAttachment(
+                stagedName: safeName,
+                originalFilename: record.filename,
+                mimeType: record.effectiveMime,
+                bytes: byteCount,
+                subject: subject,
+                sender: String(msgHeader.sender.prefix(100)),
+                sent: Date(timeIntervalSince1970: Double(msgHeader.date) / 1000).ISO8601Format(),
+                selectionKey: resolved.key
+            ))
+        }
+        guard accounts == readAccounts else { throw MailAccessError.notGranted }
+        return staged
+    }
+
+    private func uniqueStagedFilename(_ candidate: String, used: inout Set<String>) -> String {
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.isEmpty ? "attachment" : trimmed
+        if used.insert(base.lowercased()).inserted { return base }
+        let ns = base as NSString
+        let ext = ns.pathExtension
+        let stem = ext.isEmpty ? base : ns.deletingPathExtension
+        for index in 2...100 {
+            let next = ext.isEmpty ? "\(stem)-\(index)" : "\(stem)-\(index).\(ext)"
+            if used.insert(next.lowercased()).inserted { return next }
+        }
+        let fallback = "\(UUID().uuidString)\(ext.isEmpty ? "" : ".\(ext)")"
+        used.insert(fallback.lowercased())
+        return fallback
     }
 
     func cachedFirstPage(_ scope: MailScope) -> MailListSnapshot? {

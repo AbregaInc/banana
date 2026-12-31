@@ -36,7 +36,89 @@ export type WorkspaceDocState = {
   batchId?: string | null;
   batchBaseRevision?: number | null;
   batchSlots?: WorkspaceBatchSlot[];
+  lastSavedSummary?: string | null;
+  savedActionIds?: string[];
 };
+
+const ACTION_KIND_LABELS: Record<string, [string, string]> = {
+  event: ['event', 'events'],
+  eventUpdate: ['event update', 'event updates'],
+  eventCancel: ['event cancellation', 'event cancellations'],
+  eventRsvp: ['RSVP', 'RSVPs'],
+  task: ['reminder', 'reminders'],
+  note: ['note', 'notes'],
+  meal: ['meal', 'meals'],
+  mailDraft: ['email draft', 'email drafts'],
+  mailTriage: ['email action', 'email actions'],
+};
+
+export function summarizeSavedActions(actions: ReadonlyArray<WorkspaceAction>): string {
+  if (!actions.length) return '';
+  const groups = new Map<string, WorkspaceAction[]>();
+  for (const action of actions) {
+    const key = String(action.kind ?? 'item');
+    const bucket = groups.get(key) ?? [];
+    bucket.push(action);
+    groups.set(key, bucket);
+  }
+  const parts: string[] = [];
+  for (const [kind, items] of groups) {
+    const [singular, plural] = ACTION_KIND_LABELS[kind] ?? [kind, `${kind}s`];
+    const label = items.length === 1 ? `1 ${singular}` : `${items.length} ${plural}`;
+    const titles = [...new Set(items.map((item) => (typeof item.title === 'string' ? item.title.trim() : '')).filter(Boolean))];
+    const days = [...new Set(items.map((item) => (typeof item.day === 'string' ? item.day.trim() : '')).filter(Boolean))].sort();
+    const details: string[] = [];
+    if (titles.length === 1) details.push(`"${titles[0]}"`);
+    else if (titles.length > 1) details.push(titles.slice(0, 3).map((t) => `"${t}"`).join(', ') + (titles.length > 3 ? ', …' : ''));
+    if (days.length === 1) details.push(days[0]);
+    else if (days.length > 1) details.push(`${days[0]} to ${days[days.length - 1]}`);
+    parts.push(details.length ? `${label} (${details.join(', ')})` : label);
+  }
+  return parts.join('; ');
+}
+
+export async function pruneSavedWorkspaceActions(
+  owner: WorkspaceOwner,
+  conversationId: ConversationId,
+  savedActionIds: ReadonlyArray<string>,
+  ctx: Context,
+): Promise<void> {
+  const idSet = new Set(savedActionIds.filter((id) => typeof id === 'string' && id.length > 0));
+  await owner.commit(async (tx) => {
+    const doc = await tx.doc(WorkspaceDoc, conversationId);
+    const existing = (Array.isArray(doc.actions) && doc.actions.length > 0 ? doc.actions : doc.action ? [doc.action] : []) as WorkspaceAction[];
+    if (!existing.length) return;
+    const savedItems: WorkspaceAction[] = [];
+    const remaining: JsonObject[] = [];
+    for (const item of existing) {
+      const id = typeof item.id === 'string' ? item.id : '';
+      if (item.saved === true || (id && idSet.has(id))) {
+        savedItems.push({ ...item, saved: true });
+      } else {
+        remaining.push(item as unknown as JsonObject);
+      }
+    }
+    if (!savedItems.length) return;
+    doc.revision = doc.revision + 1;
+    doc.actions = remaining;
+    doc.action = remaining[0] ?? null;
+    if (!remaining.length) {
+      doc.batchId = null;
+      doc.batchBaseRevision = null;
+      doc.batchSlots = [];
+      doc.operations = [];
+    } else if (Array.isArray(doc.batchSlots)) {
+      const remainingIds = new Set(remaining.map((item) => (item as { id?: unknown }).id));
+      doc.batchSlots = doc.batchSlots.filter((slot) => remainingIds.has((slot.action as { id?: unknown }).id));
+    }
+    doc.lastSavedSummary = summarizeSavedActions(savedItems);
+    const mergedSavedIds = new Set<string>(Array.isArray(doc.savedActionIds) ? doc.savedActionIds : []);
+    for (const item of savedItems) {
+      if (typeof item.id === 'string' && item.id) mergedSavedIds.add(item.id);
+    }
+    doc.savedActionIds = [...mergedSavedIds].slice(-200);
+  }, ctx);
+}
 
 type WorkspaceOwner = Pick<Harness, 'snapshot' | 'commit'>;
 
@@ -57,6 +139,7 @@ export async function updateWorkspace(
   operation: string,
   nativeTool: NativeToolInvoker,
   ctx: Context,
+  maxBatchActions = 4,
 ): Promise<WorkspaceAction | null> {
   const before = await owner.snapshot(WorkspaceDoc, conversationId, ctx);
   if (before?.operation === operation) return before.action as WorkspaceAction | null;
@@ -67,6 +150,50 @@ export async function updateWorkspace(
     }
   }
   const revision = before?.revision ?? 0;
+  if (fields.kind === 'markSaved') {
+    const rawIds = Array.isArray(fields.actionIds) ? fields.actionIds : [];
+    const idSet = new Set(rawIds.filter((id): id is string => typeof id === 'string' && id.length > 0));
+    if (idSet.size === 0) return (before?.action as WorkspaceAction | null) ?? null;
+    let updatedPrimary: WorkspaceAction | null = null;
+    await owner.commit(async (tx) => {
+      const doc = await tx.doc(WorkspaceDoc, conversationId);
+      const existing = (Array.isArray(doc.actions) && doc.actions.length > 0 ? doc.actions : doc.action ? [doc.action] : []) as WorkspaceAction[];
+      if (!existing.length) return;
+      let changed = false;
+      const nextActions = existing.map((item) => {
+        if (typeof item.id === 'string' && idSet.has(item.id) && item.saved !== true) {
+          changed = true;
+          return { ...item, saved: true } as unknown as JsonObject;
+        }
+        return item as unknown as JsonObject;
+      });
+      if (!changed) {
+        updatedPrimary = (nextActions[0] as WorkspaceAction | undefined) ?? null;
+        return;
+      }
+      doc.revision = doc.revision + 1;
+      doc.actions = nextActions;
+      doc.action = nextActions[0] ?? null;
+      if (Array.isArray(doc.batchSlots)) {
+        doc.batchSlots = doc.batchSlots.map((slot) => {
+          const slotId = (slot.action as { id?: unknown }).id;
+          if (typeof slotId === 'string' && idSet.has(slotId)) {
+            return { ...slot, action: { ...slot.action, saved: true } };
+          }
+          return slot;
+        });
+      }
+      const savedNow = (nextActions as WorkspaceAction[]).filter((item) => item.saved === true);
+      if (savedNow.length > 0) {
+        doc.lastSavedSummary = summarizeSavedActions(savedNow);
+      }
+      const mergedSavedIds = new Set<string>(Array.isArray(doc.savedActionIds) ? doc.savedActionIds : []);
+      for (const id of idSet) mergedSavedIds.add(id);
+      doc.savedActionIds = [...mergedSavedIds].slice(-200);
+      updatedPrimary = (nextActions[0] as WorkspaceAction | undefined) ?? null;
+    }, ctx);
+    return updatedPrimary;
+  }
   const batchId = typeof fields.batchId === 'string' && fields.batchId ? fields.batchId : null;
   const batchIndex = typeof fields.batchIndex === 'number' && Number.isInteger(fields.batchIndex) ? fields.batchIndex : 0;
   const inActiveBatch = Boolean(batchId && before?.batchId === batchId && before?.batchBaseRevision === fields.revision);
@@ -135,7 +262,7 @@ export async function updateWorkspace(
       const nextSlots = [...priorSlots, { index: batchIndex, operation, action: prepared as unknown as JsonObject }].sort(
         (a, b) => a.index - b.index,
       );
-      const bounded = nextSlots.slice(0, 4);
+      const bounded = nextSlots.slice(0, Math.max(1, maxBatchActions));
       doc.batchId = batchId;
       doc.batchBaseRevision = typeof expectedBasis === 'number' ? expectedBasis : doc.revision;
       doc.batchSlots = bounded;
@@ -143,6 +270,7 @@ export async function updateWorkspace(
       doc.action = doc.actions[0] ?? null;
       doc.operations = bounded.map((s) => s.operation);
       doc.operation = operation;
+      doc.lastSavedSummary = null;
       doc.revision = doc.revision + 1;
       return;
     }
@@ -155,6 +283,7 @@ export async function updateWorkspace(
     doc.actions = prepared ? [prepared as unknown as JsonObject] : [];
     doc.operation = operation;
     doc.operations = prepared ? [operation] : [];
+    doc.lastSavedSummary = null;
   }, ctx);
   return committedPrimary;
 }
@@ -181,6 +310,7 @@ export function workspaceExtension(
   mailAvailable = false,
   deferredTools?: ReadonlySet<string>,
   prepareDeviceMail?: (toolName: string, api: ToolExecutionApi, ctx: Context) => Promise<boolean>,
+  maxBatchActions = 4,
 ) {
   const names = new Set([
     'prepare_meal',
@@ -243,6 +373,7 @@ export function workspaceExtension(
           operation,
           nativeTool,
           ctx,
+          maxBatchActions,
         );
         return {
           output: [{ type: 'text', text: JSON.stringify({ action: brief(action), saved: false, instruction: 'The native workspace is the answer. Review and save there.' }) }],
@@ -280,14 +411,23 @@ export function workspaceExtension(
     sections: [
       section('app-workspace', async ({ read, conversationId }, ctx) => {
         const doc = await read.snapshot(WorkspaceDoc, conversationId, ctx);
-        const actions = Array.isArray(doc?.actions) && doc.actions.length > 0 ? doc.actions : doc?.action ? [doc.action] : [];
+        const actions = (Array.isArray(doc?.actions) && doc.actions.length > 0 ? doc.actions : doc?.action ? [doc.action] : []) as WorkspaceAction[];
+        const pending = actions.filter((item) => item.saved !== true);
+        const savedNow = actions.filter((item) => item.saved === true);
+        const savedLine =
+          savedNow.length > 0
+            ? `Already confirmed and saved by the user: ${summarizeSavedActions(savedNow)}.\n`
+            : doc?.lastSavedSummary
+              ? `Previously confirmed and saved by the user: ${doc.lastSavedSummary}.\n`
+              : '';
         const workspaceSummary =
-          actions.length > 1
-            ? JSON.stringify(actions.map((item) => brief(item as WorkspaceAction)))
-            : JSON.stringify(brief((actions[0] ?? null) as WorkspaceAction | null));
+          pending.length > 1
+            ? JSON.stringify(pending.map((item) => brief(item)))
+            : JSON.stringify(brief(pending[0] ?? null));
         return (
           `Revision ${doc?.revision ?? 0}\n` +
-          'Draft/confirmation tools open native review and never auto-save or auto-send; never claim saved/sent. When multiple drafts or confirmations are requested in one turn, emit all of them together (up to 4). Workspace: ' +
+          savedLine +
+          `Draft/confirmation tools open native review and never auto-save or auto-send; never claim unsaved drafts are saved/sent. When multiple drafts or confirmations are requested in one turn, emit all of them together (up to ${maxBatchActions}). Workspace: ` +
           workspaceSummary
         );
       }),

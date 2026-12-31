@@ -199,12 +199,33 @@ final class MailComposerAssistantCoordinator: ObservableObject {
     func showOvernightOutcome(
         session: MailSession,
         model: MailComposerModel,
-        fetchOvernightOutcome: OvernightOutcomeFetcher? = nil
+        fetchOvernightOutcome: OvernightOutcomeFetcher? = nil,
+        reply: ReplyRunner? = nil
     ) async {
         let context = model.assistantDraftContext
         if let aiKey, aiKey != currentKey(for: model) { clearAIResult() }
         guard session.composer === model, model.isReady, !model.isEditingDisabled, !model.isResolving,
               aiDisplay == nil, !thinking, !dismissedOvernight, context.receivedOvernight == nil else { return }
+        if let pending = session.navigation.pendingOvernightAnswer,
+           let reply,
+           pending.conversation == context.conversation,
+           pending.anchor == context.selectedMessageID {
+            session.navigation.pendingOvernightAnswer = nil
+            overnightRecord = pending.record
+            show(pending.run, instruction: nil, answers: nil, overnight: true, for: model)
+            aiOvernight = pending.conversation
+            PerformanceTelemetry.shared.feature(.mailComposer, outcome: "overnightAnswered")
+            startAssistant(
+                task: pending.task,
+                instruction: nil,
+                answers: pending.answersSummary,
+                fieldWords: nil,
+                session: session,
+                model: model,
+                reply: reply
+            )
+            return
+        }
         let review = model.assistantReview
         if let conversation = context.conversation {
             let live = session.source.liveMailSource

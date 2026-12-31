@@ -14,6 +14,7 @@ final class LocalModel: ObservableObject {
         let id: String
         let title: String
         let tier: MacInferenceTier?
+        let subscriptionProvider: SubscriptionCLIProvider?
         let totalBytes: Int64?
         let isDownloaded: Bool
     }
@@ -157,6 +158,10 @@ final class LocalModel: ObservableObject {
         )
     }
 
+    var selectedSubscriptionProvider: SubscriptionCLIProvider? {
+        LocalModelSelectionPolicy.subscriptionProvider(for: preferredChoiceID)
+    }
+
     var availableOptions: [ModelOption] {
         let hardware = Self.currentTier
         let eligible = MacInferenceTier.eligibleTiers(
@@ -168,6 +173,7 @@ final class LocalModel: ObservableObject {
                 id: LocalModelSelectionPolicy.automaticChoiceID,
                 title: "Automatic (\(hardware.title))",
                 tier: hardware,
+                subscriptionProvider: nil,
                 totalBytes: nil,
                 isDownloaded: false
             ),
@@ -179,14 +185,36 @@ final class LocalModel: ObservableObject {
                 id: candidate.rawValue,
                 title: candidate.title,
                 tier: candidate,
+                subscriptionProvider: nil,
                 totalBytes: loaded?.totalBytes,
                 isDownloaded: downloaded
+            ))
+        }
+        for provider in SubscriptionCLIProvider.allCases {
+            let installed = MacSubscriptionInference.shared.availability(for: provider).isAvailable
+            let modelName = MacSubscriptionInference.shared.resolvedModel(for: provider).displayName
+            let displayTitle: String
+            if !installed {
+                displayTitle = provider.title
+            } else if modelName.localizedCaseInsensitiveContains(provider.title) {
+                displayTitle = modelName
+            } else {
+                displayTitle = "\(provider.title) \(modelName)"
+            }
+            options.append(ModelOption(
+                id: provider.choiceID,
+                title: displayTitle,
+                tier: nil,
+                subscriptionProvider: provider,
+                totalBytes: nil,
+                isDownloaded: installed
             ))
         }
         options.append(ModelOption(
             id: LocalModelSelectionPolicy.appleChoiceID,
             title: "Apple Intelligence",
             tier: nil,
+            subscriptionProvider: nil,
             totalBytes: nil,
             isDownloaded: true
         ))
@@ -200,6 +228,9 @@ final class LocalModel: ObservableObject {
         onRemoveBeforeDelete()
         defaults.set(normalized, forKey: Self.preferredTierKey)
         preferredChoiceID = normalized
+        if LocalModelSelectionPolicy.subscriptionProvider(for: normalized) != nil {
+            MacSubscriptionInference.shared.refreshAvailability()
+        }
         let resolvedTier = LocalModelSelectionPolicy.resolve(
             choiceID: normalized,
             physicalBytes: ProcessInfo.processInfo.physicalMemory,
@@ -304,6 +335,9 @@ final class LocalModel: ObservableObject {
     }
 
     var statusLine: String {
+        if let provider = selectedSubscriptionProvider {
+            return MacSubscriptionInference.shared.statusLine(for: provider)
+        }
         guard let manifest else { return "Apple Intelligence · on this Mac" }
         let name = manifest.name
         switch state {

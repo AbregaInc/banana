@@ -18,9 +18,12 @@ struct AgentInputField: View {
     var talk: (() -> Void)? = nil
     var dictate: (() -> Void)? = nil
     @ObservedObject private var assistant = AssistantStore.shared
+    #if os(macOS)
+    @Environment(\.controlActiveState) private var controlActiveState
+    #endif
 
     #if os(macOS)
-    private let buttonSize: CGFloat = 32
+    private let buttonSize: CGFloat = 28
     private let iconSize: CGFloat = 24
     private let radius: CGFloat = 16
     #else
@@ -77,10 +80,17 @@ struct AgentInputField: View {
         }
         .padding(.vertical, DS.Space.xs)
         .background {
+            #if os(macOS)
+            let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
+            shape.fill(Color(nsColor: .controlBackgroundColor))
+                .overlay { shape.strokeBorder(borderColor, lineWidth: 1) }
+                .allowsHitTesting(false)
+            #else
             let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
             shape.fill(.regularMaterial)
                 .overlay { shape.strokeBorder(borderColor) }
                 .allowsHitTesting(false)
+            #endif
         }
     }
 
@@ -115,11 +125,23 @@ struct AgentInputField: View {
                     submit()
                 }
                 .disabled(context == .review && assistant.busy)
+                #if os(macOS)
+                .padding(.vertical, 5)
+                #else
                 .padding(.vertical, DS.Space.s)
+                #endif
                 .frame(minHeight: buttonSize)
                 .accessibilityIdentifier("\(context.identifier).input")
 
             #if BANANA_FEATURE_VOICE
+            #if os(macOS)
+            if let dictate, !assistant.busy, assistant.available {
+                VoiceActionButton(title: "Dictate", symbol: "mic", identifier: "voice.dictate",
+                                  quiet: true, target: buttonSize, action: dictate)
+                    .disabled(assistant.sending || assistant.changingConversation)
+                    .accessibilityHint("Insert speech into the draft without sending")
+            }
+            #else
             if let talk, text.isEmpty, !assistant.busy, assistant.available {
                 VoiceActionButton(title: "Talk to Banana", symbol: "waveform", identifier: "assistant.voice",
                                   target: buttonSize, action: talk)
@@ -133,6 +155,7 @@ struct AgentInputField: View {
                     .accessibilityHint("Insert speech into the draft without sending")
             }
             #endif
+            #endif
             if assistant.busy {
                 Button { Task { await assistant.stop() } } label: {
                     actionIcon("stop.fill", enabled: true)
@@ -140,7 +163,38 @@ struct AgentInputField: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Stop")
                 .accessibilityIdentifier("\(context.identifier).stop")
+                #if os(macOS)
+                .help("Stop generating")
+                #endif
             } else if showsSend {
+                #if os(macOS) && BANANA_FEATURE_VOICE
+                if !hasWords, let talk, assistant.available {
+                    Button(action: talk) {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.75))
+                            .frame(width: iconSize, height: iconSize)
+                            .background(Color.primary.opacity(0.08), in: .circle)
+                            .frame(width: buttonSize, height: buttonSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(assistant.sending || assistant.changingConversation)
+                    .help("Talk to Banana")
+                    .accessibilityLabel("Talk to Banana")
+                    .accessibilityHint("Start a conversation and send spoken questions")
+                    .accessibilityIdentifier("assistant.voice")
+                } else {
+                    Button(action: send) {
+                        actionIcon("arrow.up", enabled: canSend)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(context == .conversation ? "Send message" : "Ask Banana")
+                    .accessibilityIdentifier("\(context.identifier).send")
+                    .disabled(!canSend)
+                    .help(context == .conversation ? "Send message" : "Ask Banana")
+                }
+                #else
                 Button(action: send) {
                     actionIcon("arrow.up", enabled: canSend)
                 }
@@ -148,25 +202,43 @@ struct AgentInputField: View {
                 .accessibilityLabel(context == .conversation ? "Send message" : "Ask Banana")
                 .accessibilityIdentifier("\(context.identifier).send")
                 .disabled(!canSend)
+                #if os(macOS)
+                .help(context == .conversation ? "Send message" : "Ask Banana")
+                #endif
+                #endif
             }
         }
+        #if os(macOS)
+        .padding(.leading, 14)
+        .padding(.trailing, 5)
+        #else
         .padding(.leading, DS.Space.l)
         .padding(.trailing, DS.Space.xs)
+        #endif
     }
 
     private var borderColor: Color {
         #if os(macOS)
-        if focused.wrappedValue { return DS.Palette.accent.opacity(0.65) }
-        #endif
+        if focused.wrappedValue && controlActiveState == .key { return DS.Palette.accent.opacity(0.5) }
+        return Color.primary.opacity(0.12)
+        #else
         return DS.Palette.separator
+        #endif
     }
 
     private func actionIcon(_ symbol: String, enabled: Bool) -> some View {
         Image(systemName: symbol)
+            #if os(macOS)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(enabled ? DS.Palette.onAccent : Color.secondary)
+            .frame(width: iconSize, height: iconSize)
+            .background(enabled ? DS.Palette.accent : Color.primary.opacity(0.08), in: .circle)
+            #else
             .font(.callout.weight(.semibold))
             .foregroundStyle(enabled ? DS.Palette.onAccent : DS.Palette.quietText)
             .frame(width: iconSize, height: iconSize)
             .background(enabled ? DS.Palette.accent : DS.Palette.selection, in: .circle)
+            #endif
             .frame(width: buttonSize, height: buttonSize)
             .contentShape(Rectangle())
     }
@@ -208,10 +280,16 @@ struct AgentRecentQuestions: View {
             } label: {
                 HStack(spacing: DS.Space.m) {
                     IconTile(systemImage: "clock.arrow.circlepath", tint: DS.Palette.accent)
-                    Text(conversation.title).lineLimit(1)
+                    Text(conversation.title)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    RowChevron()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .tint(.primary)
+            .buttonStyle(.plain)
             .accessibilityIdentifier("agent.recent.\(conversation.id)")
         }
     }

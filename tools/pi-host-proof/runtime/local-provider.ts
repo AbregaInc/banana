@@ -1,7 +1,7 @@
 import type { Api, Model } from '@earendil-works/pi-ai';
 import { nativeModelProvider, nativeRequest, requestNativeGeneration } from './apple-provider.ts';
 import { deviceOnlyMailTools, routeGeneration } from './capability-routing.ts';
-import { guardrailedGeneration } from './guardrails.ts';
+import { frontierGeneration, guardrailedGeneration } from './guardrails.ts';
 import type { NativeGenerateFn, NativeModelRequest } from './types.ts';
 
 export interface LocalModelConfiguration {
@@ -10,6 +10,7 @@ export interface LocalModelConfiguration {
   contextWindow: number;
   maxTokens: number;
   directToolUse?: boolean;
+  frontier?: boolean;
 }
 
 export function macLocalProvider(
@@ -19,7 +20,12 @@ export function macLocalProvider(
   options?: { allowPeerMail?: boolean },
 ) {
   const allowPeerMail = options?.allowPeerMail === true;
-  const runGeneration = configuration.directToolUse === true ? guardrailedGeneration : routeGeneration;
+  const runGeneration =
+    configuration.frontier === true
+      ? frontierGeneration
+      : configuration.directToolUse === true
+        ? guardrailedGeneration
+        : routeGeneration;
   const model: Model<Api> = {
     id: configuration.modelId,
     name: configuration.name,
@@ -70,6 +76,7 @@ export function macLocalProvider(
       ...nativeRequest(context, options, true),
       backend: 'mac-local',
       modelId: model.id,
+      ...(configuration.frontier === true ? { frontier: true } : {}),
       ...(pairedRecipient ? { sessionId: options.sessionId } : {}),
     }),
   });

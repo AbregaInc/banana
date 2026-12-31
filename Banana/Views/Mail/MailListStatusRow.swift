@@ -48,7 +48,12 @@ struct MailListStatusRow: View {
                 ProgressView()
                     .accessibilityLabel("Loading more mail")
             case .end:
-                ending(backfillLine ?? "No more", spoken: backfillLine ?? "No more mail")
+                if let backfillLine {
+                    ending(backfillLine, spoken: backfillLine)
+                } else {
+                    Color.clear
+                        .accessibilityHidden(true)
+                }
             case .failed:
                 HStack(spacing: DS.Space.s) {
                     Text("Couldn’t load").foregroundStyle(.secondary)

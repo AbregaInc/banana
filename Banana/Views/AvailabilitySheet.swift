@@ -45,7 +45,7 @@ struct AvailabilityControls {
                 Text(DS.duration(minutes: Double($0))).tag(TimeInterval($0 * 60))
             }
         }
-        .tint(.primary)
+        .tint(.secondary)
     }
 
     var days: some View {
@@ -54,7 +54,7 @@ struct AvailabilityControls {
                 Text(BookingText.horizon($0)).tag($0)
             }
         }
-        .tint(.primary)
+        .tint(.secondary)
     }
 
     var weekends: some View {
@@ -69,14 +69,14 @@ struct AvailabilityControls {
                 Text(BookingText.buffer($0)).tag(TimeInterval($0 * 60))
             }
         }
-        .tint(.primary)
+        .tint(.secondary)
     }
 
     private func clock(_ label: LocalizedStringKey, value: Binding<Int>, choices: [Int]) -> some View {
         Picker(label, selection: value) {
             ForEach(choices, id: \.self) { Text(Self.clockLabel($0)).tag($0) }
         }
-        .tint(.primary)
+        .tint(.secondary)
     }
 
     static func clockLabel(_ minutes: Int) -> String {
@@ -145,6 +145,45 @@ struct AvailabilitySheet: View {
     var body: some View {
         let controls = AvailabilityControls(request: $request)
         let preview = AvailabilityPreview(controls: controls, occurrences: store.occurrences)
+        #if os(macOS)
+        VStack(spacing: 0) {
+            MacSheetHeader("Share Availability")
+            Form {
+                if booking.isAvailable, booking.shareURL != nil {
+                    Section {
+                        LabeledContent("Booking link") {
+                            CopyBookingLinkButton(label: "Copy Link")
+                                .buttonStyle(.secondarySmall)
+                        }
+                    }
+                }
+                Section {
+                    controls.length
+                    controls.days
+                    controls.weekends
+                }
+                Section("Hours") { controls.hours }
+                Section("Preview") { preview }
+            }
+            .editingFormStyle()
+            MacSheetFooter {
+                Button("Done") {
+                    if let close { close() } else { dismiss() }
+                }
+                .buttonStyle(.secondary)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("sheet.cancel")
+                Button(copied ? "Copied" : "Copy Times") { copy(preview) }
+                    .buttonStyle(.primary)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(preview.slots.isEmpty)
+                    .accessibilityIdentifier("availability.copy")
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(minWidth: 460, idealWidth: 480, maxWidth: .infinity,
+               minHeight: 580, idealHeight: 680, maxHeight: .infinity)
+        #else
         NavigationStack {
             Form {
                 if booking.isAvailable, booking.shareURL != nil {
@@ -158,31 +197,26 @@ struct AvailabilitySheet: View {
                 Section("Hours") { controls.hours }
                 Section("Preview") {
                     preview
-                    #if os(iOS)
-                    shareActions(preview)
-                    #endif
                 }
             }
             .editingFormStyle()
+            .safeAreaInset(edge: .bottom) {
+                shareActions(preview)
+                    .frame(maxWidth: LayoutClass.readableWidth)
+                    .padding(.horizontal, DS.Space.l)
+                    .padding(.vertical, DS.Space.m)
+                    .frame(maxWidth: .infinity)
+                    .background(.bar)
+            }
             .navigationTitle("Share availability")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 SheetCancel {
                     if let close { close() } else { dismiss() }
                 }
-                #if os(macOS)
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(copied ? "Copied" : "Copy") { copy(preview) }
-                        .sheetConfirm()
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(preview.slots.isEmpty)
-                        .accessibilityIdentifier("availability.copy")
-                }
-                #endif
             }
         }
-        #if os(macOS)
-        .frame(minWidth: 460, idealWidth: 500, minHeight: 560, idealHeight: 620)
+        .ipadPageSheet()
         #endif
     }
 
@@ -196,16 +230,34 @@ struct AvailabilitySheet: View {
                 copy(preview)
             } label: {
                 Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .frame(maxWidth: .infinity)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.white)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(
+                        DS.FilledControl.action.background.opacity(preview.slots.isEmpty ? 0.35 : 1),
+                        in: Capsule()
+                    )
+                    .contentShape(Capsule())
             }
-            .buttonStyle(.primary)
+            .buttonStyle(.plain)
             .disabled(preview.slots.isEmpty)
             .accessibilityIdentifier("availability.copy")
             ShareLink(item: preview.text) {
                 Label("Share", systemImage: "square.and.arrow.up")
-                    .frame(maxWidth: .infinity)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(preview.slots.isEmpty ? Color.secondary : Color.primary)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(
+                        Color(uiColor: .secondarySystemGroupedBackground),
+                        in: Capsule()
+                    )
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                    }
+                    .contentShape(Capsule())
             }
-            .buttonStyle(.secondary)
+            .buttonStyle(.plain)
             .disabled(preview.slots.isEmpty)
             .accessibilityIdentifier("availability.share")
         }
@@ -252,58 +304,141 @@ struct MacAvailabilityPanel: View {
     @ObservedObject private var nav = MacNavigator.shared
 
     @StoredAvailability private var request: AvailabilityRequest
+    @State private var closeHovered = false
 
     var body: some View {
         let controls = AvailabilityControls(request: $request)
         let preview = AvailabilityPreview(controls: controls, occurrences: store.occurrences)
         VStack(spacing: 0) {
             HStack {
-                Text("Share availability").font(.headline)
+                Text("Share Availability")
+                    .font(.system(size: 13.5, weight: .semibold))
                 Spacer()
                 Button { nav.setPanel(nil) } label: {
                     Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(closeHovered ? .primary : .secondary)
+                        .frame(width: 24, height: 24)
+                        .background(
+                            closeHovered ? Color.primary.opacity(0.08) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                        .contentShape(Rectangle())
                 }
-                .iconButton()
-                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .onHover { closeHovered = $0 }
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Close")
                 .help("Close (Esc)")
             }
-            .padding(DS.Space.l)
+            .padding(.horizontal, DS.Space.l)
+            .frame(height: 44)
 
             Divider()
+
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.l) {
                     if booking.isAvailable, booking.shareURL != nil {
-                        CopyBookingLinkButton().buttonStyle(.secondary)
+                        HStack {
+                            Text("Booking link")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: DS.Space.s)
+                            CopyBookingLinkButton(label: "Copy Link")
+                                .buttonStyle(.secondarySmall)
+                        }
                     }
-                    Form {
-                        controls.length
-                        controls.days
-                        controls.hours
-                        controls.weekends
+
+                    VStack(spacing: DS.Space.s + 2) {
+                        panelRow("Meeting length") {
+                            controls.length.labelsHidden().frame(width: 132, alignment: .trailing)
+                        }
+                        panelRow("Look ahead") {
+                            controls.days.labelsHidden().frame(width: 132, alignment: .trailing)
+                        }
+                        panelRow("Include weekends") {
+                            Toggle("Include weekends", isOn: $request.includeWeekends)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                                .tint(DS.Palette.accent)
+                        }
+                        Divider().padding(.vertical, 2)
+                        panelRow("From") {
+                            Picker("From", selection: $request.dayStartMinutes) {
+                                ForEach(AvailabilityPreferences.dayStartMinutesOptions, id: \.self) {
+                                    Text(AvailabilityControls.clockLabel($0)).tag($0)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 132, alignment: .trailing)
+                        }
+                        panelRow("Until") {
+                            Picker("Until", selection: $request.dayEndMinutes) {
+                                ForEach(AvailabilityPreferences.dayEndMinutesOptions, id: \.self) {
+                                    Text(AvailabilityControls.clockLabel($0)).tag($0)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 132, alignment: .trailing)
+                        }
+                        panelRow("Gap around meetings") {
+                            Picker("Gap around meetings", selection: $request.buffer) {
+                                ForEach(AvailabilityPreferences.bufferOptions, id: \.self) {
+                                    Text(BookingText.buffer($0)).tag(TimeInterval($0 * 60))
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 132, alignment: .trailing)
+                        }
                     }
-                    .formStyle(.columns)
-                    .formControls()
+
                     Divider()
-                    preview
+
+                    VStack(alignment: .leading, spacing: DS.Space.s) {
+                        Text("Preview")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        preview
+                            .padding(DS.Space.m)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                Color.primary.opacity(0.04),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                            }
+                    }
                 }
                 .padding(DS.Space.l)
             }
-            Divider()
-            Button("Copy times") {
-                if preview.copy() { ToastCenter.shared.notify("Times copied to clipboard") }
+
+            MacSheetFooter {
+                Button("Copy Times") {
+                    if preview.copy() { ToastCenter.shared.notify("Times copied to clipboard") }
+                }
+                .buttonStyle(.primary)
+                .keyboardShortcut("c", modifiers: .command)
+                .disabled(preview.slots.isEmpty)
+                .accessibilityIdentifier("availability.copy")
+                .help("Copy Times (⌘C)")
             }
-            .buttonStyle(.primary)
-            .keyboardShortcut("c", modifiers: .command)
-            .disabled(preview.slots.isEmpty)
-            .accessibilityIdentifier("availability.copy")
-            .help("Copy times (⌘C)")
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(DS.Space.l)
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onChange(of: preview.slots, initial: true) { _, slots in nav.offeredSlots = slots }
+    }
+
+    private func panelRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(spacing: DS.Space.s) {
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(.primary)
+            Spacer(minLength: DS.Space.s)
+            control()
+        }
+        .frame(minHeight: 24)
     }
 }
 #endif

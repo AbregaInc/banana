@@ -229,10 +229,22 @@ final class GoogleCalendarService: ObservableObject {
     }
 
     private func loadCalendarsIfStale() async {
-        if GoogleEventSync.calendarListIsStale(loadedAt: calendarsLoadedAt, isEmpty: calendars.isEmpty,
-                                               someUnreadable: !accountsWithUnreadableCalendars.isEmpty,
-                                               now: Date(), lifetime: Self.calendarListLifetime) {
+        guard GoogleEventSync.calendarListIsStale(loadedAt: calendarsLoadedAt, isEmpty: calendars.isEmpty,
+                                                  someUnreadable: !accountsWithUnreadableCalendars.isEmpty,
+                                                  now: Date(), lifetime: Self.calendarListLifetime) else {
+            return
+        }
+        if calendars.isEmpty {
             try? await loadCalendars()
+        } else {
+            refreshCalendarsInBackground()
+        }
+    }
+
+    private func refreshCalendarsInBackground() {
+        guard calendarListTask == nil else { return }
+        Task { @MainActor [weak self] in
+            try? await self?.loadCalendars()
         }
     }
 
@@ -260,6 +272,7 @@ final class GoogleCalendarService: ObservableObject {
     private var tokenCache: [String: GoogleTokenMinter.MintedToken] = [:]
     private(set) var restorationFinished = false
     private var restorationTask: Task<Void, Never>?
+    private var calendarListTask: Task<Void, Error>?
 
     var isConfigured: Bool { clientID != nil }
 
@@ -328,6 +341,12 @@ final class GoogleCalendarService: ObservableObject {
             linkedAccounts = Self.rememberedLinkedAccounts()
             heldAccounts = Self.storedAccounts()
             joinAccounts()
+            if !accounts.isEmpty {
+                let cached = GoogleCalendarListDiskCache.load(forAccountIDs: Set(accounts.map(\.id)))
+                if !cached.isEmpty {
+                    calendars = cached
+                }
+            }
         }
         observeAccountHint()
         Task { @MainActor [weak self] in
@@ -565,6 +584,7 @@ final class GoogleCalendarService: ObservableObject {
         }
         #endif
         GoogleAccountStore.removeAll()
+        GoogleCalendarListDiskCache.clear()
         UserDefaults.standard.removeObject(forKey: Self.linkedAccountsKey)
         linkedAccounts = []
         heldAccounts = []
@@ -1232,6 +1252,7 @@ final class GoogleCalendarService: ObservableObject {
     }
 
     private func readAuthorization(calendar: GoogleCalendar) async throws -> GoogleCalendarReadAuthorization {
+        await ensureCloudCalendarAccess(for: [calendar.accountEmail])
         if let context = FeatureAccessStore.shared.calendarReadContext {
             return .cloud(email: calendar.accountEmail, context: context)
         }
@@ -1288,14 +1309,42 @@ final class GoogleCalendarService: ObservableObject {
                                window: (start: Date, end: Date),
                                dirtyCalendarIDs: Set<String> = []) async -> [String: Result<SyncOutcome, Error>] {
         var results: [String: Result<SyncOutcome, Error>] = [:]
+        var uniqueByAccount: [String: GoogleCalendar] = [:]
+        for calendar in calendars {
+            let key = calendar.accountEmail.lowercased()
+            if uniqueByAccount[key] == nil {
+                uniqueByAccount[key] = calendar
+            }
+        }
+        await ensureCloudCalendarAccess(for: Array(uniqueByAccount.keys))
         let readContext = FeatureAccessStore.shared.calendarReadContext
+        var authByAccount: [String: Result<GoogleCalendarReadAuthorization, Error>] = [:]
+        await withTaskGroup(of: (String, Result<GoogleCalendarReadAuthorization, Error>).self) { group in
+            for (accountKey, sampleCalendar) in uniqueByAccount {
+                group.addTask { @MainActor [weak self] in
+                    guard let self else {
+                        return (accountKey, .failure(GoogleCalendarError.notConnected))
+                    }
+                    do {
+                        return (accountKey, .success(try await self.readAuthorization(calendar: sampleCalendar)))
+                    } catch {
+                        return (accountKey, .failure(error))
+                    }
+                }
+            }
+            for await (accountKey, result) in group {
+                authByAccount[accountKey] = result
+            }
+        }
         var requests: [(id: String, authorization: GoogleCalendarReadAuthorization, previous: GoogleEventSync.Snapshot?, forceRead: Bool)] = []
         for calendar in calendars {
-            do {
-                requests.append((calendar.id, try await readAuthorization(calendar: calendar),
-                                 eventCache[calendar.id], dirtyCalendarIDs.contains(calendar.id)))
-            } catch {
+            switch authByAccount[calendar.accountEmail.lowercased()] {
+            case .success(let auth):
+                requests.append((calendar.id, auth, eventCache[calendar.id], dirtyCalendarIDs.contains(calendar.id)))
+            case .failure(let error):
                 results[calendar.id] = .failure(error)
+            case nil:
+                results[calendar.id] = .failure(GoogleCalendarError.notConnected)
             }
         }
         let now = Date()
@@ -2369,6 +2418,10 @@ final class GoogleCalendarService: ObservableObject {
         #if !BANANA_PUBLIC
         cancelVoicePurge(accounts: accounts.map(\.email))
         #endif
+        if !calendars.isEmpty {
+            refreshCalendarsInBackground()
+            return
+        }
         do {
             try await loadCalendars()
         } catch {
@@ -2506,32 +2559,77 @@ final class GoogleCalendarService: ObservableObject {
     #endif
 
     private func loadCalendars() async throws {
+        if let existing = calendarListTask {
+            try await existing.value
+            return
+        }
+        let task = Task<Void, Error> { @MainActor [weak self] in
+            guard let self else { return }
+            try await self.performLoadCalendars()
+        }
+        calendarListTask = task
+        defer { calendarListTask = nil }
+        try await task.value
+    }
+
+    private func performLoadCalendars() async throws {
         #if DEBUG
         if SmartScheduleStore.isStoreCapture { return }
         #endif
         guard !accounts.isEmpty else {
             calendars = []
             eventCache = [:]
-            Task.detached(priority: .utility) { GoogleEventDiskCache.prune(keeping: []) }
+            Task.detached(priority: .utility) {
+                GoogleCalendarListDiskCache.clear()
+                GoogleEventDiskCache.prune(keeping: [])
+            }
             return
         }
         await ensureCloudCalendarAccess(for: accounts.map(\.id))
         let readContext = FeatureAccessStore.shared.calendarReadContext
+        let snapshotAccounts = accounts
+        var resultsByAccount: [String: Result<[GoogleCalendar], Error>] = [:]
+        await withTaskGroup(of: (String, Result<[GoogleCalendar], Error>).self) { group in
+            for account in snapshotAccounts {
+                group.addTask { @MainActor [weak self] in
+                    guard let self else {
+                        return (account.id, .failure(GoogleCalendarError.notConnected))
+                    }
+                    do {
+                        let loaded = try await self.calendars(for: account)
+                        return (account.id, .success(loaded))
+                    } catch {
+                        return (account.id, .failure(error))
+                    }
+                }
+            }
+            for await (accountID, result) in group {
+                resultsByAccount[accountID] = result
+            }
+        }
         var merged: [GoogleCalendar] = []
         var failures: [String] = []
         var unreadable: Set<String> = []
-        for account in accounts {
-            do {
-                let loaded = try await calendars(for: account)
+        for account in snapshotAccounts {
+            switch resultsByAccount[account.id] {
+            case .success(let loaded):
                 Self.log.notice("[google] \(account.email, privacy: .public): loaded \(loaded.count, privacy: .public) calendar(s)")
                 let previously = calendars.filter { $0.accountEmail.lowercased() == account.id }
                 if loaded.isEmpty, !previously.isEmpty {
-                    throw GoogleCalendarError.malformedResponse
+                    let error = GoogleCalendarError.malformedResponse
+                    Self.log.error("[google] \(account.email, privacy: .public): calendar load FAILED — \(String(describing: error), privacy: .public)")
+                    failures.append("\(account.email): \(Self.friendlyMessage(for: error))")
+                    unreadable.insert(account.id)
+                    merged += previously
+                } else {
+                    merged += loaded
                 }
-                merged += loaded
-            } catch {
+            case .failure(let error):
                 Self.log.error("[google] \(account.email, privacy: .public): calendar load FAILED — \(String(describing: error), privacy: .public)")
                 failures.append("\(account.email): \(Self.friendlyMessage(for: error))")
+                unreadable.insert(account.id)
+                merged += calendars.filter { $0.accountEmail.lowercased() == account.id }
+            case nil:
                 unreadable.insert(account.id)
                 merged += calendars.filter { $0.accountEmail.lowercased() == account.id }
             }
@@ -2549,7 +2647,14 @@ final class GoogleCalendarService: ObservableObject {
                 PlaybackDiagnostics.shared.log("calendars", "owner role but not this account's own (no primary flag, data owner absent or someone else): \(PlaybackDiagnostics.personal(unowned.joined(separator: ", ")))")
             }
         }
-        calendars = merged.sorted(by: GoogleCalendar.displayOrder)
+        let sorted = merged.sorted(by: GoogleCalendar.displayOrder)
+        if sorted != calendars {
+            calendars = sorted
+        }
+        if !sorted.isEmpty {
+            let toPersist = sorted
+            Task.detached(priority: .utility) { GoogleCalendarListDiskCache.save(toPersist) }
+        }
         if !failures.isEmpty, merged.isEmpty {
             lastError = failures.joined(separator: "; ")
         }

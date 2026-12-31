@@ -12,7 +12,7 @@ if [ "$enabled" != YES ]; then
     exit 0
 fi
 case "${TARGET_NAME:-}:${CONFIGURATION:-}:${ACTION:-build}" in
-    BananaMacDirect:Debug:build|BananaMacLocalBeta:Debug:build) ;;
+    BananaMacDirect:Debug:build|BananaMacLocalBeta:Debug:build|BananaMacBeta:Debug:build|BananaMacBeta:Release:build) ;;
     BananaMacBeta:TestFlight:build|BananaMacBeta:TestFlight:install)
         python3 "$SRCROOT/tools/modules/modules.py" testflight-target BananaMacBeta ;;
     BananaMacBetaDirect:Release:build|BananaMacBetaDirect:Release:install)

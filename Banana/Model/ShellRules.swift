@@ -1,7 +1,7 @@
 import Foundation
 
 enum ShellPage: String, CaseIterable, Identifiable, Sendable {
-    case plan, mail, body, notes, library, review, settings
+    case plan, mail, workouts, food, notes, library, review, settings
     var id: String { rawValue }
 
     var title: String {
@@ -13,7 +13,8 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
             #else
             "Mail"
             #endif
-        case .body: "Body"
+        case .workouts: "Workouts"
+        case .food: "Food"
         case .notes: "Notes"
         case .library: "Library"
         case .review: "Review"
@@ -24,8 +25,14 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
     var symbol: String {
         switch self {
         case .plan: AppSection.plan.outlineSymbol
-        case .mail: AppSection.mail.outlineSymbol
-        case .body: BodyPage.symbol.replacingOccurrences(of: ".fill", with: "")
+        case .mail:
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            FeatureAccessStore.network.allows("whatsapp") ? "bubble.left.and.bubble.right" : AppSection.mail.outlineSymbol
+            #else
+            AppSection.mail.outlineSymbol
+            #endif
+        case .workouts: AppSection.workouts.outlineSymbol
+        case .food: AppSection.nutrition.outlineSymbol
         case .notes: AppSection.notes.outlineSymbol
         case .library: AppSection.library.outlineSymbol
         case .review: AppSection.review.outlineSymbol
@@ -41,7 +48,8 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
         switch section {
         case .plan: .plan
         case .mail: .mail
-        case .workouts, .nutrition: .body
+        case .workouts: .workouts
+        case .nutrition: .food
         case .notes: .notes
         case .library: .library
         case .review, .sleep, .trends: .review
@@ -62,7 +70,8 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
     static func listed(_ on: Modules) -> [ShellPage] {
         var pages: [ShellPage] = [.plan]
         if on.mail { pages.append(.mail) }
-        if on.workouts || on.food { pages.append(.body) }
+        if on.workouts { pages.append(.workouts) }
+        if on.food { pages.append(.food) }
         if on.notes { pages.append(.notes) }
         if on.library { pages.append(.library) }
         if on.review { pages.append(.review) }
@@ -682,9 +691,9 @@ enum ShellBadge {
     static func count(_ page: ShellPage, _ counts: ActionItems.Counts, mail: Int = 0) -> Int {
         switch page {
         case .plan: counts.plan
-        case .body: counts.nutrition
+        case .food: counts.nutrition
         case .mail: mail
-        case .notes, .library, .review, .settings: 0
+        case .workouts, .notes, .library, .review, .settings: 0
         }
     }
 

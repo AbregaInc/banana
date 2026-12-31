@@ -123,7 +123,11 @@ struct RootView: View {
             } else if ProcessInfo.processInfo.arguments.contains("--widgets") {
                 WidgetGalleryView()
             } else if ProcessInfo.processInfo.arguments.contains("--availability") {
-                AvailabilitySheet()
+                Color(uiColor: .systemGroupedBackground)
+                    .ignoresSafeArea()
+                    .sheet(isPresented: .constant(true)) {
+                        AvailabilitySheet()
+                    }
             } else if ProcessInfo.processInfo.arguments.contains("--now-playing") {
                 #if BANANA_MODULE_PODCASTS
                 NowPlayingPreviewHost()
@@ -131,7 +135,11 @@ struct RootView: View {
             } else if ProcessInfo.processInfo.arguments.contains("--weather-detail") {
                 WeatherDetailView(focus: Calendar.current.date(bySettingHour: 14, minute: 0, second: 0, of: Date()) ?? Date())
             } else if ProcessInfo.processInfo.arguments.contains("--event-detail") {
-                EventDetailView(meeting: .detailPreview)
+                Color(uiColor: .systemGroupedBackground)
+                    .ignoresSafeArea()
+                    .sheet(isPresented: .constant(true)) {
+                        EventDetailView(meeting: .detailPreview)
+                    }
             } else if ProcessInfo.processInfo.arguments.contains("--event-editor") {
                 let invitation = ProcessInfo.processInfo.arguments.contains("--event-editor-invite")
                 EventEditorPreviewHost(event: GoogleCalendarEvent.preview(
@@ -567,7 +575,8 @@ struct RootView: View {
         switch page {
         case .plan: shell.state.tab = .plan
         case .mail: shell.state.tab = .mail
-        case .body: shell.state.tab = bodyShowing
+        case .workouts: shell.state.tab = .workouts
+        case .food: shell.state.tab = .nutrition
         case .notes: shell.state.tab = .notes
         case .library: shell.state.tab = .library
         case .review: PageChrome.shared.review = shell.state.tab.tabBarHome
@@ -575,51 +584,23 @@ struct RootView: View {
         }
     }
 
-    private var sidebarBodyPages: [BodyPage] {
-        BodyPage.choices(wide: true, with: modules.effectiveChoice)
-    }
-
-    private var sidebarBodyCurrent: BodyPage? {
-        currentShellPage == .body ? BodyPage(section: shell.state.tab, nutritionSection: nil, wide: true) : nil
-    }
-
-    private func openSidebarBody(_ page: BodyPage) {
-        shell.state.tab = page.section
-    }
-
     private var tabSelection: Binding<ShellTab> {
         Binding(
             get: {
                 let tab = shell.state.tab.shown(with: modules.effectiveChoice)
                 let home = showsSidebarSections ? tab.sidebarHome : tab.tabBarHome
-                return addOpensList && BodyPage.holds(home) ? .body : .section(home)
+                return .section(home)
             },
             set: {
                 switch $0 {
                 case .section(.settings) where !showsSidebarSections: openShellPage(.settings)
                 case .section(let section): shell.state.tab = section
-                case .body: shell.state.tab = bodyShowing
                 }
             })
     }
 
     private var addOpensList: Bool { !showsSidebarSections }
 
-    private var bodyShowing: AppSection {
-        if !modules.includes(.workouts) { return .nutrition }
-        if !modules.includes(.food) { return .workouts }
-        let open = shell.state.tab.tabBarHome
-        return BodyPage.holds(open) ? open : lastBody
-    }
-
-    private var bodyLabel: (title: String, symbol: String) {
-        switch (modules.includes(.workouts), modules.includes(.food)) {
-        case (true, false): (AppSection.workouts.title, AppSection.workouts.symbol)
-        case (false, true): (AppSection.nutrition.title, AppSection.nutrition.symbol)
-        default: (BodyPage.title, BodyPage.symbol)
-        }
-    }
-    @State private var lastBody = AppSection.workouts
     @AppStorage(ShellRailVisibility.key) private var railShown = true
     @State private var panelFit = PlanPanelLayout.inline
     @State private var planInspectorWidth = ShellLayout.inspectorColumn
@@ -638,14 +619,12 @@ struct RootView: View {
         HStack(spacing: 0) {
             if !bottomBarShell, railShown, planRailPeek == nil {
                 ShellSidebar(pages: shellPages, current: currentShellPage, open: openShellPage,
-                             bodyPages: sidebarBodyPages, bodyCurrent: sidebarBodyCurrent, openBody: openSidebarBody,
                              allowsPlanPin: true)
                     .background(.regularMaterial)
                     .overlay(alignment: .trailing) { Divider() }
                     .transition(.move(edge: .leading))
             }
             browseTabs
-                .environment(\.bodySidebarVisible, !bottomBarShell && railShown && currentShellPage == .body && sidebarBodyPages.count > 1)
                 .modifier(VerticalBarShellReader())
         }
         .environment(\.planRailPeek, planRailPeek)
@@ -691,52 +670,25 @@ struct RootView: View {
                 .badge(badges.mailInbox)
             }
             #endif
-            #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_FOOD
-            if addOpensList, BodyPage.isShown(with: modules.effectiveChoice) {
-                Tab(bodyLabel.title, systemImage: bodyLabel.symbol, value: ShellTab.body) {
-                    Group {
-                        #if BANANA_MODULE_WORKOUTS && BANANA_MODULE_FOOD
-                        if bodyShowing == .nutrition {
-                            NutritionSection()
-                                .measuresLayoutClass()
-                                .toastHost()
-                        } else {
-                            WorkoutsSection(path: $shell.state.workouts)
-                                .measuresLayoutClass()
-                                .toastHost()
-                        }
-                        #elseif BANANA_MODULE_FOOD
-                        NutritionSection().measuresLayoutClass().toastHost()
-                        #else
-                        WorkoutsSection(path: $shell.state.workouts).measuresLayoutClass().toastHost()
-                        #endif
-                    }
-                    .shellPage(bottomBar: bottomBarShell).erasedTab()
+            #if BANANA_MODULE_WORKOUTS
+            if modules.includes(.workouts) {
+                Tab(AppSection.workouts.title, systemImage: AppSection.workouts.symbol, value: ShellTab.section(.workouts)) {
+                    WorkoutsSection(path: $shell.state.workouts)
+                        .measuresLayoutClass()
+                        .toastHost()
+                        .shellPage(bottomBar: bottomBarShell).erasedTab()
+                }
+            }
+            #endif
+            #if BANANA_MODULE_FOOD
+            if modules.includes(.food) {
+                Tab(AppSection.nutrition.title, systemImage: AppSection.nutrition.symbol, value: ShellTab.section(.nutrition)) {
+                    NutritionSection()
+                        .measuresLayoutClass()
+                        .toastHost()
+                        .shellPage(bottomBar: bottomBarShell).erasedTab()
                 }
                 .badge(badges.counts.nutrition)
-                .accessibilityIdentifier("tab.body")
-            } else if !addOpensList {
-                #if BANANA_MODULE_WORKOUTS
-                if modules.includes(.workouts) {
-                    Tab(AppSection.workouts.title, systemImage: AppSection.workouts.symbol, value: ShellTab.section(.workouts)) {
-                        WorkoutsSection(path: $shell.state.workouts)
-                            .measuresLayoutClass()
-                            .toastHost()
-                            .shellPage(bottomBar: bottomBarShell).erasedTab()
-                    }
-                }
-                #endif
-                #if BANANA_MODULE_FOOD
-                if modules.includes(.food) {
-                    Tab(AppSection.nutrition.title, systemImage: AppSection.nutrition.symbol, value: ShellTab.section(.nutrition)) {
-                        NutritionSection()
-                            .measuresLayoutClass()
-                            .toastHost()
-                            .shellPage(bottomBar: bottomBarShell).erasedTab()
-                    }
-                    .badge(badges.counts.nutrition)
-                }
-                #endif
             }
             #endif
             #if BANANA_MODULE_NOTES
@@ -803,9 +755,6 @@ struct RootView: View {
         tabs
         .environment(\.addOpensList, addOpensList)
         .environment(\.shellPages, shellPages)
-        .onChange(of: shell.state.tab) { _, tab in
-            if BodyPage.holds(tab.tabBarHome), tab.tabBarHome.isShown(with: modules.effectiveChoice) { lastBody = tab.tabBarHome }
-        }
         #if DEBUG
         .task {
             let args = ProcessInfo.processInfo.arguments
@@ -887,7 +836,7 @@ struct RootView: View {
             if bottomBarShell {
                 if UIDevice.current.userInterfaceIdiom == .pad {
                     ShellSidebarDrawer(pages: shellPages, current: currentShellPage, open: openShellPage,
-                                       bodyPages: sidebarBodyPages, bodyCurrent: sidebarBodyCurrent, openBody: openSidebarBody)
+                                       bodyPages: [], bodyCurrent: nil, openBody: { _ in })
                 } else {
                     ShellSwitcherOverlay(pages: shellPages, current: currentShellPage, open: openShellPage)
                 }
@@ -1099,7 +1048,6 @@ private struct VoiceCaptureHost: ViewModifier {
 #if os(iOS)
 private enum ShellTab: Hashable {
     case section(AppSection)
-    case body
 }
 
 private struct PageChromeHost: ViewModifier {

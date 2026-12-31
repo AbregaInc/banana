@@ -2,11 +2,25 @@
 set -e
 variant="${1:-beta}"
 config=Release
+dd_dir=".build/mac-install"
+shift || true
+for arg in "$@"; do
+  case "$arg" in
+    --debug)
+      config=Debug
+      dd_dir=".build/mac-install-debug"
+      ;;
+    *)
+      echo "usage: $0 [prod|beta|dev] [--debug]"
+      exit 1
+      ;;
+  esac
+done
 case "$variant" in
   prod) unreleased=NO; scheme=BananaMac;     built="Banana.app";   installed="Banana.app";;
   beta) unreleased=YES; scheme=BananaMacBeta; built="Banana Beta.app"; installed="Banana Beta.app";;
-  dev) unreleased=NO; scheme=BananaMacBeta; built="Banana Dev.app"; installed="Banana Dev.app"; config=DevelopmentCloud;;
-  *) echo "usage: $0 [prod|beta|dev]"; exit 1;;
+  dev) unreleased=NO; scheme=BananaMacBeta; built="Banana Dev.app"; installed="Banana Dev.app"; [ "$config" = Debug ] || config=DevelopmentCloud;;
+  *) echo "usage: $0 [prod|beta|dev] [--debug]"; exit 1;;
 esac
 
 cd "$(dirname "$0")/.."
@@ -21,9 +35,9 @@ fi
 banana_xcodebuild -project Banana.xcodeproj -scheme "$scheme" -configuration "$config" \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=YES BANANA_UNRELEASED="$unreleased" \
   BANANA_SOURCE_COMMIT="$(banana_source_revision)" \
-  -derivedDataPath .build/mac-install -allowProvisioningUpdates $extra -quiet build
+  -derivedDataPath "$dd_dir" -allowProvisioningUpdates $extra -quiet build
 
-product=".build/mac-install/Build/Products/$config/$built"
+product="$dd_dir/Build/Products/$config/$built"
 suffix=""
 [ "$variant" != beta ] || suffix=".beta"
 [ "$variant" != dev ] || suffix=".dev"
@@ -41,6 +55,6 @@ fi
 
 rm -rf "$target"
 cp -R "$product" "$target"
-touch .build/mac-install/.keep-build
-echo "Installed $target"
+touch "$dd_dir/.keep-build"
+echo "Installed $target ($config)"
 echo "Relaunch it to pick this up (the old process, if any, has been quit)."

@@ -6,6 +6,13 @@ final class ShellCalendarScope {
     struct Account: Equatable, Identifiable {
         let id: String
         let calendarIDs: Set<String>
+        let colorHexes: [String]
+
+        init(id: String, calendarIDs: Set<String>, colorHexes: [String] = []) {
+            self.id = id
+            self.calendarIDs = calendarIDs
+            self.colorHexes = colorHexes
+        }
     }
 
     private(set) var accounts: [Account]
@@ -35,7 +42,21 @@ final class ShellCalendarScope {
             $0.accountEmail.lowercased()
         }
         return groups.keys.filter { !$0.isEmpty }.sorted().map { account in
-            Account(id: account, calendarIDs: Set(groups[account, default: []].map { GoogleCalendarIDs.calendarInfoID($0.id) }))
+            let accountCalendars = groups[account, default: []]
+                .sorted { ($0.isPrimary ? 0 : 1, $0.summary ?? "") < ($1.isPrimary ? 0 : 1, $1.summary ?? "") }
+            var seenColors: [String] = []
+            for cal in accountCalendars {
+                if let hex = cal.backgroundColor?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !hex.isEmpty, !seenColors.contains(hex) {
+                    seenColors.append(hex)
+                    if seenColors.count >= 3 { break }
+                }
+            }
+            return Account(
+                id: account,
+                calendarIDs: Set(accountCalendars.map { GoogleCalendarIDs.calendarInfoID($0.id) }),
+                colorHexes: seenColors
+            )
         }
     }
 }
