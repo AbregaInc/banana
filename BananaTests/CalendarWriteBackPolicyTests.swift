@@ -119,6 +119,34 @@ final class CalendarWriteBackPolicyTests: XCTestCase {
             accuracy: 0.001
         )
     }
+
+    func testPushChangeWaitsOutSelfCommitEchoWindowAndUsesShortDelayOtherwise() {
+        let now = Date(timeIntervalSinceReferenceDate: 10_000)
+        XCTAssertEqual(
+            CalendarChangeEchoPolicy.pushDebounceDelay(lastSelfCommit: nil, now: now),
+            CalendarChangeEchoPolicy.pushDebounce,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            CalendarChangeEchoPolicy.pushDebounceDelay(lastSelfCommit: now.addingTimeInterval(-11), now: now),
+            CalendarChangeEchoPolicy.pushDebounce,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            CalendarChangeEchoPolicy.pushDebounceDelay(lastSelfCommit: now.addingTimeInterval(-2), now: now),
+            8.25,
+            accuracy: 0.001
+        )
+    }
+
+    func testCoalescedWriteBackRestartsBackOffAndCapAtSixtySeconds() {
+        XCTAssertEqual(BusyCopyPass.coalescedRestartDelay(streak: 1), 5, accuracy: 0.001)
+        XCTAssertEqual(BusyCopyPass.coalescedRestartDelay(streak: 2), 10, accuracy: 0.001)
+        XCTAssertEqual(BusyCopyPass.coalescedRestartDelay(streak: 3), 20, accuracy: 0.001)
+        XCTAssertEqual(BusyCopyPass.coalescedRestartDelay(streak: 4), 40, accuracy: 0.001)
+        XCTAssertEqual(BusyCopyPass.coalescedRestartDelay(streak: 5), 60, accuracy: 0.001)
+        XCTAssertEqual(BusyCopyPass.coalescedRestartDelay(streak: 12), 60, accuracy: 0.001)
+    }
 }
 
 final class BusyBlockDuplicatesTests: XCTestCase {

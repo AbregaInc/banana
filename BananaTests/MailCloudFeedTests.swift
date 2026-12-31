@@ -231,12 +231,14 @@ final class MailCloudFeedTests: XCTestCase {
         var progress = try await pass(sync)
         XCTAssertTrue(progress.hasMore, "the catch-up stays open while the cloud's first scan runs")
         XCTAssertEqual(progress.enumerationComplete, false)
+        XCTAssertTrue(progress.waitingOnCloud, "idle wait while cloud backfill finishes")
         var checks = await feed.checks
         XCTAssertEqual(checks, [], "absence from an incomplete feed says nothing")
         await feed.configure(complete: true)
         progress = try await pass(sync, at: 2)
         XCTAssertFalse(progress.hasMore)
         XCTAssertEqual(progress.enumerationComplete, true)
+        XCTAssertFalse(progress.waitingOnCloud)
         checks = await feed.checks
         XCTAssertEqual(checks, [["old-1", "old-2"]])
         await feed.append([entry("old-1", ["Label_1"], history: 400), deleted("old-2", history: 401)])

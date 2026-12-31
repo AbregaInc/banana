@@ -843,4 +843,36 @@ final class ShellRulesTests: XCTestCase {
         selection.reset()
         XCTAssertNil(selection.selectedID)
     }
+
+    func testMacSidebarToggleAlwaysTogglesRailAndClosesTuckedDetailsWhenOpening() {
+        XCTAssertEqual(ShellRailVisibility.macToggle(to: false, showsDetails: true, fitWithRail: .tucked),
+                       .init(preference: false, closeDetails: false))
+        XCTAssertEqual(ShellRailVisibility.macToggle(to: false, showsDetails: false, fitWithRail: .inline),
+                       .init(preference: false, closeDetails: false))
+        XCTAssertEqual(ShellRailVisibility.macToggle(to: true, showsDetails: true, fitWithRail: .inline),
+                       .init(preference: true, closeDetails: false))
+        XCTAssertEqual(ShellRailVisibility.macToggle(to: true, showsDetails: true, fitWithRail: .tucked),
+                       .init(preference: true, closeDetails: true))
+        XCTAssertEqual(ShellRailVisibility.macToggle(to: true, showsDetails: true, fitWithRail: .sheet),
+                       .init(preference: true, closeDetails: false))
+        XCTAssertEqual(ShellRailVisibility.macToggle(to: true, showsDetails: false, fitWithRail: .tucked),
+                       .init(preference: true, closeDetails: false))
+    }
+
+    func testMacSessionRestoreRoundTripsValidAnchorDayAndRejectsGarbage() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let today = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 4, day: 12)))
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 4, day: 19, hour: 15)))
+        XCTAssertEqual(MacSessionRestore.encodedAnchorDay(offset: 0, visibleStart: day, calendar: calendar), "")
+        let encoded = MacSessionRestore.encodedAnchorDay(offset: 1, visibleStart: day, calendar: calendar)
+        XCTAssertEqual(encoded, "2026-04-19")
+        let decoded = try XCTUnwrap(MacSessionRestore.decodedAnchorDay(encoded, today: today, calendar: calendar))
+        XCTAssertEqual(calendar.dateComponents([.year, .month, .day], from: decoded),
+                       DateComponents(year: 2026, month: 4, day: 19))
+        XCTAssertNil(MacSessionRestore.decodedAnchorDay("", today: today, calendar: calendar))
+        XCTAssertNil(MacSessionRestore.decodedAnchorDay("not-a-day", today: today, calendar: calendar))
+        XCTAssertEqual(MacSessionRestore.restorableSection(from: AppSection.mail.rawValue), .mail)
+        XCTAssertNil(MacSessionRestore.restorableSection(from: AppSection.settings.rawValue))
+    }
 }

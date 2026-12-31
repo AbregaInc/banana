@@ -49,6 +49,7 @@ final class AppSettings: ObservableObject {
     @Published var mealPhotoScanSince: Date? { didSet { save(); Self.mealPhotoScanChanged() } }
     @Published var mealPhotoAskEnabled: Bool { didSet { save(); Self.mealPhotoScanChanged() } }
     @Published var mailNotificationsEnabled: Bool { didSet { save(); Self.mailNotificationsChanged() } }
+    @Published var mailDefaultReplyAll: Bool { didSet { UserDefaults.standard.set(mailDefaultReplyAll, forKey: Self.mailDefaultReplyAllKey); save() } }
     @Published var whatsAppCloudSyncEnabled: Bool { didSet { save(); Self.whatsAppCloudSyncChanged() } }
 
     static let mealPhotoScanDidChange = Notification.Name("AppSettings.mealPhotoScanDidChange")
@@ -60,6 +61,7 @@ final class AppSettings: ObservableObject {
     var onChange: (() -> Void)?
 
     static let sleepDurationOptions = [15, 30, 45, 60, 90]
+    static let mailDefaultReplyAllKey = "mailDefaultReplyAll"
 
     private static let storageKey = "appSettings"
     private let key = AppSettings.storageKey
@@ -83,6 +85,7 @@ final class AppSettings: ObservableObject {
         var mealPhotoScanSince: Date?
         var mealPhotoAskEnabled: Bool?
         var mailNotificationsEnabled: Bool?
+        var mailDefaultReplyAll: Bool?
         var whatsAppCloudSyncEnabled: Bool?
     }
 
@@ -106,7 +109,9 @@ final class AppSettings: ObservableObject {
         mealPhotoScanSince = snapshot?.mealPhotoScanSince
         mealPhotoAskEnabled = snapshot?.mealPhotoAskEnabled ?? true
         mailNotificationsEnabled = snapshot?.mailNotificationsEnabled ?? true
+        mailDefaultReplyAll = snapshot?.mailDefaultReplyAll ?? true
         whatsAppCloudSyncEnabled = snapshot?.whatsAppCloudSyncEnabled ?? true
+        UserDefaults.standard.set(mailDefaultReplyAll, forKey: Self.mailDefaultReplyAllKey)
 
         LegacyKVS.observeExternalChanges(tier: .personal) { [weak self] in self?.applyFromCloud() }
         Task { @MainActor [weak self] in
@@ -183,6 +188,7 @@ final class AppSettings: ObservableObject {
                                 mealPhotoScanSince: mealPhotoScanSince,
                                 mealPhotoAskEnabled: mealPhotoAskEnabled,
                                 mailNotificationsEnabled: mailNotificationsEnabled,
+                                mailDefaultReplyAll: mailDefaultReplyAll,
                                 whatsAppCloudSyncEnabled: whatsAppCloudSyncEnabled)
         if let data = try? JSONEncoder().encode(snapshot) {
             UserDefaults.standard.set(data, forKey: key)
@@ -213,6 +219,7 @@ final class AppSettings: ObservableObject {
         if let v = snap.mealPhotoScanEnabled, v != mealPhotoScanEnabled { mealPhotoScanEnabled = v; changed = true }
         if let v = snap.mealPhotoAskEnabled, v != mealPhotoAskEnabled { mealPhotoAskEnabled = v; changed = true }
         if let v = snap.mailNotificationsEnabled, v != mailNotificationsEnabled { mailNotificationsEnabled = v; changed = true }
+        if let v = snap.mailDefaultReplyAll, v != mailDefaultReplyAll { mailDefaultReplyAll = v; changed = true }
         if let v = snap.whatsAppCloudSyncEnabled, v != whatsAppCloudSyncEnabled { whatsAppCloudSyncEnabled = v; changed = true }
         applyingRemote = false
         guard changed else { return }
@@ -233,6 +240,7 @@ final class AppSettings: ObservableObject {
                  mealPhotoScanEnabled: mealPhotoScanEnabled,
                  mealPhotoScanSince: mealPhotoScanSince, mealPhotoAskEnabled: mealPhotoAskEnabled,
                  mailNotificationsEnabled: mailNotificationsEnabled,
+                 mailDefaultReplyAll: mailDefaultReplyAll,
                  whatsAppCloudSyncEnabled: whatsAppCloudSyncEnabled)
     }
 
@@ -243,6 +251,7 @@ final class AppSettings: ObservableObject {
                  macMorningBriefing: true, mealPhotoScanEnabled: false,
                  mealPhotoScanSince: nil, mealPhotoAskEnabled: true,
                  mailNotificationsEnabled: true,
+                 mailDefaultReplyAll: true,
                  whatsAppCloudSyncEnabled: true)
     }
 
@@ -264,6 +273,7 @@ final class AppSettings: ObservableObject {
         mealPhotoScanEnabled = fresh.mealPhotoScanEnabled ?? false
         mealPhotoAskEnabled = fresh.mealPhotoAskEnabled ?? true
         mailNotificationsEnabled = fresh.mailNotificationsEnabled ?? true
+        mailDefaultReplyAll = fresh.mailDefaultReplyAll ?? true
         whatsAppCloudSyncEnabled = fresh.whatsAppCloudSyncEnabled ?? true
         applyingRemote = false
         UserDefaults.standard.removeObject(forKey: key)
@@ -295,6 +305,7 @@ final class AppSettings: ObservableObject {
         take(snap.mealPhotoScanEnabled, &mealPhotoScanEnabled)
         take(snap.mealPhotoAskEnabled, &mealPhotoAskEnabled)
         take(snap.mailNotificationsEnabled, &mailNotificationsEnabled)
+        take(snap.mailDefaultReplyAll, &mailDefaultReplyAll)
         take(snap.whatsAppCloudSyncEnabled, &whatsAppCloudSyncEnabled)
         applyingRemote = false
         guard changed else { return }

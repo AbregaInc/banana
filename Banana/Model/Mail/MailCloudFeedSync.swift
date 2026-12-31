@@ -73,8 +73,10 @@ actor MailCloudFeedSync {
                 }
                 var catchingUp = state?.catchUpMaxPK != nil
                 if catchingUp && page.complete { catchingUp = try await check(account: account, nowMS: nowMS) }
-                return GmailMailboxSync.Progress(hasMore: catchingUp, checkpoint: nil, enumerationComplete: page.complete && !catchingUp,
-                                                 downloadingOlderMail: !page.complete)
+                return GmailMailboxSync.Progress(hasMore: catchingUp, checkpoint: nil,
+                                                 enumerationComplete: page.complete && !catchingUp,
+                                                 downloadingOlderMail: !page.complete,
+                                                 waitingOnCloud: !page.complete && catchingUp)
             }
         }
         return GmailMailboxSync.Progress(hasMore: true, checkpoint: nil, enumerationComplete: false,

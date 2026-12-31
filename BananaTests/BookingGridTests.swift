@@ -100,4 +100,33 @@ final class BookingGridTests: XCTestCase {
         let end = BookingGrid.snappedEnd(on: day, atY: 56 * 30, hourHeight: 56, calendar: calendar)
         XCTAssertLessThanOrEqual(end.timeIntervalSince(calendar.startOfDay(for: day)), 24 * 3600)
     }
+
+    func testDSTWallClockGeometryKeepsClockHoursAlignedOnSpringForwardAndFallBackDays() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let hourHeight: CGFloat = 60
+
+        let springDay = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8)))
+        let springGeometry = CalendarDayClockGeometry(day: springDay, calendar: calendar, startHour: 0, hourHeight: hourHeight)
+        let springNine = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 9, minute: 0)))
+        let springTen = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 10, minute: 0)))
+        XCTAssertEqual(springGeometry.y(springNine), 9 * hourHeight, accuracy: 0.001)
+        XCTAssertEqual(springGeometry.y(springTen) - springGeometry.y(springNine), hourHeight, accuracy: 0.001)
+        let springRoundTrip = springGeometry.date(atY: 9 * hourHeight)
+        XCTAssertEqual(calendar.dateComponents([.hour, .minute], from: springRoundTrip).hour, 9)
+        XCTAssertEqual(calendar.dateComponents([.hour, .minute], from: springRoundTrip).minute, 0)
+
+        let fallDay = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 1)))
+        let fallGeometry = CalendarDayClockGeometry(day: fallDay, calendar: calendar, startHour: 0, hourHeight: hourHeight)
+        let fallNine = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 9, minute: 0)))
+        let fallTenThirty = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 10, minute: 30)))
+        XCTAssertEqual(fallGeometry.y(fallNine), 9 * hourHeight, accuracy: 0.001)
+        XCTAssertEqual(fallGeometry.y(fallTenThirty) - fallGeometry.y(fallNine), 1.5 * hourHeight, accuracy: 0.001)
+        let fallRoundTrip = fallGeometry.date(atY: 9 * hourHeight)
+        XCTAssertEqual(calendar.dateComponents([.hour, .minute], from: fallRoundTrip).hour, 9)
+        XCTAssertEqual(calendar.dateComponents([.hour, .minute], from: fallRoundTrip).minute, 0)
+        let fallSnapped = BookingGrid.snappedStart(on: fallDay, atY: 9 * hourHeight, hourHeight: hourHeight, rounding: .nearest, calendar: calendar)
+        XCTAssertEqual(calendar.dateComponents([.hour, .minute], from: fallSnapped).hour, 9)
+        XCTAssertEqual(calendar.dateComponents([.hour, .minute], from: fallSnapped).minute, 0)
+    }
 }

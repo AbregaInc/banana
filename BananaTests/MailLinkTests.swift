@@ -39,4 +39,23 @@ final class MailLinkTests: XCTestCase {
         let text = MailAttributedText.make([MailTextRun(text: body, link: nil)], detectLinks: true)
         XCTAssertTrue(text.runs.allSatisfy { $0.link == nil }, "Unexpected links: \(text.runs.compactMap(\.link))")
     }
+
+    func testMailtoLinkParsingExtractsRecipientsAndFieldsAndRejectsOtherSchemes() throws {
+        let url = try XCTUnwrap(URL(string: "mailto:noor@plan.example,alex@plan.example?cc=sam@plan.example&bcc=ops@plan.example&subject=Project%20Check&body=Line%20one%0ALine%20two"))
+        let parsed = try XCTUnwrap(MailtoLink.parse(url))
+        XCTAssertEqual(parsed.to.map(\.address), ["noor@plan.example", "alex@plan.example"])
+        XCTAssertEqual(parsed.cc.map(\.address), ["sam@plan.example"])
+        XCTAssertEqual(parsed.bcc.map(\.address), ["ops@plan.example"])
+        XCTAssertEqual(parsed.subject, "Project Check")
+        XCTAssertEqual(parsed.body, "Line one\nLine two")
+
+        let queryTo = try XCTUnwrap(URL(string: "MAILTO:?to=team@plan.example&subject=Hello"))
+        let parsedQuery = try XCTUnwrap(MailtoLink.parse(queryTo))
+        XCTAssertEqual(parsedQuery.to.map(\.address), ["team@plan.example"])
+        XCTAssertEqual(parsedQuery.subject, "Hello")
+
+        XCTAssertNil(MailtoLink.parse(try XCTUnwrap(URL(string: "https://plan.example/contact"))))
+        let empty = try XCTUnwrap(MailtoLink.parse(try XCTUnwrap(URL(string: "mailto:"))))
+        XCTAssertTrue(empty.to.isEmpty && empty.subject.isEmpty && empty.body.isEmpty)
+    }
 }

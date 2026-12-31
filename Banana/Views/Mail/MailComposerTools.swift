@@ -67,6 +67,7 @@ struct MailFormatBarVisibility: DynamicProperty {
 
 struct MailComposerTools: View {
     let model: MailComposerModel
+    var maxSlots: Int? = nil
     @ObservedObject private var booking = BookingCenter.shared
     @MailFormatBarVisibility private var showsBar: Bool
     #if os(iOS)
@@ -77,15 +78,32 @@ struct MailComposerTools: View {
     var body: some View {
         Group {
             #if os(iOS)
-            ViewThatFits(in: .horizontal) {
-                controls(separatePhoto: true)
-                controls(separatePhoto: false)
-                HStack(spacing: 0) {
-                    addMenu(includeScheduling: false)
-                    schedulingLink
+            if let maxSlots {
+                switch maxSlots {
+                case 4...:
+                    controls(separatePhoto: true)
+                case 3:
+                    controls(separatePhoto: false)
+                case 2:
+                    HStack(spacing: 0) {
+                        addMenu(includeScheduling: false)
+                        schedulingLink
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                default:
+                    addMenu(includeScheduling: true)
                 }
-                .fixedSize(horizontal: true, vertical: false)
-                addMenu(includeScheduling: true)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    controls(separatePhoto: true)
+                    controls(separatePhoto: false)
+                    HStack(spacing: 0) {
+                        addMenu(includeScheduling: false)
+                        schedulingLink
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    addMenu(includeScheduling: true)
+                }
             }
             #else
             controls(separatePhoto: false)

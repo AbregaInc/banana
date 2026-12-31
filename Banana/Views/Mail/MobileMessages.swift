@@ -943,14 +943,16 @@ private actor MobileWhatsAppTransport {
         return try decoder.decode(Response.self, from: data).data
     }
 
-    func media(_ row: WhatsAppText) async throws -> URL {
+    func media(_ row: WhatsAppText, recover: Bool = false) async throws -> URL {
         guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
-            return try await relayClient.media(row)
+            return try await relayClient.media(row, recover: recover)
         }
         struct Result: Decodable { let data: String }
         let data = try await transport.run(.init(op: "media", chat: row.ChatJID, message: row.id))
-        return URL(filePath: try JSONDecoder().decode(Result.self, from: data).data)
+        let raw = URL(filePath: try JSONDecoder().decode(Result.self, from: data).data)
+        let mime = row.MimeType
+        return await Task.detached(priority: .userInitiated) { WhatsAppMediaFile.linked(raw, mimeType: mime) }.value
     }
 
     private func react(_ emoji: String, to messageID: String, sender: String, in chat: String) async throws -> MobileWhatsAppDelivery {
@@ -986,6 +988,13 @@ private actor MobileWhatsAppTransport {
 
     func unreadDivider(for chat: WhatsAppChat, owner: String) -> WhatsAppInbox.UnreadDivider? {
         WhatsAppInbox.UnreadDivider(chat: chat, shownRead: readChanges.shownRead(account: owner, chat: chat.id, lastMessage: chat.last_message_ts))
+    }
+
+    func isUnread(_ chat: WhatsAppChat, owner: String) -> Bool {
+        if let shownRead = readChanges.shownRead(account: owner, chat: chat.id, lastMessage: chat.last_message_ts) {
+            return !shownRead
+        }
+        return chat.unread || (chat.unread_count ?? 0) > 0
     }
 
     @discardableResult
@@ -1531,6 +1540,7 @@ struct MobileWhatsAppReader: View {
     @ObservedObject private var account = MobileWhatsApp.shared
     @Environment(\.scenePhase) private var phase
     @Environment(\.sectionInFront) private var inFront
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var messages = [WhatsAppText]()
     @State private var limit = 75
     @State private var hasEarlier = false
@@ -1541,6 +1551,9 @@ struct MobileWhatsAppReader: View {
     @State private var unreadFits: Bool?
     @State private var layout = ReaderLayout()
     @State private var readBoundary = WhatsAppInbox.ReadBoundary()
+    @State private var highlightedID: String?
+    @State private var highlightTask: Task<Void, Never>?
+    @State private var pendingAnchorHighlight: String?
     private enum RetryComposerAction {
         case attach(PhotosPickerItem)
         case vote(WhatsAppText, [String])
@@ -1653,10 +1666,24 @@ struct MobileWhatsAppReader: View {
                                         }
                                         VStack(alignment: .leading, spacing: 3) {
                                             if let quote = quotes[message.id] {
-                                                VStack(alignment: .leading) {
+                                                let quoteBox = VStack(alignment: .leading, spacing: 2) {
                                                     if let author = quote.author { Text(author).bold() }
                                                     Text(quote.excerpt).lineLimit(3)
-                                                }.font(.caption).padding(6).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                                                }
+                                                .font(.caption)
+                                                .padding(6)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                                                if !quote.messageID.isEmpty {
+                                                    Button { jumpToQuoted(quote.messageID, proxy: proxy) } label: {
+                                                        quoteBox.contentShape(Rectangle())
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                    .accessibilityLabel("\(quote.author ?? "Quoted message"): \(quote.excerpt)")
+                                                    .accessibilityHint("Jump to quoted message")
+                                                } else {
+                                                    quoteBox
+                                                }
                                             }
                                             if let poll = message.BananaPoll {
                                                 Text(poll.question).bold()
@@ -1690,11 +1717,19 @@ struct MobileWhatsAppReader: View {
                                         }
                                         .padding(10)
                                         .background(message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                                        .overlay {
+                                            if highlightedID == item.id {
+                                                RoundedRectangle(cornerRadius: 14)
+                                                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                                                    .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+                                                    .allowsHitTesting(false)
+                                            }
+                                        }
                                         .modifier(MobileWhatsAppReactions(
                                             message: message,
                                             reactions: shownReactions[message.id] ?? [:],
                                             pending: account.pendingReaction(to: message.id, in: chat.id),
-                                            readsAsOne: message.BananaPoll == nil && item.photos.isEmpty && !(message.isPhoto || message.isSticker || message.canOpenAttachment),
+                                            readsAsOne: message.BananaPoll == nil && item.photos.isEmpty && quotes[message.id] == nil && !(message.isPhoto || message.isSticker || message.canOpenAttachment),
                                             name: { account.names.person($0, suggested: "") },
                                             react: { if account.enqueueReaction($0, to: message) != nil { onReading?() } },
                                             retry: { account.retryReaction(id: $0.id) },
@@ -1810,7 +1845,7 @@ struct MobileWhatsAppReader: View {
                 }
             }
             .defaultScrollAnchor(keepsLatestInView ? .bottom : nil, for: .sizeChanges)
-            .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY >= $0.contentSize.height - 1 } action: { _, value in atBottom = value }
+            .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > 0 && $0.visibleRect.maxY >= $0.contentSize.height - 8 } action: { _, value in atBottom = value }
             .onScrollGeometryChange(for: Extent.self) { Extent(content: $0.contentSize.height, shown: $0.containerSize.height) } action: { _, extent in
                 layout.extent = extent
                 measureUnreadRun()
@@ -1823,15 +1858,21 @@ struct MobileWhatsAppReader: View {
                 default: break
                 }
             }
-            .onChange(of: items, initial: true) { _, _ in follow(proxy) }
+            .onChange(of: items, initial: true) { _, _ in
+                reconcileUnreadHold()
+                follow(proxy)
+                settlePendingAnchorHighlight(proxy: proxy)
+            }
             .onChange(of: hold) { _, _ in follow(proxy) }
             .onChange(of: unreadFits) { _, _ in follow(proxy) }
+            .onChange(of: readTarget, initial: true) { _, _ in markReadIfReady() }
             .onChange(of: account.pendingMessages(in: chat.id).last?.id) { _, last in
                 guard anchor == nil, last != nil else { return }
                 hold.show(anchor: nil)
                 follow(proxy)
             }
             .onChange(of: anchor) { _, target in hold.show(anchor: target) }
+            .onDisappear { highlightTask?.cancel() }
             }
             if account.isUsingMacHub && hasDisplayedContent && errors.history == nil {
                 WhatsAppSyncRecovery(relay: account.relayClient, owner: owner, chat: chat.id, reload: retryHistory)
@@ -1982,6 +2023,73 @@ struct MobileWhatsAppReader: View {
 
     private var defersReadForBand: Bool { unreadPending || unread?.settled == false || (holdsUnreadBand && unreadFits != true) }
 
+    private static let wholeChatReadKey = "__whole_chat__"
+
+    private var readTarget: String? {
+        guard marksRead, inFront, phase == .active, anchor == nil, atBottom, !defersReadForBand,
+              !messages.isEmpty else { return nil }
+        if let inbound = messages.last(where: \.isInboundReadBoundary)?.id {
+            return inbound
+        }
+        return account.isUnread(chat, owner: owner) ? Self.wholeChatReadKey : nil
+    }
+
+    private func markReadIfReady() {
+        guard let key = readTarget, readBoundary.begin(key) else { return }
+        let through = key == Self.wholeChatReadKey ? nil : key
+        onReading?()
+        do {
+            _ = try account.read(chat.id, through: through, owner: owner)
+            readBoundary.finish(key, accepted: true)
+            onMarkRead?()
+        } catch {
+            readBoundary.finish(key, accepted: false)
+        }
+    }
+
+    private func reconcileUnreadHold() {
+        guard case let .unread(targetID) = hold.target,
+              threadLoad.hasLoadedHistory,
+              !items.contains(where: { $0.id == targetID }) else { return }
+        hold.userMoved()
+    }
+
+    private func jumpToQuoted(_ targetID: String, proxy: ScrollViewProxy) {
+        if let match = items.first(where: { $0.contains(messageID: targetID) }) {
+            hold.userMoved()
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                proxy.scrollTo(match.id, anchor: .center)
+            }
+            pulseHighlight(match.id)
+        } else {
+            pendingAnchorHighlight = targetID
+            anchor = targetID
+        }
+    }
+
+    private func settlePendingAnchorHighlight(proxy: ScrollViewProxy) {
+        guard let pending = pendingAnchorHighlight else { return }
+        if let match = items.first(where: { $0.contains(messageID: pending) }) {
+            pendingAnchorHighlight = nil
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                proxy.scrollTo(match.id, anchor: .center)
+            }
+            pulseHighlight(match.id)
+        }
+    }
+
+    private func pulseHighlight(_ id: String) {
+        highlightTask?.cancel()
+        highlightedID = id
+        highlightTask = Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                if highlightedID == id { highlightedID = nil }
+            }
+        }
+    }
+
     private func measureUnreadRun() {
         guard holdsUnreadBand, let top = layout.bandTop else { return }
         let fits = WhatsAppInbox.UnreadBand.runFits(bandTop: top, contentHeight: layout.extent.content, visibleHeight: layout.extent.shown)
@@ -1998,7 +2106,7 @@ struct MobileWhatsAppReader: View {
                 proxy.scrollTo(Self.end, anchor: .bottom)
             }
         case let .message(id):
-            if let match = items.first(where: { $0.id == id || $0.photos.contains(where: { $0.id == id }) }) {
+            if let match = items.first(where: { $0.contains(messageID: id) }) {
                 proxy.scrollTo(match.id, anchor: .center)
             }
         case let .top(id):
@@ -2060,14 +2168,14 @@ struct MobileWhatsAppReader: View {
                 if reactions != page.reactions { reactions = page.reactions }
             }
             threadLoad.finishLoad(hasMessages: !messages.isEmpty)
-            guard marksRead, anchor == nil, atBottom, !defersReadForBand,
-                  let id = messages.last(where: \.isInboundReadBoundary)?.id, readBoundary.begin(id) else { return }
-            onReading?()
-            do {
-                try account.read(chat.id, through: id, owner: owner)
-                readBoundary.finish(id, accepted: true)
-                onMarkRead?()
-            } catch { readBoundary.finish(id, accepted: false) }
+            reconcileUnreadHold()
+            if let pending = pendingAnchorHighlight, anchor == pending,
+               !items.contains(where: { $0.contains(messageID: pending) }) {
+                pendingAnchorHighlight = nil
+                anchor = nil
+                errors.setHistory("Original message unavailable")
+            }
+            markReadIfReady()
         } catch {
             guard !Task.isCancelled, owner == account.ownerAccount else { return }
             threadLoad.failLoad(error, kind: kind, hasExistingMessages: !messages.isEmpty, isCancelled: Task.isCancelled)
@@ -2246,30 +2354,98 @@ private struct MobileWhatsAppMedia: View {
     @Binding var preview: URL?
     @State private var thumbnail: UIImage?
     @State private var file: URL?
+    @State private var loading = false
     @State private var failed = false
+    @State private var attempt = 0
+
+    private var label: WhatsAppText.MediaDisplay { row.mediaDisplay }
+    private var showsPlayBadge: Bool { row.MediaType == "video" || row.MediaType == "gif" }
+
     var body: some View {
         Button {
-            if let file { preview = file } else { Task { await load(open: true) } }
+            guard !loading else { return }
+            if let file {
+                preview = file
+            } else {
+                Task { await load(open: true, recover: attempt > 0) }
+            }
         } label: {
-            if let thumbnail { Image(uiImage: thumbnail).resizable().scaledToFit().frame(maxWidth: 240, maxHeight: 240) }
-            else { Label(failed ? "Retry attachment" : row.Filename ?? row.MediaType.capitalized, systemImage: "paperclip") }
+            if let thumbnail {
+                Image(uiImage: thumbnail)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 240, maxHeight: 240)
+                    .overlay {
+                        if showsPlayBadge {
+                            Image(systemName: "play.circle.fill")
+                                .font(.system(size: 40))
+                                .foregroundStyle(.white, .black.opacity(0.55))
+                                .accessibilityHidden(true)
+                        }
+                    }
+            } else if loading && (row.isPhoto || row.isSticker) {
+                ProgressView()
+                    .frame(width: 140, height: 100)
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            } else {
+                HStack(spacing: DS.Space.xs) {
+                    if loading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: failed ? "arrow.clockwise" : label.symbol)
+                    }
+                    Text(failed ? "Retry \(label.title.lowercased())" : label.title)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                .font(.subheadline)
+            }
         }
-        .task(id: row.id) { if row.isPhoto || row.isSticker { await load(open: false) } }
-    }
-    private func load(open: Bool) async {
-        do {
-            let url = try await MobileWhatsApp.shared.media(row)
-            guard !Task.isCancelled else { return }
-            file = url
-            if open { preview = url }
+        .disabled(loading)
+        .task(id: row.id) {
             if row.isPhoto || row.isSticker {
-                thumbnail = await Task.detached {
+                await load(open: false, recover: false)
+            } else if showsPlayBadge, let local = row.BananaMediaFile {
+                let url = URL(filePath: local)
+                if FileManager.default.fileExists(atPath: local) {
+                    file = url
+                    thumbnail = await WhatsAppMediaPreparation.thumbnail(of: url, video: true)
+                }
+            }
+        }
+    }
+
+    private func load(open: Bool, recover: Bool) async {
+        guard !loading else { return }
+        loading = true
+        failed = false
+        attempt += 1
+        defer { loading = false }
+        do {
+            let url = try await MobileWhatsApp.shared.media(row, recover: recover)
+            guard !Task.isCancelled else { return }
+            if row.isPhoto || row.isSticker {
+                let rendered = await Task.detached {
                     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways:true, kCGImageSourceCreateThumbnailWithTransform:true, kCGImageSourceThumbnailMaxPixelSize:480] as CFDictionary) else { return nil as UIImage? }
+                          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 480] as CFDictionary) else { return nil as UIImage? }
                     return UIImage(cgImage: image)
                 }.value
+                guard !Task.isCancelled else { return }
+                guard let rendered else {
+                    failed = true
+                    return
+                }
+                thumbnail = rendered
+            } else if showsPlayBadge {
+                thumbnail = await WhatsAppMediaPreparation.thumbnail(of: url, video: true)
             }
-        } catch { failed = true }
+            file = url
+            if open { preview = url }
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled else { return }
+            failed = true
+        }
     }
 }
 

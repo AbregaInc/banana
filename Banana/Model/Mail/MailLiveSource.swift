@@ -103,6 +103,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var calendarCheckAfter: [MailMessageID: Date] = [:]
     private var downloadQueue: [Download] = []
     private var downloads: [Download: Task<Void, Never>] = [:]
+    private var fillRefillTasks: [String: Task<Void, Never>] = [:]
     let paceGauge = MailPaceGauge()
     private lazy var cloudPull: MailCloudPull? = cloudFeed.map { [paceGauge] in
         MailCloudPull(stores: stores, loader: conversationLoader, source: $0,
@@ -2879,13 +2880,52 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 self.downloads[item] = nil
                 for token in self.conversationSubscriptions.keys { self.refreshConversation(token) }
                 self.publishAccounts(); self.startDownloads()
+                if self.active, self.downloads.isEmpty, self.downloadQueue.isEmpty,
+                   self.archiveSync.contains(item.account) {
+                    self.refillSyncDownloads(item.account)
+                }
+            }
+        }
+    }
+    private func refillSyncDownloads(_ account: String) {
+        guard fillRefillTasks[account] == nil, active else { return }
+        fillRefillTasks[account] = Task(priority: .utility) { [weak self] in
+            defer { self?.fillRefillTasks[account] = nil }
+            guard let self else { return }
+            let more = (try? await self.queueSyncFill(account)) ?? false
+            guard !Task.isCancelled else { return }
+            if !more {
+                self.archiveSync.remove(account)
+                if !self.syncTasks.keys.contains(account) || self.syncHealth[account] == .catchingUp {
+                    self.syncHealth[account] = .live
+                }
+                self.publishAccounts()
             }
         }
     }
     private func cancelDownloads(account: String? = nil) {
         let keys = downloads.keys.filter { account == nil || $0.account == account }
         for key in keys { downloads[key]?.cancel(); downloads[key] = nil }
+        for key in Array(fillRefillTasks.keys) where account == nil || key == account {
+            fillRefillTasks[key]?.cancel(); fillRefillTasks[key] = nil
+        }
         downloadQueue.removeAll { account == nil || $0.account == account }
+    }
+
+    func suspendForBackground() async {
+        setVisible(false)
+        cloudTask?.cancel(); cloudTask = nil
+        cloudWake?.cancel(); cloudWake = nil
+        reprepareTask?.cancel(); reprepareTask = nil
+        receivedDateRepairTask?.cancel(); receivedDateRepairTask = nil
+        deliveryTask?.cancel(); deliveryTask = nil
+        deliveryWake?.cancel(); deliveryWake = nil
+        draftDeliveryTask?.cancel(); draftDeliveryTask = nil
+        draftWake?.cancel(); draftWake = nil
+        inboxCountTask?.cancel(); inboxCountTask = nil
+        refusalTask?.cancel(); refusalTask = nil
+        removalStatusTask?.cancel(); removalStatusTask = nil
+        await gmailSearch.releaseForBackground()
     }
 
     func requestPermission(account: String) async -> MailPermissionResult {
@@ -3554,14 +3594,15 @@ extension MailLiveSource {
                     attempts = 0
                     self.failures.remove(account)
                     self.lastSync[account] = self.clock.now
-                    let more = progress.hasMore || moreFill
+                    let more = progress.hasMore
                     if !progress.hasMore { await self.afterCaughtUpPass(account) }
-                    self.syncHealth[account] = more ? .catchingUp : .live
+                    self.syncHealth[account] = (more || moreFill) ? .catchingUp : .live
                     try await self.loadRemovalStatus()
                     self.publishAccounts()
                     if self.syncRecheck.remove(account) != nil { continue }
                     let idleDelay: TimeInterval = self.syncUsesCloud[account] == true ? 10 : 30
-                    let wakeAt = self.clock.now.addingTimeInterval(more ? 2 : idleDelay)
+                    let pollQuickly = more && !progress.waitingOnCloud
+                    let wakeAt = self.clock.now.addingTimeInterval(pollQuickly ? 2 : idleDelay)
                     self.syncSleeping.insert(account)
                     do {
                         try await self.clock.sleep(until: wakeAt)

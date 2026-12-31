@@ -168,6 +168,8 @@ struct MacMessageBubble: View {
     var pendingReaction: WhatsAppPendingReaction? = nil
     var reactorName: (String) -> String = { $0 == WhatsAppReactionSummary.mine ? "You" : $0 }
     var onReply: (() -> Void)? = nil
+    var onJumpToQuote: ((String) -> Void)? = nil
+    var highlighted = false
     var onRetryReaction: (() -> Void)? = nil
     var onDismissReaction: (() -> Void)? = nil
     let react: (String) -> Void
@@ -285,17 +287,31 @@ struct MacMessageBubble: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if message.IsForwarded == true { Label("Forwarded",systemImage: "arrowshape.turn.up.right").font(.caption).foregroundStyle(.secondary) }
                         if let quote {
-                            HStack(spacing: 7) {
+                            let quoteContent = HStack(spacing: 7) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(quote.author ?? "Quoted message").font(.caption.weight(.semibold))
-                                    MacWhatsAppRichText(text: quote.excerpt, mentions: quote.mentions).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                                    MacWhatsAppRichText(text: quote.excerpt, mentions: quote.mentions, selectable: onJumpToQuote == nil || quote.messageID.isEmpty)
+                                        .font(.callout).foregroundStyle(.secondary).lineLimit(2)
                                 }
                                 .padding(.leading, 8)
                             }
                             .overlay(alignment: .leading) {
                                 Capsule().fill(Color.accentColor).frame(width: 3)
                             }
-                            .accessibilityElement(children: quote.mentions.isEmpty ? .combine : .contain)
+                            if !quote.messageID.isEmpty, let onJumpToQuote {
+                                Button { onJumpToQuote(quote.messageID) } label: {
+                                    quoteContent
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("Jump to quoted message")
+                                .accessibilityLabel("\(quote.author ?? "Quoted message"): \(quote.excerpt)")
+                                .accessibilityHint("Scrolls to quoted message")
+                            } else {
+                                quoteContent
+                                    .accessibilityElement(children: quote.mentions.isEmpty ? .combine : .contain)
+                            }
                         }
                         if let ballot { ballot }
                         else if let album {
@@ -342,6 +358,14 @@ struct MacMessageBubble: View {
                     .padding(.horizontal, tile ? 0 : (album == nil ? 10 : 4)).padding(.vertical, tile ? 0 : (album == nil ? 7 : 4))
                     .background(message.isSticker || tile || (message.isPhoto && (message.MediaCaption ?? "").isEmpty) ? Color.clear : (message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)),
                                 in: RoundedRectangle(cornerRadius: 10))
+                    .overlay {
+                        if highlighted {
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(Color.accentColor, lineWidth: 2)
+                                .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .padding(.bottom, hasReactions && !tile ? 8 : 0)
                     .overlay(alignment: message.FromMe ? .bottomTrailing : .bottomLeading) {
                         if hasReactions && !tile { reactionBadge.padding(.horizontal, 4) }

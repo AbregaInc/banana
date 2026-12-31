@@ -55,6 +55,8 @@
     "email": {
       "condition": "BANANA_MODULE_EMAIL",
       "privacy": ["NSPrivacyCollectedDataTypeEmailsOrTextMessages"],
+      "entitlements": ["com.apple.security.files.user-selected.read-write"],
+      "urlSchemes": ["mailto"],
       "markers": ["banana-unreleased-modules-built-in", "gmail.googleapis.com",
                   "https://www.googleapis.com/auth/gmail", "https://mail.google.com/"]
     }

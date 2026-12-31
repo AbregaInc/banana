@@ -100,6 +100,7 @@ final class MailPagerFitUITest: XCTestCase {
         XCTAssertGreaterThanOrEqual(heading.minX, page.minX, moment, file: file, line: line)
         XCTAssertLessThanOrEqual(heading.minX - page.minX, 140, "\(moment): the open email starts at the page's leading edge", file: file, line: line)
         let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThanOrEqual(heading.minX - window.minX, 14, "\(moment): the open email keeps its leading inset", file: file, line: line)
         if !isPad, window.width > window.height {
             XCTAssertGreaterThanOrEqual(heading.minX - window.minX, 40, "\(moment): the email clears the camera housing on its side", file: file, line: line)
         }

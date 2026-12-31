@@ -114,17 +114,21 @@ private struct MailListHeader: View {
                     MailSearchHeading(feed: session.feed, titleFont: titleFont) { title }
                 }
                 Spacer(minLength: 0)
-                if bottomBarShell {
+                if bottomBarShell || wideShell {
                     Button { session.leaveSearch() } label: {
                         Image(systemName: "xmark.circle.fill")
                             #if os(iOS)
                             .font(.system(size: 20))
+                            .frame(width: DS.Row.minHeight, height: DS.Mail.header)
+                            #else
+                            .font(.system(size: 14))
+                            .frame(width: 28, height: 28)
                             #endif
                             .foregroundStyle(.secondary)
-                            .frame(width: DS.Row.minHeight, height: DS.Mail.header)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
+                    .help("Close search")
                     .accessibilityLabel("Close search")
                     .accessibilityIdentifier("mail.search.close")
                 }
@@ -318,7 +322,7 @@ private struct MailListHeader: View {
 private struct MailListBarItems<Compose: View>: ToolbarContent {
     let session: MailSession
     @ObservedObject private var navigation: MailNavigation
-    @ObservedObject private var chrome = ShellChrome.shared
+    @ObservedObject private var presence = ShellChrome.shared.presence
     private let compose: Compose
 
     init(session: MailSession, @ViewBuilder compose: () -> Compose) {
@@ -330,7 +334,7 @@ private struct MailListBarItems<Compose: View>: ToolbarContent {
     var body: some ToolbarContent {
         let screen = SideBarControls.mailScreen(readerOpen: navigation.reader != nil,
                                                 chatOpen: navigation.openWhatsApp != nil)
-        if screen == .mailList && !chrome.mailComposing {
+        if screen == .mailList && !presence.mailComposing {
             ToolbarItem(placement: .topBarTrailing) { compose }
                 .verticalBarPreferred()
             ToolbarItem(placement: .topBarTrailing) { MailActionsMenu(session: session) }

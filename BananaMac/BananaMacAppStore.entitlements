@@ -27,6 +27,8 @@
 	<string>$(TeamIdentifierPrefix)com.boris.banana</string>
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
 	<!-- Find meal photos automatically: reading the Photos library, only once turned on. -->
 	<key>com.apple.security.personal-information.photos-library</key>
 	<true/>

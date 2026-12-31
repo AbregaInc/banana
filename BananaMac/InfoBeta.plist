@@ -45,6 +45,7 @@
 			<array>
 				<string>com.googleusercontent.apps.$(BANANA_GOOGLE_CLIENT_BETA)</string>
 				<string>banananotebeta</string>
+				<string>mailto</string>
 			</array>
 		</dict>
 	</array>

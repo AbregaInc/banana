@@ -492,25 +492,62 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         return (Array(hits), nil)
     }
 
-    func media(_ row: WhatsAppText) async throws -> URL {
+    private static let mediaDownloadChunkBytes = 1_000_000
+    private static let maxDownloadMediaBytes = 100_000_000
+
+    func media(_ row: WhatsAppText, recover: Bool = false) async throws -> URL {
         guard let owner = ownerJID else { throw MobileWhatsAppRelayError.unavailable }
-        if let cached = cachedMediaPath(chatJID: row.ChatJID, msgID: row.id) {
-            return openableCachedMedia(URL(filePath: cached), chatJID: row.ChatJID, msgID: row.id, mimeType: nil)
+        if !recover, let cached = cachedMediaPath(chatJID: row.ChatJID, msgID: row.id) {
+            return openableCachedMedia(URL(filePath: cached), chatJID: row.ChatJID, msgID: row.id, mimeType: row.MimeType)
         }
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         guard DesktopAssistantLink.shared.isPaired else {
             throw MobileWhatsAppRelayError.macOffline("Connect to your Mac to download media.")
         }
-        let payload = try await DesktopAssistantLink.shared.fetchWhatsAppMedia(
-            MessagingRelayMediaRequest(chatJID: row.ChatJID, messageID: row.id, recover: false)
+        let first = try await DesktopAssistantLink.shared.fetchWhatsAppMedia(
+            MessagingRelayMediaRequest(chatJID: row.ChatJID, messageID: row.id, recover: recover,
+                                       offset: 0, maxChunkBytes: Self.mediaDownloadChunkBytes)
         )
-        guard ownerJID == owner, payload.ownerJID == owner else { throw MobileWhatsAppRelayError.unavailable }
+        guard ownerJID == owner, first.ownerJID == owner else { throw MobileWhatsAppRelayError.unavailable }
         setReachability(true)
-        guard let data = Data(base64Encoded: payload.dataBase64), !data.isEmpty else {
+        guard let firstChunk = Data(base64Encoded: first.dataBase64), !firstChunk.isEmpty else {
             throw MobileWhatsAppRelayError.actionFailed("Media download returned empty data.")
         }
-        let saved = try saveCachedMedia(data: data, filename: payload.filename, chatJID: row.ChatJID, msgID: row.id)
-        return openableCachedMedia(saved, chatJID: row.ChatJID, msgID: row.id, mimeType: payload.mimeType)
+        if let totalBytes = first.totalBytes, totalBytes > firstChunk.count {
+            guard totalBytes <= Self.maxDownloadMediaBytes, (first.offset ?? 0) == 0 else {
+                throw MobileWhatsAppRelayError.actionFailed("Media download size is invalid.")
+            }
+            Self.ensureHubDirectories()
+            let tempURL = Self.mediaDirectory.appending(path: "download-\(UUID().uuidString).tmp")
+            FileManager.default.createFile(atPath: tempURL.path(percentEncoded: false), contents: nil)
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+            let handle = try FileHandle(forWritingTo: tempURL)
+            do {
+                try handle.write(contentsOf: firstChunk)
+                var received = firstChunk.count
+                while received < totalBytes {
+                    let next = try await DesktopAssistantLink.shared.fetchWhatsAppMedia(
+                        MessagingRelayMediaRequest(chatJID: row.ChatJID, messageID: row.id, recover: false,
+                                                   offset: received, maxChunkBytes: Self.mediaDownloadChunkBytes)
+                    )
+                    guard ownerJID == owner, next.ownerJID == owner,
+                          next.offset == received, next.totalBytes == totalBytes,
+                          let bytes = Data(base64Encoded: next.dataBase64), !bytes.isEmpty else {
+                        throw MobileWhatsAppRelayError.actionFailed("Media download interrupted.")
+                    }
+                    try handle.write(contentsOf: bytes)
+                    received += bytes.count
+                }
+                try handle.close()
+            } catch {
+                try? handle.close()
+                throw error
+            }
+            let saved = try saveCachedMedia(from: tempURL, filename: first.filename, chatJID: row.ChatJID, msgID: row.id)
+            return openableCachedMedia(saved, chatJID: row.ChatJID, msgID: row.id, mimeType: first.mimeType)
+        }
+        let saved = try saveCachedMedia(data: firstChunk, filename: first.filename, chatJID: row.ChatJID, msgID: row.id)
+        return openableCachedMedia(saved, chatJID: row.ChatJID, msgID: row.id, mimeType: first.mimeType)
         #else
         throw MobileWhatsAppRelayError.unavailable
         #endif
@@ -912,6 +949,26 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     private func saveActions(_ snapshot: [String: MessagingRelayAction]) throws {
         Self.ensureHubDirectories()
         try JSONEncoder().encode(snapshot).write(to: Self.actionsURL, options: .atomic)
+    }
+
+    private func saveCachedMedia(from tempURL: URL, filename: String, chatJID: String, msgID: String) throws -> URL {
+        Self.ensureHubDirectories()
+        let ext = URL(filePath: filename).pathExtension
+            .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        guard let ownerJID else { throw MobileWhatsAppRelayError.unavailable }
+        let key = Self.mediaKey(owner: ownerJID, chatJID: chatJID, msgID: msgID)
+        let digest = SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        let storedName = ext.isEmpty ? digest : "\(digest).\(ext)"
+        let url = Self.mediaDirectory.appending(path: storedName)
+        if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+            try FileManager.default.removeItem(at: url)
+        }
+        try FileManager.default.moveItem(at: tempURL, to: url)
+        mediaIndex[key] = storedName
+        if let indexData = try? JSONEncoder().encode(mediaIndex) {
+            try? indexData.write(to: Self.mediaIndexURL, options: .atomic)
+        }
+        return url
     }
 
     private func saveCachedMedia(data: Data, filename: String, chatJID: String, msgID: String) throws -> URL {

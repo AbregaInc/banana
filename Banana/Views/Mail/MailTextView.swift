@@ -55,7 +55,7 @@ private struct MailNonProseBlockView: View {
     var body: some View {
         switch block.kind {
         case .rule:
-            Divider()
+            Divider().padding(.vertical, DS.Space.xs)
         case .picture(let picture):
             MailPictureView(picture: picture)
         case .table(let table):

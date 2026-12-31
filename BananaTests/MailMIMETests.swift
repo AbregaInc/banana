@@ -510,4 +510,26 @@ final class MailMIMETests: XCTestCase {
         XCTAssertNil(invite.timesUncertain)
         XCTAssertNil(invite.timeZone)
     }
+
+    func testInlineImageWithoutContentIDIsTreatedAsBodyImageNotDownloadAttachment() {
+        var inlineLogo = part("2", "image/png", "")
+        inlineLogo.filename = "signature-logo.png"
+        inlineLogo.headers = [GmailHeader(name: "Content-Disposition", value: "inline; filename=\"signature-logo.png\"")]
+        inlineLogo.body = GmailPartBody(attachmentId: "att-inline", size: 4_096, data: nil)
+
+        var pdf = part("3", "application/pdf", "")
+        pdf.filename = "agenda.pdf"
+        pdf.headers = [GmailHeader(name: "Content-Disposition", value: "attachment; filename=\"agenda.pdf\"")]
+        pdf.body = GmailPartBody(attachmentId: "att-pdf", size: 12_000, data: nil)
+
+        let root = GmailPart(mimeType: "multipart/mixed", parts: [
+            part("1", "text/html", "<p>Thanks, Noor</p>"),
+            inlineLogo,
+            pdf,
+        ])
+        let extracted = MIMEStructure.extract(root)
+        XCTAssertEqual(extracted.structure.documents.map(\.name), ["agenda.pdf"])
+        XCTAssertEqual(extracted.structure.attachments.first(where: { $0.partID == "2" })?.isBodyImage, true)
+        XCTAssertEqual(extracted.structure.attachments.first(where: { $0.partID == "3" })?.isBodyImage, false)
+    }
 }

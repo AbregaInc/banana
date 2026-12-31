@@ -899,6 +899,26 @@ struct BananaApp: App {
             .environment(\.alarmStore, AlarmStoreReference(store))
             .modifier(SyncedCalendarWeekStart(store: smart))
             .onOpenURL { url in
+                #if !BANANA_PUBLIC
+                if let mailto = MailtoLink.parse(url) {
+                    guard ModuleStore.shared.includes(.email) else {
+                        ToastCenter.shared.notify("Enable Mail in Settings > Modules to compose email.")
+                        return
+                    }
+                    #if os(macOS)
+                    MacNavigator.shared.section = .mail
+                    NSApp.activate()
+                    #else
+                    ShellNavigation.shared.state.tab = .mail
+                    #endif
+                    Task {
+                        if let session = await MailApplication.shared.readySession() {
+                            session.compose(mailto: mailto)
+                        }
+                    }
+                    return
+                }
+                #endif
                 let beta = AppVariant.current == .beta
                 #if BANANA_MODULE_NOTES
                 guard url.scheme == NoteReminderLink.scheme(beta: beta) else {

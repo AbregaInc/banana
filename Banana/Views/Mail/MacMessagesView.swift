@@ -334,7 +334,12 @@ struct WhatsAppConversationView: View {
     @State private var reactions: [String: [String: String]] = [:]
     @State private var cursor: String?
     @State private var earlierPage: String?
-    private struct PageRequest: Hashable { let refresh: Int; let cursor: String?; let limit: Int?; var retry: Int = 0 }
+    @State private var anchoredID: String?
+    @State private var highlightedID: String?
+    @State private var highlightTask: Task<Void, Never>?
+    @State private var pendingAnchorScroll: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private struct PageRequest: Hashable { let refresh: Int; let cursor: String?; let limit: Int?; var retry: Int = 0; var anchor: String? = nil }
     @State private var threadLoad = WhatsAppThreadLoadState()
     @State private var historyRetryTrigger = 0
     @State private var unlockAfterRefresh: WhatsAppReply.ActionKind?
@@ -368,7 +373,7 @@ struct WhatsAppConversationView: View {
     @State private var historyLimit: Int?
     private var defersReadForBand: Bool { unreadPending || unread?.settled == false || (holdsUnread && unreadFits != true) }
     private var readBoundary: String? {
-        guard marksRead, windowActivity == .key, atLatest, earlierPage == nil, sheet == nil, !defersReadForBand,
+        guard marksRead, windowActivity == .key, atLatest, earlierPage == nil, anchoredID == nil, sheet == nil, !defersReadForBand,
               account.selected?.id == chat.id,
               account.chats.contains(where: { $0.id == chat.id && $0.unread }) ||
                 account.unreadChats.contains(where: { $0.id == chat.id && $0.unread }) else { return nil }
@@ -506,15 +511,15 @@ struct WhatsAppConversationView: View {
                                     case let .unread(band, day):
                                         unreadRow(band, day: day, proxy: proxy)
                                     case let .message(item):
-                                        messageRow(item)
+                                        messageRow(item, proxy: proxy)
                                     case let .pending(pending):
-                                        pendingRow(pending)
+                                        pendingRow(pending, proxy: proxy)
                                     }
                                 }
                                 .id(row.id)
                             }
                         }
-                        if earlierPage == nil {
+                        if earlierPage == nil && anchoredID == nil {
                             Color.clear.frame(height: 1).id(Self.bottomAnchor)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -533,14 +538,14 @@ struct WhatsAppConversationView: View {
                     atLatest = nearBottom
                     measureUnreadRun()
                     if userScrolling {
-                        pinnedToLatest = nearBottom && earlierPage == nil
-                        if nearBottom && earlierPage == nil {
+                        pinnedToLatest = nearBottom && earlierPage == nil && anchoredID == nil
+                        if nearBottom && earlierPage == nil && anchoredID == nil {
                             bottomPinAttempts = 0
                         }
-                        if metrics.topInsetOffset <= 24, let cursor {
+                        if metrics.topInsetOffset <= 24, anchoredID == nil, let cursor {
                             loadEarlier(cursor)
                         }
-                    } else if pinnedToLatest && earlierPage == nil {
+                    } else if pinnedToLatest && earlierPage == nil && anchoredID == nil {
                         if holdsUnreadAbove {
                             if metrics.contentHeight != previous.contentHeight || bottomPinAttempts < 6 {
                                 bottomPinAttempts += 1
@@ -604,7 +609,7 @@ struct WhatsAppConversationView: View {
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if earlierPage != nil || ((!pinnedToLatest || holdsUnread) && !atLatest && !chatRows.isEmpty) {
+                    if earlierPage != nil || anchoredID != nil || ((!pinnedToLatest || holdsUnread) && !atLatest && !chatRows.isEmpty) {
                         Button {
                             jumpToLatest()
                             scrollToBottom(proxy)
@@ -613,12 +618,19 @@ struct WhatsAppConversationView: View {
                     }
                 }
                 .onChange(of: chatRows.map(\.id)) { oldIDs, newIDs in
-                    if earlierPage == nil {
+                    if let targetID = pendingAnchorScroll,
+                       let match = items.first(where: { $0.contains(messageID: targetID) }) {
+                        pendingAnchorScroll = nil
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                            proxy.scrollTo(match.id, anchor: .center)
+                        }
+                        pulseHighlight(match.id)
+                    } else if earlierPage == nil && anchoredID == nil {
                         if pinnedToLatest && !newIDs.isEmpty {
                             bottomPinAttempts = 0
                             follow(proxy)
                             DispatchQueue.main.async {
-                                guard pinnedToLatest && !userScrolling && earlierPage == nil else { return }
+                                guard pinnedToLatest && !userScrolling && earlierPage == nil && anchoredID == nil else { return }
                                 follow(proxy)
                             }
                         }
@@ -627,6 +639,7 @@ struct WhatsAppConversationView: View {
                         proxy.scrollTo(anchor, anchor: .top)
                     }
                 }
+                .onDisappear { highlightTask?.cancel() }
                 .onChange(of: unreadFits) { _, _ in
                     guard pinnedToLatest && !userScrolling && earlierPage == nil else { return }
                     bottomPinAttempts = 0
@@ -739,9 +752,9 @@ struct WhatsAppConversationView: View {
             onReading?()
             if account.recordRead(chat: chat.id, through: boundary, account: accountID) != nil { onMarkRead?() }
         }
-        .task(id: PageRequest(refresh: account.refreshID, cursor: earlierPage, limit: historyLimit, retry: historyRetryTrigger)) {
+        .task(id: PageRequest(refresh: account.refreshID, cursor: earlierPage, limit: historyLimit, retry: historyRetryTrigger, anchor: anchoredID)) {
             let checking = unlockAfterRefresh
-            await load(page: earlierPage, checking: checking)
+            await load(page: earlierPage, anchor: anchoredID, checking: checking)
         }
     }
 
@@ -955,7 +968,7 @@ struct WhatsAppConversationView: View {
     }
 
     @ViewBuilder
-    private func messageRow(_ item: WhatsAppInbox.ChatItem) -> some View {
+    private func messageRow(_ item: WhatsAppInbox.ChatItem, proxy: ScrollViewProxy) -> some View {
         if let date = dayHeader(item) {
             Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
                 .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
@@ -971,9 +984,12 @@ struct WhatsAppConversationView: View {
                 Text(notice).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
         } else if item.photos.isEmpty {
-            bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun)
+            bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun,
+                   highlighted: highlightedID == item.id, onJumpToQuote: { jumpToQuoted($0, proxy: proxy) })
         } else {
-            bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun, album: AnyView(
+            bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun,
+                   highlighted: highlightedID == item.id, onJumpToQuote: { jumpToQuoted($0, proxy: proxy) },
+                   album: AnyView(
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3, alignment: .topLeading), count: 2), alignment: .leading, spacing: 3) {
                     ForEach(item.photos) { photo in bubble(photo, tile: true) }
                 }
@@ -995,7 +1011,7 @@ struct WhatsAppConversationView: View {
     }
 
     @ViewBuilder
-    private func pendingRow(_ pending: WhatsAppPendingMessage) -> some View {
+    private func pendingRow(_ pending: WhatsAppPendingMessage, proxy: ScrollViewProxy) -> some View {
         let outgoing = pending.asWhatsAppText(senderJID: account.names.linkedJID ?? "")
         MacMessageBubble(
             message: outgoing,
@@ -1020,7 +1036,8 @@ struct WhatsAppConversationView: View {
             loadMedia: { _ in
                 guard let path = pending.attachmentPath else { throw WhatsAppInbox.Failure.invalidResponse }
                 return URL(filePath: path)
-            }
+            },
+            onJumpToQuote: { jumpToQuoted($0, proxy: proxy) }
         ) { _ in }
     }
 
@@ -1075,15 +1092,48 @@ struct WhatsAppConversationView: View {
         else if divider.band != nil && pinnedToLatest { holdsUnread = true }
     }
 
+    private func jumpToQuoted(_ targetID: String, proxy: ScrollViewProxy) {
+        if let match = items.first(where: { $0.contains(messageID: targetID) }) {
+            pinnedToLatest = false
+            holdsUnread = false
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                proxy.scrollTo(match.id, anchor: .center)
+            }
+            pulseHighlight(match.id)
+        } else {
+            pinnedToLatest = false
+            holdsUnread = false
+            newerRecords = []
+            cursor = nil
+            earlierPage = nil
+            pendingAnchorScroll = targetID
+            anchoredID = targetID
+        }
+    }
+
+    private func pulseHighlight(_ id: String) {
+        highlightTask?.cancel()
+        highlightedID = id
+        highlightTask = Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                if highlightedID == id { highlightedID = nil }
+            }
+        }
+    }
+
     private func jumpToLatest() {
         holdsUnread = false
         pinnedToLatest = true
         bottomPinAttempts = 0
         prependAnchor = nil
-        if earlierPage != nil {
+        pendingAnchorScroll = nil
+        if earlierPage != nil || anchoredID != nil {
             newerRecords = []
             cursor = nil
             earlierPage = nil
+            anchoredID = nil
         }
         scrollToLatestTrigger += 1
     }
@@ -1120,18 +1170,26 @@ struct WhatsAppConversationView: View {
         historyRetryTrigger += 1
     }
 
-    private func load(page: String? = nil, checking: WhatsAppReply.ActionKind? = nil) async {
+    private func load(page: String? = nil, anchor: String? = nil, checking: WhatsAppReply.ActionKind? = nil) async {
         let kind: WhatsAppThreadLoadState.LoadKind = page != nil ? .earlierPage : (threadLoad.hasLoadedHistory ? .refresh : .initial)
         threadLoad.beginLoad(hasExistingMessages: !messages.isEmpty)
         do {
-            let data = try await account.read(page.map { .earlier(chat.id, $0) } ?? .history(chat.id, limit: historyLimit), account: accountID)
+            let action: WhatsAppAction = if let anchor {
+                .context(chat: chat.id, message: anchor, before: 25, after: 25)
+            } else if let page {
+                .earlier(chat.id, page)
+            } else {
+                .history(chat.id, limit: historyLimit)
+            }
+            let data = try await account.read(action, account: accountID)
             let records = try WhatsAppInbox.records(data)
             await account.resolveNames(WhatsAppInbox.identities(records), account: accountID)
             guard account.accountID == accountID, !Task.isCancelled else { return }
             account.rememberHistory(records)
-            guard page == earlierPage else { return }
-            let next = try WhatsAppInbox.cursor(data)
-            let history = WhatsAppInbox.timeline(records: newerRecords + records, cursor: next, in: chat.id, names: account.names)
+            guard page == earlierPage, anchor == anchoredID else { return }
+            let next = anchor == nil ? try WhatsAppInbox.cursor(data) : nil
+            let combined = anchor == nil ? (newerRecords + records) : records
+            let history = WhatsAppInbox.timeline(records: combined, cursor: next, in: chat.id, names: account.names)
             pageRecords = records
             guard !Task.isCancelled else { return }
             cursor = history.cursor
@@ -1142,8 +1200,14 @@ struct WhatsAppConversationView: View {
             let grouped = WhatsAppInbox.chatItems(history.messages, names: account.names)
             if items != grouped { items = grouped }
             threadLoad.finishLoad(hasMessages: !history.messages.isEmpty)
-            if page == nil { placeUnreadBand(hasEarlier: history.cursor != nil) }
-            if page == nil {
+            if let anchor, !grouped.contains(where: { $0.contains(messageID: anchor) }) {
+                pendingAnchorScroll = nil
+                anchoredID = nil
+                notice = "Original message unavailable."
+                return
+            }
+            if page == nil && anchor == nil { placeUnreadBand(hasEarlier: history.cursor != nil) }
+            if page == nil && anchor == nil {
                 account.reconcileOutbox(with: history.messages, in: chat.id, account: accountID)
                 account.reconcileReactions(history.reactions, in: chat.id, account: accountID)
                 if let checking, unlockAfterRefresh == checking {
@@ -1153,14 +1217,21 @@ struct WhatsAppConversationView: View {
                 }
             }
         } catch {
-            if !Task.isCancelled && page == earlierPage {
+            if !Task.isCancelled && page == earlierPage && anchor == anchoredID {
+                if anchor != nil {
+                    pendingAnchorScroll = nil
+                    anchoredID = nil
+                    notice = "Original message unavailable."
+                    return
+                }
                 if checking != nil { unlockAfterRefresh = nil }
                 threadLoad.failLoad(error, kind: kind, hasExistingMessages: !messages.isEmpty, isCancelled: Task.isCancelled)
             }
         }
     }
 
-    private func bubble(_ message: WhatsAppText, tile: Bool = false, showsSender: Bool = true, showsTime: Bool = true, album: AnyView? = nil) -> MacMessageBubble {
+    private func bubble(_ message: WhatsAppText, tile: Bool = false, showsSender: Bool = true, showsTime: Bool = true,
+                        highlighted: Bool = false, onJumpToQuote: ((String) -> Void)? = nil, album: AnyView? = nil) -> MacMessageBubble {
         let sender = message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName))
         let participant = message.FromMe ? account.names.linkedJID : (chat.kind == "dm" ? chat.jid : message.SenderJID)
         let reference = participant.flatMap { EntityReference.whatsAppParticipant(account.names.key($0), name: sender) }
@@ -1185,11 +1256,13 @@ struct WhatsAppConversationView: View {
                         let data = try await account.read(.context(chat: chat.id, message: originalID), account: accountID)
                         target = try WhatsAppInbox.messages(data, in: chat.id, names: account.names).first { $0.id == originalID }
                     }
-                    await load(page: earlierPage)
+                    await load(page: earlierPage, anchor: anchoredID)
                 })
             }, album: album, tile: tile, loadMedia: { try await account.inlineMedia(message, account: accountID, recover: $0) },
             pendingReaction: pendingReaction, reactorName: displayName,
             onReply: message.canInteract ? { reply(to: message, sender: sender) } : nil,
+            onJumpToQuote: onJumpToQuote,
+            highlighted: highlighted,
             onRetryReaction: { if let pendingReaction { account.retryReaction(id: pendingReaction.id) } },
             onDismissReaction: { if let pendingReaction { account.dismissReaction(id: pendingReaction.id) } }) { emoji in
                 react(emoji, to: message)

@@ -146,11 +146,32 @@ struct MeetingInfo: Identifiable {
         guard !isVirtual else { return false }
         if coordinate != nil { return true }
         guard let address, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        return !Self.isDialIn(address)
+        return !Self.isDialIn(address) && !Self.isNonPhysicalPlaceholder(address)
     }
 
     var hasDialInLocation: Bool {
         coordinate == nil && address.map(Self.isDialIn) == true
+    }
+
+    private static let nonPhysicalExact: Set<String> = [
+        "tbd", "tba", "tbc", "n/a", "na", "none", "online", "remote", "virtual",
+        "phone", "phone call", "call", "video", "video call", "zoom", "zoom meeting",
+        "google meet", "meet", "teams", "microsoft teams", "microsoft teams meeting",
+        "facetime", "slack", "slack huddle", "whatsapp", "webex", "skype", "discord"
+    ]
+    private static let internalRoomPattern = try! NSRegularExpression(
+        pattern: #"(?i)^(?:(?:conf(?:erence)?|meeting|board)\s+)?(?:room|desk|cubicle|booth)\s+[a-z0-9][a-z0-9\-/ .]{0,16}$|^(?:call|zoom|meet|teams|phone)\s+[a-z][a-z .'-]{1,32}$"#
+    )
+
+    static func isNonPhysicalPlaceholder(_ text: String) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.utf8.count <= 120 else { return false }
+        guard value.contains(where: { $0.isLetter || $0.isNumber }) else { return true }
+        let lower = value.lowercased()
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        if nonPhysicalExact.contains(lower) { return true }
+        let range = NSRange(value.startIndex..., in: value)
+        return internalRoomPattern.firstMatch(in: value, range: range) != nil
     }
 
     private static let dialInPattern = try! NSRegularExpression(

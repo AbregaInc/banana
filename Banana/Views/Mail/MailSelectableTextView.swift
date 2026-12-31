@@ -144,9 +144,11 @@ private enum MailSelectableRenderer {
     ) -> RenderedContent {
         let output = NSMutableAttributedString()
         var spokenBadges: [String] = []
+        let startIndex = blocks.startIndex
         let endIndex = blocks.endIndex
         for index in blocks.indices {
             let block = blocks[index]
+            let isFirst = index == startIndex
             let isLast = index == blocks.index(before: endIndex)
             let sourceStyled = (styled?[index] ?? nil) ?? MailAttributedText.make(block.runs, detectLinks: true)
             let blockResult = renderBlock(
@@ -154,6 +156,7 @@ private enum MailSelectableRenderer {
                 attributed: sourceStyled,
                 notes: timeNotes[index] ?? [],
                 secondary: secondary,
+                isFirstBlock: isFirst,
                 hasFollowingBlock: !isLast,
                 zone: zone,
                 locale: locale
@@ -172,6 +175,7 @@ private enum MailSelectableRenderer {
         attributed: AttributedString,
         notes: [MailReaderTime.Note],
         secondary: Bool,
+        isFirstBlock: Bool,
         hasFollowingBlock: Bool,
         zone: TimeZone,
         locale: Locale
@@ -212,7 +216,8 @@ private enum MailSelectableRenderer {
             }
         }
 
-        let baseStyle = paragraphStyle(for: kind, paragraphSpacing: 0)
+        let spacingBefore: CGFloat = if !isFirstBlock, case .heading = kind { DS.Space.m } else { 0 }
+        let baseStyle = paragraphStyle(for: kind, paragraphSpacing: 0, paragraphSpacingBefore: spacingBefore)
         if block.length > 0 {
             block.addAttribute(.paragraphStyle, value: baseStyle, range: NSRange(location: 0, length: block.length))
         }
@@ -223,7 +228,8 @@ private enum MailSelectableRenderer {
         }
 
         if hasFollowingBlock {
-            let trailingStyle = paragraphStyle(for: kind, paragraphSpacing: DS.Space.s)
+            let trailingSpacing: CGFloat = if case .heading = kind { DS.Space.xs } else { DS.Space.s }
+            let trailingStyle = paragraphStyle(for: kind, paragraphSpacing: trailingSpacing, paragraphSpacingBefore: spacingBefore)
             if block.length > 0 {
                 let nsText = block.string as NSString
                 let lastParaRange = nsText.paragraphRange(for: NSRange(location: max(0, block.length - 1), length: 0))
@@ -296,11 +302,13 @@ private enum MailSelectableRenderer {
         target.append(NSAttributedString(string: "\(display))", attributes: [.font: font, .foregroundColor: color]))
     }
 
-    private static func paragraphStyle(for kind: MailTextBlock.Kind, paragraphSpacing: CGFloat) -> NSParagraphStyle {
+    private static func paragraphStyle(for kind: MailTextBlock.Kind, paragraphSpacing: CGFloat,
+                                       paragraphSpacingBefore: CGFloat = 0) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byWordWrapping
         style.hyphenationFactor = 0
         style.paragraphSpacing = paragraphSpacing
+        style.paragraphSpacingBefore = paragraphSpacingBefore
         switch kind {
         case .quote(let depth):
             let bars = CGFloat(min(max(depth, 1), 5))
@@ -357,8 +365,14 @@ private enum MailSelectableRenderer {
 
     private static func platformFont(for kind: MailTextBlock.Kind, style: MailTextStyle) -> UIFont {
         let base: UIFont = switch kind {
-        case .heading:
-            UIFont.preferredFont(forTextStyle: .headline)
+        case .heading(let level):
+            if level <= 2 {
+                UIFont.preferredFont(forTextStyle: .title3).withBoldTrait()
+            } else if level == 3 {
+                UIFont.preferredFont(forTextStyle: .headline)
+            } else {
+                UIFont.preferredFont(forTextStyle: .subheadline).withBoldTrait()
+            }
         case .quote:
             UIFont.preferredFont(forTextStyle: .callout)
         case .preformatted:
@@ -391,8 +405,14 @@ private enum MailSelectableRenderer {
 
     private static func platformFont(for kind: MailTextBlock.Kind, style: MailTextStyle) -> NSFont {
         let base: NSFont = switch kind {
-        case .heading:
-            NSFont.preferredFont(forTextStyle: .headline)
+        case .heading(let level):
+            if level <= 2 {
+                NSFontManager.shared.convert(NSFont.preferredFont(forTextStyle: .title3), toHaveTrait: .boldFontMask)
+            } else if level == 3 {
+                NSFont.preferredFont(forTextStyle: .headline)
+            } else {
+                NSFontManager.shared.convert(NSFont.preferredFont(forTextStyle: .subheadline), toHaveTrait: .boldFontMask)
+            }
         case .quote:
             NSFont.preferredFont(forTextStyle: .callout)
         case .preformatted:
@@ -419,6 +439,14 @@ private enum MailSelectableRenderer {
 }
 
 #if os(iOS)
+private extension UIFont {
+    func withBoldTrait() -> UIFont {
+        var traits = fontDescriptor.symbolicTraits
+        traits.insert(.traitBold)
+        return fontDescriptor.withSymbolicTraits(traits).map { UIFont(descriptor: $0, size: 0) } ?? self
+    }
+}
+
 private struct MailUIKitTextRepresentable: UIViewRepresentable {
     let contentKey: MailSelectableTextView.ContentKey
     let buildContent: () -> MailSelectableRenderer.RenderedContent

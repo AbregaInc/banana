@@ -98,7 +98,8 @@ extension MessagingRelayMessage {
             deliveredTo: row.DeliveredTo,
             edited: row.Edited,
             isForwarded: row.IsForwarded,
-            mentions: row.mentions?.map { MessagingRelayMention(location: $0.range.location, length: $0.range.length, jid: $0.jid, name: $0.name) }
+            mentions: row.mentions?.map { MessagingRelayMention(location: $0.range.location, length: $0.range.length, jid: $0.jid, name: $0.name) },
+            mimeType: row.MimeType
         )
     }
 
@@ -137,7 +138,8 @@ extension MessagingRelayMessage {
             DeliveredTo: deliveredTo,
             Edited: edited,
             IsForwarded: isForwarded,
-            mentions: mentions?.map { WhatsAppMention(range: NSRange(location: $0.location, length: $0.length), jid: $0.jid, name: $0.name) }
+            mentions: mentions?.map { WhatsAppMention(range: NSRange(location: $0.location, length: $0.length), jid: $0.jid, name: $0.name) },
+            MimeType: mimeType
         )
     }
 }

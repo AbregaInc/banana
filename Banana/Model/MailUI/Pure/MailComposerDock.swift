@@ -15,8 +15,26 @@ struct MailComposerFooterFrames: Equatable, Sendable {
         return available >= compactSend + target ? available - target : available
     }
 
-    init(width proposal: CGFloat?, gap: CGFloat, send action: CGSize, measureTools: (CGFloat?) -> CGSize) {
+    static func toolSlots(width: CGFloat?, sendWidth: CGFloat, gap: CGFloat, target: CGFloat,
+                          toolSpacing: CGFloat, assistant: Bool) -> Int {
+        guard let width, width.isFinite, width > 0, target > 0 else { return 4 }
+        let fixed = target * (assistant ? 2 : 1) + toolSpacing
+        let inlineRoom = width - max(0, sendWidth) - gap - fixed
+        let room = inlineRoom >= target ? inlineRoom : width - fixed
+        return max(1, min(4, Int(floor((room + 0.5) / target))))
+    }
+
+    init(width proposal: CGFloat?, gap: CGFloat, send action: CGSize,
+         minimumTools: CGFloat = 0, measureTools: (CGFloat?) -> CGSize) {
         let width = proposal.flatMap { $0.isFinite ? max(0, $0) : nil }
+        if let width, minimumTools > 0, minimumTools + gap + action.width > width {
+            let row = measureTools(width)
+            let span = max(width, row.width, action.width)
+            tools = CGRect(origin: .zero, size: row)
+            send = CGRect(origin: CGPoint(x: span - action.width, y: row.height + gap), size: action)
+            size = CGSize(width: span, height: send.maxY)
+            return
+        }
         let inline = measureTools(width.map { max(0, $0 - action.width - gap) })
         let required = inline.width + gap + action.width
         if let width, required > width {

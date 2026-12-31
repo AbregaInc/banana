@@ -152,6 +152,9 @@ struct MailStores: Sendable {
         configuration.foreignKeysEnabled = false
         configuration.publicStatementArguments = false
         configuration.readonly = settings.readonly
+        #if os(iOS)
+        configuration.observesSuspensionNotifications = true
+        #endif
         if let readers = settings.readers { configuration.maximumReaderCount = readers }
         if !settings.readonly { configuration.journalMode = .wal }
 

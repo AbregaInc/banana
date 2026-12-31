@@ -801,13 +801,20 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 throw WhatsAppInbox.Failure.invalidResponse
             }
             switch action {
-            case let .context(chat, message):
+            case let .context(chat, message, before, after):
                 guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      envelope["success"] as? Bool == true, let rows = envelope["data"] as? [[String: Any]],
-                      let row = rows.first(where: { ($0["ChatJID"] as? String).map { $0 == chat || directory.key($0) == directory.key(chat) } == true && $0["MsgID"] as? String == message }) else {
+                      envelope["success"] as? Bool == true, let rows = envelope["data"] as? [[String: Any]] else {
                     throw WhatsAppInbox.Failure.invalidResponse
                 }
-                let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]])
+                let chatMatches: ([String: Any]) -> Bool = { row in
+                    (row["ChatJID"] as? String).map { $0 == chat || directory.key($0) == directory.key(chat) } == true
+                }
+                let matched = rows.filter(chatMatches)
+                guard let targetRow = matched.first(where: { $0["MsgID"] as? String == message }) else {
+                    throw WhatsAppInbox.Failure.invalidResponse
+                }
+                let selectedRows = (before == 0 && after == 0) ? [targetRow] : Array(matched.reversed())
+                let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": selectedRows]])
                 return repair.withMessageDetails(repair.applying(to: page, owner: owner), names: directory)
             case .history, .earlier, .recentTexts, .search: return repair.withMessageDetails(repair.applying(to: data, owner: owner), names: directory)
             default: return data
@@ -1050,6 +1057,10 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     func unreadDivider(for chat: WhatsAppChat) -> WhatsAppInbox.UnreadDivider? {
         guard let accountID else { return nil }
         return WhatsAppInbox.UnreadDivider(chat: chat, shownRead: readChanges.shownRead(account: accountID, chat: chat.id, lastMessage: chat.last_message_ts))
+    }
+
+    func shownRead(for chat: WhatsAppChat, account: String) -> Bool? {
+        readChanges.shownRead(account: account, chat: chat.id, lastMessage: chat.last_message_ts)
     }
 
     @discardableResult

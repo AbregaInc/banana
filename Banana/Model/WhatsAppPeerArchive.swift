@@ -163,6 +163,9 @@ struct WhatsAppPeerArchive {
         var config = Configuration()
         config.readonly = !writable
         config.busyMode = .timeout(1)
+        #if os(iOS)
+        config.observesSuspensionNotifications = true
+        #endif
         return try DatabaseQueue(path: file.path(percentEncoded: false), configuration: config)
     }
 

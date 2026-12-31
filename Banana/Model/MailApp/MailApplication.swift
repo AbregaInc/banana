@@ -107,6 +107,10 @@ import Combine
         return session
     }
 
+    func suspendForBackground() async {
+        await session?.source.liveMailSource?.suspendForBackground()
+    }
+
     private func reconcileDrafts(_ source: MailLiveSource, intent: MailIntentStore, api: any GmailDraftAPI) async throws {
         let scope = FeatureAccessStore.shared.mailContext
         if source.draftContext != scope, let session {

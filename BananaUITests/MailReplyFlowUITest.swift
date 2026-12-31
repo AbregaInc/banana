@@ -104,9 +104,6 @@ final class MailReplyFlowUITest: XCTestCase {
         let control = replyControls.firstMatch
         XCTAssertTrue(control.waitForExistence(timeout: 10), app.debugDescription)
         control.tap()
-        let item = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Reply", "shell.reply")).firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
-        item.tap()
         XCTAssertTrue(any(MailID.composerBody).waitForExistence(timeout: 10), app.debugDescription)
     }
 
@@ -176,7 +173,7 @@ final class MailReplyFlowUITest: XCTestCase {
             print("reply target \(control.identifier): \(control.frame.width.rounded()) x \(control.frame.height.rounded()) label \(control.label)")
             XCTAssertGreaterThanOrEqual((control.frame.width * 100).rounded() / 100, 44, control.identifier)
             XCTAssertGreaterThanOrEqual((control.frame.height * 100).rounded() / 100, 44, control.identifier)
-            XCTAssertEqual(control.label, "Reply to this message")
+            XCTAssertEqual(control.label, "Reply to all on this message")
         }
         guard let first = visible.first else { return }
         let senderLine = app.descendants(matching: .any).matching(identifier: "mail.sender." + String(first.identifier.dropFirst("mail.message.reply.".count))).firstMatch

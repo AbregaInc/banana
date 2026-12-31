@@ -46,6 +46,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>com.googleusercontent.apps.$(BANANA_GOOGLE_CLIENT)</string>
+				<string>mailto</string>
 			</array>
 		</dict>
 	</array>

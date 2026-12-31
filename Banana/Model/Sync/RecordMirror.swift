@@ -60,7 +60,24 @@ final class RecordMirror: Sendable {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? folder.setResourceValues(values)
-        queue = try DatabaseQueue(path: url.path(percentEncoded: false))
+        var config = Configuration()
+        #if os(iOS)
+        config.observesSuspensionNotifications = true
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: folder.path(percentEncoded: false))
+        #endif
+        queue = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: config)
+        #if os(iOS)
+        for suffix in ["", "-wal", "-shm"] {
+            let path = url.path(percentEncoded: false) + suffix
+            if FileManager.default.fileExists(atPath: path) {
+                try? FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: path)
+            }
+        }
+        #endif
         try Self.migrator.migrate(queue)
     }
 

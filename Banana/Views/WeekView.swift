@@ -354,6 +354,30 @@ struct MacWeekView: View {
 
     init(dayMode: Bool = false) {
         self.dayMode = dayMode
+        let initialOffset: Int
+        if Self.restoresAnchorDay,
+           let stored = UserDefaults.standard.string(forKey: MacSessionRestore.planAnchorDayKey),
+           let anchor = MacSessionRestore.decodedAnchorDay(stored) {
+            let storedSpan = MacWeekSpan(rawValue: UserDefaults.standard.integer(forKey: "macWeekSpan")) ?? .sevenDays
+            initialOffset = Self.periodOffset(to: anchor, dayMode: dayMode, weekSpan: storedSpan)
+        } else {
+            initialOffset = 0
+        }
+        _weekOffset = State(initialValue: initialOffset)
+    }
+
+    private static var restoresAnchorDay: Bool {
+        #if PI_DEVELOPMENT
+        false
+        #elseif DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        return !args.contains("--ui-audit")
+            && !args.contains("--snapshot-app-store")
+            && !args.contains("--ui-preview")
+            && !MailKeyDriver.requested
+        #else
+        true
+        #endif
     }
 
     private var visibleDayCount: Int { dayMode ? 1 : weekSpan.rawValue }
@@ -477,6 +501,7 @@ struct MacWeekView: View {
                     TimelineView(.everyMinute) { timeline in
                         let now = CalendarNowLine.minute(of: timeline.date)
                         let tiles = macViewportItems(width: geometry.size.width, now: now)
+                        let nowOverlay = macNowOverlay(width: geometry.size.width, now: now, items: tiles)
                         let extent = tiles.reduce(gridHeight) { bottom, item in
                             max(bottom, CalendarTitleFrame.extent(grid: gridHeight, frame: item.frame,
                                                                   protectsTitle: item.protectsTitle))
@@ -484,11 +509,13 @@ struct MacWeekView: View {
                         CalendarMacCollectionViewport(
                             items: tiles,
                             contentSize: CGSize(width: geometry.size.width, height: extent),
-                            background: AnyView(timeGrid(now: now)),
-                            backgroundKey: macViewportBackgroundKey(now: now),
+                            background: AnyView(timeGrid()),
+                            backgroundKey: macViewportBackgroundKey(),
+                            overlay: nowOverlay.view,
+                            overlayKey: nowOverlay.key,
                             initialOffset: nativeInitialOffset ?? openingScrollOffset(),
                             titleToReveal: macTitleToReveal,
-                            activeID: draggingEventID,
+                            activeID: CalendarEventDragFeedback.experimentalEnabled ? nil : draggingEventID,
                             onOffset: { scrollBookkeeping.offset = $0.rounded() },
                             onScrollEnd: { persistDayScrollPosition() },
                             slotActions: { nativeSlotActions(at: $0, width: viewportWidth) })
@@ -737,6 +764,7 @@ struct MacWeekView: View {
         .onChange(of: weekSpan) {
             draftSelection = nil
             weekOffset = 0
+            persistAnchorDay()
             rebuild(occurrences.occurrences)
             Task { await refreshVisibleWeek() }
         }
@@ -1024,6 +1052,10 @@ struct MacWeekView: View {
         let detail: TravelLegDetail?
     }
 
+    private static func quantizeHalfPoint(_ value: CGFloat) -> CGFloat {
+        (value * 2).rounded() / 2
+    }
+
     private struct MacViewportRect: Equatable, Hashable {
         let minX: CGFloat
         let minY: CGFloat
@@ -1031,10 +1063,10 @@ struct MacWeekView: View {
         let height: CGFloat
 
         init(_ rect: CGRect) {
-            minX = rect.minX
-            minY = rect.minY
-            width = rect.width
-            height = rect.height
+            minX = MacWeekView.quantizeHalfPoint(rect.minX)
+            minY = MacWeekView.quantizeHalfPoint(rect.minY)
+            width = MacWeekView.quantizeHalfPoint(rect.width)
+            height = MacWeekView.quantizeHalfPoint(rect.height)
         }
     }
 
@@ -1047,9 +1079,22 @@ struct MacWeekView: View {
     private struct MacViewportBackgroundKey: Equatable, Hashable {
         let days: [MacViewportBackgroundDayKey]
         let secondaryZoneID: String?
-        let todayNow: Date?
         let draftSelection: MacGridSelection?
         let hourHeight: CGFloat
+    }
+
+    private struct MacViewportNowColumnKey: Equatable, Hashable {
+        let isToday: Bool
+        let origin: CGFloat
+        let width: CGFloat
+        let segments: [Range<CGFloat>]
+    }
+
+    private struct MacViewportNowOverlayKey: Equatable, Hashable {
+        let nowText: String?
+        let nowY: CGFloat?
+        let gutterWidth: CGFloat
+        let columns: [MacViewportNowColumnKey]
     }
 
     private struct MacViewportEventContentKey: Equatable, Hashable {
@@ -1088,8 +1133,7 @@ struct MacWeekView: View {
         let segments: [Range<CGFloat>]
     }
 
-    private func macViewportBackgroundKey(now: Date) -> MacViewportBackgroundKey {
-        let includesToday = days.contains(where: \.isToday)
+    private func macViewportBackgroundKey() -> MacViewportBackgroundKey {
         return MacViewportBackgroundKey(
             days: days.map { day in
                 let blockedBy = day.items.first(where: \.blocksWholeDay)
@@ -1100,15 +1144,69 @@ struct MacWeekView: View {
                 )
             },
             secondaryZoneID: secondaryZone?.identifier,
-            todayNow: includesToday ? now : nil,
             draftSelection: draftSelection,
             hourHeight: hourHeight
         )
     }
 
+    private func macNowOverlay(width: CGFloat, now: Date, items: [CalendarMacViewportItem]) -> (view: AnyView, key: MacViewportNowOverlayKey) {
+        let includesToday = days.contains(where: \.isToday)
+        guard includesToday else {
+            return (AnyView(EmptyView()), MacViewportNowOverlayKey(nowText: nil, nowY: nil, gutterWidth: timeGutterWidth, columns: []))
+        }
+        let columnWidth = availableDayWidth(in: width)
+        let nowY = Self.quantizeHalfPoint(gridY(for: now, on: Calendar.current.startOfDay(for: now)))
+        let nowText = TimeRangeText.clockOnly(now)
+        let columns: [MacViewportNowColumnKey] = days.enumerated().compactMap { dayIndex, day in
+            let origin = timeGutterWidth + CGFloat(dayIndex) * columnWidth
+            let colRect = CGRect(x: origin, y: 0, width: columnWidth, height: gridHeight)
+            let dayFrames = items.compactMap { item -> CGRect? in
+                guard item.frame.intersects(colRect) else { return nil }
+                return item.frame.offsetBy(dx: -origin, dy: 0)
+            }
+            let segments = CalendarNowLine.segments(width: columnWidth, at: nowY, avoiding: dayFrames)
+            guard !segments.isEmpty else { return nil }
+            return MacViewportNowColumnKey(
+                isToday: day.isToday,
+                origin: Self.quantizeHalfPoint(origin),
+                width: Self.quantizeHalfPoint(columnWidth),
+                segments: segments
+            )
+        }
+        let key = MacViewportNowOverlayKey(
+            nowText: nowText,
+            nowY: nowY,
+            gutterWidth: timeGutterWidth,
+            columns: columns
+        )
+        let view = AnyView(
+            ZStack(alignment: .topLeading) {
+                Text(nowText)
+                    .font(DS.Typeface.gutter.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .systemBackground))
+                    .padding(.horizontal, DS.Space.xs)
+                    .frame(height: 16)
+                    .background(Color.primary, in: Capsule())
+                    .padding(.vertical, 2)
+                    .background(Color(uiColor: .systemBackground))
+                    .frame(width: timeGutterWidth - DS.Space.xs, alignment: .trailing)
+                    .offset(y: max(0, nowY - 10))
+                    .accessibilityLabel("Now, \(TimeRangeText.time(now))")
+                ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+                    CalendarTimeRule(segments: column.segments, isToday: column.isToday)
+                        .frame(width: column.width, height: 6)
+                        .offset(x: column.origin, y: nowY - 3)
+                }
+            }
+            .allowsHitTesting(false)
+        )
+        return (view, key)
+    }
+
     private func macViewportItems(width: CGFloat, now: Date) -> [CalendarMacViewportItem] {
         let columnWidth = availableDayWidth(in: width)
-        let includesToday = days.contains(where: \.isToday)
+        let quantizedColumnWidth = Self.quantizeHalfPoint(columnWidth)
+        let localDrag = CalendarEventDragFeedback.experimentalEnabled
         let proposal = CalendarGridProposal(slot: activeSlot, days: days, date: \.date, items: \.items)
         return days.enumerated().flatMap { dayIndex, day in
             let layout = timedLayout(for: day, width: columnWidth, proposal: proposal)
@@ -1163,12 +1261,12 @@ struct MacWeekView: View {
                 let frame = localFrame.offsetBy(dx: timeGutterWidth + CGFloat(dayIndex) * columnWidth, dy: 0)
                 let tint = blockTint(for: placement.occurrence)
                 let ribbons = EventStateStyle.ribbonColors(placement.occurrence, tint: tint, colors: smart.calendarColorHex)
-                let isDragging = draggingEventID == placement.occurrence.id
+                let isDragging = !localDrag && draggingEventID == placement.occurrence.id
                 let contentKey = MacViewportEventContentKey(
                     occurrence: placement.occurrence,
                     eventFrame: MacViewportRect(eventFrame),
                     localFrame: MacViewportRect(localFrame),
-                    columnWidth: columnWidth,
+                    columnWidth: quantizedColumnWidth,
                     dayDate: day.date,
                     blocked: blocked,
                     outbound: outward,
@@ -1207,7 +1305,7 @@ struct MacWeekView: View {
                     hidden: cluster.hidden,
                     items: cluster.items,
                     itemTints: cluster.items.map { blockTint(for: $0) },
-                    columnWidth: columnWidth
+                    columnWidth: quantizedColumnWidth
                 )
                 return CalendarMacViewportItem(
                     id: dayKey + "|overflow|" + String(describing: cluster.id),
@@ -1219,23 +1317,7 @@ struct MacWeekView: View {
                         .frame(width: badgeWidth, height: 26, alignment: .top).clipped())
                 }
             }
-            var result = events + overflow
-            if includesToday {
-                let y = gridY(for: now, on: Calendar.current.startOfDay(for: now))
-                let origin = timeGutterWidth + CGFloat(dayIndex) * columnWidth
-                let segments = CalendarNowLine.segments(width: columnWidth, at: y,
-                    avoiding: result.map { $0.frame.offsetBy(dx: -origin, dy: 0) })
-                if !segments.isEmpty {
-                    result.append(CalendarMacViewportItem(
-                        id: dayKey + "|now",
-                        frame: CGRect(x: origin, y: y - 3, width: columnWidth, height: 6),
-                        zIndex: 1, allowsHitTesting: false,
-                        contentKey: MacViewportNowContentKey(isToday: day.isToday, segments: segments)) {
-                            AnyView(CalendarTimeRule(segments: segments, isToday: day.isToday))
-                        })
-                }
-            }
-            return result
+            return events + overflow
         }
     }
 
@@ -1259,11 +1341,11 @@ struct MacWeekView: View {
         ]
     }
 
-    private func timeGrid(now: Date) -> some View {
+    private func timeGrid() -> some View {
         GeometryReader { geometry in
             let dayWidth = availableDayWidth(in: geometry.size.width)
             HStack(alignment: .top, spacing: 0) {
-                timeLabels(now: now)
+                timeLabels()
                     .frame(width: timeGutterWidth, height: gridHeight)
                 if Self.reusesGridColumns {
                     ForEach(days.indices, id: \.self) { index in
@@ -1281,8 +1363,7 @@ struct MacWeekView: View {
         .frame(height: gridHeight)
     }
 
-    private func timeLabels(now: Date) -> some View {
-        let nowY: CGFloat? = days.first(where: \.isToday).map { gridY(for: now, on: $0.date) }
+    private func timeLabels() -> some View {
         return HStack(spacing: 0) {
             if let secondaryZone {
                 ZStack(alignment: .topLeading) {
@@ -1309,18 +1390,6 @@ struct MacWeekView: View {
                         .foregroundStyle(DS.Palette.quietText)
                         .frame(width: Self.primaryGutterWidth - DS.Space.s, alignment: .trailing)
                         .offset(y: max(0, y - 7))
-                        .opacity(nowY.map { abs($0 - y) < 12 } == true ? 0 : 1)
-                }
-                if let nowY {
-                    Text(TimeRangeText.clockOnly(now))
-                        .font(DS.Typeface.gutter.weight(.semibold))
-                        .foregroundStyle(Color(uiColor: .systemBackground))
-                        .padding(.horizontal, DS.Space.xs)
-                        .frame(height: 16)
-                        .background(Color.primary, in: Capsule())
-                        .frame(width: Self.primaryGutterWidth - DS.Space.xs, alignment: .trailing)
-                        .offset(y: max(0, nowY - 8))
-                        .accessibilityLabel("Now, \(TimeRangeText.time(now))")
                 }
             }
             .frame(width: Self.primaryGutterWidth)
@@ -2091,10 +2160,7 @@ struct MacWeekView: View {
     }
 
     private func gridY(for date: Date, on day: Date) -> CGFloat {
-        let calendar = Calendar.current
-        let start = calendar.startOfDay(for: day)
-        let seconds = max(0, min(86_400, date.timeIntervalSince(start)))
-        return CGFloat(seconds / 3_600) * hourHeight
+        CalendarDayClockGeometry(day: day, calendar: .current, startHour: 0, hourHeight: hourHeight).y(date)
     }
 
     private func visualEnd(for placement: MacWeekPlacement, among placements: [MacWeekPlacement]) -> Date {
@@ -2112,18 +2178,15 @@ struct MacWeekView: View {
         if let visualEnd, visualEnd > interval.end {
             interval = DateInterval(start: interval.start, end: min(visualEnd, interval.end.addingTimeInterval(5 * 60)))
         }
-        let seconds = max(15 * 60, interval.duration)
-        return max(22, CGFloat(seconds / 3_600) * hourHeight)
+        let clock = CalendarDayClockGeometry(day: day, calendar: .current, startHour: 0, hourHeight: hourHeight)
+        let wallSpan = clock.y(interval.end) - clock.y(interval.start)
+        let minimumSpan = CGFloat(15.0 / 60.0) * hourHeight
+        return max(22, max(minimumSpan, wallSpan))
     }
 
     private func date(on day: Date, atGridY y: CGFloat) -> Date {
-        let rawMinutes = Int((max(0, y) / hourHeight * 60 / 5).rounded()) * 5
-        let minutes = min(23 * 60 + 55, rawMinutes)
-        return Calendar.current.date(
-            byAdding: .minute,
-            value: minutes,
-            to: Calendar.current.startOfDay(for: day)
-        ) ?? day
+        CalendarDayClockGeometry(day: day, calendar: .current, startHour: 0, hourHeight: hourHeight)
+            .date(atY: y, stepMinutes: 5, maxMinutes: 23 * 60 + 55)
     }
 
     private var visibleWeekStart: Date {
@@ -2141,7 +2204,7 @@ struct MacWeekView: View {
         return calendar.date(byAdding: .day, value: weekOffset * weekSpan.rawValue, to: today) ?? today
     }
 
-    private func periodOffset(to date: Date) -> Int {
+    private static func periodOffset(to date: Date, dayMode: Bool, weekSpan: MacWeekSpan) -> Int {
         let calendar = Calendar.app
         let today = calendar.startOfDay(for: Date())
         let target = calendar.startOfDay(for: date)
@@ -2157,9 +2220,20 @@ struct MacWeekView: View {
         return Int((Double(days) / Double(weekSpan.rawValue)).rounded(.down))
     }
 
+    private func periodOffset(to date: Date) -> Int {
+        Self.periodOffset(to: date, dayMode: dayMode, weekSpan: weekSpan)
+    }
+
+    private func persistAnchorDay() {
+        guard Self.restoresAnchorDay else { return }
+        let encoded = MacSessionRestore.encodedAnchorDay(offset: weekOffset, visibleStart: visibleWeekStart)
+        UserDefaults.standard.set(encoded, forKey: MacSessionRestore.planAnchorDayKey)
+    }
+
     private func moveWeek(_ delta: Int) {
         macGridFocus = nil
         weekOffset += delta
+        persistAnchorDay()
         draftSelection = nil
         rebuild(occurrences.occurrences)
         Task { await refreshVisibleWeek() }
@@ -2198,6 +2272,7 @@ struct MacWeekView: View {
 
     private func moveToCurrentWeek() {
         weekOffset = 0
+        persistAnchorDay()
         macGridFocus = CalendarGridFocus(time: Date())
         draftSelection = nil
         rebuild(occurrences.occurrences)
@@ -2270,11 +2345,8 @@ struct MacWeekView: View {
         case .up: roundedFifths = ceil(fifths)
         }
         let minutes = min(23 * 60 + 55, Int(roundedFifths) * 5)
-        return Calendar.current.date(
-            byAdding: .minute,
-            value: minutes,
-            to: Calendar.current.startOfDay(for: day)
-        ) ?? day
+        return CalendarDayClockGeometry(day: day, calendar: .current, startHour: 0, hourHeight: hourHeight)
+            .date(forWallMinutes: minutes)
     }
 
     private func defaultNewEventStart() -> Date {
@@ -2307,7 +2379,7 @@ struct MacWeekView: View {
     }
 
     private func hourLabel(_ hour: Int) -> String {
-        let date = Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: Date()) ?? Date()
+        let date = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: hour, minute: 0, second: 0)) ?? Date()
         return date.formatted(.dateTime.hour())
     }
 
@@ -3833,7 +3905,7 @@ struct WeekView: View {
     private var weather: WeatherStore { .shared }
     @ObservedObject private var signals = CalendarSignals.shared
 
-    private let dayMode: Bool
+    var dayMode: Bool = false
     @State private var dayAgenda = PlanDayAgenda()
     @Environment(\.inspectedPlanID) private var inspectedPlanID
     @Environment(\.planEditPreview) private var editPreview
@@ -3848,10 +3920,6 @@ struct WeekView: View {
     }
     @State private var showsEveryReminder = false
     @ObservedObject private var attention = PlanAttention.shared
-
-    init(dayMode: Bool = false) {
-        self.dayMode = dayMode
-    }
 
     @State private var draggingEventID: String?
     @State private var dragOffsetY: CGFloat = 0
@@ -5241,12 +5309,8 @@ struct WeekView: View {
     private func mobileGridDate(
         on day: Date, y: CGFloat, startHour: Int, hourHeight: CGFloat
     ) -> Date {
-        let maximumMinutes = CGFloat(23 * 60 + 45 - startHour * 60)
-        let minutes = min(maximumMinutes, max(0, y / hourHeight * 60))
-        return Calendar.current.date(
-            byAdding: .minute,
-            value: Int(minutes) + startHour * 60,
-            to: Calendar.current.startOfDay(for: day)) ?? day
+        CalendarDayClockGeometry(day: day, calendar: .current, startHour: startHour, hourHeight: hourHeight)
+            .date(atY: y, stepMinutes: 1, maxMinutes: 23 * 60 + 45)
     }
 
     private func updateMobileSelection(
@@ -5870,12 +5934,12 @@ private struct OfferedSlotsOverlay: View {
     let hourHeight: CGFloat
 
     var body: some View {
-        let dayStart = Calendar.current.startOfDay(for: day)
+        let clock = CalendarDayClockGeometry(day: day, calendar: .current, startHour: 0, hourHeight: hourHeight)
         let slots = (nav.showsAvailability ? nav.offeredSlots : []).filter { Calendar.current.isDate($0.start, inSameDayAs: day) }
         ZStack(alignment: .topLeading) {
             ForEach(slots, id: \.start) { slot in
-                let y = CGFloat(slot.start.timeIntervalSince(dayStart) / 3600) * hourHeight
-                let height = max(14, CGFloat(slot.duration / 3600) * hourHeight - 2)
+                let y = clock.y(slot.start)
+                let height = max(14, clock.y(slot.end) - y - 2)
                 RoundedRectangle(cornerRadius: DS.Radius.block, style: .continuous)
                     .fill(DS.Palette.accent.opacity(DS.Tint.subtle))
                     .overlay {

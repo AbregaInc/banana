@@ -25,9 +25,6 @@ final class EmailLaunchMediaUITest: MailUITestCase {
         XCTAssertTrue(replyAction.waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 2.5)
         replyAction.tap()
-        let replyItem = menuItem("Reply")
-        XCTAssertTrue(replyItem.waitForExistence(timeout: 5))
-        replyItem.tap()
         typeIntoBody("Thanks, Sam. I'll take a look before 11.")
         Thread.sleep(forTimeInterval: 5)
     }

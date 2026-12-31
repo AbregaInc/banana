@@ -366,4 +366,29 @@ final class WhatsAppRelayUploadTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: unlinkPhoto.path))
         XCTAssertEqual(store.load(owner: owner, chat: otherChat, staging: staging), .init(mentions: [], attachment: nil))
     }
+
+    func testRelayMediaChunkRequestsPayloadsAndLegacyMessageMimeTypeDecodeCleanly() throws {
+        let request = MessagingRelayMediaRequest(chatJID: "1@g.us", messageID: "m1", recover: false,
+                                                 offset: 1_048_576, maxChunkBytes: 1_048_576)
+        let encodedRequest = try JSONEncoder().encode(request)
+        let decodedRequest = try JSONDecoder().decode(MessagingRelayMediaRequest.self, from: encodedRequest)
+        XCTAssertEqual(decodedRequest.offset, 1_048_576)
+        XCTAssertEqual(decodedRequest.maxChunkBytes, 1_048_576)
+
+        let payload = MessagingRelayMediaPayload(
+            filename: "voice.m4a", mimeType: "audio/mp4", dataBase64: Data([1, 2, 3]).base64EncodedString(),
+            ownerJID: owner, offset: 0, totalBytes: 3_000_000)
+        let decodedPayload = try JSONDecoder().decode(MessagingRelayMediaPayload.self, from: JSONEncoder().encode(payload))
+        XCTAssertEqual(decodedPayload.offset, 0)
+        XCTAssertEqual(decodedPayload.totalBytes, 3_000_000)
+        XCTAssertEqual(decodedPayload.mimeType, "audio/mp4")
+
+        let legacyJSON = """
+        {"chatJID":"1@g.us","msgID":"m2","senderName":"Sam","senderJID":"2@lid","fromMe":false,
+         "displayText":"Hi","text":"Hi","mediaType":"document","filename":"notes.pdf","revoked":false,"deletedForMe":false}
+        """
+        let legacyMessage = try JSONDecoder().decode(MessagingRelayMessage.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(legacyMessage.mimeType)
+        XCTAssertEqual(legacyMessage.filename, "notes.pdf")
+    }
 }

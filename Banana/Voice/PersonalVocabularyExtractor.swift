@@ -643,6 +643,9 @@ enum PersonalVocabularyMailReader {
         var config = Configuration()
         config.readonly = true
         config.busyMode = .timeout(1)
+        #if os(iOS)
+        config.observesSuspensionNotifications = true
+        #endif
         guard let indexDB = try? DatabaseQueue(path: directories.indexDatabase.path(percentEncoded: false), configuration: config) else {
             return []
         }
@@ -796,6 +799,9 @@ enum PersonalVocabularyWhatsAppReader {
             var config = Configuration()
             config.readonly = true
             config.busyMode = .timeout(1)
+            #if os(iOS)
+            config.observesSuspensionNotifications = true
+            #endif
             guard let db = try? DatabaseQueue(path: dbURL.path(percentEncoded: false), configuration: config) else { continue }
 
             let historyURL = dir.appending(path: "banana-history.sqlite")
@@ -890,6 +896,9 @@ enum PersonalVocabularyNotesReader {
         var config = Configuration()
         config.readonly = true
         config.busyMode = .timeout(1)
+        #if os(iOS)
+        config.observesSuspensionNotifications = true
+        #endif
         guard let db = try? DatabaseQueue(path: notesDatabaseURL.path(percentEncoded: false), configuration: config) else { return [] }
         let decoder = JSONDecoder()
 

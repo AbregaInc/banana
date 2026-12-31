@@ -8,11 +8,7 @@ struct CalendarEventDragFeedback: ViewModifier {
     @GestureState private var translation: CGSize = .zero
 
     static let experimentalEnabled: Bool = {
-        #if DEBUG
-        ProcessInfo.processInfo.arguments.contains("--calendar-local-drag")
-        #else
-        false
-        #endif
+        !ProcessInfo.processInfo.arguments.contains("--calendar-parent-drag")
     }()
 
     func body(content: Content) -> some View {
