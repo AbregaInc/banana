@@ -65,14 +65,25 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         var source: LinkedDevice.Source
         var updatedAtMS: Int64
         var whatsAppLinked: Bool? = nil
+        var pqPublicKey: String? = nil
 
         var publicKeyData: Data? {
             Data(base64Encoded: publicKey)
         }
 
+        var pqPublicKeyData: Data? {
+            pqPublicKey.flatMap { Data(base64Encoded: $0) }
+        }
+
         var target: DesktopPeerLink.HostTarget? {
-            guard let data = publicKeyData, data.count == 32 else { return nil }
-            return DesktopPeerLink.HostTarget(hostDeviceId: id, hostName: name, hostPublicKey: data)
+            guard let data = publicKeyData, data.count == DesktopPeerCrypto.classicalPublicKeyBytes else { return nil }
+            let pqData = pqPublicKeyData.flatMap { $0.count == DesktopPeerCrypto.pqPublicKeyBytes ? $0 : nil }
+            return DesktopPeerLink.HostTarget(
+                hostDeviceId: id,
+                hostName: name,
+                hostPublicKey: data,
+                hostPQPublicKey: pqData
+            )
         }
     }
 
@@ -411,7 +422,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             revokedDeviceIDs: Array(macState.revokedDeviceIDs).sorted(),
             revokedPublicKeys: Array(macState.revokedPublicKeys).sorted(),
             updatedAtMS: nowMS,
-            whatsAppLinked: advertisedWhatsAppLinked
+            whatsAppLinked: advertisedWhatsAppLinked,
+            pqPublicKey: identity.pqPublicKeyBase64
         )
         #else
         return DesktopPeerRecord(
@@ -707,11 +719,12 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                     }
                 case .data(let frame):
                     guard let id = try? DesktopCloudRelay.identifier(of: frame),
-                          let opened = try? DesktopCloudRelay.openRequestV2(
+                          let opened = try? DesktopCloudRelay.openRequest(
                               frame: frame,
                               id: id,
                               challenge: challenge,
                               hostPrivateKey: identity.privateKey,
+                              hostPQPrivateKey: identity.pqPrivateKey,
                               authorize: { self.authorizeClient(publicKey: $0) }
                           ),
                           seen.insert(id).inserted else { continue }
@@ -735,7 +748,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                                 opened,
                                 direct: false
                             ) { chunk in
-                                let chunkFrame = try DesktopCloudRelay.sealChunkV2(
+                                let chunkFrame = try DesktopCloudRelay.sealChunk(
                                     chunk,
                                     id: id,
                                     sequence: chunkSequence,
@@ -745,7 +758,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                                 try await socket.task.send(.data(chunkFrame))
                             }
                             try Task.checkCancellation()
-                            let reply = try DesktopCloudRelay.sealResponseV2(response, id: id, session: opened.session)
+                            let reply = try DesktopCloudRelay.sealResponse(response, id: id, session: opened.session)
                             try await socket.task.send(.data(reply))
                         } catch {}
                     }
@@ -793,12 +806,14 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 }
                 guard connections[id] != nil else { return }
                 let requestID = try DesktopCloudRelay.identifier(of: frame)
+                let identity = DesktopDeviceIdentity.shared
                 let opened = try DesktopPeerCrypto.openRequest(
                     DesktopPeerLink.Request.self,
                     payload: Data(frame.dropFirst(32)),
                     requestID: requestID,
                     challenge: challenge,
-                    hostPrivateKey: DesktopDeviceIdentity.shared.privateKey,
+                    hostPrivateKey: identity.privateKey,
+                    hostPQPrivateKey: identity.pqPrivateKey,
                     authorize: { self.authorizeClient(publicKey: $0) }
                 )
                 if opened.authorization == .allowed,
@@ -993,10 +1008,12 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     }
 
     private func enrollmentResponseJSON() -> String {
+        let identity = DesktopDeviceIdentity.shared
         let response = DesktopPeerLink.EnrollmentResponse(
-            hostDeviceId: DesktopDeviceIdentity.shared.deviceId,
+            hostDeviceId: identity.deviceId,
             hostName: Self.localDeviceName,
-            tailscaleAddress: detectedTailscaleAddress
+            tailscaleAddress: detectedTailscaleAddress,
+            hostPQPublicKey: identity.pqPublicKeyBase64
         )
         return String(decoding: (try? JSONEncoder().encode(response)) ?? Data("{}".utf8), as: UTF8.self)
     }
@@ -1468,7 +1485,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             tailscaleAddress: resolvedTailscale,
             hostingEnabled: true,
             source: .qr,
-            updatedAtMS: Int64((Date().timeIntervalSince1970 * 1_000).rounded())
+            updatedAtMS: Int64((Date().timeIntervalSince1970 * 1_000).rounded()),
+            pqPublicKey: info.hostPQPublicKey
         )
         clientState.locallyDisconnectedHostIDs.remove(host.id)
         clientState.revokedByHostNames.removeValue(forKey: host.id)
@@ -1940,6 +1958,9 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         guard let hostPublicKey = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: target.hostPublicKey) else {
             throw DesktopPeerLink.Failure.invalidMessage
         }
+        let hostPQPublicKey = target.hostPQPublicKey.flatMap {
+            try? XWingMLKEM768X25519.PublicKey(rawRepresentation: $0)
+        }
         let identity = DesktopDeviceIdentity.shared
         let relay = allowCloud ? BananaAccount.shared.desktopRelaySocket(link: target.serviceName) : nil
         let response: DesktopPeerLink.Response
@@ -1963,7 +1984,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 requestID: requestID,
                 challenge: challenge,
                 clientPrivateKey: identity.privateKey,
-                hostPublicKey: hostPublicKey
+                hostPublicKey: hostPublicKey,
+                hostPQPublicKey: hostPQPublicKey
             )
             let frame = Data(requestID.utf8) + sealedPayload
             try await DesktopPeerLink.within(.seconds(8), connection: connection) {
@@ -1996,11 +2018,12 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         } else if let relay {
             path = .cloud
             step.name = DesktopPeerLink.Route.cloud.rawValue
-            response = try await DesktopCloudRelay.exchangeStreamV2(
+            response = try await DesktopCloudRelay.exchangeStream(
                 request,
                 over: relay,
                 clientPrivateKey: identity.privateKey,
                 hostPublicKey: hostPublicKey,
+                hostPQPublicKey: hostPQPublicKey,
                 timeout: timeout
             ) { chunk in
                 await MainActor.run { onChunk?(chunk) }
@@ -2091,7 +2114,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 hostingEnabled: record.hostingEnabled ?? true,
                 source: .account,
                 updatedAtMS: record.updatedAtMS,
-                whatsAppLinked: record.whatsAppLinked
+                whatsAppLinked: record.whatsAppLinked,
+                pqPublicKey: record.pqPublicKey ?? byID[record.deviceId]?.pqPublicKey
             )
         }
 

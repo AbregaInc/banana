@@ -1,8 +1,6 @@
 #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-import CryptoKit
 import Foundation
 import Network
-import Security
 
 struct DesktopHostRetry: Equatable, Sendable {
     private(set) var failures = 0
@@ -54,6 +52,14 @@ enum DesktopPeerLink {
         let hostDeviceId: String
         let hostName: String
         let hostPublicKey: Data
+        let hostPQPublicKey: Data?
+
+        init(hostDeviceId: String, hostName: String, hostPublicKey: Data, hostPQPublicKey: Data? = nil) {
+            self.hostDeviceId = hostDeviceId
+            self.hostName = hostName
+            self.hostPublicKey = hostPublicKey
+            self.hostPQPublicKey = hostPQPublicKey
+        }
 
         var serviceName: String {
             DesktopDeviceIdentity.serviceName(for: hostPublicKey)
@@ -64,38 +70,7 @@ enum DesktopPeerLink {
         let hostDeviceId: String
         let hostName: String
         let tailscaleAddress: String?
-    }
-
-    struct Pairing: Equatable, Sendable {
-        let key: Data
-
-        init() {
-            key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-        }
-
-        init?(code: String) {
-            guard let value = Data(base64Encoded: code.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  value.count == 32 else { return nil }
-            key = value
-        }
-
-        var code: String { key.base64EncodedString() }
-        var serviceName: String { "Banana-" + SHA256.hash(data: key).prefix(12).map { String(format: "%02x", $0) }.joined() }
-        func parameters(localOnly: Bool = false) -> NWParameters {
-            let tls = NWProtocolTLS.Options()
-            let options = tls.securityProtocolOptions
-            sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
-            sec_protocol_options_set_max_tls_protocol_version(options, .TLSv12)
-            sec_protocol_options_append_tls_ciphersuite(options, tls_ciphersuite_t(rawValue: 0x00a8)!)
-            let psk = key.withUnsafeBytes { DispatchData(bytes: $0)._bridgeToObjectiveC() }
-            let identity = Data("banana-peer-v1".utf8).withUnsafeBytes { DispatchData(bytes: $0)._bridgeToObjectiveC() }
-            sec_protocol_options_add_pre_shared_key(options, psk, identity)
-            let parameters = NWParameters(tls: tls, tcp: .init())
-            if localOnly {
-                parameters.prohibitedInterfaceTypes = [.cellular, .other]
-            }
-            return parameters
-        }
+        var hostPQPublicKey: String? = nil
     }
 
     struct PairingQR: Equatable, Sendable {
@@ -156,7 +131,7 @@ enum DesktopPeerLink {
         }
     }
 
-    struct Request: Codable {
+    struct Request: Codable, Sendable {
         let version: Int
         let operation: String
         let payload: String?
@@ -235,14 +210,6 @@ enum DesktopPeerLink {
                                   localHeadStart: Duration = .milliseconds(350)) async throws -> (NWConnection, Route)? {
         try await connect(serviceName: target.serviceName, tailscaleAddress: tailscaleAddress, cloudFallback: cloudFallback, localHeadStart: localHeadStart) {
             tcpParameters(localOnly: $0)
-        }
-    }
-
-    @MainActor static func connect(to pairing: Pairing, tailscaleAddress: String?,
-                                  cloudFallback: Bool,
-                                  localHeadStart: Duration = .milliseconds(350)) async throws -> (NWConnection, Route)? {
-        try await connect(serviceName: pairing.serviceName, tailscaleAddress: tailscaleAddress, cloudFallback: cloudFallback, localHeadStart: localHeadStart) {
-            pairing.parameters(localOnly: $0)
         }
     }
 
@@ -331,10 +298,6 @@ enum DesktopPeerLink {
         }
     }
 
-    @MainActor static func discover(_ pairing: Pairing, timeout: Duration) async throws -> NWEndpoint? {
-        try await discover(serviceName: pairing.serviceName, timeout: timeout)
-    }
-
     @MainActor static func discover(serviceName: String, timeout: Duration) async throws -> NWEndpoint? {
         try Task.checkCancellation()
         let parameters = NWParameters.tcp
@@ -378,11 +341,6 @@ enum DesktopPeerLink {
         } onCancel: {
             browser.cancel()
         }
-    }
-
-    @MainActor static func open(_ endpoint: NWEndpoint, pairing: Pairing, localOnly: Bool,
-                                timeout: Duration) async throws -> NWConnection {
-        try await open(endpoint, parameters: pairing.parameters(localOnly: localOnly), localOnly: localOnly, timeout: timeout)
     }
 
     @MainActor static func open(_ endpoint: NWEndpoint, parameters: NWParameters, localOnly: Bool,
