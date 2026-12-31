@@ -4,11 +4,38 @@ import AppKit
 
 @MainActor
 enum MailKeyDispatch {
+    struct Outcome {
+        let handled: Bool
+        let dropReason: String?
+    }
 
     static func handle(_ event: NSEvent) -> Bool {
-        guard let session = MailSession.existing, let key = key(from: event) else { return false }
-        return session.handle(key, shift: event.modifierFlags.contains(.shift), isRepeat: event.isARepeat,
-                              typed: event.characters)
+        handleWithDiagnostics(event).handled
+    }
+
+    static func handleWithDiagnostics(_ event: NSEvent) -> Outcome {
+        guard let session = MailSession.existing else {
+            return Outcome(handled: false, dropReason: "no_mail_session")
+        }
+        guard let key = key(from: event) else {
+            return Outcome(handled: false, dropReason: "unmapped_key")
+        }
+        let shift = event.modifierFlags.contains(.shift)
+        let isRepeat = event.isARepeat
+        let hadComposer = session.composer != nil
+        let isWriting = session.scope.isWriting
+        let hasTarget = session.model.open != nil || session.model.cursor != nil
+        let handled = session.handle(key, shift: shift, isRepeat: isRepeat, typed: event.characters)
+        if !handled {
+            return Outcome(handled: false, dropReason: hadComposer ? "composer_rejected" : "session_unhandled")
+        }
+        if key == .character("e"), !shift {
+            if hadComposer { return Outcome(handled: true, dropReason: "swallowed_by_composer") }
+            if isRepeat { return Outcome(handled: true, dropReason: "repeat_ignored") }
+            if isWriting { return Outcome(handled: true, dropReason: "scope_is_writing") }
+            if !hasTarget { return Outcome(handled: true, dropReason: "no_selected_conversation") }
+        }
+        return Outcome(handled: true, dropReason: nil)
     }
 
     static func handleComposerChord(_ event: NSEvent) -> Bool {

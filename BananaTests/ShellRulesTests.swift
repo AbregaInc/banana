@@ -875,4 +875,134 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(MacSessionRestore.restorableSection(from: AppSection.mail.rawValue), .mail)
         XCTAssertNil(MacSessionRestore.restorableSection(from: AppSection.settings.rawValue))
     }
+
+    func testPlanPagingAnchorTitleAndTodayCueCoverAllCalendarBoundaries() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let locale = Locale(identifier: "en_US")
+        let ref2026 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31)))
+
+        let sameMonthStart = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7)))
+        XCTAssertEqual(
+            PlanPaging.anchorTitle(start: sameMonthStart, days: 7, reference: ref2026, calendar: calendar, locale: locale),
+            PlanPaging.AnchorTitle(primary: "December", secondary: "2026")
+        )
+
+        let crossMonthStart = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 30)))
+        XCTAssertEqual(
+            PlanPaging.anchorTitle(start: crossMonthStart, days: 7, reference: ref2026, calendar: calendar, locale: locale),
+            PlanPaging.AnchorTitle(primary: "Nov \u{2013} Dec", secondary: "2026")
+        )
+
+        let crossYearStart = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 28)))
+        XCTAssertEqual(
+            PlanPaging.anchorTitle(start: crossYearStart, days: 7, reference: ref2026, calendar: calendar, locale: locale),
+            PlanPaging.AnchorTitle(primary: "Dec \u{2013} Jan", secondary: "2027")
+        )
+
+        let sameYearDay = PlanPaging.anchorTitle(start: ref2026, days: 1, reference: ref2026, calendar: calendar, locale: locale)
+        XCTAssertEqual(sameYearDay.primary, "Thu, Dec 31")
+        XCTAssertNil(sameYearDay.secondary)
+
+        let nextYearDayDate = try XCTUnwrap(calendar.date(from: DateComponents(year: 2027, month: 1, day: 4)))
+        let nextYearDay = PlanPaging.anchorTitle(start: nextYearDayDate, days: 1, reference: ref2026, calendar: calendar, locale: locale)
+        XCTAssertEqual(nextYearDay.primary, "Mon, Jan 4")
+        XCTAssertEqual(nextYearDay.secondary, "2027")
+
+        XCTAssertEqual(PlanPaging.todayCue(offset: 0), .current)
+        XCTAssertEqual(PlanPaging.todayCue(offset: 2), .back)
+        XCTAssertEqual(PlanPaging.todayCue(offset: -3), .forward)
+    }
+
+    func testMacWindowGeometryRestoresDisplayZoomFullScreenAndDisconnectedFallbacks() throws {
+        let laptop = MacDisplayDescriptor(
+            uuid: "DISPLAY-LAPTOP",
+            name: "Built-in Retina Display",
+            frame: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1728, height: 1084)
+        )
+        let external = MacDisplayDescriptor(
+            uuid: "DISPLAY-STUDIO",
+            name: "Studio Display",
+            frame: CGRect(x: 1728, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 1728, y: 0, width: 2560, height: 1415)
+        )
+
+        let savedOnExternal = MacWindowSnapshot(
+            frame: CGRect(x: 1900, y: 120, width: 1480, height: 980),
+            normalFrame: CGRect(x: 1900, y: 120, width: 1480, height: 980),
+            displayUUID: external.uuid,
+            displayName: external.name,
+            screenVisibleFrame: external.visibleFrame,
+            isZoomed: false,
+            isFullScreen: false
+        )
+        let exactPlan = try XCTUnwrap(MacWindowGeometry.resolvedPlan(
+            for: savedOnExternal,
+            displays: [laptop, external],
+            fallbackDisplayIndex: 0
+        ))
+        XCTAssertEqual(exactPlan.frame, savedOnExternal.frame)
+        XCTAssertFalse(exactPlan.shouldZoom)
+        XCTAssertFalse(exactPlan.shouldEnterFullScreen)
+
+        let disconnectedPlan = try XCTUnwrap(MacWindowGeometry.resolvedPlan(
+            for: savedOnExternal,
+            displays: [laptop],
+            fallbackDisplayIndex: 0
+        ))
+        XCTAssertTrue(laptop.visibleFrame.contains(disconnectedPlan.frame))
+        XCTAssertEqual(disconnectedPlan.frame.size, CGSize(width: 1480, height: 980))
+
+        let zoomedSnapshot = MacWindowSnapshot(
+            frame: external.visibleFrame,
+            normalFrame: CGRect(x: 1900, y: 120, width: 1200, height: 820),
+            displayUUID: external.uuid,
+            displayName: external.name,
+            screenVisibleFrame: external.visibleFrame,
+            isZoomed: true,
+            isFullScreen: false
+        )
+        let zoomedPlan = try XCTUnwrap(MacWindowGeometry.resolvedPlan(
+            for: zoomedSnapshot,
+            displays: [laptop, external],
+            fallbackDisplayIndex: 0
+        ))
+        XCTAssertEqual(zoomedPlan.frame, external.visibleFrame)
+        XCTAssertTrue(zoomedPlan.shouldZoom)
+        XCTAssertEqual(zoomedPlan.normalFrame, zoomedSnapshot.normalFrame)
+
+        XCTAssertTrue(MacWindowGeometry.isEffectivelyZoomed(
+            frame: CGRect(x: 1729, y: 1, width: 2558, height: 1413),
+            visibleFrame: external.visibleFrame,
+            reportedZoomed: false
+        ))
+        XCTAssertFalse(MacWindowGeometry.isEffectivelyZoomed(
+            frame: CGRect(x: 1728, y: 0, width: 1280, height: 1415),
+            visibleFrame: external.visibleFrame,
+            reportedZoomed: false
+        ))
+
+        let fullScreenSnapshot = MacWindowSnapshot(
+            frame: external.frame,
+            normalFrame: CGRect(x: 1840, y: 90, width: 1300, height: 860),
+            displayUUID: external.uuid,
+            displayName: external.name,
+            screenVisibleFrame: external.visibleFrame,
+            isZoomed: false,
+            isFullScreen: true
+        )
+        let fullScreenPlan = try XCTUnwrap(MacWindowGeometry.resolvedPlan(
+            for: fullScreenSnapshot,
+            displays: [laptop, external],
+            fallbackDisplayIndex: 0
+        ))
+        XCTAssertTrue(fullScreenPlan.shouldEnterFullScreen)
+        XCTAssertEqual(fullScreenPlan.frame, fullScreenSnapshot.normalFrame)
+
+        XCTAssertTrue(MacWindowGeometry.capturesWindowState(arguments: ["/Applications/Banana.app/Contents/MacOS/Banana"]))
+        XCTAssertFalse(MacWindowGeometry.capturesWindowState(arguments: ["Banana", "--ui-audit"]))
+        XCTAssertFalse(MacWindowGeometry.capturesWindowState(arguments: ["Banana", "--mac-window-size", "800x780"]))
+        XCTAssertFalse(MacWindowGeometry.capturesWindowState(arguments: ["Banana", "-ApplePersistenceIgnoreState", "YES"]))
+    }
 }

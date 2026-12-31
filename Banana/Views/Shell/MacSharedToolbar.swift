@@ -12,20 +12,34 @@ struct MacSharedToolbar: ViewModifier {
         case narrow, standard, wide
 
         init(width: CGFloat) {
-            if width < 715 { self = .narrow }
-            else if width < 825 { self = .standard }
+            if width < 760 { self = .narrow }
+            else if width < 900 { self = .standard }
             else { self = .wide }
         }
 
-        var leading: CGFloat { self == .narrow ? 228 : 294 }
-        var search: CGFloat {
+        var leading: CGFloat {
             switch self {
-            case .narrow: 166
-            case .standard: 210
-            case .wide: 272
+            case .narrow: 256
+            case .standard: 292
+            case .wide: 316
             }
         }
-        var trailing: CGFloat { self == .narrow ? 122 : self == .standard ? 142 : 170 }
+
+        var search: CGFloat {
+            switch self {
+            case .narrow: 146
+            case .standard: 192
+            case .wide: 224
+            }
+        }
+
+        var trailing: CGFloat {
+            switch self {
+            case .narrow: 144
+            case .standard: 216
+            case .wide: 304
+            }
+        }
     }
 
     func body(content: Content) -> some View {

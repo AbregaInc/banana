@@ -344,6 +344,7 @@ struct MacWeekView: View {
     @AppStorage("macWeekSpan") private var weekSpan: MacWeekSpan = .sevenDays
     private let dayMode: Bool
     @State private var dayAgenda = PlanDayAgenda()
+    @State private var showingDatePicker = false
     @Environment(\.inspectedPlanID) private var inspectedPlanID
     @Environment(\.planEditPreview) private var editPreview
     private var selectedEventID: String? { eventSheet?.googleMeeting.id ?? inspectedPlanID }
@@ -743,6 +744,7 @@ struct MacWeekView: View {
             case .today: moveToCurrentWeek()
             case .nextPeriod: moveWeek(1)
             case .previousPeriod: moveWeek(-1)
+            case .pickDate: showingDatePicker.toggle()
             case .goTo(let date): moveWeek(periodOffset(to: date) - weekOffset)
             case .newEvent:
                 newEventRequest = MacNewEventRequest(start: defaultNewEventStart(), durationMinutes: 60)
@@ -801,19 +803,29 @@ struct MacWeekView: View {
     }
 
     private var plannerPaging: some View {
-        let dates = days.first.map { PlanPaging.dates(start: $0.date, days: visibleDayCount) } ?? ""
-        return MacPeriodPagingControls(days: visibleDayCount, dates: dates, isCurrent: weekOffset == 0,
-                                       forecastDay: !dayMode && weekSpan.isAlignedWeek ? Date() : nil,
-                                       step: moveWeek, toCurrent: moveToCurrentWeek) {
-            PlanPeriodMenu(dates: dates, datesPlace: .hidden)
-        }
+        let start = days.first?.date ?? visibleWeekStart
+        let anchor = PlanPaging.anchorTitle(start: start, days: visibleDayCount, calendar: .app)
+        let dates = PlanPaging.dates(start: start, days: visibleDayCount, calendar: .app)
+        return MacPeriodPagingControls(
+            days: visibleDayCount,
+            anchorPrimary: anchor.primary,
+            anchorSecondary: anchor.secondary,
+            fullRangeHelp: dates,
+            offset: weekOffset,
+            allowsCurrentAction: true,
+            selectedDate: start,
+            onPickDate: { picked in
+                moveWeek(periodOffset(to: picked) - weekOffset)
+            },
+            datePickerRequested: $showingDatePicker,
+            step: moveWeek,
+            toCurrent: moveToCurrentWeek
+        )
     }
 
     @ViewBuilder private var plannerStatus: some View {
-        if dayMode, let day = days.first?.date {
-            WeatherChip(day: day)
-        } else if !weekSpan.isAlignedWeek, days.contains(where: \.isToday) {
-            WeatherChip(day: Date())
+        if let weatherDay = dayMode ? days.first?.date : (days.contains(where: \.isToday) ? Date() : nil) {
+            WeatherChip(day: weatherDay)
         }
         CalendarRefreshStatus(loading: loading) { active in
             if active { ProgressView().controlSize(.small) }
@@ -821,22 +833,26 @@ struct MacWeekView: View {
     }
 
     private var plannerActions: some View {
-        MoreMenu(identifier: "mac.planner.more") {
-            PlanAgendaToggle(agenda: $dayAgenda)
-            if weekOffset == 0 {
-                Button(action: moveToCurrentWeek) { Label("Jump to now", systemImage: "clock") }
-                    .accessibilityIdentifier("plan.jump.now")
+        let start = days.first?.date ?? visibleWeekStart
+        let dates = PlanPaging.dates(start: start, days: visibleDayCount, calendar: .app)
+        return HStack(spacing: DS.Space.s) {
+            ViewThatFits(in: .horizontal) {
+                MacPlanModeSwitch(dates: dates)
+                MacPlanModeSwitch(dates: dates, compact: true)
             }
-            BookingShareButton()
-            Button { MacNavigator.shared.toggleAvailability() } label: {
-                Label("Share availability", systemImage: "calendar.badge.checkmark")
+            MoreMenu(identifier: "mac.planner.more") {
+                PlanAgendaToggle(agenda: $dayAgenda)
+                BookingShareButton()
+                Button { MacNavigator.shared.toggleAvailability() } label: {
+                    Label("Share availability", systemImage: "calendar.badge.checkmark")
+                }
+                .help("Share availability (S)")
+                Button { NotificationCenter.default.post(name: .macForceRefreshRequested, object: nil) } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
             }
-            .help("Share availability (S)")
-            Button { NotificationCenter.default.post(name: .macForceRefreshRequested, object: nil) } label: {
-                Label("Refresh", systemImage: "arrow.clockwise")
-            }
+            .help("Share and refresh")
         }
-        .help("Share and refresh")
     }
 
     private func overflowList(_ cluster: OverflowCluster, dismiss: @escaping () -> Void) -> some View {
@@ -3907,6 +3923,7 @@ struct WeekView: View {
 
     var dayMode: Bool = false
     @State private var dayAgenda = PlanDayAgenda()
+    @State private var showingDatePicker = false
     @Environment(\.inspectedPlanID) private var inspectedPlanID
     @Environment(\.planEditPreview) private var editPreview
     private var selectedEventID: String? { eventSheet?.googleMeeting.id ?? inspectedPlanID }

@@ -221,6 +221,15 @@ enum MacCommandRegistry {
             surfaces: [.menuBar, .shortcutsSheet],
             action: .calendar(.today)
         ),
+        MacCommandDescriptor(
+            id: "menu-go-date",
+            title: "Jump to Date\u{2026}",
+            symbol: "calendar.badge.clock",
+            menuShortcut: MacShortcut(key: .character("g"), modifiers: [.command, .shift]),
+            shortcutsGroup: .go,
+            surfaces: [.menuBar, .shortcutsSheet],
+            action: .calendar(.pickDate)
+        ),
     ]
 
     static func sectionCommands(for context: MacCommandContext) -> [MacCommandDescriptor] {
@@ -423,6 +432,16 @@ enum MacCommandRegistry {
                 shortcutsGroup: .calendar,
                 surfaces: [.commandMenu, .shortcutsSheet],
                 action: .calendar(.today)
+            ),
+            MacCommandDescriptor(
+                id: "go-to-date",
+                title: "Jump to Date\u{2026}",
+                symbol: "calendar.badge.clock",
+                commandMenuShortcut: "G",
+                menuGroup: .goTo,
+                shortcutsGroup: .calendar,
+                surfaces: [.commandMenu, .shortcutsSheet],
+                action: .calendar(.pickDate)
             ),
             MacCommandDescriptor(
                 id: "next",

@@ -65,6 +65,11 @@ struct BananaApp: App {
     #endif
 
     init() {
+        #if os(macOS)
+        MainActor.assumeIsolated {
+            MacWindowRestorationController.shared.registerSystemDefaults()
+        }
+        #endif
         #if STRESS_DEVICE_AUDIT
         PhysicalStressReview.requireValidLaunch()
         #endif
@@ -273,6 +278,7 @@ struct BananaApp: App {
         Window("WhatsApp account", id: WhatsAppSetupWindow.id) {
             WhatsAppSetupWindow()
         }
+        .restorationBehavior(.disabled)
         .windowResizability(.contentSize)
         .commandsRemoved()
         #endif
@@ -298,6 +304,119 @@ struct BananaApp: App {
     }
     #endif
 
+    @ViewBuilder
+    private var mainSceneContent: some View {
+        #if PI_DEVELOPMENT
+        if AppSupport.isPiHeadlessVerification {
+            Color.clear
+        } else if ProcessInfo.processInfo.arguments.contains("--assistant-test") || ProcessInfo.processInfo.arguments.contains("--assistant-real-test") {
+            #if BANANA_AI
+            configured(AssistantView())
+            #else
+            configuredPlatformRoot
+            #endif
+        } else {
+            #if DEBUG && os(iOS)
+            if ProcessInfo.processInfo.arguments.contains("--device-design-review") && isVisualAuditLaunch {
+                configuredPlatformRoot
+                    .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("--design-dark") ? .dark : .light)
+                    .task {
+                        await wellness.whenLoaded()
+                        injectVisualAuditSamples()
+                    }
+            } else {
+                configuredPlatformRoot.task { await wireUpPiApp() }
+            }
+            #else
+            configuredPlatformRoot.task { await wireUpPiApp() }
+            #endif
+        }
+        #elseif PERFORMANCE_TESTING && os(iOS)
+        if PerformanceScenarioRunner.isRequested {
+            configured(PerformanceScenarioView())
+                .task {
+                    if PerformanceScenarioRunner.requestedScenarioID == "playback.local" {
+                        await wireUp()
+                    }
+                    await PerformanceScenarioRunner.runRequested(
+                        library: library,
+                        player: player,
+                        downloads: downloads,
+                        smart: smart,
+                        routines: routines,
+                        health: health,
+                        occurrences: OccurrenceStore.shared)
+                }
+        } else {
+            configuredRoot
+        }
+        #elseif DEBUG && os(iOS)
+        if ProcessInfo.processInfo.arguments.contains("--assistant-test") || ProcessInfo.processInfo.arguments.contains("--assistant-real-test") {
+            #if BANANA_AI
+            configured(AssistantView())
+            #else
+            configuredPlatformRoot
+            #endif
+        } else if ProcessInfo.processInfo.arguments.contains("--verify-timeline") {
+            VerificationView()
+        } else if ProcessInfo.processInfo.arguments.contains("--occurrences") {
+            OccurrenceDebugView()
+        } else if ProcessInfo.processInfo.arguments.contains("--day-real-calendar") {
+            configured(WeekView(dayMode: true))
+        } else if isVisualAuditLaunch {
+            configuredPlatformRoot
+                .task {
+                    injectVisualAuditSamples()
+                    #if (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT) && BANANA_MODULE_NOTES && BANANA_MODULE_PODCASTS
+                    await ScaleStress.shared.prepare(library: library, clock: player.clock, smart: smart)
+                    #endif
+                }
+                #if targetEnvironment(simulator) || STRESS_DEVICE_AUDIT
+                .overlay(alignment: .bottomTrailing) { ScaleStressBadge() }
+                #endif
+        } else {
+            configuredRoot
+        }
+        #elseif DEBUG && os(macOS)
+        if ProcessInfo.processInfo.arguments.contains("--assistant-test") || ProcessInfo.processInfo.arguments.contains("--assistant-real-test") {
+            #if BANANA_AI
+            configured(AssistantView())
+            #else
+            configuredPlatformRoot
+            #endif
+        } else if MailKeyDriver.requested || CalendarRig.isRequested {
+            Color.clear
+        } else if let outputURL = routineEditorSnapshotURL {
+            configured(MacRoutineEditorSnapshotHarness(outputURL: outputURL))
+        } else if let outputURL = appStoreSnapshotURL {
+            if ProcessInfo.processInfo.arguments.contains("--snapshot-view") {
+                Color.clear
+            } else {
+                configured(MacAppStoreSnapshotHarness(outputURL: outputURL))
+            }
+        } else if let outputURL = debugOutputURL(after: "--snapshot-workout-review") {
+            #if BANANA_MODULE_WORKOUTS
+            configured(MacWorkoutReviewSnapshotHarness(outputURL: outputURL))
+            #else
+            let _ = outputURL
+            #endif
+        } else if ProcessInfo.processInfo.arguments.contains("--ui-audit") {
+            configuredPlatformRoot
+                .task {
+                    injectInstalledMacVisualAuditSamples()
+                    #if BANANA_MODULE_NOTES && BANANA_MODULE_PODCASTS
+                    await ScaleStress.shared.prepare(library: library, clock: player.clock, smart: smart)
+                    #endif
+                }
+                .overlay(alignment: .bottomTrailing) { ScaleStressBadge() }
+        } else {
+            configuredRoot
+        }
+        #else
+        configuredRoot
+        #endif
+    }
+
     private var mainScene: some Scene {
         #if DEBUG && os(macOS)
         let _ = scheduleHeadlessAppStoreSnapshotIfNeeded()
@@ -306,135 +425,24 @@ struct BananaApp: App {
         #endif
         #if os(macOS)
         let _ = wireUpEvenWithoutAWindow()
-        #endif
-        let group = WindowGroup {
-            #if PI_DEVELOPMENT
-            if AppSupport.isPiHeadlessVerification {
-                Color.clear
-            } else if ProcessInfo.processInfo.arguments.contains("--assistant-test") || ProcessInfo.processInfo.arguments.contains("--assistant-real-test") {
-                #if BANANA_AI
-                configured(AssistantView())
-                #else
-                configuredPlatformRoot
-                #endif
-            } else {
-                #if DEBUG && os(iOS)
-                if ProcessInfo.processInfo.arguments.contains("--device-design-review") && isVisualAuditLaunch {
-                    configuredPlatformRoot
-                        .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("--design-dark") ? .dark : .light)
-                        .task {
-                            await wellness.whenLoaded()
-                            injectVisualAuditSamples()
-                        }
-                } else {
-                    configuredPlatformRoot.task { await wireUpPiApp() }
-                }
-                #else
-                configuredPlatformRoot.task { await wireUpPiApp() }
-                #endif
-            }
-            #elseif PERFORMANCE_TESTING && os(iOS)
-            if PerformanceScenarioRunner.isRequested {
-                configured(PerformanceScenarioView())
-                    .task {
-                        if PerformanceScenarioRunner.requestedScenarioID == "playback.local" {
-                            await wireUp()
-                        }
-                        await PerformanceScenarioRunner.runRequested(
-                            library: library,
-                            player: player,
-                            downloads: downloads,
-                            smart: smart,
-                            routines: routines,
-                            health: health,
-                            occurrences: OccurrenceStore.shared)
-                    }
-            } else {
-                configuredRoot
-            }
-            #elseif DEBUG && os(iOS)
-            if ProcessInfo.processInfo.arguments.contains("--assistant-test") || ProcessInfo.processInfo.arguments.contains("--assistant-real-test") {
-                #if BANANA_AI
-                configured(AssistantView())
-                #else
-                configuredPlatformRoot
-                #endif
-            } else if ProcessInfo.processInfo.arguments.contains("--verify-timeline") {
-                VerificationView()
-            } else if ProcessInfo.processInfo.arguments.contains("--occurrences") {
-                OccurrenceDebugView()
-            } else if ProcessInfo.processInfo.arguments.contains("--day-real-calendar") {
-                configured(WeekView(dayMode: true))
-            } else if isVisualAuditLaunch {
-                configuredPlatformRoot
-                    .task {
-                        injectVisualAuditSamples()
-                        #if (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT) && BANANA_MODULE_NOTES && BANANA_MODULE_PODCASTS
-                        await ScaleStress.shared.prepare(library: library, clock: player.clock, smart: smart)
-                        #endif
-                    }
-                    #if targetEnvironment(simulator) || STRESS_DEVICE_AUDIT
-                    .overlay(alignment: .bottomTrailing) { ScaleStressBadge() }
-                    #endif
-            } else {
-                configuredRoot
-            }
-            #elseif DEBUG && os(macOS)
-            if ProcessInfo.processInfo.arguments.contains("--assistant-test") || ProcessInfo.processInfo.arguments.contains("--assistant-real-test") {
-                #if BANANA_AI
-                configured(AssistantView())
-                #else
-                configuredPlatformRoot
-                #endif
-            } else if MailKeyDriver.requested || CalendarRig.isRequested {
-                Color.clear
-            } else if let outputURL = routineEditorSnapshotURL {
-                configured(MacRoutineEditorSnapshotHarness(outputURL: outputURL))
-            } else if let outputURL = appStoreSnapshotURL {
-                if ProcessInfo.processInfo.arguments.contains("--snapshot-view") {
-                    Color.clear
-                } else {
-                    configured(MacAppStoreSnapshotHarness(outputURL: outputURL))
-                }
-            } else if let outputURL = debugOutputURL(after: "--snapshot-workout-review") {
-                #if BANANA_MODULE_WORKOUTS
-                configured(MacWorkoutReviewSnapshotHarness(outputURL: outputURL))
-                #else
-                let _ = outputURL
-                #endif
-            } else if ProcessInfo.processInfo.arguments.contains("--ui-audit") {
-                configuredPlatformRoot
-                    .task {
-                        injectInstalledMacVisualAuditSamples()
-                        #if BANANA_MODULE_NOTES && BANANA_MODULE_PODCASTS
-                        await ScaleStress.shared.prepare(library: library, clock: player.clock, smart: smart)
-                        #endif
-                    }
-                    .overlay(alignment: .bottomTrailing) { ScaleStressBadge() }
-            } else {
-                configuredRoot
-            }
-            #else
-            configuredRoot
-            #endif
+        let scene = Window("Banana", id: MacMainWindow.id) {
+            mainSceneContent
         }
-        #if os(macOS)
+        .restorationBehavior(.automatic)
+        .defaultSize(width: 1120, height: 780)
+        .windowResizability(.contentMinSize)
+        .windowIdealSize(.maximum)
+        .commands { MacCommands() }
         #if DEBUG
-        return group
-            .defaultSize(width: 1120, height: 780)
-            .windowResizability(.contentMinSize)
-            .windowIdealSize(.maximum)
-            .commands { MacCommands() }
+        return scene
             .defaultLaunchBehavior(MailKeyDriver.requested || CalendarRig.isRequested ? .suppressed : .automatic)
         #else
-        return group
-            .defaultSize(width: 1120, height: 780)
-            .windowResizability(.contentMinSize)
-            .windowIdealSize(.maximum)
-            .commands { MacCommands() }
+        return scene
         #endif
         #else
-        return group
+        return WindowGroup {
+            mainSceneContent
+        }
         #endif
     }
 

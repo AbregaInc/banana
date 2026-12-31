@@ -111,9 +111,24 @@ struct WideNutritionView: View {
         .pageNavigationTitle(bodyPage == .taken ? "Taken" : "Food")
         #if os(macOS)
         .macToolbarLeading {
-            MacPeriodPagingControls(days: 1, dates: dayTitle, isCurrent: isToday,
-                                    canGoForward: !isToday, dateIdentifier: "nutrition.day",
-                                    step: stepDay, toCurrent: returnToToday) { EmptyView() }
+            let anchor = PlanPaging.anchorTitle(start: day, days: 1)
+            MacPeriodPagingControls(
+                days: 1,
+                anchorPrimary: anchor.primary,
+                anchorSecondary: anchor.secondary,
+                fullRangeHelp: dayTitle,
+                offset: isToday ? 0 : -1,
+                canGoForward: !isToday,
+                dateIdentifier: "nutrition.day",
+                selectedDate: day,
+                latestDate: Date(),
+                onPickDate: { picked in
+                    let today = calendar.startOfDay(for: Date())
+                    day = min(calendar.startOfDay(for: picked), today)
+                },
+                step: stepDay,
+                toCurrent: returnToToday
+            )
         }
         .macToolbarActions {
             if bodyPage == .taken {
