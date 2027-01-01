@@ -107,13 +107,19 @@ class TestFlightFeatureTests(unittest.TestCase):
             (app / "wacli-LICENSE").write_text("license")
             entitlements = {"com.apple.developer.icloud-container-identifiers": [CLOUD],
                             "application-identifier": "prefix." + PRIMARY,
-                            "keychain-access-groups": ["prefix." + BETA, "prefix." + BETA + ".widget.agenda"]}
+                            "com.apple.security.application-groups": ["group." + BETA],
+                            "keychain-access-groups": [
+                                "prefix." + BETA,
+                                "prefix." + BETA + ".widget.agenda",
+                                "prefix." + BETA + ".notification-service.auth",
+                            ]}
             with mock.patch.object(modules, "entitlements", return_value=entitlements), \
                  mock.patch.object(modules.subprocess, "run", return_value=mock.Mock(stdout="")), \
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(modules.check(archive), 1)
                 with mock.patch.object(modules, "watch_problems", return_value=[]), \
-                     mock.patch.object(modules, "agenda_widget_problems", return_value=[]):
+                     mock.patch.object(modules, "agenda_widget_problems", return_value=[]), \
+                     mock.patch.object(modules, "notification_service_problems", return_value=[]):
                     self.assertEqual(modules.check(archive), 0)
                     for key in entitlements:
                         with self.subTest(key=key), mock.patch.dict(entitlements, {key: ""}):
@@ -147,6 +153,36 @@ class TestFlightFeatureTests(unittest.TestCase):
                 with mock.patch.dict(signed, {"keychain-access-groups": ["prefix." + other]}):
                     self.assertTrue(problems(), other)
             with mock.patch.dict(info, {"BananaWidgetAgendaGroup": PRIMARY + ".widget.agenda"}):
+                self.assertTrue(problems())
+
+    def test_notification_service_uses_only_beta_app_group_and_auth_group(self):
+        app_group = "group." + BETA
+        auth_group = BETA + ".notification-service.auth"
+        info = dict(CFBundleIdentifier=PRIMARY, CFBundleVersion="123", CFBundleShortVersionString="1.2.3",
+                    BananaAppGroup=app_group, BananaNotificationAuthGroup=auth_group)
+        service = dict(info, CFBundleIdentifier=PRIMARY + ".notification-service",
+                       CFBundleExecutable="BananaNotificationService",
+                       NSExtension={"NSExtensionPointIdentifier": "com.apple.usernotifications.service"})
+        signed = {
+            "application-identifier": "prefix." + PRIMARY + ".notification-service",
+            "com.apple.security.application-groups": [app_group],
+            "keychain-access-groups": ["prefix." + auth_group],
+        }
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(modules, "entitlements", return_value=signed):
+            app = Path(tmp)
+            bundle = app / "PlugIns/BananaNotificationService.appex"
+            def problems():
+                return modules.notification_service_problems(app, info, "prefix.")
+            self.assertTrue(problems())
+            bundle.mkdir(parents=True)
+            for key in service:
+                (bundle / "Info.plist").write_bytes(plistlib.dumps({k: v for k, v in service.items() if k != key}))
+                self.assertTrue(problems(), key)
+            (bundle / "Info.plist").write_bytes(plistlib.dumps(service))
+            self.assertEqual(problems(), [])
+            with mock.patch.dict(signed, {"com.apple.security.application-groups": ["group." + PRIMARY]}):
+                self.assertTrue(problems())
+            with mock.patch.dict(signed, {"keychain-access-groups": ["prefix." + BETA]}):
                 self.assertTrue(problems())
 
     def test_watch_and_widget_match_primary_identity_and_versions_with_beta_storage(self):

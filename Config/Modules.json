@@ -119,7 +119,7 @@
                      "com.apple.developer.weatherkit", "com.apple.developer.icloud-services",
                      "com.apple.developer.icloud-container-identifiers", "com.apple.developer.icloud-container-environment",
                      "com.apple.developer.ubiquity-container-identifiers", "com.apple.developer.ubiquity-kvstore-identifier",
-                     "keychain-access-groups", "com.apple.security.app-sandbox", "com.apple.security.network.client",
+                     "keychain-access-groups", "com.apple.security.application-groups", "com.apple.security.app-sandbox", "com.apple.security.network.client",
                      "com.apple.security.network.server",
                      "com.apple.security.personal-information.calendars", "com.apple.security.personal-information.addressbook",
                      "com.apple.security.personal-information.location"],

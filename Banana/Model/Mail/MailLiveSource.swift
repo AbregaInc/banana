@@ -294,6 +294,9 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
         publishAccounts(); checkNow()
         wants(conversationSubscriptions.values.map(\.id))
+        Task(priority: .userInitiated) { [weak self] in
+            _ = await self?.drainPrefetchedNotifications()
+        }
         startDownloads()
         kickCloud()
         kickReprepare(restart: false)
@@ -2547,10 +2550,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 return .failed
             }
 
-            if let hint, await self.hasMessagePrepared(MailMessageID(account: account, message: hint)) {
-                await self.refreshOpenConversation(targetID)
-                if scheduleFollowUp { self.scheduleFollowUpAfterOnDemandLoad(targetID) }
-                return .loaded
+            if let hint {
+                _ = await self.drainPrefetchedNotifications()
+                if await self.hasMessagePrepared(MailMessageID(account: account, message: hint)) {
+                    await self.refreshOpenConversation(targetID)
+                    if scheduleFollowUp { self.scheduleFollowUpAfterOnDemandLoad(targetID) }
+                    return .loaded
+                }
             }
 
             var cloudSaidGone = false
@@ -2737,6 +2743,59 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
 
+    private struct PrefetchedContentAnswer: Decodable {
+        struct Item: Decodable {
+            var id: String
+            var message: GmailMessage?
+            var attachmentText: [MailCloudText.Part]?
+        }
+        var messages: [Item]
+    }
+
+    @discardableResult
+    func drainPrefetchedNotifications(dropBox: MailNotificationBridge.PrefetchDropBox? = nil) async -> Int {
+        guard let box = dropBox ?? MailNotificationBridge.PrefetchDropBox.fromBundle() else { return 0 }
+        let pending = box.pendingEntries()
+        guard !pending.isEmpty else { return 0 }
+        var ingestedCount = 0
+        var touchedConversations = Set<MailConversationID>()
+        for (url, entry) in pending {
+            let account = entry.account.lowercased()
+            guard let answer = try? JSONDecoder().decode(PrefetchedContentAnswer.self, from: entry.contentResponseData) else {
+                box.remove(url)
+                continue
+            }
+            var consumed = false
+            for item in answer.messages {
+                guard var wire = item.message else { continue }
+                if wire.id == nil { wire.id = item.id }
+                if wire.threadId == nil, let thread = entry.thread { wire.threadId = thread }
+                do {
+                    if try await conversationLoader.ingestCloudMessage(wire, text: item.attachmentText, account: account) {
+                        ingestedCount += 1
+                        consumed = true
+                        if let thread = wire.threadId, !thread.isEmpty {
+                            touchedConversations.insert(MailConversationID(account: account, thread: thread))
+                        }
+                    }
+                } catch is CancellationError {
+                    return ingestedCount
+                } catch {
+                }
+            }
+            if consumed || answer.messages.allSatisfy({ $0.message == nil }) {
+                box.remove(url)
+            }
+        }
+        if ingestedCount > 0 {
+            refreshInboxCount()
+            for id in touchedConversations {
+                await refreshOpenConversation(id)
+            }
+        }
+        return ingestedCount
+    }
+
     func refreshNow() async -> Bool {
         await catchUpFromPush(budget: MailTuning.refreshCap)
     }
@@ -2838,6 +2897,9 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             if active && !Task.isCancelled { kickCloud() }
         }
         var result = PushPull()
+        if await drainPrefetchedNotifications() > 0 {
+            result.reached = true
+        }
         if includeContent, let account = normalizedTarget, !account.isEmpty,
            let thread = targetThread, !thread.isEmpty {
             let loaded = await loadConversationOnDemand(

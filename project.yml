@@ -194,6 +194,12 @@ schemes:
         BananaWidgetExtension: all
     run:
       config: Debug
+  BananaNotificationService:
+    build:
+      targets:
+        BananaNotificationService: all
+    run:
+      config: Debug
 
 configFiles:
   Debug: Config/Base.xcconfig
@@ -263,6 +269,8 @@ targets:
       path: Banana/Info.plist
       properties:
         BananaTeamID: $(DEVELOPMENT_TEAM)
+        BananaAppGroup: group.$(BANANA_BUNDLE_ID)
+        BananaNotificationAuthGroup: $(BANANA_BUNDLE_ID).notification-service.auth
         BananaCloudContainer: $(BANANA_ICLOUD_CONTAINER)
         BananaLegacyCloudContainer: $(BANANA_LEGACY_ICLOUD_CONTAINER)
         BananaReleaseChannel: $(BANANA_RELEASE_CHANNEL)
@@ -337,9 +345,12 @@ targets:
     entitlements:
       path: Banana/Banana.entitlements
       properties:
+        com.apple.security.application-groups:
+          - group.$(BANANA_BUNDLE_ID)
         keychain-access-groups:
           - $(AppIdentifierPrefix)com.boris.banana
           - $(AppIdentifierPrefix)com.boris.banana.widget.agenda
+          - $(AppIdentifierPrefix)$(BANANA_BUNDLE_ID).notification-service.auth
         com.apple.developer.usernotifications.time-sensitive: true
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
@@ -389,6 +400,7 @@ targets:
       - package: MailTantivy
       - package: SwiftSoup
       - target: BananaWidgetExtension
+      - target: BananaNotificationService
       - target: BananaWatch
         embed: true
         copy:
@@ -408,6 +420,11 @@ targets:
         copy:
           destination: productsDirectory
           subpath: $(BANANA_BETA_WIDGET_EMBED_PATH)
+      - target: BananaNotificationService
+        embed: true
+        copy:
+          destination: productsDirectory
+          subpath: $(BANANA_BETA_NSE_EMBED_PATH)
       - target: BananaWatch
         embed: true
         copy:
@@ -825,6 +842,7 @@ targets:
       - path: Shared/WidgetAgenda.swift
       - path: Shared/WatchCalendarSnapshot.swift
       - path: Shared/CalendarSnapshotKeychain.swift
+      - path: Shared/MailNotificationBridge.swift
       - path: Shared/BananaDesign.swift
       - path: Banana/Model/CommandMenuDateParser.swift
       - path: Banana/Model/MacKeyRouter.swift
@@ -1176,6 +1194,37 @@ targets:
         Release:
           BANANA_MODULES: $(BANANA_APP_STORE_MODULES)
 
+  BananaNotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: BananaNotificationService
+      - path: Shared/MailNotificationBridge.swift
+    info:
+      path: BananaNotificationService/Info.plist
+      properties:
+        BananaTeamID: $(DEVELOPMENT_TEAM)
+        BananaAppGroup: $(BANANA_APP_GROUP)
+        BananaNotificationAuthGroup: $(BANANA_NOTIFICATION_AUTH_GROUP)
+        CFBundleDisplayName: Banana
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: BananaNotificationService/BananaNotificationService.entitlements
+      properties:
+        com.apple.security.application-groups: [$(BANANA_APP_GROUP)]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(BANANA_NOTIFICATION_AUTH_GROUP)]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_WATCH_COMPANION_ID).notification-service
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+      configs:
+        Release:
+          BANANA_MODULES: $(BANANA_APP_STORE_MODULES)
+
   BananaMac:
     templates: [MacApplication]
 
@@ -1333,6 +1382,8 @@ targetTemplates:
       properties:
         BananaTeamID: $(DEVELOPMENT_TEAM)
         BananaWidgetAgendaGroup: $(BANANA_BUNDLE_ID).beta.widget.agenda
+        BananaAppGroup: group.$(BANANA_BUNDLE_ID).beta
+        BananaNotificationAuthGroup: $(BANANA_BUNDLE_ID).beta.notification-service.auth
         BananaCloudContainer: $(BANANA_ICLOUD_CONTAINER_BETA)
         BananaReleaseChannel: $(BANANA_RELEASE_CHANNEL)
         BananaPrimaryBundleIdentifier: $(BANANA_BUNDLE_ID)

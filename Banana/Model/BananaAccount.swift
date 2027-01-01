@@ -109,6 +109,7 @@ final class BananaAccount: ObservableObject {
             sessionNeedsKeychainRepair = resolved.needsKeychainRepair
         }
         FeatureAccessStore.shared.bind(session: session, host: BananaService.host)
+        syncNotificationBridgeCredentials(session: session)
     }
 
     func start() {
@@ -119,6 +120,7 @@ final class BananaAccount: ObservableObject {
             if refusedSessionKey != nil { refusedSessionKey = nil }
         }
         FeatureAccessStore.shared.bind(session: session, host: BananaService.host)
+        syncNotificationBridgeCredentials(session: session)
         if !started {
             started = true
             let google = GoogleCalendarService.shared
@@ -805,8 +807,20 @@ final class BananaAccount: ObservableObject {
         sessionNeedsKeychainRepair = false
         lastSessionVerifiedAt = Date()
         FeatureAccessStore.shared.bind(session: new, host: BananaService.host)
+        syncNotificationBridgeCredentials(session: new)
         SyncedKeychain.writeSyncedAndLocal(Data(new.utf8), service: AppVariant.current.googleKeychainService,
                                            account: sessionAccount)
+    }
+
+    private func syncNotificationBridgeCredentials(session token: String?) {
+        #if os(iOS)
+        guard let store = MailNotificationBridge.KeychainAuthStore.fromBundle() else { return }
+        if let token, !token.isEmpty, let host = BananaService.host, !host.isEmpty {
+            _ = store.save(.init(host: host, session: token))
+        } else {
+            _ = store.clear()
+        }
+        #endif
     }
 
     private func ensureSessionPersisted(_ verifiedSession: String, forceCheck: Bool = false) {
@@ -886,6 +900,7 @@ final class BananaAccount: ObservableObject {
         let emails = account?.google.map(\.email) ?? []
         session = nil
         FeatureAccessStore.shared.bind(session: nil, host: BananaService.host)
+        syncNotificationBridgeCredentials(session: nil)
         account = nil
         pushRegistered = false
         registrar.reset()
