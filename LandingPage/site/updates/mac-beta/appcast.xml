@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.1.0 (276)</title>
-      <description>Full WhatsApp access in Banana Assistant (read/search chats and messages, confirmed replies with group badges, archive/read triage, and WhatsApp + Apple Contacts phone/nickname lookup).</description>
+      <title>Banana Beta 1.1.0 (277)</title>
+      <description>Hardened Banana Assistant host broker: read-only local MCP allowlist with per-session call cap, Codex MCP bearer token passed via environment variable instead of command arguments, and native Spam/Trash folder blocks.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-276/Banana.dmg" length="425257365" type="application/octet-stream" sparkle:version="276" sparkle:shortVersionString="1.1.0" sparkle:edSignature="QZ0K8CbhL8WPIfRKhEsH3xXfHMfrnwaLd4+Cj59ooquV4yGdD3RZaVH+pKrRuJdmOE7nmE9Nn980CYTT3XEBDA==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-277/Banana.dmg" length="425292878" type="application/octet-stream" sparkle:version="277" sparkle:shortVersionString="1.1.0" sparkle:edSignature="tIJSDM49r3dGPfbLcw6XzlP5BYOQ992ShjlQKkoA1zrbHEMuM8FN69tqiryFzTnEnLD75HwmmcQA6zxUc2D7DA==" />
     </item>
   </channel>
 </rss>
