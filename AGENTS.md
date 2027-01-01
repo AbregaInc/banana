@@ -49,6 +49,13 @@ Rules: [docs/release/RELEASE-PROCESS.md](docs/release/RELEASE-PROCESS.md). Start
 - Nothing goes to Apple or production without the owner's word for that action, build and commit,
   recorded with `tools/release/approval.py` (quote his message). No `--admin`, `--replace-baseline` or
   `--hotfix` without it.
+- Private Beta exception: a single request from the owner in the current turn to ship Beta (e.g.,
+  "ship beta" or "ship beta to all devices and channels") authorizes merging the active PR into `main`
+  (including `--admin`), notarizing and publishing the next Mac Beta Direct build, uploading the next
+  iOS/iPadOS/Watch TestFlight build, and installing on connected devices without a second confirmation
+  round-trip—record that message with `tools/release/approval.py` against the resulting `main` commit
+  and next build number. Separate explicit approval is still required for `--public-beta`, App Store
+  uploads/submissions, and production deploys.
 - Production service runs a curated baseline: branch from the `/v1/source` revision and cherry-pick.
 - Tell the other agents before and after a Beta service deploy.
 - A new database query ships with an `EXPLAIN QUERY PLAN` test.

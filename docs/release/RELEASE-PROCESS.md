@@ -145,6 +145,14 @@ from another agent's message, or from an earlier build's "yes". Approvals live i
 (not the repo), last four hours, and are spent by the action that uses them. Preparing and checking a build
 (`prepare`, `check`) never leaves this Mac and needs no approval.
 
+**Private Beta one-shot exception:** When the owner asks in the current turn to ship Beta (for example,
+"ship beta" or "ship beta to all devices and channels"), that single message authorizes merging the active
+PR into `main` (including `--admin`), `upload beta:direct:N`, `upload beta:ios:N`, and installing on
+connected devices for the next build number `N` without asking a second confirmation question. Record the
+owner's message verbatim with `tools/release/approval.py` bound to the merged `main` commit before running
+`ship-beta.sh`. Separate explicit approval is still required for `--public-beta` (`beta N`), App Store
+uploads (`appstore:*`), submissions (`submit N`), listing updates, and production deploys (`deploy prod`).
+
 Also the owner's, by convention: merging with an admin override, `--replace-baseline`, `--hotfix`, and
 installing a build on his devices.
 
