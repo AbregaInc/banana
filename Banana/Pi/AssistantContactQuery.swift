@@ -34,6 +34,8 @@ enum AssistantContactQuery {
     struct Candidate: Equatable, Codable, Sendable {
         let name: String?
         let email: String
+        let phone: String?
+        let whatsAppJID: String?
         let source: String
         let metCount: Int
         let lastSeen: Date?
@@ -41,7 +43,9 @@ enum AssistantContactQuery {
 
         init(
             name: String? = nil,
-            email: String,
+            email: String = "",
+            phone: String? = nil,
+            whatsAppJID: String? = nil,
             source: String,
             metCount: Int = 0,
             lastSeen: Date? = nil,
@@ -49,6 +53,8 @@ enum AssistantContactQuery {
         ) {
             self.name = name?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             self.email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            self.phone = phone?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            self.whatsAppJID = whatsAppJID?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             self.source = source
             self.metCount = metCount
             self.lastSeen = lastSeen
@@ -62,31 +68,51 @@ enum AssistantContactQuery {
         let queryTokens = tokens(trimmedQuery)
         let lowerQuery = trimmedQuery.lowercased()
 
-        var mergedByEmail: [String: (candidate: Candidate, score: Int)] = [:]
+        var mergedByKey: [String: (candidate: Candidate, score: Int)] = [:]
         for candidate in candidates {
-            guard isPlausibleEmail(candidate.email) else { continue }
+            let hasEmail = isPlausibleEmail(candidate.email)
+            let hasPhoneOrWhatsApp = candidate.phone != nil || candidate.whatsAppJID != nil
+            guard hasEmail || hasPhoneOrWhatsApp else { continue }
             let fit = matchScore(query: lowerQuery, queryTokens: queryTokens, candidate: candidate)
             guard fit > 0 else { continue }
-            if let existing = mergedByEmail[candidate.email] {
+            let dedupeKey: String
+            if hasEmail {
+                dedupeKey = "e:" + candidate.email
+            } else if let jid = candidate.whatsAppJID {
+                dedupeKey = "w:" + jid.lowercased()
+            } else {
+                dedupeKey = "p:" + (candidate.phone ?? "")
+            }
+            if let existing = mergedByKey[dedupeKey] {
                 let winnerName = existing.candidate.name ?? candidate.name
-                let combinedSource = existing.candidate.source == candidate.source
-                    ? existing.candidate.source
-                    : "calendar+mail"
+                let combinedSource: String
+                if existing.candidate.source == candidate.source {
+                    combinedSource = existing.candidate.source
+                } else if existing.candidate.source.contains(candidate.source) {
+                    combinedSource = existing.candidate.source
+                } else if (existing.candidate.source == "calendar" && candidate.source == "mail")
+                            || (existing.candidate.source == "mail" && candidate.source == "calendar") {
+                    combinedSource = "calendar+mail"
+                } else {
+                    combinedSource = "\(existing.candidate.source)+\(candidate.source)"
+                }
                 let merged = Candidate(
                     name: winnerName,
-                    email: candidate.email,
+                    email: existing.candidate.email.isEmpty ? candidate.email : existing.candidate.email,
+                    phone: existing.candidate.phone ?? candidate.phone,
+                    whatsAppJID: existing.candidate.whatsAppJID ?? candidate.whatsAppJID,
                     source: combinedSource,
                     metCount: max(existing.candidate.metCount, candidate.metCount),
                     lastSeen: maxDate(existing.candidate.lastSeen, candidate.lastSeen),
                     isPreferredPick: existing.candidate.isPreferredPick || candidate.isPreferredPick
                 )
-                mergedByEmail[candidate.email] = (merged, max(existing.score, fit))
+                mergedByKey[dedupeKey] = (merged, max(existing.score, fit))
             } else {
-                mergedByEmail[candidate.email] = (candidate, fit)
+                mergedByKey[dedupeKey] = (candidate, fit)
             }
         }
 
-        let sorted = mergedByEmail.values.sorted { lhs, rhs in
+        let sorted = mergedByKey.values.sorted { lhs, rhs in
             if lhs.candidate.isPreferredPick != rhs.candidate.isPreferredPick {
                 return lhs.candidate.isPreferredPick
             }
@@ -116,7 +142,7 @@ enum AssistantContactQuery {
     }
 
     private static func matchScore(query: String, queryTokens: [String], candidate: Candidate) -> Int {
-        if query.contains("@") {
+        if query.contains("@"), !candidate.email.isEmpty {
             return candidate.email == query ? 4 : (candidate.email.contains(query) ? 2 : 0)
         }
         let nameTokens = candidate.name.map(tokens) ?? []
@@ -128,12 +154,23 @@ enum AssistantContactQuery {
                 return 2
             }
         }
-        let localPart = String(candidate.email.split(separator: "@").first ?? "")
-        let localTokens = tokens(localPart)
-        if !queryTokens.isEmpty && queryTokens.allSatisfy({ q in localTokens.contains { $0.hasPrefix(q) } }) {
-            return 2
+        if !candidate.email.isEmpty {
+            let localPart = String(candidate.email.split(separator: "@").first ?? "")
+            let localTokens = tokens(localPart)
+            if !queryTokens.isEmpty && queryTokens.allSatisfy({ q in localTokens.contains { $0.hasPrefix(q) } }) {
+                return 2
+            }
         }
-        if candidate.email.contains(query) || (candidate.name?.lowercased().contains(query) == true) {
+        if let phone = candidate.phone {
+            let digits = phone.filter(\.isNumber)
+            let queryDigits = query.filter(\.isNumber)
+            if queryDigits.count >= 4, digits.contains(queryDigits) {
+                return 3
+            }
+        }
+        if (!candidate.email.isEmpty && candidate.email.contains(query))
+            || (candidate.name?.lowercased().contains(query) == true)
+            || (candidate.whatsAppJID?.lowercased().contains(query) == true) {
             return 1
         }
         return 0

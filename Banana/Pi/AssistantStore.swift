@@ -168,6 +168,8 @@ final class AssistantStore: ObservableObject {
     private var hostUsesFrontierModel = false
     private var hostLocalModelId: String? = nil
     private var hostMailAvailable = false
+    private var hostWhatsAppAvailable = false
+    private var hostFoodAvailable = false
     private var hostWorkoutsAvailable = false
     private var hostPodcastsAvailable = false
     private var refreshHostPending = false
@@ -378,19 +380,34 @@ final class AssistantStore: ObservableObject {
         #endif
         moduleObservation = ModuleStore.shared.$choice.combineLatest(ModuleStore.shared.$fitnessEligible).map { _ in () }
             .merge(with: FeatureAccessStore.shared.$emailOffered.removeDuplicates().map { _ in () })
+            .merge(with: FeatureAccessStore.shared.$whatsAppAvailable.removeDuplicates().map { _ in () })
             .dropFirst()
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self, self.started, self.active, !self.diagnostic, self.host != nil else { return }
                     let availability = self.currentModuleAvailability
-                    guard availability != (self.hostMailAvailable, self.hostWorkoutsAvailable, self.hostPodcastsAvailable) else { return }
+                    guard availability != (self.hostMailAvailable, self.hostWhatsAppAvailable, self.hostFoodAvailable, self.hostWorkoutsAvailable, self.hostPodcastsAvailable) else { return }
                     self.refreshHostPending = true
                     self.refreshHostIfIdle()
                 }
             }
     }
 
-    private var currentModuleAvailability: (mail: Bool, workouts: Bool, podcasts: Bool) {
+    private var currentModuleAvailability: (mail: Bool, whatsApp: Bool, food: Bool, workouts: Bool, podcasts: Bool) {
+        let whatsApp: Bool = {
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            return FeatureAccessStore.shared.whatsAppAvailable
+            #else
+            return false
+            #endif
+        }()
+        let food: Bool = {
+            #if BANANA_MODULE_FOOD
+            return ModuleStore.shared.fitnessEligible && FeatureAccessStore.fitnessAllowed
+            #else
+            return false
+            #endif
+        }()
         let workouts: Bool = {
             #if BANANA_MODULE_WORKOUTS
             return ModuleStore.shared.includes(.workouts)
@@ -405,7 +422,7 @@ final class AssistantStore: ObservableObject {
             return false
             #endif
         }()
-        return (ModuleStore.shared.includes(.email), workouts, podcasts)
+        return (ModuleStore.shared.includes(.email), whatsApp, food, workouts, podcasts)
     }
 
     private func executeToolRequest(_ request: String, generation: UInt64, clearStreaming: Bool = true) async throws -> String {
@@ -509,6 +526,46 @@ final class AssistantStore: ObservableObject {
            value["name"] as? String == "read_podcast_transcript" {
             let args = value["arguments"] as? [String: Any] ?? [:]
             return try await AssistantCapabilities.readPodcastTranscript(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "control_podcast", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.controlPodcast(args)
+        }
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           let name = value["name"] as? String, ["read_whatsapp_chats", "read_whatsapp_messages"].contains(name),
+           let args = value["arguments"] as? [String: Any] {
+            if name == "read_whatsapp_chats" {
+                return try await AssistantCapabilities.readWhatsAppChats(args)
+            }
+            return try await AssistantCapabilities.readWhatsAppMessages(args)
+        }
+        #endif
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_taken", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.readTaken(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_alarms", let args = value["arguments"] as? [String: Any] {
+            return try AssistantCapabilities.readAlarms(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_travel", let args = value["arguments"] as? [String: Any] {
+            return try AssistantCapabilities.readTravel(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_morning_briefing", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.readMorningBriefing(args)
+        }
+        #if !BANANA_PUBLIC
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "save_personal_preference", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.savePersonalPreference(args)
+        }
+        #endif
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "fetch_url", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.fetchURL(args)
         }
         #if BANANA_MODULE_FOOD
         if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
@@ -677,19 +734,22 @@ final class AssistantStore: ObservableObject {
         let generation = historyGeneration
         let availability = currentModuleAvailability
         hostMailAvailable = availability.mail
+        hostWhatsAppAvailable = availability.whatsApp
+        hostFoodAvailable = availability.food
         hostWorkoutsAvailable = availability.workouts
         hostPodcastsAvailable = availability.podcasts
         var configuration: [String: Any] = [
             "testModel": diagnostic,
             "mailAvailable": availability.mail,
+            "whatsAppAvailable": availability.whatsApp,
+            "foodAvailable": availability.food,
             "workoutsAvailable": availability.workouts,
             "podcastsAvailable": availability.podcasts,
         ]
         #if !BANANA_PUBLIC
         configuration["personalContextAvailable"] = true
         if !diagnostic,
-           let account = AssistantCapabilities.activePersonalContextAccount(),
-           let cachedProfile = PersonalContextStore.shared.load(account: account) {
+           let cachedProfile = PersonalContextStore.shared.load(account: AssistantCapabilities.activePersonalContextAccount() ?? "local") {
             configuration["personalContextPrompt"] = cachedProfile.promptGuidance(compact: true)
         }
         #endif
@@ -868,7 +928,7 @@ final class AssistantStore: ObservableObject {
                     #endif
                     guard self.historyGeneration == generation, !Task.isCancelled else { return }
                     if let host = self.host, !self.diagnostic,
-                       self.currentModuleAvailability != (self.hostMailAvailable, self.hostWorkoutsAvailable, self.hostPodcastsAvailable) {
+                       self.currentModuleAvailability != (self.hostMailAvailable, self.hostWhatsAppAvailable, self.hostFoodAvailable, self.hostWorkoutsAvailable, self.hostPodcastsAvailable) {
                         let pending = await host.hasPendingRequests
                         guard self.historyGeneration == generation, !Task.isCancelled, self.host === host else { return }
                         if self.busy || self.sending || self.retryingInput || pending {
@@ -1287,7 +1347,9 @@ final class AssistantStore: ObservableObject {
                 }
             }
             return false
-        case .eventUpdate, .eventCancel, .eventRsvp, .mailDraft, .mailTriage:
+        case .eventUpdate, .eventCancel, .eventRsvp, .mailDraft, .mailTriage,
+                .whatsAppDraft, .whatsAppTriage, .taskUpdate, .noteUpdate,
+                .alarm, .routineAction, .takenLog, .mealUpdate:
             return entry.phase == .saved
         case .task:
             return entry.taskSaved

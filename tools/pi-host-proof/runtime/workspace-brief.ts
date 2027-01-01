@@ -29,6 +29,38 @@ export function brief(action: WorkspaceAction | null | undefined): Record<string
       targetCount: targets.length,
     };
   }
+  if (descriptor.kind === 'whatsAppDraft') {
+    return {
+      ...descriptor,
+      ...(typeof descriptor.whatsAppBody === 'string' && descriptor.whatsAppBody.length > 240
+        ? { whatsAppBody: descriptor.whatsAppBody.slice(0, 240) + '…' }
+        : {}),
+    };
+  }
+  if (descriptor.kind === 'whatsAppTriage') {
+    const targets = Array.isArray(descriptor.whatsAppTargets) ? descriptor.whatsAppTargets : [];
+    return {
+      ...descriptor,
+      whatsAppTargets: targets.slice(0, 4).map((t: any) => ({ title: t.title, isGroup: t.isGroup })),
+      targetCount: targets.length,
+    };
+  }
+  if (descriptor.kind === 'takenLog') {
+    const items = Array.isArray(descriptor.takenItems) ? descriptor.takenItems : [];
+    return {
+      ...descriptor,
+      takenItems: items.slice(0, 6).map((t: any) => ({ name: t.name, dose: t.dose, kind: t.kind })),
+      itemCount: items.length,
+    };
+  }
+  if (descriptor.kind === 'noteUpdate') {
+    return {
+      ...descriptor,
+      ...(typeof descriptor.notes === 'string' && descriptor.notes.length > 240
+        ? { notes: descriptor.notes.slice(0, 240) + '…' }
+        : {}),
+    };
+  }
   if (descriptor.kind !== 'search') return descriptor;
   const results = (descriptor.results ?? []).filter((row) =>
     row.section !== 'nutrition' && !row.id.startsWith('meal:') && (!descriptor.section || row.section === descriptor.section)

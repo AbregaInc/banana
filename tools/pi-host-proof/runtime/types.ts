@@ -171,14 +171,22 @@ export interface WorkspaceAction {
   id?: string;
   kind:
     | 'meal'
+    | 'mealUpdate'
     | 'event'
     | 'eventUpdate'
     | 'eventCancel'
     | 'eventRsvp'
     | 'mailDraft'
     | 'mailTriage'
+    | 'whatsAppDraft'
+    | 'whatsAppTriage'
     | 'task'
+    | 'taskUpdate'
     | 'note'
+    | 'noteUpdate'
+    | 'alarm'
+    | 'routineAction'
+    | 'takenLog'
     | 'search'
     | 'navigation'
     | string;

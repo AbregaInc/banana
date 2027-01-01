@@ -289,4 +289,53 @@ final class AssistantWorkspaceDraftStateTests: XCTestCase {
         XCTAssertFalse(store.contains(actionID: action.id))
     }
     #endif
+
+    func testWhatsAppDraftAndAlarmEditableFieldsTrackDirtyState() {
+        let store = AssistantWorkspaceDraftState()
+        var waAction = makeAction(id: "wa-1", kind: .whatsAppDraft, title: "Message Noor")
+        waAction.whatsAppJID = "15550001111@s.whatsapp.net"
+        waAction.whatsAppChatTitle = "Noor Haddad"
+        waAction.whatsAppBody = "On my way"
+        store.seedIfNeeded(for: waAction)
+        XCTAssertEqual(store.entry(for: waAction).whatsAppBodyText, "On my way")
+        XCTAssertFalse(store.entry(for: waAction).isDirty)
+        store.update(for: waAction) { $0.whatsAppBodyText = "On my way in 5!" }
+        XCTAssertTrue(store.entry(for: waAction).isDirty)
+        XCTAssertTrue(store.hasPendingEdits)
+
+        let alarmAction = makeAction(id: "alarm-1", kind: .alarm, title: "Leave for airport")
+        store.seedIfNeeded(for: alarmAction)
+        XCTAssertEqual(store.entry(for: alarmAction).alarmLabelText, "Leave for airport")
+        store.update(for: alarmAction) { $0.alarmLabelText = "Airport taxi" }
+        XCTAssertTrue(store.entry(for: alarmAction).isDirty)
+    }
+
+    #if !BANANA_PUBLIC
+    func testMailSendUndoRespectsHoldWindowOutcome() async {
+        let store = AssistantWorkspaceDraftState()
+        let action = makeAction(id: "mail-send-1", kind: .mailDraft, title: "Hi", mailBody: "Hello")
+        let draftID = MailDraftID(raw: "draft-1")
+
+        store.update(for: action) {
+            $0.phase = .saved
+            $0.mailDraftWasSent = true
+            $0.mailSentDraftID = draftID
+        }
+        let expired = await store.undoMailSend(for: action) { _ in false }
+        XCTAssertFalse(expired)
+        XCTAssertEqual(store.entry(for: action).phase, .saved)
+        XCTAssertNil(store.entry(for: action).mailSentDraftID)
+        XCTAssertEqual(store.entry(for: action).actionError, "Already sent — too late to undo.")
+
+        store.update(for: action) {
+            $0.phase = .saved
+            $0.mailDraftWasSent = true
+            $0.mailSentDraftID = draftID
+        }
+        let succeeded = await store.undoMailSend(for: action) { _ in true }
+        XCTAssertTrue(succeeded)
+        XCTAssertEqual(store.entry(for: action).phase, .draft)
+        XCTAssertFalse(store.entry(for: action).mailDraftWasSent)
+    }
+    #endif
 }

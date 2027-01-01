@@ -528,13 +528,44 @@ private struct MailWhatsAppPaneReader: View {
         #if os(iOS)
         MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), marksRead: marksRead, onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
             .id(id)
+            .onAppear { publishActiveWhatsApp() }
+            .onChange(of: id) { _, _ in publishActiveWhatsApp() }
+            .onDisappear {
+                if PageChrome.shared.activeWhatsApp?.jid == chat.jid {
+                    PageChrome.shared.activeWhatsApp = nil
+                }
+            }
         #elseif os(macOS)
         WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), marksRead: marksRead, onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
             .id(id)
-            .onAppear { account.selected = chat }
-            .onChange(of: id) { _, _ in account.selected = chat }
-            .onDisappear { if account.selected?.id == chat.id { account.selected = nil } }
+            .onAppear {
+                account.selected = chat
+                publishActiveWhatsApp()
+            }
+            .onChange(of: id) { _, _ in
+                account.selected = chat
+                publishActiveWhatsApp()
+            }
+            .onDisappear {
+                if account.selected?.id == chat.id { account.selected = nil }
+                if PageChrome.shared.activeWhatsApp?.jid == chat.jid {
+                    PageChrome.shared.activeWhatsApp = nil
+                }
+            }
         #endif
+    }
+
+    private func publishActiveWhatsApp() {
+        #if os(macOS)
+        let title = account.names.title(chat)
+        #else
+        let title = account.names.title(chat)
+        #endif
+        PageChrome.shared.activeWhatsApp = PageChrome.ActiveWhatsAppContext(
+            jid: chat.jid,
+            title: title.isEmpty ? chat.title : title,
+            isGroup: chat.kind == "group"
+        )
     }
 }
 #endif

@@ -1,10 +1,131 @@
 #if BANANA_AI
 import Combine
+import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
+import Vision
+#if os(macOS)
+import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
+
+private struct ChatAttachmentItem: Identifiable, Equatable {
+    let id = UUID()
+    let filename: String
+    let kindLabel: String
+    let symbol: String
+    let extractedText: String
+}
+
+private enum ChatAttachmentExtractor {
+    static let maxTextCharacters = 12_000
+
+    static func extract(from url: URL) async throws -> ChatAttachmentItem {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let filename = url.lastPathComponent
+        let ext = url.pathExtension.lowercased()
+        if ext == "pdf" {
+            let text = await Task.detached(priority: .userInitiated) {
+                guard let document = PDFDocument(url: url) else { return "" }
+                var pages: [String] = []
+                var scannedPages = 0
+                for idx in 0..<min(document.pageCount, 30) {
+                    guard let page = document.page(at: idx) else { continue }
+                    if let pageText = page.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !pageText.isEmpty {
+                        pages.append(pageText)
+                    } else if scannedPages < 6 {
+                        scannedPages += 1
+                        if let ocr = Self.ocrPDFPage(page), !ocr.isEmpty {
+                            pages.append(ocr)
+                        }
+                    }
+                }
+                return String(pages.joined(separator: "\n\n").prefix(maxTextCharacters))
+            }.value
+            guard !text.isEmpty else {
+                throw AssistantFailure(message: "Couldn’t find readable text in “\(filename)”.")
+            }
+            return ChatAttachmentItem(filename: filename, kindLabel: "PDF", symbol: "doc.richtext", extractedText: text)
+        }
+
+        let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "webp", "tiff", "bmp", "gif"]
+        if imageExtensions.contains(ext) {
+            let text = try await extractImageText(from: url)
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw AssistantFailure(message: "Banana can read text in images and screenshots, but didn’t find any text in “\(filename)”.")
+            }
+            return ChatAttachmentItem(
+                filename: filename,
+                kindLabel: "Image",
+                symbol: "photo",
+                extractedText: text
+            )
+        }
+
+        let data = try Data(contentsOf: url)
+        let capped = data.prefix(256_000)
+        let text = String(decoding: capped, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            throw AssistantFailure(message: "“\(filename)” appears to be empty.")
+        }
+        return ChatAttachmentItem(
+            filename: filename,
+            kindLabel: "File",
+            symbol: "doc.text",
+            extractedText: String(text.prefix(maxTextCharacters))
+        )
+    }
+
+    private static func ocrPDFPage(_ page: PDFPage) -> String? {
+        let bounds = page.bounds(for: .mediaBox)
+        let scale: CGFloat = 2.0
+        let size = CGSize(width: min(max(bounds.width * scale, 800), 2400), height: min(max(bounds.height * scale, 800), 3200))
+        let rendered = page.thumbnail(of: size, for: .mediaBox)
+        #if os(macOS)
+        guard let cgImage = rendered.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        #elseif os(iOS)
+        guard let cgImage = rendered.cgImage else { return nil }
+        #endif
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        try? handler.perform([request])
+        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func extractImageText(from url: URL) async throws -> String {
+        try await Task.detached(priority: .userInitiated) {
+            let data = try Data(contentsOf: url)
+            #if os(macOS)
+            guard let nsImage = NSImage(data: data),
+                  let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                throw AssistantFailure(message: "Couldn’t open that image.")
+            }
+            #elseif os(iOS)
+            guard let uiImage = UIImage(data: data), let cgImage = uiImage.cgImage else {
+                throw AssistantFailure(message: "Couldn’t open that image.")
+            }
+            #endif
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            try handler.perform([request])
+            let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            return String(lines.joined(separator: "\n").prefix(maxTextCharacters))
+        }.value
+    }
+}
 
 struct AssistantView: View {
     @ObservedObject private var bodyAccess = ModuleStore.shared
     @ObservedObject private var assistant = AssistantStore.shared
+    @ObservedObject private var chrome = PageChrome.shared
     @State private var composerState = AssistantComposerDraftState()
     @FocusState private var composerFocused: Bool
     @State private var showingConversations = false
@@ -12,6 +133,10 @@ struct AssistantView: View {
     @State var searchOrigin: String? = nil
     @State private var eventContext: MeetingInfo?
     @State private var noteContext: (id: UUID, header: String)?
+    @State private var dismissedEmailID: String?
+    @State private var dismissedWhatsAppJID: String?
+    @State private var attachments: [ChatAttachmentItem] = []
+    @State private var showingAttachmentPicker = false
     @State private var selectedSlot: CalendarSlotDraft?
     var showsDoneButton = false
     var panelClose: (() -> Void)? = nil
@@ -71,7 +196,7 @@ struct AssistantView: View {
                                 .accessibilityIdentifier("assistant.new")
 
                                 PageMenu {
-                                    Button("Summarize context", systemImage: "text.append") {
+                                    Button("Shorten chat memory", systemImage: "text.append") {
                                         Task { await assistant.compact() }
                                     }
                                     .disabled(conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty)
@@ -106,7 +231,7 @@ struct AssistantView: View {
                                 if conversation.isBranch == true {
                                     Image(systemName: "arrow.triangle.branch")
                                         .foregroundStyle(.secondary)
-                                        .accessibilityLabel("Branched chat")
+                                        .accessibilityLabel("Continued from earlier reply")
                                 }
                                 Text(conversation.title).lineLimit(2)
                                 Spacer()
@@ -148,6 +273,18 @@ struct AssistantView: View {
         }
         .sheet(item: $selectedSlot) { slot in
             NewCalendarEventSheet(availableStart: slot.start, availableMinutes: slot.duration)
+        }
+        .fileImporter(
+            isPresented: $showingAttachmentPicker,
+            allowedContentTypes: [.image, .pdf, .plainText, .commaSeparatedText, .json, .utf8PlainText, .sourceCode],
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                Task { await importAttachments(urls) }
+            case .failure(let error):
+                assistant.error = AssistantFailure.message(for: error)
+            }
         }
         .alert("Voice request interrupted", isPresented: interruptedVoiceAlert) {
             Button("Discard Pending Request", role: .cancel) {}
@@ -220,7 +357,44 @@ struct AssistantView: View {
     private func resetComposer() {
         eventContext = nil
         noteContext = nil
+        attachments = []
         composerState.reset(legacyKey: assistant.legacyDraftKey, selected: assistant.selected)
+    }
+
+    private func importAttachments(_ urls: [URL]) async {
+        if attachments.count + urls.count > 4 {
+            assistant.error = "You can attach up to 4 files per message."
+        }
+        for url in urls.prefix(4) {
+            guard attachments.count < 4 else { break }
+            do {
+                let item = try await ChatAttachmentExtractor.extract(from: url)
+                if !attachments.contains(where: { $0.filename == item.filename && $0.extractedText == item.extractedText }) {
+                    attachments.append(item)
+                }
+            } catch {
+                assistant.error = AssistantFailure.message(for: error)
+            }
+        }
+    }
+
+    private var activeEmailPill: PageChrome.ActiveEmailContext? {
+        guard eventContext == nil, noteContext == nil,
+              let email = chrome.activeEmail,
+              dismissedEmailID != email.conversationID else { return nil }
+        if let chat = chrome.activeWhatsApp,
+           dismissedWhatsAppJID != chat.jid,
+           chat.activatedAt > email.activatedAt {
+            return nil
+        }
+        return email
+    }
+
+    private var activeWhatsAppPill: PageChrome.ActiveWhatsAppContext? {
+        guard eventContext == nil, noteContext == nil, activeEmailPill == nil,
+              let chat = chrome.activeWhatsApp,
+              dismissedWhatsAppJID != chat.jid else { return nil }
+        return chat
     }
 
     private var titledContent: some View {
@@ -399,7 +573,7 @@ struct AssistantView: View {
                     Task { await assistant.setUseDesktopPeer(false) }
                 }
             } else if assistant.hasConnectedDesktopModel {
-                Button(assistant.desktopModelName.map { "Use Mac (\($0))" } ?? "Use Mac", systemImage: "desktopcomputer") {
+                Button("Use Mac", systemImage: "desktopcomputer") {
                     Task { await assistant.setUseDesktopPeer(true) }
                 }
             } else {
@@ -429,7 +603,7 @@ struct AssistantView: View {
         let controlSize: CGFloat? = panelClose != nil ? panelControlSize : nil
         #endif
         return PageMenu {
-            Button("Summarize context", systemImage: "text.append") { Task { await assistant.compact() } }
+            Button("Shorten chat memory", systemImage: "text.append") { Task { await assistant.compact() } }
                 .disabled(conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty)
         } label: {
             Image(systemName: "ellipsis")
@@ -590,6 +764,12 @@ struct AssistantView: View {
             focused: $composerFocused,
             eventContext: $eventContext,
             noteContext: $noteContext,
+            activeEmail: activeEmailPill,
+            activeWhatsApp: activeWhatsAppPill,
+            dismissEmail: { dismissedEmailID = chrome.activeEmail?.conversationID },
+            dismissWhatsApp: { dismissedWhatsAppJID = chrome.activeWhatsApp?.jid },
+            attachments: $attachments,
+            attach: { showingAttachmentPicker = true },
             conversationBackground: conversationBackground,
             isPanel: panelClose != nil,
             composerScope: { composerScope },
@@ -625,27 +805,54 @@ struct AssistantView: View {
             "Preparing event cancellation": ("Prepared an event cancellation", "Prepared event cancellations"),
             "Preparing event update": ("Prepared an event update", "Prepared event updates"),
             "Preparing event RSVP": ("Prepared an RSVP", "Prepared RSVPs"),
+            "Preparing invitation reply": ("Prepared an invitation reply", "Prepared invitation replies"),
             "Preparing mail draft": ("Prepared an email draft", "Prepared email drafts"),
+            "Preparing email draft": ("Prepared an email draft", "Prepared email drafts"),
+            "Preparing reply draft": ("Prepared a reply draft", "Prepared reply drafts"),
+            "Preparing email confirmation": ("Prepared an email action", "Prepared email actions"),
             "Preparing reminder draft": ("Prepared a reminder draft", "Prepared reminder drafts"),
             "Preparing task draft": ("Prepared a task draft", "Prepared task drafts"),
+            "Looking up contacts": ("Looked up contacts", "Looked up contacts"),
+            "Reading booking link": ("Checked booking link", "Checked booking link"),
+            "Reading personal context": ("Checked preferences", "Checked preferences"),
             "Reading workouts": ("Read workouts", "Read workouts"),
             "Reading sleep and health trends": ("Read sleep and health trends", "Read sleep and health trends"),
             "Reading reminders": ("Read reminders", "Read reminders"),
             "Reading routines": ("Read routines", "Read routines"),
             "Checking weather forecast": ("Checked weather forecast", "Checked weather forecast"),
             "Reading podcasts": ("Read podcasts", "Read podcasts"),
+            "Reading podcast transcript": ("Read podcast transcript", "Read podcast transcript"),
             "Searching Banana": ("Searched Banana", "Searched Banana"),
             "Searching Email": ("Searched email", "Searched email"),
-            "Reading a thread": ("Read a thread", "Read threads"),
-            "Checking the inbox": ("Checked the inbox", "Checked the inbox"),
+            "Reading a thread": ("Read email", "Read emails"),
+            "Checking the inbox": ("Checked inbox", "Checked inbox"),
             "Reading email attachments": ("Read email attachments", "Read email attachments"),
-            "Running isolated sandbox": ("Ran isolated sandbox", "Ran isolated sandbox"),
+            "Checking WhatsApp": ("Checked WhatsApp", "Checked WhatsApp"),
+            "Reading WhatsApp messages": ("Read WhatsApp messages", "Read WhatsApp messages"),
+            "Preparing WhatsApp message": ("Prepared a WhatsApp message", "Prepared WhatsApp messages"),
+            "Preparing WhatsApp action": ("Prepared a WhatsApp action", "Prepared WhatsApp actions"),
+            "Checking Taken": ("Checked Taken", "Checked Taken"),
+            "Preparing Taken log": ("Prepared a Taken log", "Prepared Taken logs"),
+            "Checking alarms": ("Checked alarms", "Checked alarms"),
+            "Preparing alarm": ("Prepared an alarm", "Prepared alarms"),
+            "Checking travel": ("Checked flights and commutes", "Checked flights and commutes"),
+            "Preparing morning briefing": ("Prepared your briefing", "Prepared your briefing"),
+            "Controlling podcast playback": ("Updated podcast playback", "Updated podcast playback"),
+            "Saving preference": ("Saved your preference", "Saved your preferences"),
+            "Reading webpage": ("Read webpage", "Read webpages"),
+            "Preparing note update": ("Prepared a note update", "Prepared note updates"),
+            "Preparing reminder update": ("Prepared a reminder update", "Prepared reminder updates"),
+            "Preparing routine update": ("Prepared a routine update", "Prepared routine updates"),
+            "Preparing meal update": ("Prepared a meal update", "Prepared meal updates"),
+            "Analyzing file": ("Analyzed file", "Analyzed files"),
+            "Running isolated sandbox": ("Analyzed file", "Analyzed files"),
             "Checking calendar availability": ("Checked calendar availability", "Checked calendar availability"),
-            "Finding tools": ("Found tools", "Found tools"),
             "Opening Banana page": ("Opened a Banana page", "Opened Banana pages"),
         ]
         let steps = activity.components(separatedBy: " · ").compactMap { rawStep -> String? in
             let trimmed = rawStep.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed == "Finding tools" || trimmed.hasPrefix("Finding tools (")
+                || trimmed == "Working" || trimmed.hasPrefix("Working (") { return nil }
             if omitPreparation, trimmed.hasPrefix("Preparing ") { return nil }
             if let range = trimmed.range(of: #" \(×(\d+)\)$"#, options: .regularExpression) {
                 let base = String(trimmed[..<range.lowerBound])
@@ -665,6 +872,13 @@ struct AssistantView: View {
     static func activitySymbol(for activity: String) -> String {
         let firstStep = (activity.components(separatedBy: " · ").first ?? activity).lowercased()
         if firstStep.contains("inbox") || firstStep.contains("email") || firstStep.contains("thread") || firstStep.contains("attachment") { return "envelope" }
+        if firstStep.contains("whatsapp") { return "message" }
+        if firstStep.contains("taken") || firstStep.contains("supplement") { return "pills" }
+        if firstStep.contains("alarm") { return "alarm" }
+        if firstStep.contains("travel") || firstStep.contains("flight") || firstStep.contains("commute") { return "airplane" }
+        if firstStep.contains("briefing") { return "sun.horizon" }
+        if firstStep.contains("webpage") || firstStep.contains("url") { return "globe" }
+        if firstStep.contains("preference") { return "person.crop.circle" }
         if firstStep.contains("calendar") || firstStep.contains("day plan") || firstStep.contains("event") { return "calendar" }
         if firstStep.contains("reminder") || firstStep.contains("task") { return "checklist" }
         if firstStep.contains("weather") { return "cloud.sun" }
@@ -696,7 +910,12 @@ struct AssistantView: View {
                 .frame(maxWidth: .infinity)
         }
         #else
-        if panelClose == nil && hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
+        if assistant.messages.isEmpty && !hasTrailingObject && !assistant.busy {
+            emptyStateView
+                .padding(20)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
+        } else if panelClose == nil && hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 20) { objectContent(showsRequest: false) }
                     .frame(maxWidth: 640, alignment: .leading)
@@ -715,18 +934,62 @@ struct AssistantView: View {
         #endif
     }
 
+    private var starterSuggestions: [(label: String, prompt: String, symbol: String)] {
+        var items: [(String, String, String)] = [
+            ("Catch me up on today", "Give me a quick briefing on my day today.", "sun.horizon"),
+            ("Find free time this week", "When am I free for an hour this week?", "calendar"),
+        ]
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if FeatureAccessStore.shared.whatsAppAvailable {
+            items.append(("What did I miss on WhatsApp?", "What unread WhatsApp messages do I have?", "message"))
+        }
+        #endif
+        if items.count < 4 {
+            items.append(("Set an alarm", "Wake me up in 20 minutes", "alarm"))
+        }
+        return Array(items.prefix(4))
+    }
+
     private var emptyStateView: some View {
-        VStack(spacing: DS.Space.s) {
+        VStack(spacing: DS.Space.m) {
             Image(systemName: "sparkles")
                 .font(.system(size: 24, weight: .medium))
                 .foregroundStyle(DS.Palette.accent.opacity(0.85))
             Text("Ask Banana")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
+            if assistant.available && !assistant.isDiagnostic {
+                VStack(spacing: DS.Space.xs) {
+                    ForEach(starterSuggestions, id: \.label) { item in
+                        Button {
+                            composerState.updateText(item.prompt)
+                            send()
+                        } label: {
+                            HStack(spacing: DS.Space.s) {
+                                Image(systemName: item.symbol)
+                                    .font(.footnote)
+                                    .foregroundStyle(DS.Palette.accent)
+                                    .frame(width: 18)
+                                Text(item.label)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.primary)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, DS.Space.m)
+                            .padding(.vertical, 9)
+                            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(conversationActionsDisabled)
+                    }
+                }
+                .frame(maxWidth: 320)
+                .padding(.top, DS.Space.xs)
+            }
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 140)
-        .accessibilityElement(children: .combine)
+        .padding(.top, 96)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("assistant.empty")
     }
 
@@ -858,10 +1121,12 @@ struct AssistantView: View {
     }
 
     private func waitingRow(_ item: AssistantOfflineLedger.Waiting) -> some View {
-        VStack(alignment: .trailing, spacing: DS.Space.xs) {
+        let parsed = Self.displayUserMessage(item.text)
+        let spoken = parsed.attachedNames.isEmpty ? parsed.body : "\(parsed.body), with \(parsed.attachedNames.count) attachment\(parsed.attachedNames.count == 1 ? "" : "s")"
+        return VStack(alignment: .trailing, spacing: DS.Space.xs) {
             userBubble(item.text)
                 .foregroundStyle(.secondary)
-                .accessibilityLabel("You, " + item.text)
+                .accessibilityLabel("You, " + spoken)
                 .accessibilityIdentifier("assistant.offline.waiting.message")
             Label(AssistantOfflineCopy.waiting, systemImage: "desktopcomputer")
                 .font(.caption).foregroundStyle(.secondary)
@@ -885,6 +1150,34 @@ struct AssistantView: View {
     }
     #endif
 
+    private static func displayUserMessage(_ raw: String) -> (body: String, attachedNames: [String]) {
+        let markers = [
+            "\n\nSelected calendar event:",
+            "\n\nSelected meeting note id:",
+            "\n\nCurrently open email in Banana:",
+            "\n\nCurrently open WhatsApp chat in Banana:",
+            "\n\nAttached files:\n",
+        ]
+        var earliest = raw.endIndex
+        for marker in markers {
+            if let range = raw.range(of: marker), range.lowerBound < earliest {
+                earliest = range.lowerBound
+            }
+        }
+        let body = String(raw[..<earliest]).trimmingCharacters(in: .whitespacesAndNewlines)
+        var attachedNames: [String] = []
+        if let attachRange = raw.range(of: "\n\nAttached files:\n") {
+            let tail = raw[attachRange.upperBound...]
+            for line in tail.split(separator: "\n", omittingEmptySubsequences: true) where line.hasPrefix("--- ") && line.hasSuffix(" ---") {
+                let inner = line.dropFirst(4).dropLast(4)
+                if let colon = inner.range(of: ": ") {
+                    attachedNames.append(String(inner[colon.upperBound...]))
+                }
+            }
+        }
+        return (body.isEmpty ? raw : body, attachedNames)
+    }
+
     private func userBubble(_ text: String) -> some View {
         #if os(macOS)
         let cornerRadius: CGFloat = 14
@@ -897,15 +1190,28 @@ struct AssistantView: View {
         let horizontalPad = DS.Space.m
         let leadingPad = DS.Space.xl
         #endif
-        return Text(text)
-            .font(.body)
-            .lineSpacing(2)
-            .textSelection(.enabled)
-            .padding(.vertical, verticalPad)
-            .padding(.horizontal, horizontalPad)
-            .background(DS.Palette.selection, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .padding(.leading, leadingPad)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+        let parsed = Self.displayUserMessage(text)
+        return VStack(alignment: .trailing, spacing: 4) {
+            Text(parsed.body)
+                .font(.body)
+                .lineSpacing(2)
+                .textSelection(.enabled)
+            if !parsed.attachedNames.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "paperclip")
+                        .font(.caption2)
+                    Text(parsed.attachedNames.joined(separator: ", "))
+                        .font(.caption)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, verticalPad)
+        .padding(.horizontal, horizontalPad)
+        .background(DS.Palette.selection, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .padding(.leading, leadingPad)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     @ViewBuilder private func messageView(_ message: AssistantMessage, followedBy nextMessage: AssistantMessage? = nil) -> some View {
@@ -939,8 +1245,10 @@ struct AssistantView: View {
                 }
             }
         } else if message.role == "user" {
+            let parsed = Self.displayUserMessage(message.text)
+            let spoken = parsed.attachedNames.isEmpty ? parsed.body : "\(parsed.body), with \(parsed.attachedNames.count) attachment\(parsed.attachedNames.count == 1 ? "" : "s")"
             userBubble(message.text)
-                .accessibilityLabel("You, " + message.text)
+                .accessibilityLabel("You, " + spoken)
                 .accessibilityIdentifier("assistant.message.user")
         } else {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -1105,22 +1413,39 @@ struct AssistantView: View {
         let notePart = noteContext.map {
             "\n\nSelected meeting note id: \($0.id.uuidString) (\(String(reflecting: $0.header))). Use read_note with id \"\($0.id.uuidString)\" to inspect its transcript, personal notes, and summary."
         } ?? ""
-        return eventPart + notePart
+        let emailPart = activeEmailPill.map { email in
+            let fromText = email.sender.isEmpty ? "" : ", from \(String(reflecting: email.sender))"
+            return "\n\nCurrently open email in Banana: subject \(String(reflecting: email.subject))\(fromText), selectionKey \(email.conversationID), account \(email.account). If the user refers to \"this email\" or \"this\", inspect or act on this thread using selectionKey \"\(email.conversationID)\"."
+        } ?? ""
+        let whatsAppPart = activeWhatsAppPill.map { chat in
+            "\n\nCurrently open WhatsApp chat in Banana: \(String(reflecting: chat.title)) (\(chat.isGroup ? "group" : "direct"), chatJID \"\(chat.jid)\"). If the user refers to \"this chat\", \"this message\", or \"this\", inspect or reply to chatJID \"\(chat.jid)\"."
+        } ?? ""
+        let attachmentPart: String = attachments.isEmpty ? "" : "\n\nAttached files:\n" + attachments.map { item in
+            "--- \(item.kindLabel): \(item.filename) ---\n\(item.extractedText)"
+        }.joined(separator: "\n\n")
+        return eventPart + notePart + emailPart + whatsAppPart + attachmentPart
     }
 
     private func send() { submit(nil) }
 
     private func submit(_ choice: AssistantOfflineChoice?) {
         let original = composerState.text
-        let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let trimmed = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        let text = trimmed.isEmpty
+            ? "Please review the attached \(attachments.count == 1 ? attachments[0].filename : "files")."
+            : trimmed
         let owner = assistant.historyOwner, selection = assistant.selected
         let scope = composerScope
+        let sentAttachments = attachments
         Task {
             guard assistant.historyOwner == owner, assistant.selected == selection else { return }
             if await deliver(text + scope, choice), assistant.historyOwner == owner, assistant.selected == selection {
-                if composerState.clearAfterSend(matching: original) {
+                if composerState.clearAfterSend(matching: original) || original.isEmpty {
                     composerFocused = false
+                }
+                if attachments == sentAttachments {
+                    attachments = []
                 }
             }
         }
@@ -1181,6 +1506,12 @@ private struct AssistantComposerView: View {
     var focused: FocusState<Bool>.Binding
     @Binding var eventContext: MeetingInfo?
     @Binding var noteContext: (id: UUID, header: String)?
+    let activeEmail: PageChrome.ActiveEmailContext?
+    let activeWhatsApp: PageChrome.ActiveWhatsAppContext?
+    let dismissEmail: () -> Void
+    let dismissWhatsApp: () -> Void
+    @Binding var attachments: [ChatAttachmentItem]
+    let attach: () -> Void
     let conversationBackground: Color
     var isPanel: Bool = false
     let composerScope: () -> String
@@ -1197,7 +1528,7 @@ private struct AssistantComposerView: View {
             LocalModelDownloadBanner()
             #endif
             if assistant.loadingLocalModel {
-                ProgressView("Loading local model on this Mac…")
+                ProgressView("Getting Banana ready…")
                     .progressViewStyle(.linear)
                     .font(.footnote)
                     .accessibilityValue("In progress")
@@ -1250,10 +1581,100 @@ private struct AssistantComposerView: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
             }
+            if let activeEmail {
+                HStack(spacing: DS.Space.xs) {
+                    Label("Viewing email: " + activeEmail.subject, systemImage: "envelope")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("assistant.emailContext")
+                    Spacer(minLength: 0)
+                    Button("Ignore open email", systemImage: "xmark", action: dismissEmail)
+                        .labelStyle(.iconOnly)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        #else
+                        .frame(minWidth: 28, minHeight: 28)
+                        #endif
+                }
+                .padding(.horizontal, DS.Space.s)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            if let activeWhatsApp {
+                HStack(spacing: DS.Space.xs) {
+                    Label("Viewing chat: " + activeWhatsApp.title, systemImage: "message")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("assistant.whatsAppContext")
+                    Spacer(minLength: 0)
+                    Button("Ignore open WhatsApp chat", systemImage: "xmark", action: dismissWhatsApp)
+                        .labelStyle(.iconOnly)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        #else
+                        .frame(minWidth: 28, minHeight: 28)
+                        #endif
+                }
+                .padding(.horizontal, DS.Space.s)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            if !attachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: DS.Space.xs) {
+                        ForEach(attachments) { item in
+                            HStack(spacing: 4) {
+                                Image(systemName: item.symbol)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(item.filename)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                Button {
+                                    attachments.removeAll { $0.id == item.id }
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Remove \(item.filename)")
+                            }
+                            .padding(.horizontal, DS.Space.s)
+                            .padding(.vertical, 5)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                    }
+                }
+                .accessibilityIdentifier("assistant.attachments")
+            }
             #if BANANA_FEATURE_VOICE
-            SpokenAssistantInput(text: composerText, focused: focused, scope: composerScope, send: send, choose: offlineChooser)
+            SpokenAssistantInput(
+                text: composerText,
+                focused: focused,
+                scope: composerScope,
+                send: send,
+                choose: offlineChooser,
+                attach: attach,
+                hasAttachments: !attachments.isEmpty
+            )
             #else
-            AgentInputField(text: composerText, focused: focused, send: send, choose: offlineChooser)
+            AgentInputField(
+                text: composerText,
+                focused: focused,
+                send: send,
+                choose: offlineChooser,
+                attach: attach,
+                hasAttachments: !attachments.isEmpty
+            )
             #endif
         }
         #if os(macOS)
@@ -1368,6 +1789,8 @@ private struct SpokenAssistantInput: View {
     let scope: () -> String
     let send: () -> Void
     var choose: ((AssistantOfflineChoice) -> Void)? = nil
+    var attach: (() -> Void)? = nil
+    var hasAttachments: Bool = false
     @StateObject private var voice = VoiceSession()
     #if os(macOS)
     @StateObject private var dictation = VoiceSession()
@@ -1400,7 +1823,9 @@ private struct SpokenAssistantInput: View {
                             start()
                         }
                     },
-                    dictate: macDictationTrigger
+                    dictate: macDictationTrigger,
+                    attach: attach,
+                    hasAttachments: hasAttachments
                 )
                 .id(voiceContext)
                 .onAppear {
@@ -1637,7 +2062,7 @@ private struct MacPanelHeaderMenu: View {
 
     var body: some View {
         PageMenu {
-            Button("Summarize context", systemImage: "text.append", action: compact)
+            Button("Shorten chat memory", systemImage: "text.append", action: compact)
                 .disabled(disabled)
         } label: {
             Image(systemName: "ellipsis")

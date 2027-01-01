@@ -17,6 +17,8 @@ struct AgentInputField: View {
     var choose: ((AssistantOfflineChoice) -> Void)? = nil
     var talk: (() -> Void)? = nil
     var dictate: (() -> Void)? = nil
+    var attach: (() -> Void)? = nil
+    var hasAttachments: Bool = false
     @ObservedObject private var assistant = AssistantStore.shared
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
@@ -32,7 +34,9 @@ struct AgentInputField: View {
     private let radius: CGFloat = 26
     #endif
 
-    private var hasWords: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var hasWords: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasAttachments
+    }
 
     private var canSend: Bool {
         assistant.available && !assistant.sending && !assistant.changingConversation && hasWords
@@ -110,6 +114,26 @@ struct AgentInputField: View {
 
     private func field(showsSend: Bool) -> some View {
         HStack(alignment: .bottom, spacing: DS.Space.xs) {
+            if let attach, context == .conversation {
+                Button(action: attach) {
+                    Image(systemName: "paperclip")
+                        #if os(macOS)
+                        .font(.system(size: 13, weight: .medium))
+                        #else
+                        .font(.callout.weight(.medium))
+                        #endif
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: buttonSize, height: buttonSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(assistant.busy || assistant.sending || assistant.changingConversation)
+                .accessibilityLabel("Attach file or image")
+                .accessibilityIdentifier("assistant.attach")
+                #if os(macOS)
+                .help("Attach image, PDF, or text file")
+                #endif
+            }
             TextField(context.prompt, text: $text,
                       prompt: Text(context.prompt).foregroundStyle(DS.Palette.quietText), axis: .vertical)
                 .font(.body)
@@ -119,8 +143,8 @@ struct AgentInputField: View {
                 .focused(focused)
                 .submitLabel(.send)
                 .onSubmit(submit)
-                .onChange(of: text) { _, value in
-                    guard value.hasSuffix("\n") else { return }
+                .onChange(of: text) { oldValue, value in
+                    guard value.hasSuffix("\n"), value.count == oldValue.count + 1 else { return }
                     text = String(value.dropLast()).trimmingCharacters(in: .whitespaces)
                     submit()
                 }

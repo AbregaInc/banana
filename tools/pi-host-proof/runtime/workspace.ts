@@ -46,10 +46,18 @@ const ACTION_KIND_LABELS: Record<string, [string, string]> = {
   eventCancel: ['event cancellation', 'event cancellations'],
   eventRsvp: ['RSVP', 'RSVPs'],
   task: ['reminder', 'reminders'],
+  taskUpdate: ['reminder update', 'reminder updates'],
   note: ['note', 'notes'],
+  noteUpdate: ['note update', 'note updates'],
   meal: ['meal', 'meals'],
+  mealUpdate: ['meal update', 'meal updates'],
   mailDraft: ['email draft', 'email drafts'],
   mailTriage: ['email action', 'email actions'],
+  whatsAppDraft: ['WhatsApp message', 'WhatsApp messages'],
+  whatsAppTriage: ['WhatsApp action', 'WhatsApp actions'],
+  alarm: ['alarm', 'alarms'],
+  routineAction: ['routine update', 'routine updates'],
+  takenLog: ['Taken log', 'Taken logs'],
 };
 
 export function summarizeSavedActions(actions: ReadonlyArray<WorkspaceAction>): string {
@@ -311,9 +319,12 @@ export function workspaceExtension(
   deferredTools?: ReadonlySet<string>,
   prepareDeviceMail?: (toolName: string, api: ToolExecutionApi, ctx: Context) => Promise<boolean>,
   maxBatchActions = 4,
+  whatsAppAvailable = false,
+  foodAvailable = true,
 ) {
   const names = new Set([
     'prepare_meal',
+    'prepare_meal_update',
     'prepare_event',
     'prepare_event_from_email',
     'prepare_event_update',
@@ -322,7 +333,14 @@ export function workspaceExtension(
     'prepare_mail_draft',
     'prepare_mail_reply',
     'prepare_mail_triage',
+    'prepare_whatsapp_reply',
+    'prepare_whatsapp_triage',
     'prepare_task',
+    'prepare_task_update',
+    'prepare_note_update',
+    'prepare_alarm',
+    'prepare_routine_action',
+    'prepare_taken_log',
     'search_app',
     'search_mail',
     'open_page',
@@ -527,7 +545,7 @@ export function workspaceExtension(
       ),
       tool(
         'prepare_task',
-        'Open ONE new reminder/task draft for review (never edits/completes existing tasks).',
+        'Open ONE new reminder/task draft for review. Use prepare_task_update to complete, reschedule, edit, or delete an existing reminder.',
         {
           title: Type.String(),
           day: Type.Optional(Type.String({ description: 'today, tomorrow, weekday, or YYYY-MM-DD.' })),
@@ -537,6 +555,108 @@ export function workspaceExtension(
         },
         'task',
       ),
+      tool(
+        'prepare_task_update',
+        'Confirmation card to complete, reopen, reschedule, edit, or delete an existing reminder/task (never silent). Call list_tasks first when the title is ambiguous.',
+        {
+          action: Type.String({ enum: ['complete', 'reopen', 'update', 'delete'] }),
+          taskId: Type.Optional(Type.String({ description: 'Task ID from list_tasks if known.' })),
+          taskTitle: Type.Optional(Type.String({ description: 'Reminder title to match.' })),
+          newTitle: Type.Optional(Type.String()),
+          newDay: Type.Optional(Type.String({ description: 'today, tomorrow, weekday, or YYYY-MM-DD.' })),
+          newTime: Type.Optional(Type.String({ description: '24h HH:mm.' })),
+          newPriority: Type.Optional(Type.Integer({ description: '0 none, 1 high, 5 medium, 9 low.' })),
+          newNotes: Type.Optional(Type.String()),
+        },
+        'taskUpdate',
+      ),
+      tool(
+        'prepare_note_update',
+        'Confirmation card to append text to, replace text in, archive, or unarchive an existing note (never silent).',
+        {
+          action: Type.String({ enum: ['append', 'replace', 'archive', 'unarchive'] }),
+          noteId: Type.Optional(Type.String({ description: 'Note UUID from list_notes.' })),
+          noteTitle: Type.Optional(Type.String({ description: 'Title or keyword to match a note.' })),
+          text: Type.Optional(Type.String({ description: 'Text to append or replace (required for append/replace).' })),
+        },
+        'noteUpdate',
+      ),
+      tool(
+        'prepare_alarm',
+        'Confirmation card to set a one-off alarm or cancel an existing alarm (never silent).',
+        {
+          action: Type.String({ enum: ['create', 'cancel'] }),
+          label: Type.Optional(Type.String({ description: 'Alarm label (e.g. "Leave for airport").' })),
+          day: Type.Optional(Type.String({ description: 'today, tomorrow, weekday, or YYYY-MM-DD.' })),
+          time: Type.Optional(Type.String({ description: '24h HH:mm.' })),
+          inMinutes: Type.Optional(Type.Integer({ description: 'Minutes from now (1..1440), e.g. 20 for "in 20 minutes".' })),
+          alarmId: Type.Optional(Type.String({ description: 'Existing alarm ID from read_alarms when cancelling.' })),
+        },
+        'alarm',
+      ),
+      tool(
+        'prepare_routine_action',
+        'Confirmation card to mark a routine done today, skip it today, or enable/disable it (never silent).',
+        {
+          action: Type.String({ enum: ['complete_today', 'skip_today', 'enable', 'disable'] }),
+          routineId: Type.Optional(Type.String()),
+          name: Type.Optional(Type.String({ description: 'Routine name to match.' })),
+        },
+        'routineAction',
+      ),
+      ...(foodAvailable
+        ? [
+            tool(
+              'prepare_taken_log',
+              'Confirmation card to log one or more supplements or medications as taken or skipped in Taken (never silent). For casual phrases like "my pills", "my meds", "my vitamins", or "morning/evening doses", call read_taken first to match exact scheduled items rather than blindly setting allDue: true.',
+              {
+                status: Type.Optional(Type.String({ enum: ['taken', 'skipped'], description: 'Default taken.' })),
+                names: Type.Optional(Type.Array(Type.String(), { description: 'Supplement/medication names to log.' })),
+                ids: Type.Optional(Type.Array(Type.String(), { description: 'IDs from read_taken.' })),
+                allDue: Type.Optional(Type.Boolean({ description: 'Set true to log all currently due items for that day.' })),
+                ...day,
+              },
+              'takenLog',
+            ),
+            tool(
+              'prepare_meal_update',
+              'Confirmation card to edit or delete an already logged meal (never silent).',
+              {
+                action: Type.String({ enum: ['update', 'delete'] }),
+                mealId: Type.Optional(Type.String()),
+                mealTitle: Type.Optional(Type.String({ description: 'Meal name or food keyword to match.' })),
+                newTitle: Type.Optional(Type.String()),
+                foods: Type.Optional(Type.Array(Type.Object({ name: Type.String(), quantity: Type.String() }, { additionalProperties: false }))),
+                ...day,
+              },
+              'mealUpdate',
+            ),
+          ]
+        : []),
+      ...(whatsAppAvailable
+        ? [
+            tool(
+              'prepare_whatsapp_reply',
+              'Prepare a WhatsApp message or reply confirmation card (NEVER auto-sends). Resolve the recipient chat with read_whatsapp_chats or search_contacts if unsure.',
+              {
+                chatJID: Type.Optional(Type.String({ description: 'Exact chatJID from read_whatsapp_chats or search_contacts.' })),
+                chat: Type.Optional(Type.String({ description: 'Contact name, group name, or phone number.' })),
+                body: Type.String({ description: 'The message text to review before sending.' }),
+              },
+              'whatsAppDraft',
+            ),
+            tool(
+              'prepare_whatsapp_triage',
+              'Confirmation card to archive, unarchive, mark_read, or mark_unread WhatsApp chats (never silent).',
+              {
+                action: Type.String({ enum: ['archive', 'unarchive', 'mark_read', 'mark_unread'] }),
+                chatJIDs: Type.Optional(Type.Array(Type.String())),
+                chat: Type.Optional(Type.String({ description: 'Chat or contact name to match.' })),
+              },
+              'whatsAppTriage',
+            ),
+          ]
+        : []),
       tool(
         'search_app',
         'Open UI search card for one named event or quoted phrase (terminates turn; never use to read notes/voice notes—use list_notes/read_note).',
