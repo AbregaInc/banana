@@ -4279,6 +4279,7 @@ extension MailLiveSource {
         let account: String
         let to: [String]
         let cc: [String]
+        let originalParticipants: [String]
         let subject: String
         let threadSubject: String
         let originalSender: String
@@ -4469,6 +4470,12 @@ extension MailLiveSource {
         }
         let mine = Set(self.accounts.flatMap { [$0.id.lowercased()] + $0.identities.map { $0.address.lowercased() } })
         let derived = MailReplyRules.recipients(for: draftKind, original: original, myAddresses: mine)
+        let threadWide = MailReplyRules.recipients(for: .replyAll(to: original.id), original: original, myAddresses: mine)
+        let originalParticipants = Array(Set(
+            ([original.from.address] + threadWide.to.map(\.address) + threadWide.cc.map(\.address))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )).sorted()
         let toList = overrideTo.isEmpty ? derived.to.map(\.address) : overrideTo
         let ccList = overrideCc.isEmpty ? derived.cc.map(\.address) : overrideCc
         guard !toList.isEmpty else {
@@ -4485,6 +4492,7 @@ extension MailLiveSource {
             account: cid.account,
             to: toList,
             cc: ccList,
+            originalParticipants: originalParticipants,
             subject: subject,
             threadSubject: conv.subject,
             originalSender: senderLabel

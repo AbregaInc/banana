@@ -384,6 +384,15 @@ enum AssistantWorkspace {
                 action.mailMessageID = preview.messageID.message
                 action.mailTo = preview.to
                 action.mailCc = preview.cc.isEmpty ? nil : preview.cc
+                if req.mode != .forward {
+                    let added = Self.addedMailRecipients(
+                        proposedTo: preview.to,
+                        proposedCc: preview.cc,
+                        proposedBcc: [],
+                        threadParticipants: preview.originalParticipants
+                    )
+                    action.mailAddedRecipients = added.isEmpty ? nil : added
+                }
                 action.mailSubject = preview.subject
                 action.mailBody = req.body
                 action.mailAccessFingerprint = fingerprint
@@ -458,37 +467,15 @@ enum AssistantWorkspace {
             let requestedJID = (fields["chatJID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let requestedChat = ((fields["chat"] as? String) ?? (fields["to"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
             let allChats = await AssistantCapabilities.loadWhatsAppChatRecords(query: requestedChat, includeArchived: true, limit: 50)
-            let resolved: (jid: String, title: String, isGroup: Bool)
-            if let requestedJID, !requestedJID.isEmpty {
-                if let match = allChats.first(where: { $0.jid == requestedJID }) {
-                    resolved = (match.jid, match.title, match.isGroup)
-                } else {
-                    let fallbackTitle = requestedChat?.isEmpty == false ? requestedChat! : Self.readableWhatsAppTitle(for: requestedJID)
-                    resolved = (requestedJID, fallbackTitle, requestedJID.hasSuffix("@g.us"))
-                }
-            } else if let requestedChat, !requestedChat.isEmpty {
-                let exact = allChats.filter { $0.title.caseInsensitiveCompare(requestedChat) == .orderedSame }
-                let matches = exact.isEmpty
-                    ? allChats.filter { $0.title.localizedCaseInsensitiveContains(requestedChat) || $0.jid.localizedCaseInsensitiveContains(requestedChat) }
-                    : exact
-                if matches.count == 1 {
-                    resolved = (matches[0].jid, matches[0].title, matches[0].isGroup)
-                } else if matches.count > 1 {
-                    let names = matches.prefix(4).map(\.title).joined(separator: ", ")
-                    throw AssistantFailure(message: "Multiple WhatsApp chats match “\(requestedChat)” (\(names)). Specify which chat.")
-                } else {
-                    let digits = requestedChat.filter(\.isNumber)
-                    guard digits.count >= 7, digits.count <= 15 else {
-                        throw AssistantFailure(message: "Couldn’t find a WhatsApp chat for “\(requestedChat)”.")
-                    }
-                    resolved = ("\(digits)@s.whatsapp.net", requestedChat, false)
-                }
-            } else {
-                throw AssistantFailure(message: "Specify who to message on WhatsApp.")
-            }
+            let resolved = try Self.resolveWhatsAppDraftTarget(
+                requestedJID: requestedJID,
+                requestedChat: requestedChat,
+                knownChats: allChats.map { (jid: $0.jid, title: $0.title, isGroup: $0.isGroup) }
+            )
             action.whatsAppJID = resolved.jid
             action.whatsAppChatTitle = resolved.title
             action.whatsAppIsGroup = resolved.isGroup
+            action.whatsAppIsNewRecipient = resolved.isNewRecipient
             action.whatsAppBody = body
             action.title = "Message \(resolved.title)"
             #else
@@ -852,15 +839,34 @@ enum AssistantWorkspace {
         return action
     }
 
-    private static func readableWhatsAppTitle(for jid: String) -> String {
-        if jid.hasSuffix("@s.whatsapp.net") {
-            let digits = String(jid.dropLast("@s.whatsapp.net".count))
-            if digits.allSatisfy(\.isNumber), !digits.isEmpty {
-                return "+\(digits)"
-            }
-        }
-        if jid.hasSuffix("@g.us") { return "WhatsApp group" }
-        return jid
+    static func addedMailRecipients(
+        proposedTo: [String],
+        proposedCc: [String],
+        proposedBcc: [String],
+        threadParticipants: [String]
+    ) -> [String] {
+        AssistantAction.addedMailRecipients(
+            proposedTo: proposedTo,
+            proposedCc: proposedCc,
+            proposedBcc: proposedBcc,
+            threadParticipants: threadParticipants
+        )
+    }
+
+    static func resolveWhatsAppDraftTarget(
+        requestedJID: String?,
+        requestedChat: String?,
+        knownChats: [(jid: String, title: String, isGroup: Bool)]
+    ) throws -> (jid: String, title: String, isGroup: Bool, isNewRecipient: Bool) {
+        try AssistantAction.resolveWhatsAppDraftTarget(
+            requestedJID: requestedJID,
+            requestedChat: requestedChat,
+            knownChats: knownChats
+        )
+    }
+
+    static func readableWhatsAppTitle(for jid: String) -> String {
+        AssistantAction.readableWhatsAppTitle(for: jid)
     }
 
     private static func day(_ fields: [String: Any], now: Date) throws -> String {

@@ -32,7 +32,12 @@ export function groundedMailTerms(terms: string[], reference: string, rawQuery?:
 }
 
 export function userInstruction(value: string): string {
-  return value.replace(/\n\nSelected (?:meeting note id: [0-9a-f-]{36}\b|calendar event: ")[\s\S]*$/i, '').trim();
+  return value
+    .replace(
+      /\n\n(?:Selected (?:meeting note id: [0-9a-f-]{36}\b|calendar event: ")|Currently open (?:email|WhatsApp chat) in Banana:|Attached files:\n)[\s\S]*$/i,
+      '',
+    )
+    .trim();
 }
 
 const stopInstruction = /^(?:stop(?: now| here| that| this| working)?|never ?mind|nvm|forget (?:it|that)|(?:cancel|drop)(?: (?:it|that|this|(?:the|that|this|my) request))?|(?:let's )?leave (?:it|that|this) (?:there|alone)|(?:that is|that's) (?:all|enough)|(?:do not|don't) (?:continue|proceed|do anything(?: else| more)?|take (?:any )?(?:further |more )?actions?)|(?:leave|keep) (?:it|that|this) (?:cancelled|canceled|dismissed))$/;

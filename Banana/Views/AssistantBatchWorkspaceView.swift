@@ -25,7 +25,7 @@ enum AssistantWorkspaceGroup: Identifiable {
             batchable = []
         }
         for action in actions {
-            if isBatchable(action.kind) {
+            if isBatchable(action) {
                 batchable.append(action)
             } else {
                 flushBatchable()
@@ -36,15 +36,8 @@ enum AssistantWorkspaceGroup: Identifiable {
         return result
     }
 
-    private static func isBatchable(_ kind: AssistantAction.Kind) -> Bool {
-        switch kind {
-        case .event, .eventCancel, .eventUpdate, .eventRsvp:
-            return true
-        case .meal, .mealUpdate, .mailDraft, .mailTriage, .whatsAppDraft, .whatsAppTriage,
-                .note, .noteUpdate, .task, .taskUpdate, .alarm, .routineAction, .takenLog,
-                .search, .navigation:
-            return false
-        }
+    private static func isBatchable(_ action: AssistantAction) -> Bool {
+        action.isBatchableForConfirmation
     }
 }
 

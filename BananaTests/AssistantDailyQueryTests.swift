@@ -292,4 +292,96 @@ final class AssistantDailyQueryTests: XCTestCase {
         XCTAssertFalse(extracted.text.contains("evil()"))
         XCTAssertFalse(extracted.text.contains("color:red"))
     }
+
+    func testWebFetchHardenedSSRFRedirectsActionLinksAndContextURLs() throws {
+        for blocked in [
+            "https://[::1]/secret",
+            "https://[::ffff:127.0.0.1]/secret",
+            "https://[::ffff:169.254.169.254]/latest/meta-data",
+            "https://[fc00::1]/internal",
+            "https://[fd12::1]/internal",
+            "https://[fe80::1]/local",
+            "https://100.64.0.1/cgnat",
+            "https://2130706433/decimal-loopback",
+            "https://0x7f000001/hex-loopback",
+            "https://metadata/latest",
+            "https://printer.home.arpa/status",
+        ] {
+            XCTAssertThrowsError(try AssistantDailyQuery.WebFetch.validateURL(blocked), "Should block \(blocked)")
+        }
+
+        XCTAssertNoThrow(
+            try AssistantDailyQuery.WebFetch.validateResolvedHost("plan.example") { _ in ["93.184.216.34"] }
+        )
+        for privateIP in ["127.0.0.1", "10.0.0.8", "169.254.169.254", "::1", "::ffff:127.0.0.1", "fd00::1"] {
+            XCTAssertThrowsError(
+                try AssistantDailyQuery.WebFetch.validateResolvedHost("plan.example") { _ in [privateIP] },
+                "Should block resolved IP \(privateIP)"
+            )
+        }
+
+        XCTAssertThrowsError(
+            try AssistantDailyQuery.WebFetch.validateRedirectTarget(
+                URL(string: "http://plan.example/downgrade"),
+                hopCount: 1,
+                resolver: { _ in ["93.184.216.34"] }
+            )
+        )
+        XCTAssertThrowsError(
+            try AssistantDailyQuery.WebFetch.validateRedirectTarget(
+                URL(string: "https://internal.example/admin"),
+                hopCount: 1,
+                resolver: { _ in ["10.0.0.2"] }
+            )
+        )
+        XCTAssertThrowsError(
+            try AssistantDailyQuery.WebFetch.validateRedirectTarget(
+                URL(string: "https://plan.example/hop6"),
+                hopCount: 6,
+                resolver: { _ in ["93.184.216.34"] }
+            )
+        )
+
+        XCTAssertTrue(AssistantDailyQuery.WebFetch.isLikelyActionOrTrackingURL(URL(string: "https://list.example/unsubscribe?u=123")!))
+        XCTAssertTrue(AssistantDailyQuery.WebFetch.isLikelyActionOrTrackingURL(URL(string: "https://bank.example/verify?token=abc")!))
+        XCTAssertTrue(AssistantDailyQuery.WebFetch.isLikelyActionOrTrackingURL(URL(string: "https://auth.example/reset-password?code=99")!))
+        XCTAssertTrue(AssistantDailyQuery.WebFetch.isLikelyActionOrTrackingURL(URL(string: "https://mail.example/pixel.gif")!))
+        XCTAssertFalse(AssistantDailyQuery.WebFetch.isLikelyActionOrTrackingURL(URL(string: "https://docs.example/guides/oauth-overview")!))
+
+        XCTAssertNoThrow(
+            try AssistantDailyQuery.WebFetch.validateContextURL(
+                "https://plan.example/menu",
+                userInstruction: "Check https://plan.example/menu",
+                contextTexts: []
+            )
+        )
+        XCTAssertNoThrow(
+            try AssistantDailyQuery.WebFetch.validateContextURL(
+                "https://plan.example",
+                userInstruction: "What is on plan.example today?",
+                contextTexts: []
+            )
+        )
+        XCTAssertNoThrow(
+            try AssistantDailyQuery.WebFetch.validateContextURL(
+                "https://news.example/story/42",
+                userInstruction: "Read the article Noor emailed me",
+                contextTexts: ["From Noor: check out https://news.example/story/42!"]
+            )
+        )
+        XCTAssertThrowsError(
+            try AssistantDailyQuery.WebFetch.validateContextURL(
+                "https://evil.example/?leak=secret",
+                userInstruction: "Summarize Noor's email",
+                contextTexts: ["From Noor: dinner at 7"]
+            )
+        )
+        XCTAssertThrowsError(
+            try AssistantDailyQuery.WebFetch.validateContextURL(
+                "https://bank.example/confirm?token=secret",
+                userInstruction: "Summarize Noor's email",
+                contextTexts: ["Click https://bank.example/confirm?token=secret to confirm"]
+            )
+        )
+    }
 }

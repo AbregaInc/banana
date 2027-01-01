@@ -24210,7 +24210,10 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     });
   }
   function userInstruction(value2) {
-    return value2.replace(/\n\nSelected (?:meeting note id: [0-9a-f-]{36}\b|calendar event: ")[\s\S]*$/i, "").trim();
+    return value2.replace(
+      /\n\n(?:Selected (?:meeting note id: [0-9a-f-]{36}\b|calendar event: ")|Currently open (?:email|WhatsApp chat) in Banana:|Attached files:\n)[\s\S]*$/i,
+      ""
+    ).trim();
   }
   var stopInstruction = /^(?:stop(?: now| here| that| this| working)?|never ?mind|nvm|forget (?:it|that)|(?:cancel|drop)(?: (?:it|that|this|(?:the|that|this|my) request))?|(?:let's )?leave (?:it|that|this) (?:there|alone)|(?:that is|that's) (?:all|enough)|(?:do not|don't) (?:continue|proceed|do anything(?: else| more)?|take (?:any )?(?:further |more )?actions?)|(?:leave|keep) (?:it|that|this) (?:cancelled|canceled|dismissed))$/;
   var dismissedAction = /^i (?:already )?(?:dismissed|rejected|cancelled|canceled) (?:it|(?:the|that|this) (?:draft|proposal|suggestion|request|reminder|task))$/;
@@ -27866,16 +27869,170 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   var MAIL_READ_TOOLS = /* @__PURE__ */ new Set(["search_mail", "read_mail_inbox", "read_mail_thread", "read_mail_attachments"]);
   var mailActions = /* @__PURE__ */ new Set(["prepare_mail_reply", "prepare_mail_triage", "prepare_event_from_email"]);
   var UNTRUSTED_READ_TOOLS = /* @__PURE__ */ new Set([
+    "search_mail",
     "read_mail_thread",
     "read_mail_inbox",
     "read_mail_attachments",
     "read_whatsapp_chats",
     "read_whatsapp_messages",
+    "read_morning_briefing",
     "fetch_url",
     "read_note",
     "read_podcast_transcript",
     "run_sandbox"
   ]);
+  var MAX_FETCH_URLS_PER_TURN = 3;
+  function normalizeFetchUrl(raw) {
+    if (typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 2048) return null;
+    let candidate = trimmed;
+    if (!candidate.includes("://")) {
+      const first = candidate.split("/")[0] ?? candidate;
+      if (first.includes(".")) candidate = `https://${candidate}`;
+    }
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== "https:" || !parsed.hostname) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+  function canonicalUrlKey(url) {
+    const host = url.hostname.toLowerCase();
+    const port = url.port ? `:${url.port}` : "";
+    let path = url.pathname || "/";
+    while (path.length > 1 && path.endsWith("/")) path = path.slice(0, -1);
+    return `${host}${port}${path}${url.search}`;
+  }
+  function extractCanonicalUrlKeys(text2) {
+    const keys = /* @__PURE__ */ new Set();
+    const matches = text2.match(/https?:\/\/[^\s<>"')\]}]+/gi) ?? [];
+    for (const match of matches) {
+      const cleaned = match.replace(/[.,;:!?]+$/, "");
+      try {
+        const parsed = new URL(cleaned);
+        keys.add(canonicalUrlKey(parsed));
+      } catch {
+      }
+    }
+    return keys;
+  }
+  function userMentionedHost(host, userText) {
+    const lower = userText.toLowerCase();
+    const lowerHost = host.toLowerCase();
+    const bare = lowerHost.startsWith("www.") ? lowerHost.slice(4) : lowerHost;
+    for (const candidate of [lowerHost, bare]) {
+      if (!candidate) continue;
+      const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`(?<![a-z0-9.-])${escaped}(?![a-z0-9-])`, "i").test(lower)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function isLikelyActionOrTrackingUrl(url) {
+    const path = url.pathname.toLowerCase();
+    const segments = path.split("/").filter(Boolean);
+    const directActionSegments = /* @__PURE__ */ new Set([
+      "unsubscribe",
+      "opt-out",
+      "optout",
+      "logout",
+      "signout",
+      "sign-out",
+      "magic-link",
+      "magiclink",
+      "reset-password",
+      "password-reset",
+      "forgot-password",
+      "verify-email",
+      "confirm-email",
+      "delete-account",
+      "revoke",
+      "open.gif",
+      "pixel.gif",
+      "pixel.png"
+    ]);
+    if (segments.some((seg) => directActionSegments.has(seg))) return true;
+    if (path.includes("/oauth/authorize") || path.includes("/password/reset") || path.includes("/track/open") || path.includes("/wf/click") || path.includes("/ls/click")) {
+      return true;
+    }
+    const params = [...url.searchParams.keys()].map((k) => k.toLowerCase());
+    if (!params.length) return false;
+    const sensitiveKeys = /* @__PURE__ */ new Set([
+      "token",
+      "auth",
+      "code",
+      "sig",
+      "signature",
+      "jwt",
+      "session",
+      "secret",
+      "nonce",
+      "unsubscribe",
+      "unsub",
+      "confirm",
+      "verify",
+      "reset",
+      "magic",
+      "otp",
+      "one_click",
+      "oneclick"
+    ]);
+    const actionPathHints = /* @__PURE__ */ new Set([
+      "confirm",
+      "verify",
+      "reset",
+      "auth",
+      "oauth",
+      "authorize",
+      "login",
+      "signin",
+      "sign-in",
+      "approve",
+      "accept",
+      "decline",
+      "cancel",
+      "delete",
+      "remove",
+      "click",
+      "track",
+      "pixel",
+      "action"
+    ]);
+    if (params.some((k) => sensitiveKeys.has(k)) && segments.some((seg) => actionPathHints.has(seg))) {
+      return true;
+    }
+    if (params.some((k) => k === "unsubscribe" || k === "unsub" || k === "one_click" || k === "oneclick")) {
+      return true;
+    }
+    return false;
+  }
+  function validateFetchUrlCall(rawUrl, messages, latestUserText) {
+    const parsed = normalizeFetchUrl(rawUrl);
+    if (!parsed) return "Only secure https:// web addresses can be fetched.";
+    const key = canonicalUrlKey(parsed);
+    const typed = userInstruction(latestUserText);
+    if (extractCanonicalUrlKeys(typed).has(key)) return null;
+    if (!parsed.search && userMentionedHost(parsed.hostname, typed)) return null;
+    const allowedKeys = /* @__PURE__ */ new Set();
+    for (const message of messages) {
+      if (message.role === "user" && typeof message.text === "string") {
+        for (const found of extractCanonicalUrlKeys(message.text)) allowedKeys.add(found);
+      } else if (message.role === "toolResult" && message.isError !== true && typeof message.text === "string") {
+        for (const found of extractCanonicalUrlKeys(message.text)) allowedKeys.add(found);
+      }
+    }
+    if (!allowedKeys.has(key)) {
+      return "Only fetch web addresses that appear verbatim in the user\u2019s message, open screen context, attachments, or a tool result already read in this conversation. Do not invent URLs or append parameters.";
+    }
+    if (isLikelyActionOrTrackingUrl(parsed)) {
+      return "Do not automatically fetch one-click action, verification, password-reset, unsubscribe, or tracking links from emails or messages. Share the link directly so the user can decide whether to open it.";
+    }
+    return null;
+  }
   var WRITE_DRAFT_TOOLS = /* @__PURE__ */ new Set([
     "create_note",
     "prepare_note_update",
@@ -32255,7 +32412,31 @@ ${message.text}` }];
       if (sanitizedCalls.some((c) => isUnsupportedFolderRequest(c))) {
         return textResult(UNSUPPORTED_MAIL_FOLDER_MESSAGE);
       }
+      const priorFetchCount = turnToolResults.filter((r) => r.toolName === "fetch_url").length;
+      let proposedFetchCount = 0;
       for (const c of sanitizedCalls) {
+        if (c.name === "fetch_url") {
+          proposedFetchCount += 1;
+          if (priorFetchCount + proposedFetchCount > MAX_FETCH_URLS_PER_TURN) {
+            return synthesizeWithoutTools(
+              rawGenerate,
+              effectiveRequest,
+              "You have reached the per-turn webpage fetch limit. Answer clearly using the pages and results already read.",
+              "I read the linked pages I could for this turn. Ask a follow-up if you want me to open another link.",
+              signal
+            );
+          }
+          const fetchError = validateFetchUrlCall(c.arguments?.url, messages, latestUserText);
+          if (fetchError) {
+            return synthesizeWithoutTools(
+              rawGenerate,
+              effectiveRequest,
+              `${fetchError} Do not call fetch_url again for this address; answer directly from the results already read.`,
+              "I skipped opening that link automatically. If you want me to read a specific public page, paste the link directly.",
+              signal
+            );
+          }
+        }
         if (WRITE_DRAFT_TOOLS.has(c.name) && !isWriteToolAllowed(c.name, perms, effectiveHasUntrustedRead)) {
           return synthesizeWithoutTools(
             rawGenerate,
@@ -32592,7 +32773,31 @@ Your previous reply omitted one or more matching items already returned by list_
         if (sanitizedCalls.some((c) => isUnsupportedFolderRequest(c))) {
           return textResult(UNSUPPORTED_MAIL_FOLDER_MESSAGE);
         }
+        const priorFetchCount = turnToolResults.filter((r) => r.toolName === "fetch_url").length;
+        let proposedFetchCount = 0;
         for (const c of sanitizedCalls) {
+          if (c.name === "fetch_url") {
+            proposedFetchCount += 1;
+            if (priorFetchCount + proposedFetchCount > MAX_FETCH_URLS_PER_TURN) {
+              return synthesizeWithoutTools(
+                rawGenerate,
+                effectiveRequest,
+                "You have reached the per-turn webpage fetch limit. Answer clearly using the pages and results already read.",
+                "I read the linked pages I could for this turn. Ask a follow-up if you want me to open another link.",
+                signal
+              );
+            }
+            const fetchError = validateFetchUrlCall(c.arguments?.url, messages, latestUserText);
+            if (fetchError) {
+              return synthesizeWithoutTools(
+                rawGenerate,
+                effectiveRequest,
+                `${fetchError} Do not call fetch_url again for this address; answer directly from the results already read.`,
+                "I skipped opening that link automatically. If you want me to read a specific public page, paste the link directly.",
+                signal
+              );
+            }
+          }
           if (WRITE_DRAFT_TOOLS.has(c.name) && !isWriteToolAllowed(c.name, perms, effectiveHasUntrustedRead)) {
             return synthesizeWithoutTools(
               rawGenerate,
@@ -32644,6 +32849,28 @@ Your previous tool call was invalid: ${firstSchemaError} Call a valid tool with 
       const chosen = sanitizeToolArguments(calls[0], effectiveRequest.tools, mergedObservedKeys, lastCalendarCallArgs);
       if (isUnsupportedFolderRequest(chosen)) {
         return textResult(UNSUPPORTED_MAIL_FOLDER_MESSAGE);
+      }
+      if (chosen.name === "fetch_url") {
+        const priorFetchCount = turnToolResults.filter((r) => r.toolName === "fetch_url").length;
+        if (priorFetchCount + 1 > MAX_FETCH_URLS_PER_TURN) {
+          return synthesizeWithoutTools(
+            rawGenerate,
+            effectiveRequest,
+            "You have reached the per-turn webpage fetch limit. Answer clearly using the pages and results already read.",
+            "I read the linked pages I could for this turn. Ask a follow-up if you want me to open another link.",
+            signal
+          );
+        }
+        const fetchError = validateFetchUrlCall(chosen.arguments?.url, messages, latestUserText);
+        if (fetchError) {
+          return synthesizeWithoutTools(
+            rawGenerate,
+            effectiveRequest,
+            `${fetchError} Do not call fetch_url again for this address; answer directly from the results already read.`,
+            "I skipped opening that link automatically. If you want me to read a specific public page, paste the link directly.",
+            signal
+          );
+        }
       }
       if (WRITE_DRAFT_TOOLS.has(chosen.name) && !isWriteToolAllowed(chosen.name, perms, effectiveHasUntrustedRead)) {
         return synthesizeWithoutTools(

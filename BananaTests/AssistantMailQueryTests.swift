@@ -258,4 +258,13 @@ final class AssistantMailQueryTests: XCTestCase {
         )
         XCTAssertNil(AssistantMailQuery.gmailQueryExpression(for: "   ", sanitizeWord: identity))
     }
+
+    func testUnsupportedSpamAndTrashFoldersAreRejectedInSwift() {
+        for folder in ["spam", "junk", "trash", "bin", "deleted"] {
+            XCTAssertThrowsError(try AssistantMailQuery.Mailbox.parse(folder))
+            XCTAssertThrowsError(try AssistantMailQuery.ListRequest.parseInbox(["mailbox": folder]))
+            XCTAssertThrowsError(try AssistantMailQuery.ListRequest.parseSearch(["label": folder]))
+            XCTAssertThrowsError(try AssistantMailQuery.ThreadRequest.parse(["label": folder]))
+        }
+    }
 }

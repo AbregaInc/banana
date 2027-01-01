@@ -89,6 +89,7 @@ struct AssistantAction: Codable, Equatable, Identifiable {
     var mailBcc: [String]? = nil
     var mailSubject: String? = nil
     var mailBody: String? = nil
+    var mailAddedRecipients: [String]? = nil
     var mailTriageAction: String? = nil
     var mailTriageLabel: String? = nil
     var mailTriageLabelID: String? = nil
@@ -98,6 +99,7 @@ struct AssistantAction: Codable, Equatable, Identifiable {
     var whatsAppJID: String? = nil
     var whatsAppChatTitle: String? = nil
     var whatsAppIsGroup: Bool? = nil
+    var whatsAppIsNewRecipient: Bool? = nil
     var whatsAppBody: String? = nil
     var whatsAppTriageAction: String? = nil
     var whatsAppTargets: [WhatsAppTargetSummary]? = nil
@@ -114,6 +116,88 @@ struct AssistantAction: Codable, Equatable, Identifiable {
     var targetMealID: String? = nil
     var mealAction: String? = nil
     var saved: Bool? = nil
+
+    var isBatchableForConfirmation: Bool {
+        switch kind {
+        case .event, .eventUpdate:
+            let hasExternalGuests = !(guests ?? []).isEmpty
+                || !(addedGuests ?? []).isEmpty
+                || !(removedGuests ?? []).isEmpty
+            return !hasExternalGuests
+        case .eventCancel, .eventRsvp:
+            return true
+        case .meal, .mealUpdate, .mailDraft, .mailTriage, .whatsAppDraft, .whatsAppTriage,
+                .note, .noteUpdate, .task, .taskUpdate, .alarm, .routineAction, .takenLog,
+                .search, .navigation:
+            return false
+        }
+    }
+
+    static func addedMailRecipients(
+        proposedTo: [String],
+        proposedCc: [String],
+        proposedBcc: [String],
+        threadParticipants: [String]
+    ) -> [String] {
+        let existing = Set(
+            threadParticipants
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
+        var seen = Set<String>()
+        var added: [String] = []
+        for raw in proposedTo + proposedCc + proposedBcc {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalized = trimmed.lowercased()
+            guard !normalized.isEmpty, !existing.contains(normalized), seen.insert(normalized).inserted else { continue }
+            added.append(trimmed)
+        }
+        return added
+    }
+
+    static func resolveWhatsAppDraftTarget(
+        requestedJID: String?,
+        requestedChat: String?,
+        knownChats: [(jid: String, title: String, isGroup: Bool)]
+    ) throws -> (jid: String, title: String, isGroup: Bool, isNewRecipient: Bool) {
+        if let requestedJID, !requestedJID.isEmpty {
+            if let match = knownChats.first(where: { $0.jid == requestedJID }) {
+                return (match.jid, match.title, match.isGroup, false)
+            }
+            return (requestedJID, readableWhatsAppTitle(for: requestedJID), requestedJID.hasSuffix("@g.us"), true)
+        }
+        if let requestedChat, !requestedChat.isEmpty {
+            let exact = knownChats.filter { $0.title.caseInsensitiveCompare(requestedChat) == .orderedSame }
+            let matches = exact.isEmpty
+                ? knownChats.filter { $0.title.localizedCaseInsensitiveContains(requestedChat) || $0.jid.localizedCaseInsensitiveContains(requestedChat) }
+                : exact
+            if matches.count == 1 {
+                return (matches[0].jid, matches[0].title, matches[0].isGroup, false)
+            }
+            if matches.count > 1 {
+                let names = matches.prefix(4).map(\.title).joined(separator: ", ")
+                throw AssistantFailure(message: "Multiple WhatsApp chats match “\(requestedChat)” (\(names)). Specify which chat.")
+            }
+            let digits = requestedChat.filter(\.isNumber)
+            guard digits.count >= 7, digits.count <= 15 else {
+                throw AssistantFailure(message: "Couldn’t find a WhatsApp chat for “\(requestedChat)”.")
+            }
+            let jid = "\(digits)@s.whatsapp.net"
+            return (jid, readableWhatsAppTitle(for: jid), false, true)
+        }
+        throw AssistantFailure(message: "Specify who to message on WhatsApp.")
+    }
+
+    static func readableWhatsAppTitle(for jid: String) -> String {
+        if jid.hasSuffix("@s.whatsapp.net") {
+            let digits = String(jid.dropLast("@s.whatsapp.net".count))
+            if digits.allSatisfy(\.isNumber), !digits.isEmpty {
+                return "+\(digits)"
+            }
+        }
+        if jid.hasSuffix("@g.us") { return "WhatsApp group" }
+        return jid
+    }
 }
 
 struct AssistantWorkspaceState: Decodable {
