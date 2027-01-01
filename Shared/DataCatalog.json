@@ -40,6 +40,7 @@
     { "type": "notes.voiceNote",          "tier": "T1", "merge": "field",  "writers": "any", "seed": "edited", "blobs": { "audio": "lazy" }, "day": "createdAt" },
 
     { "type": "assistant.conversation",   "tier": "T1", "merge": "whole",  "writers": "any", "seed": "edited" },
+    { "type": "assistant.morningBriefing", "tier": "T1", "merge": "whole", "writers": "any", "seed": "edited" },
 
     { "type": "messaging.state",          "tier": "T1", "merge": "whole",  "writers": "any", "seed": "edited" },
     { "type": "messaging.thread",         "tier": "T1", "merge": "whole",  "writers": "any", "seed": "edited" },

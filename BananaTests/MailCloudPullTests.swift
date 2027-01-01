@@ -944,6 +944,28 @@ final class MailCloudPullTests: XCTestCase {
         let gmailCalls = await quiet.calls
         XCTAssertEqual(gmailCalls.filter { $0.hasPrefix("message:") || $0.hasPrefix("thread:") }, [], "no Gmail read of a message or thread on the cloud path")
     }
+
+    func testArrivalOnlyPushPullsRecentInboxAndSkipsOldArchiveBackfill() async throws {
+        let cloud = MailCloudPullTests.Cloud(), gmail = MailCloudPullTests.Gmail()
+        let recentDate = Int64(Date().timeIntervalSince1970 * 1000) - 60_000
+        let oldDate: Int64 = 5_000
+        await cloud.set([
+            Entry(id: "recent-1", thread: "t-recent-1", history: "200", date: recentDate, labels: ["INBOX", "UNREAD"], deleted: nil, content: true),
+            Entry(id: "old-archive-1", thread: "t-old-1", history: "100", date: oldDate, labels: ["INBOX"], deleted: nil, content: true),
+        ])
+        await cloud.hold([
+            MailCloudPullTests.full("recent-1", date: recentDate, labels: ["INBOX", "UNREAD"]),
+            MailCloudPullTests.full("old-archive-1", date: oldDate, labels: ["INBOX"]),
+        ])
+        let (stores, source) = try await source(cloud: cloud, gmail: gmail)
+        let ok = await source.catchUpFromPush(budget: .seconds(5), includeContent: true, includeArchiveFill: false)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(source.lastPushPull?.stop, .finished)
+        let recentState = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT fetch_state FROM message WHERE gmail_id='recent-1'") }
+        let oldState = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT fetch_state FROM message WHERE gmail_id='old-archive-1'") }
+        XCTAssertEqual(recentState, 2)
+        XCTAssertEqual(oldState, 0)
+    }
 }
 
 @MainActor final class MailPrepareAheadTests: XCTestCase {

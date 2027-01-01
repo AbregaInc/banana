@@ -29,16 +29,22 @@ final class DatabaseSuspensionGuard {
 
     func didEnterBackground() {
         isInBackground = true
+        CalendarWriteBackRefresh.schedule()
+        MailBackgroundRefresh.schedule()
         scheduleSuspendIfIdle()
     }
 
     func willEnterForeground() {
+        let wasBackground = isInBackground
         isInBackground = false
         suspendTask?.cancel()
         suspendTask = nil
         backgroundAssertion?.end()
         backgroundAssertion = nil
         resumeIfNeeded()
+        if wasBackground {
+            MailPushWake.warmUpOnForeground()
+        }
     }
 
     func beginBackgroundWork() {

@@ -146,6 +146,7 @@ struct BananaApp: App {
             OvernightRefresh.register()
             #endif
             CalendarWriteBackRefresh.register()
+            MailBackgroundRefresh.register()
             AppNotificationDelegate.register()
             #if BANANA_MODULE_FOOD
             MealPhotoScanner.register()
@@ -840,12 +841,19 @@ struct BananaApp: App {
                     MailVoiceAdapterManager.shared.recordLoadFailure(digest: digest, reason: reason)
                 }
                 MailOvernightDraftScheduler.shared.start()
+                MorningBriefingStore.shared.startScheduler()
             }
             #endif
             #if os(macOS) && !BANANA_PUBLIC
             .task {
                 try? await Task.sleep(for: .seconds(10))
                 if MailPushWake.mailWasOpened { _ = await MailPushWake.catchUp() }
+            }
+            #endif
+            #if os(iOS) && !BANANA_PUBLIC
+            .task {
+                try? await Task.sleep(for: .milliseconds(250))
+                MailPushWake.warmUpOnForeground()
             }
             #endif
             #if os(macOS) && BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -1179,6 +1187,7 @@ struct BananaApp: App {
         OvernightRefresh.schedule()
         #endif
         CalendarWriteBackRefresh.schedule()
+        MailBackgroundRefresh.schedule()
 
         #if BANANA_MODULE_WORKOUTS
         AnchoredTimingHub.shared.start(health: health)

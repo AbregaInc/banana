@@ -17,7 +17,7 @@ const RULES = [
   { match: /^food\.mealPhoto$/, blob: "v", needs: ["PhotosorVideos"], why: "meal photos" },
   { match: /^food\.searchPick$/, needs: ["SearchHistory"], why: "the words searched for a food" },
   { match: /^notes\.voiceNote$/, blob: "audio", needs: ["AudioData", "OtherUserContent"], why: "a note's recording and its text" },
-  { match: /^assistant\.conversation$/, needs: ["OtherUserContent"], why: "end-to-end encrypted assistant conversation sync" },
+  { match: /^assistant\.(conversation|morningBriefing)$/, needs: ["OtherUserContent"], why: "end-to-end encrypted assistant conversation and morning briefing sync" },
   { match: /^messaging\./, needs: ["OtherUserContent"], why: "end-to-end encrypted messaging relay sync" },
   { match: /^podcast\.listen$/, blob: "route", needs: ["PreciseLocation"], why: "where an episode was listened to" },
   { match: /^podcast\./, needs: ["OtherUserContent"], why: "shows, progress, listening, transcripts" },

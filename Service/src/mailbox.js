@@ -29,7 +29,8 @@ export const FILL_RAMP = 5 * MINUTE;
 const FILL_FLOOR = 0.125;
 const FILL_OLD_STOP = 20;
 const FILL_AGAIN = 6 * 60 * MINUTE;
-export const PUSH_GAP = 15 * SECOND;
+export const PUSH_GAP = 3 * MINUTE;
+export const ALERT_SILENT_COOLDOWN = 2 * MINUTE;
 export const MAIL_PUSH = { aps: { "content-available": 1 }, b: { k: "mail" } };
 const SNOOZE_THREADS = 5;
 const SENDER_BACKFILL_BATCH = 50;
@@ -685,17 +686,48 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     return now();
   }
 
+  function recentAlertedDevices() {
+    const raw = box.getMeta(port, "alerted_devices");
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      const cutoff = now() - ALERT_SILENT_COOLDOWN;
+      const live = {};
+      for (const [id, at] of Object.entries(parsed)) {
+        if (typeof at === "number" && at > cutoff) live[id] = at;
+      }
+      return live;
+    } catch { return {}; }
+  }
+
+  function recordAlertedDevices(deviceIds) {
+    if (!Array.isArray(deviceIds) || !deviceIds.length) return;
+    const live = recentAlertedDevices();
+    const at = now();
+    for (const id of deviceIds) live[id] = at;
+    box.setMeta(port, "alerted_devices", JSON.stringify(live));
+  }
+
   async function pushIfDue() {
     const due = box.getMeta(port, "push_due");
     if (due === null) return null;
+    const gap = Number(deps.config?.mailPushGapMs) > 0 ? Number(deps.config.mailPushGapMs) : PUSH_GAP;
     const last = Number(box.getMeta(port, "pushed_at") ?? 0);
-    if (now() - last < PUSH_GAP) return last + PUSH_GAP;
+    if (now() - last < gap) return last + gap;
     box.setMeta(port, "push_due", null);
     box.setMeta(port, "pushed_at", now());
     const { account } = box.identity(port);
     if (account && deps.apns) {
-      try { await pushTo(deps, account, { payload: MAIL_PUSH, collapseId: "mail", label: "push(mail)", feature: "mail" }); }
-      catch (error) { console.log(`mailbox: push failed (${error.name})`); }
+      const recentlyAlerted = Object.keys(recentAlertedDevices());
+      try {
+        await pushTo(deps, account, {
+          payload: MAIL_PUSH,
+          collapseId: "mail",
+          exceptIds: recentlyAlerted.length ? recentlyAlerted : null,
+          label: "push(mail)",
+          feature: "mail",
+        });
+      } catch (error) { console.log(`mailbox: push failed (${error.name})`); }
     }
     return null;
   }
@@ -706,7 +738,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     const plan = planMailAlert(port, box, { accountEmail: who.email, message, now: now(), isNewMail: isNew, background });
     if (!plan) return;
     try {
-      await pushTo(deps, account, {
+      const delivered = await pushTo(deps, account, {
         payload: plan.payload,
         collapseId: plan.collapseId,
         pushType: "alert",
@@ -714,6 +746,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
         label: "push(mail-alert)",
         feature: "mailAlerts",
       });
+      recordAlertedDevices(delivered);
     } catch (error) { console.log(`mailbox: mail alert push failed (${error.name})`); }
   }
 
