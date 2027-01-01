@@ -594,6 +594,12 @@ final class RemindersService {
             return false
         }
     }
+
+    func deleteTask(_ id: String) throws -> Bool {
+        guard let r = store.calendarItem(withIdentifier: id) as? EKReminder else { return false }
+        try store.remove(r, commit: true)
+        return true
+    }
 }
 
 extension CalendarItemRecurrence {

@@ -743,16 +743,33 @@ final class MacSubscriptionInference: ObservableObject {
 
     nonisolated private static func mcpStatusLabel(for toolName: String) -> String {
         switch toolName {
-        case "read_mail_thread": return "Reading email thread…"
+        case "read_mail_thread": return "Reading email…"
         case "read_mail_inbox": return "Checking inbox…"
         case "read_mail_attachments": return "Reading email attachments…"
-        case "run_sandbox": return "Running isolated sandbox…"
-        case "list_calendar_events", "day_plan": return "Reading calendar…"
+        case "read_whatsapp_chats": return "Checking WhatsApp…"
+        case "read_whatsapp_messages": return "Reading WhatsApp chat…"
+        case "read_taken": return "Checking Taken…"
+        case "read_alarms": return "Checking alarms…"
+        case "read_travel": return "Checking flights & travel…"
+        case "read_morning_briefing": return "Preparing briefing…"
+        case "control_podcast": return "Updating podcast playback…"
+        case "save_personal_preference": return "Saving your preference…"
+        case "fetch_url": return "Reading webpage…"
+        case "run_sandbox": return "Analyzing file…"
+        case "list_calendar_events", "day_plan": return "Checking your calendar…"
         case "find_free_time", "check_calendar_interval": return "Checking availability…"
         case "search_contacts": return "Looking up contacts…"
-        case "list_tasks": return "Reading reminders…"
+        case "read_booking_link": return "Checking booking link…"
+        case "read_personal_context": return "Checking your preferences…"
+        case "list_tasks": return "Checking reminders…"
         case "list_notes", "read_note": return "Reading notes…"
-        default: return "Running \(toolName)…"
+        case "read_workouts": return "Checking workouts…"
+        case "read_sleep_health": return "Checking sleep & health…"
+        case "read_routines": return "Checking routines…"
+        case "read_weather": return "Checking weather…"
+        case "read_podcasts", "read_podcast_transcript": return "Checking podcasts…"
+        case "read_nutrients": return "Checking nutrition…"
+        default: return "Working…"
         }
     }
 

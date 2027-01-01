@@ -1186,6 +1186,16 @@ final class OccurrenceStore: ObservableObject {
         await recompute()
     }
 
+    func deleteTask(reminderID: String) async throws {
+        guard try reminders.deleteTask(reminderID) else {
+            throw NSError(domain: "Banana.Reminders", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "That reminder could not be found.",
+            ])
+        }
+        TaskDurationStore.shared.set(reminderID, minutes: nil)
+        await recompute()
+    }
+
     @discardableResult
     func createTask(
         title: String,

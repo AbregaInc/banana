@@ -208,4 +208,88 @@ final class AssistantDailyQueryTests: XCTestCase {
         let queryShows = try XCTUnwrap(queryMatch["shows"] as? [[String: Any]])
         XCTAssertEqual(queryShows.first?["title"] as? String, "Systems Weekly")
     }
+
+    func testTakenAlarmsTravelAndWhatsAppBuilders() throws {
+        let now = try date(2026, 12, 2, 9, 0)
+        let taken = try decode(AssistantDailyQuery.Taken.buildJSON(
+            dateKey: "2026-12-02",
+            records: [
+                .init(id: "1", name: "Vitamin D", kind: "supplement", dose: "2000 IU", scheduledTime: "8:00 AM", status: "taken", loggedAt: now),
+                .init(id: "2", name: "Magnesium", kind: "supplement", dose: "200 mg", scheduledTime: "9:00 PM", status: "due", loggedAt: nil),
+            ],
+            query: nil
+        ))
+        XCTAssertEqual(taken["takenCount"] as? Int, 1)
+        XCTAssertEqual(taken["dueCount"] as? Int, 1)
+
+        let alarms = try decode(AssistantDailyQuery.Alarms.buildJSON(
+            oneOffs: [.init(id: "a1", label: "Airport", fire: now.addingTimeInterval(3600), isPast: false)],
+            wakeAlarmTimes: [now.addingTimeInterval(7200)],
+            timeZone: TimeZone(secondsFromGMT: 0)!
+        ))
+        XCTAssertEqual(alarms["count"] as? Int, 2)
+
+        let travel = try decode(AssistantDailyQuery.Travel.buildJSON(
+            flights: [.init(destination: "SFO", departure: now.addingTimeInterval(14400), arrival: now.addingTimeInterval(25200), boardingAt: nil, leaveBy: now.addingTimeInterval(7200), toAirportMinutes: 35, bufferMinutes: 90, international: false, stayName: "Harbor Hotel", toStayMinutes: 25)],
+            commutes: [.init(title: "Clinic", start: now.addingTimeInterval(3600), leaveBy: now.addingTimeInterval(2400), travelMinutes: 20, mode: "drive", rainChance: 0.4)],
+            timeZone: TimeZone(secondsFromGMT: 0)!
+        ))
+        XCTAssertEqual(travel["flightCount"] as? Int, 1)
+        XCTAssertEqual(travel["commuteCount"] as? Int, 1)
+
+        let chats = [
+            AssistantDailyQuery.WhatsApp.ChatRecord(jid: "15550001111@s.whatsapp.net", title: "Noor Haddad", isGroup: false, unread: true, archived: false, preview: "See you at 5", lastDate: now),
+            AssistantDailyQuery.WhatsApp.ChatRecord(jid: "120363000@g.us", title: "Weekend Trip", isGroup: true, unread: false, archived: true, preview: "Booked!", lastDate: now),
+        ]
+        let waChats = try decode(AssistantDailyQuery.WhatsApp.buildChatsJSON(chats: chats, unreadOnly: true, includeArchived: false, query: nil, limit: 10))
+        XCTAssertEqual(waChats["returnedCount"] as? Int, 1)
+        XCTAssertEqual(waChats["unreadCount"] as? Int, 1)
+
+        let waMsgs = try decode(AssistantDailyQuery.WhatsApp.buildMessagesJSON(
+            chat: chats[0],
+            choices: [],
+            messages: [.init(id: "m1", chatJID: chats[0].jid, chatTitle: "Noor Haddad", sender: "Noor Haddad", fromMe: false, sent: now, text: "See you at 5", mediaType: nil)],
+            query: nil,
+            hasMore: false
+        ))
+        XCTAssertEqual(waMsgs["returnedCount"] as? Int, 1)
+    }
+
+    func testPodcastControlPersonalPreferenceAndWebFetchSSRFProtection() throws {
+        let ctrl = try AssistantDailyQuery.PodcastControl.Request.parse(["action": "skip_forward", "seconds": 45])
+        XCTAssertEqual(ctrl.action, .skipForward)
+        XCTAssertEqual(ctrl.seconds, 45)
+        XCTAssertThrowsError(try AssistantDailyQuery.PodcastControl.Request.parse(["action": "subscribe"]))
+
+        let pref = try AssistantDailyQuery.PersonalPreference.Request.parse(["category": "scheduling", "text": "No meetings before 10am"])
+        XCTAssertEqual(pref.action, .save)
+        XCTAssertEqual(pref.category, "scheduling")
+        XCTAssertEqual(pref.id, "no-meetings-before-10am")
+
+        let valid = try AssistantDailyQuery.WebFetch.validateURL("https://example.com/article")
+        XCTAssertEqual(valid.host, "example.com")
+        let bareDomain = try AssistantDailyQuery.WebFetch.validateURL("example.com/news")
+        XCTAssertEqual(bareDomain.absoluteString, "https://example.com/news")
+        for blocked in [
+            "http://example.com/insecure",
+            "https://localhost/admin",
+            "https://127.0.0.1/secret",
+            "https://10.0.0.5/internal",
+            "https://192.168.1.1/router",
+            "https://169.254.169.254/latest/meta-data",
+            "https://172.16.0.1/private",
+            "https://my-mac.local/service",
+            "file:///etc/passwd",
+        ] {
+            XCTAssertThrowsError(try AssistantDailyQuery.WebFetch.validateURL(blocked), "Should block \(blocked)")
+        }
+
+        let html = "<html><head><title>Lunch &amp; Co</title><style>body{color:red}</style></head><body><script>evil()</script><h1>Menu</h1><p>Soup &nbsp; $12</p></body></html>"
+        let extracted = AssistantDailyQuery.WebFetch.extractReadableText(fromHTML: html, maxCharacters: 200)
+        XCTAssertEqual(extracted.title, "Lunch & Co")
+        XCTAssertTrue(extracted.text.contains("Menu"))
+        XCTAssertTrue(extracted.text.contains("Soup $12"))
+        XCTAssertFalse(extracted.text.contains("evil()"))
+        XCTAssertFalse(extracted.text.contains("color:red"))
+    }
 }

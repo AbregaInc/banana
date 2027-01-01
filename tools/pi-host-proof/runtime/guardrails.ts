@@ -46,6 +46,13 @@ const PARALLEL_SAFE_READ_TOOLS = new Set([
   'read_mail_inbox',
   'read_mail_thread',
   'read_mail_attachments',
+  'read_whatsapp_chats',
+  'read_whatsapp_messages',
+  'read_taken',
+  'read_alarms',
+  'read_travel',
+  'read_morning_briefing',
+  'fetch_url',
   'read_workouts',
   'read_sleep_health',
   'read_routines',
@@ -728,6 +735,48 @@ const READ_DOMAINS: ReadonlyArray<{
     label: 'your podcasts',
     suggested: 'read_podcasts',
   },
+  {
+    tools: ['read_whatsapp_chats', 'read_whatsapp_messages'],
+    retryTools: ['read_whatsapp_chats', 'read_whatsapp_messages'],
+    noun: /\b(?:whatsapp|wa\b|chats?)\b/i,
+    label: 'your WhatsApp messages',
+    suggested: 'read_whatsapp_chats or read_whatsapp_messages',
+  },
+  {
+    tools: ['read_taken'],
+    retryTools: ['read_taken'],
+    noun: /\b(?:taken|supplements?|vitamins?|medications?|meds?)\b/i,
+    label: 'your Taken supplements and medications',
+    suggested: 'read_taken',
+  },
+  {
+    tools: ['read_alarms'],
+    retryTools: ['read_alarms'],
+    noun: /\b(?:alarms?|wake-?up)\b/i,
+    label: 'your alarms',
+    suggested: 'read_alarms',
+  },
+  {
+    tools: ['read_travel'],
+    retryTools: ['read_travel'],
+    noun: /\b(?:flights?|travel|commutes?|airport|boarding)\b/i,
+    label: 'your flights and commute times',
+    suggested: 'read_travel',
+  },
+  {
+    tools: ['read_morning_briefing'],
+    retryTools: ['read_morning_briefing'],
+    noun: /\b(?:briefing|morning summary|daily summary|what['’]s my day look like)\b/i,
+    label: 'your morning briefing',
+    suggested: 'read_morning_briefing',
+  },
+  {
+    tools: ['fetch_url'],
+    retryTools: ['fetch_url'],
+    noun: /\b(?:webpage|website|link|article|url)\b/i,
+    label: 'that webpage',
+    suggested: 'fetch_url',
+  },
 ];
 
 export function deferredNarrationTarget(
@@ -890,7 +939,7 @@ export function uncheckedDomainNegation(
   const calledNames = new Set(turnToolResults.map((r) => r.toolName));
   const segments = text.split(/(?<=[.!?])\s+|\n+/);
   const emptyClaim =
-    /\b(?:can['’]t find|cannot find|couldn['’]t find|could not find|didn['’]t find|did not find|don['’]t see|do not see|(?:have |['’]ve )?found no|there (?:is|are) no|don['’]t have [^.!?\n]{0,40}\bavailable|do not have [^.!?\n]{0,40}\bavailable|no [^.!?\n]{0,40}\bdata available|can['’]t access|cannot access|don['’]t have access|do not have access|unable to access|no (?:relevant |matching |upcoming |new |unread )?(?:emails?|messages?|events?|meetings?|tasks?|reminders?|notes?)|none (?:found|were found|exist)|nothing (?:found )?in)\b/i;
+    /\b(?:can['’]t (?:find|see)|cannot (?:find|see)|couldn['’]t find|could not find|didn['’]t find|did not find|don['’]t see|do not see|(?:have |['’]ve )?found no|there (?:is|are) no|don['’]t have [^.!?\n]{0,40}\bavailable|do not have [^.!?\n]{0,40}\bavailable|no [^.!?\n]{0,40}\bdata available|can['’]t access|cannot access|don['’]t have access|do not have access|unable to access|no (?:relevant |matching |upcoming |new |unread )?(?:emails?|messages?|events?|meetings?|tasks?|reminders?|notes?)|none (?:found|were found|exist)|nothing (?:found )?in)\b/i;
 
   for (const rawSegment of segments) {
     const segment = rawSegment.trim();

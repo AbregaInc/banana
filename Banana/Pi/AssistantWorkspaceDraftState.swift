@@ -3,9 +3,14 @@ import Foundation
 
 struct AssistantAction: Codable, Equatable, Identifiable {
     enum Kind: String, Codable {
-        case meal, event, eventUpdate, eventCancel, eventRsvp
+        case meal, mealUpdate
+        case event, eventUpdate, eventCancel, eventRsvp
         case mailDraft, mailTriage
-        case note, task, search, navigation
+        case whatsAppDraft, whatsAppTriage
+        case note, noteUpdate
+        case task, taskUpdate
+        case alarm, routineAction, takenLog
+        case search, navigation
     }
     struct Food: Codable, Equatable { var name: String; var quantity: String }
     struct Result: Codable, Equatable, Identifiable {
@@ -18,6 +23,18 @@ struct AssistantAction: Codable, Equatable, Identifiable {
         var sender: String
         var date: String
         var account: String
+    }
+    struct WhatsAppTargetSummary: Codable, Equatable, Identifiable {
+        var id: String
+        var jid: String
+        var title: String
+        var isGroup: Bool
+    }
+    struct TakenTargetSummary: Codable, Equatable, Identifiable {
+        var id: String
+        var name: String
+        var dose: String
+        var kind: String
     }
     var id: String
     var kind: Kind
@@ -78,6 +95,24 @@ struct AssistantAction: Codable, Equatable, Identifiable {
     var mailSnoozeUntil: String? = nil
     var mailUnsubscribeURL: String? = nil
     var mailTargets: [MailTargetSummary]? = nil
+    var whatsAppJID: String? = nil
+    var whatsAppChatTitle: String? = nil
+    var whatsAppIsGroup: Bool? = nil
+    var whatsAppBody: String? = nil
+    var whatsAppTriageAction: String? = nil
+    var whatsAppTargets: [WhatsAppTargetSummary]? = nil
+    var targetTaskID: String? = nil
+    var taskAction: String? = nil
+    var targetNoteID: String? = nil
+    var noteAction: String? = nil
+    var targetAlarmID: String? = nil
+    var alarmAction: String? = nil
+    var targetRoutineID: String? = nil
+    var routineAction: String? = nil
+    var takenStatus: String? = nil
+    var takenItems: [TakenTargetSummary]? = nil
+    var targetMealID: String? = nil
+    var mealAction: String? = nil
     var saved: Bool? = nil
 }
 
@@ -116,12 +151,16 @@ final class AssistantWorkspaceDraftState: ObservableObject {
         var mailBccText: String
         var mailSubjectText: String
         var mailBodyText: String
+        var whatsAppBodyText: String
+        var alarmLabelText: String
         var phase: Phase
         var actionError: String?
         var eventSubmitted: Bool
         var taskSaved: Bool
         #if !BANANA_PUBLIC
         var mailTriageReceipt: MailReceipt?
+        var mailSentDraftID: MailDraftID?
+        var mailDraftWasSent: Bool
         #endif
 
         let initialNoteText: String
@@ -132,6 +171,8 @@ final class AssistantWorkspaceDraftState: ObservableObject {
         let initialMailBccText: String
         let initialMailSubjectText: String
         let initialMailBodyText: String
+        let initialWhatsAppBodyText: String
+        let initialAlarmLabelText: String
 
         init(action: AssistantAction) {
             let seededNote = action.notes ?? ""
@@ -153,6 +194,8 @@ final class AssistantWorkspaceDraftState: ObservableObject {
             let seededMailBcc = isMailDraft ? (action.mailBcc ?? []).joined(separator: ", ") : ""
             let seededMailSubject = isMailDraft ? (action.mailSubject ?? action.title) : ""
             let seededMailBody = isMailDraft ? (action.mailBody ?? "") : ""
+            let seededWhatsAppBody = action.kind == .whatsAppDraft ? (action.whatsAppBody ?? "") : ""
+            let seededAlarmLabel = action.kind == .alarm ? action.title : ""
 
             self.noteText = seededNote
             self.scopeChoice = seededScope
@@ -162,12 +205,16 @@ final class AssistantWorkspaceDraftState: ObservableObject {
             self.mailBccText = seededMailBcc
             self.mailSubjectText = seededMailSubject
             self.mailBodyText = seededMailBody
+            self.whatsAppBodyText = seededWhatsAppBody
+            self.alarmLabelText = seededAlarmLabel
             self.phase = .draft
             self.actionError = nil
             self.eventSubmitted = false
             self.taskSaved = false
             #if !BANANA_PUBLIC
             self.mailTriageReceipt = nil
+            self.mailSentDraftID = nil
+            self.mailDraftWasSent = false
             #endif
 
             self.initialNoteText = seededNote
@@ -178,6 +225,8 @@ final class AssistantWorkspaceDraftState: ObservableObject {
             self.initialMailBccText = seededMailBcc
             self.initialMailSubjectText = seededMailSubject
             self.initialMailBodyText = seededMailBody
+            self.initialWhatsAppBodyText = seededWhatsAppBody
+            self.initialAlarmLabelText = seededAlarmLabel
         }
 
         var canEdit: Bool {
@@ -193,6 +242,8 @@ final class AssistantWorkspaceDraftState: ObservableObject {
                 || mailBccText != initialMailBccText
                 || mailSubjectText != initialMailSubjectText
                 || mailBodyText != initialMailBodyText
+                || whatsAppBodyText != initialWhatsAppBodyText
+                || alarmLabelText != initialAlarmLabelText
         }
     }
 
@@ -281,6 +332,33 @@ final class AssistantWorkspaceDraftState: ObservableObject {
             entry.phase = .draft
         }
         return true
+    }
+
+    @discardableResult
+    func undoMailSend(
+        for action: AssistantAction,
+        perform: (MailDraftID) async -> Bool
+    ) async -> Bool {
+        let current = entry(for: action)
+        guard current.phase == .saved, let draftID = current.mailSentDraftID else {
+            return false
+        }
+        update(for: action) { entry in
+            entry.phase = .undoing
+            entry.actionError = nil
+        }
+        let undone = await perform(draftID)
+        updateIfPresent(for: action.id) { entry in
+            entry.mailSentDraftID = nil
+            if undone {
+                entry.mailDraftWasSent = false
+                entry.phase = .draft
+            } else {
+                entry.phase = .saved
+                entry.actionError = "Already sent — too late to undo."
+            }
+        }
+        return undone
     }
     #endif
 }

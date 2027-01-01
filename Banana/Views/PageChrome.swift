@@ -440,10 +440,27 @@ extension View {
 final class PageChrome: ObservableObject {
     static let shared = PageChrome()
 
+    struct ActiveEmailContext: Equatable {
+        let conversationID: String
+        let subject: String
+        let sender: String
+        let account: String
+        var activatedAt: Date = Date()
+    }
+
+    struct ActiveWhatsAppContext: Equatable {
+        let jid: String
+        let title: String
+        let isGroup: Bool
+        var activatedAt: Date = Date()
+    }
+
     @Published var review: AppSection?
     var reviewFrom: AppSection = .plan
     @Published var showSettings = false
     @Published var showAdd = false
+    @Published var activeEmail: ActiveEmailContext?
+    @Published var activeWhatsApp: ActiveWhatsAppContext?
     var assistantSearch: String?
     var agentPrefill: (text: String, submit: Bool)?
     @Published var pendingAdd: AddKind?

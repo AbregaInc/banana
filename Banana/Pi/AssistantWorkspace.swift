@@ -23,6 +23,70 @@ enum AssistantWorkspace {
             }) else { throw AssistantFailure(message: "List one to twelve foods with their amounts for review.") }
             action.day = try day(fields, now: now)
             if action.title.isEmpty { action.title = "New meal" }
+        case .mealUpdate:
+            #if BANANA_MODULE_FOOD
+            guard FeatureAccessStore.fitnessAllowed else { throw AssistantFailure(message: "Food is unavailable for this account.") }
+            await WellnessStore.shared.whenLoaded()
+            let mealAction = ((fields["action"] as? String) ?? "update").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard ["update", "delete"].contains(mealAction) else {
+                throw AssistantFailure(message: "Choose update or delete for a meal.")
+            }
+            let targetID = (fields["mealId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetTitle = ((fields["mealTitle"] as? String) ?? (fields["query"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetDayKey = (fields["day"] as? String).map { AssistantLocalDay.key($0, now: now, calendar: AssistantLocalDay.calendar()) }
+            let meals = WellnessStore.shared.meals
+            let matchedMeal: MealEntry
+            if let targetID, let uuid = UUID(uuidString: targetID), let exact = meals.first(where: { $0.id == uuid }) {
+                matchedMeal = exact
+            } else {
+                let candidates = meals.filter { meal in
+                    if let targetDayKey, AssistantLocalDay.key(meal.date) != targetDayKey { return false }
+                    if let targetTitle, !targetTitle.isEmpty {
+                        let foodNames = meal.items.map(\.name).joined(separator: " ")
+                        return meal.name.localizedCaseInsensitiveContains(targetTitle)
+                            || foodNames.localizedCaseInsensitiveContains(targetTitle)
+                    }
+                    return true
+                }
+                guard !candidates.isEmpty else {
+                    throw AssistantFailure(message: "Couldn’t find that logged meal.")
+                }
+                if candidates.count > 1 {
+                    let exact = targetTitle.map { q in candidates.filter { $0.name.caseInsensitiveCompare(q) == .orderedSame } } ?? []
+                    if exact.count == 1 {
+                        matchedMeal = exact[0]
+                    } else {
+                        let choices = candidates.prefix(4).map { m in
+                            let label = m.name.isEmpty ? (m.items.first?.name ?? "Meal") : m.name
+                            return "\(label) (\(m.date.formatted(date: .abbreviated, time: .shortened)))"
+                        }.joined(separator: "; ")
+                        throw AssistantFailure(message: "Multiple logged meals match: \(choices). Specify which meal.")
+                    }
+                } else {
+                    matchedMeal = candidates[0]
+                }
+            }
+            action.targetMealID = matchedMeal.id.uuidString
+            action.mealAction = mealAction
+            action.day = AssistantLocalDay.key(matchedMeal.date)
+            if mealAction == "delete" {
+                let fallback = matchedMeal.items.map(\.name).joined(separator: ", ")
+                action.title = matchedMeal.name.isEmpty ? (fallback.isEmpty ? "Meal" : fallback) : matchedMeal.name
+                action.foods = matchedMeal.items.map { AssistantAction.Food(name: $0.name, quantity: $0.serving) }
+            } else {
+                let newTitle = (fields["newTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                action.title = (newTitle?.isEmpty == false ? newTitle! : (matchedMeal.name.isEmpty ? "Updated meal" : matchedMeal.name))
+                if let foods = action.foods, !foods.isEmpty {
+                    guard (1...12).contains(foods.count) else {
+                        throw AssistantFailure(message: "List one to twelve foods with their amounts.")
+                    }
+                } else {
+                    action.foods = matchedMeal.items.map { AssistantAction.Food(name: $0.name, quantity: $0.serving) }
+                }
+            }
+            #else
+            throw AssistantFailure(message: "Food is not enabled in this build.")
+            #endif
         case .event:
             guard !action.title.isEmpty else { throw AssistantFailure(message: "Give the event a title.") }
             if let calQuery = (fields["calendar"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !calQuery.isEmpty {
@@ -381,11 +445,353 @@ enum AssistantWorkspace {
             #else
             throw AssistantFailure(message: "Email isn’t available in this build.")
             #endif
+        case .whatsAppDraft:
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            guard FeatureAccessStore.shared.whatsAppAvailable else {
+                throw AssistantFailure(message: "WhatsApp is unavailable for this account.")
+            }
+            let body = ((fields["body"] as? String) ?? (fields["message"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !body.isEmpty, body.count <= 4000 else {
+                throw AssistantFailure(message: "Write a message between 1 and 4,000 characters.")
+            }
+            let requestedJID = (fields["chatJID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let requestedChat = ((fields["chat"] as? String) ?? (fields["to"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let allChats = await AssistantCapabilities.loadWhatsAppChatRecords(query: requestedChat, includeArchived: true, limit: 50)
+            let resolved: (jid: String, title: String, isGroup: Bool)
+            if let requestedJID, !requestedJID.isEmpty {
+                if let match = allChats.first(where: { $0.jid == requestedJID }) {
+                    resolved = (match.jid, match.title, match.isGroup)
+                } else {
+                    let fallbackTitle = requestedChat?.isEmpty == false ? requestedChat! : Self.readableWhatsAppTitle(for: requestedJID)
+                    resolved = (requestedJID, fallbackTitle, requestedJID.hasSuffix("@g.us"))
+                }
+            } else if let requestedChat, !requestedChat.isEmpty {
+                let exact = allChats.filter { $0.title.caseInsensitiveCompare(requestedChat) == .orderedSame }
+                let matches = exact.isEmpty
+                    ? allChats.filter { $0.title.localizedCaseInsensitiveContains(requestedChat) || $0.jid.localizedCaseInsensitiveContains(requestedChat) }
+                    : exact
+                if matches.count == 1 {
+                    resolved = (matches[0].jid, matches[0].title, matches[0].isGroup)
+                } else if matches.count > 1 {
+                    let names = matches.prefix(4).map(\.title).joined(separator: ", ")
+                    throw AssistantFailure(message: "Multiple WhatsApp chats match “\(requestedChat)” (\(names)). Specify which chat.")
+                } else {
+                    let digits = requestedChat.filter(\.isNumber)
+                    guard digits.count >= 7, digits.count <= 15 else {
+                        throw AssistantFailure(message: "Couldn’t find a WhatsApp chat for “\(requestedChat)”.")
+                    }
+                    resolved = ("\(digits)@s.whatsapp.net", requestedChat, false)
+                }
+            } else {
+                throw AssistantFailure(message: "Specify who to message on WhatsApp.")
+            }
+            action.whatsAppJID = resolved.jid
+            action.whatsAppChatTitle = resolved.title
+            action.whatsAppIsGroup = resolved.isGroup
+            action.whatsAppBody = body
+            action.title = "Message \(resolved.title)"
+            #else
+            throw AssistantFailure(message: "WhatsApp isn’t available in this build.")
+            #endif
+        case .whatsAppTriage:
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            guard FeatureAccessStore.shared.whatsAppAvailable else {
+                throw AssistantFailure(message: "WhatsApp is unavailable for this account.")
+            }
+            guard let rawAction = (fields["action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  let parsed = AssistantDailyQuery.WhatsApp.TriageAction(rawValue: rawAction) else {
+                throw AssistantFailure(message: "Choose archive, unarchive, mark_read, or mark_unread.")
+            }
+            let rawJIDs = (fields["chatJIDs"] as? [String]) ?? (fields["chatJID"] as? String).map { [$0] } ?? []
+            let chatQuery = ((fields["chat"] as? String) ?? (fields["query"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let allChats = await AssistantCapabilities.loadWhatsAppChatRecords(query: chatQuery, includeArchived: true, limit: 50)
+            var targets: [AssistantAction.WhatsAppTargetSummary] = []
+            if !rawJIDs.isEmpty {
+                for jid in rawJIDs.prefix(10) {
+                    if let chat = allChats.first(where: { $0.jid == jid }) {
+                        targets.append(.init(id: chat.jid, jid: chat.jid, title: chat.title, isGroup: chat.isGroup))
+                    } else {
+                        targets.append(.init(id: jid, jid: jid, title: Self.readableWhatsAppTitle(for: jid), isGroup: jid.hasSuffix("@g.us")))
+                    }
+                }
+            } else if let chatQuery, !chatQuery.isEmpty {
+                let matches = allChats.filter { $0.title.localizedCaseInsensitiveContains(chatQuery) }
+                targets = matches.prefix(10).map { .init(id: $0.jid, jid: $0.jid, title: $0.title, isGroup: $0.isGroup) }
+            }
+            guard !targets.isEmpty else {
+                throw AssistantFailure(message: "Couldn’t find any matching WhatsApp chats.")
+            }
+            action.whatsAppTriageAction = parsed.rawValue
+            action.whatsAppTargets = targets
+            let noun = targets.count == 1 ? targets[0].title : "\(targets.count) WhatsApp chats"
+            switch parsed {
+            case .archive: action.title = "Archive \(noun)"
+            case .unarchive: action.title = "Unarchive \(noun)"
+            case .markRead: action.title = "Mark \(noun) read"
+            case .markUnread: action.title = "Mark \(noun) unread"
+            }
+            #else
+            throw AssistantFailure(message: "WhatsApp isn’t available in this build.")
+            #endif
         case .note:
             let text = (action.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty, text.count <= 4000 else { throw AssistantFailure(message: "A note needs between 1 and 4,000 characters.") }
             action.notes = text
             action.title = "New note"
+        case .noteUpdate:
+            #if BANANA_MODULE_NOTES
+            let noteAction = ((fields["action"] as? String) ?? "append").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard ["append", "replace", "archive", "unarchive"].contains(noteAction) else {
+                throw AssistantFailure(message: "Choose append, replace, archive, or unarchive for a note.")
+            }
+            let noteIDRaw = (fields["noteId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let noteQuery = ((fields["noteTitle"] as? String) ?? (fields["query"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matchedNote: VoiceNote
+            if let noteIDRaw, let uuid = UUID(uuidString: noteIDRaw), let found = VoiceNoteStore.shared.note(uuid) {
+                matchedNote = found
+            } else if let noteQuery, !noteQuery.isEmpty {
+                let hits = await VoiceNoteStore.shared.searchResults(noteQuery, limit: 6)
+                let exact = hits.filter { $0.displayTitle.caseInsensitiveCompare(noteQuery) == .orderedSame }
+                if exact.count == 1 {
+                    matchedNote = exact[0]
+                } else if hits.count == 1 {
+                    matchedNote = hits[0]
+                } else if hits.count > 1 {
+                    let choices = hits.prefix(4).map(\.displayTitle).joined(separator: "; ")
+                    throw AssistantFailure(message: "Multiple notes match “\(noteQuery)”: \(choices). Specify which note.")
+                } else {
+                    throw AssistantFailure(message: "Couldn’t find a note matching “\(noteQuery)”.")
+                }
+            } else {
+                throw AssistantFailure(message: "Specify which note to update.")
+            }
+            action.targetNoteID = matchedNote.id.uuidString
+            action.noteAction = noteAction
+            action.originalTitle = matchedNote.displayTitle
+            if noteAction == "append" || noteAction == "replace" {
+                let text = ((fields["text"] as? String) ?? (action.notes ?? "")).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty, text.count <= 4000 else {
+                    throw AssistantFailure(message: "Provide note text between 1 and 4,000 characters.")
+                }
+                action.notes = text
+                action.title = noteAction == "append" ? "Add to “\(matchedNote.displayTitle)”" : "Update “\(matchedNote.displayTitle)”"
+            } else {
+                action.notes = matchedNote.transcript
+                action.title = noteAction == "archive" ? "Archive “\(matchedNote.displayTitle)”" : "Unarchive “\(matchedNote.displayTitle)”"
+            }
+            #else
+            throw AssistantFailure(message: "Notes are not enabled in this build.")
+            #endif
+        case .taskUpdate:
+            let taskAction = ((fields["action"] as? String) ?? "complete").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard ["complete", "reopen", "update", "delete"].contains(taskAction) else {
+                throw AssistantFailure(message: "Choose complete, reopen, update, or delete for a reminder.")
+            }
+            await OccurrenceStore.shared.recomputeIfStale(reason: "assistant task update lookup")
+            let rawID = (fields["taskId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawTitle = ((fields["taskTitle"] as? String) ?? (fields["query"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tasks = OccurrenceStore.shared.occurrences.filter { $0.behavior == .task && $0.reminderID != nil }
+            let matched: Occurrence
+            if let rawID, !rawID.isEmpty,
+               let exact = tasks.first(where: { $0.id == rawID || $0.reminderID == rawID }) {
+                matched = exact
+            } else if let rawTitle, !rawTitle.isEmpty {
+                let exactTitle = tasks.filter { $0.title.caseInsensitiveCompare(rawTitle) == .orderedSame }
+                let partial = exactTitle.isEmpty
+                    ? tasks.filter { $0.title.localizedCaseInsensitiveContains(rawTitle) }
+                    : exactTitle
+                let prioritized = taskAction == "complete" ? (partial.filter { !$0.completed }.isEmpty ? partial : partial.filter { !$0.completed }) : partial
+                if prioritized.count == 1 {
+                    matched = prioritized[0]
+                } else if prioritized.count > 1 {
+                    let choices = prioritized.prefix(4).map { occ in
+                        "\(occ.title) (\(occ.start.formatted(date: .abbreviated, time: .omitted)))"
+                    }.joined(separator: "; ")
+                    throw AssistantFailure(message: "Multiple reminders match “\(rawTitle)”: \(choices). Specify which one.")
+                } else {
+                    throw AssistantFailure(message: "Couldn’t find a reminder matching “\(rawTitle)”.")
+                }
+            } else {
+                throw AssistantFailure(message: "Specify which reminder to update.")
+            }
+            guard let reminderID = matched.reminderID else {
+                throw AssistantFailure(message: "That reminder cannot be modified here.")
+            }
+            action.targetTaskID = reminderID
+            action.taskAction = taskAction
+            action.originalTitle = matched.title
+            action.originalStart = matched.start.ISO8601Format()
+            let newTitle = (fields["newTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            action.title = (newTitle?.isEmpty == false ? newTitle! : matched.title)
+            if let newNotes = fields["newNotes"] as? String { action.notes = newNotes }
+            if let newPriority = fields["newPriority"] as? Int, [0, 1, 5, 9].contains(newPriority) {
+                action.priority = newPriority
+            }
+            let rawNewDay = (fields["newDay"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawNewTime = (fields["newTime"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let rawNewDay, !rawNewDay.isEmpty {
+                let key = try day(["day": rawNewDay], now: now)
+                let base = try AssistantLocalDay.date(key)
+                if let rawNewTime, !rawNewTime.isEmpty {
+                    let due = try parseLocalTime(rawNewTime, on: base)
+                    action.day = key; action.start = due.ISO8601Format(); action.hasTime = true
+                } else {
+                    action.day = key; action.start = base.ISO8601Format(); action.hasTime = false
+                }
+            } else if let rawNewTime, !rawNewTime.isEmpty {
+                let base = AssistantLocalDay.calendar().startOfDay(for: matched.start)
+                let due = try parseLocalTime(rawNewTime, on: base)
+                action.day = AssistantLocalDay.key(due); action.start = due.ISO8601Format(); action.hasTime = true
+            }
+        case .alarm:
+            let alarmAction = ((fields["action"] as? String) ?? "create").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard ["create", "cancel"].contains(alarmAction) else {
+                throw AssistantFailure(message: "Choose create or cancel for an alarm.")
+            }
+            action.alarmAction = alarmAction
+            if alarmAction == "create" {
+                let label = ((fields["label"] as? String) ?? action.title).trimmingCharacters(in: .whitespacesAndNewlines)
+                let fire: Date
+                if let minutes = fields["inMinutes"] as? Int, (1...1440).contains(minutes) {
+                    fire = now.addingTimeInterval(Double(minutes * 60))
+                } else if let time = fields["time"] as? String {
+                    let dayKey = try day(fields, now: now)
+                    let base = try AssistantLocalDay.date(dayKey)
+                    var candidate = try parseLocalTime(time, on: base)
+                    if fields["day"] == nil && fields["relativeDay"] == nil && candidate <= now {
+                        candidate = AssistantLocalDay.calendar().date(byAdding: .day, value: 1, to: candidate) ?? candidate.addingTimeInterval(86_400)
+                    }
+                    fire = candidate
+                } else {
+                    throw AssistantFailure(message: "Specify what time the alarm should ring or how many minutes from now.")
+                }
+                guard fire > now else {
+                    throw AssistantFailure(message: "Choose a future time for the alarm.")
+                }
+                action.title = label
+                action.start = fire.ISO8601Format()
+                action.day = AssistantLocalDay.key(fire)
+            } else {
+                guard let alarmStore = OccurrenceStore.shared.alarms else {
+                    throw AssistantFailure(message: "Alarms aren’t available right now.")
+                }
+                alarmStore.pruneExpiredOneOffs()
+                let rawID = (fields["alarmId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let labelQuery = ((fields["label"] as? String) ?? (fields["query"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let matched: OneOffAlarm?
+                if let rawID, let uuid = UUID(uuidString: rawID) {
+                    matched = alarmStore.oneOffAlarms.first(where: { $0.id == uuid })
+                } else if let labelQuery, !labelQuery.isEmpty {
+                    let hits = alarmStore.oneOffAlarms.filter { $0.title.localizedCaseInsensitiveContains(labelQuery) }
+                    if hits.count > 1 {
+                        let choices = hits.prefix(4).map { "\($0.title) (\($0.fire.formatted(date: .omitted, time: .shortened)))" }.joined(separator: "; ")
+                        throw AssistantFailure(message: "Multiple alarms match “\(labelQuery)”: \(choices). Specify which alarm.")
+                    }
+                    matched = hits.first
+                } else if alarmStore.oneOffAlarms.count == 1 {
+                    matched = alarmStore.oneOffAlarms.first
+                } else if alarmStore.oneOffAlarms.count > 1 {
+                    let choices = alarmStore.oneOffAlarms.prefix(4).map { "\($0.title) (\($0.fire.formatted(date: .omitted, time: .shortened)))" }.joined(separator: "; ")
+                    throw AssistantFailure(message: "You have multiple alarms set: \(choices). Specify which one to cancel.")
+                } else {
+                    matched = nil
+                }
+                guard let target = matched else {
+                    throw AssistantFailure(message: "Couldn’t find that alarm.")
+                }
+                action.targetAlarmID = target.id.uuidString
+                action.title = target.title
+                action.start = target.fire.ISO8601Format()
+                action.day = AssistantLocalDay.key(target.fire)
+            }
+        case .routineAction:
+            let op = ((fields["action"] as? String) ?? "complete_today").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard ["complete_today", "skip_today", "enable", "disable"].contains(op) else {
+                throw AssistantFailure(message: "Choose complete_today, skip_today, enable, or disable for a routine.")
+            }
+            let rawID = (fields["routineId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let nameQuery = ((fields["name"] as? String) ?? (fields["query"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let routines = RoutineStore.shared.routines
+            let matched: Routine?
+            if let rawID, let uuid = UUID(uuidString: rawID) {
+                matched = routines.first(where: { $0.id == uuid })
+            } else if let nameQuery, !nameQuery.isEmpty {
+                let exact = routines.filter { $0.name.caseInsensitiveCompare(nameQuery) == .orderedSame }
+                let hits = exact.isEmpty ? routines.filter { $0.name.localizedCaseInsensitiveContains(nameQuery) } : exact
+                if hits.count > 1 {
+                    let choices = hits.prefix(4).map(\.name).joined(separator: "; ")
+                    throw AssistantFailure(message: "Multiple routines match “\(nameQuery)”: \(choices). Specify which one.")
+                }
+                matched = hits.first
+            } else {
+                matched = nil
+            }
+            guard let routine = matched else {
+                throw AssistantFailure(message: "Couldn’t find a matching routine.")
+            }
+            action.targetRoutineID = routine.id.uuidString
+            action.routineAction = op
+            action.title = routine.name
+            action.day = AssistantLocalDay.key(now)
+        case .takenLog:
+            #if BANANA_MODULE_FOOD
+            guard FeatureAccessStore.fitnessAllowed else {
+                throw AssistantFailure(message: "Taken is unavailable for this account.")
+            }
+            await WellnessStore.shared.whenLoaded()
+            let statusStr = ((fields["status"] as? String) ?? "taken").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard ["taken", "skipped"].contains(statusStr) else {
+                throw AssistantFailure(message: "Choose taken or skipped.")
+            }
+            let dayKey = try day(fields, now: now)
+            let targetDay = try AssistantLocalDay.date(dayKey)
+            let enabled = WellnessStore.shared.supplements.filter(\.enabled)
+            let requestedIDs = (fields["ids"] as? [String]) ?? []
+            let requestedNames = (fields["names"] as? [String]) ?? (fields["name"] as? String).map { [$0] } ?? []
+            let allDue = fields["allDue"] as? Bool ?? false
+            var matched: [SupplementSchedule] = []
+            if allDue {
+                let cal = AssistantLocalDay.calendar()
+                let unlogged = enabled.filter { WellnessStore.shared.supplementStatus($0.id, on: targetDay, calendar: cal) == nil }
+                if cal.isDate(targetDay, inSameDayAs: now) {
+                    let horizon = now.addingTimeInterval(3600)
+                    let dueNow = unlogged.filter { sup in
+                        guard let scheduled = cal.date(bySettingHour: sup.safeHour, minute: sup.safeMinute, second: 0, of: targetDay) else { return true }
+                        return scheduled <= horizon
+                    }
+                    matched = dueNow.isEmpty ? unlogged : dueNow
+                } else {
+                    matched = unlogged
+                }
+            } else if !requestedIDs.isEmpty {
+                let uuids = Set(requestedIDs.compactMap(UUID.init(uuidString:)))
+                matched = enabled.filter { uuids.contains($0.id) }
+            } else if !requestedNames.isEmpty {
+                var seen = Set<UUID>()
+                for name in requestedNames {
+                    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !clean.isEmpty else { continue }
+                    if let hit = enabled.first(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame })
+                        ?? enabled.first(where: { $0.name.localizedCaseInsensitiveContains(clean) }),
+                       seen.insert(hit.id).inserted {
+                        matched.append(hit)
+                    }
+                }
+            }
+            guard !matched.isEmpty else {
+                throw AssistantFailure(message: allDue ? "All scheduled supplements and medications are already logged for that day." : "Couldn’t find those supplements or medications in Taken.")
+            }
+            action.takenStatus = statusStr
+            action.day = dayKey
+            action.takenItems = matched.prefix(12).map {
+                AssistantAction.TakenTargetSummary(id: $0.id.uuidString, name: $0.name, dose: $0.dose, kind: $0.kind.rawValue)
+            }
+            let label = matched.count == 1 ? matched[0].name : "\(matched.count) items"
+            action.title = statusStr == "taken" ? "Log \(label) as taken" : "Skip \(label)"
+            #else
+            throw AssistantFailure(message: "Taken is not enabled in this build.")
+            #endif
         case .task:
             guard !action.title.isEmpty else { throw AssistantFailure(message: "Give the reminder a title.") }
             guard (action.notes?.count ?? 0) <= 2000 else { throw AssistantFailure(message: "Use shorter notes.") }
@@ -444,6 +850,17 @@ enum AssistantWorkspace {
             }
         }
         return action
+    }
+
+    private static func readableWhatsAppTitle(for jid: String) -> String {
+        if jid.hasSuffix("@s.whatsapp.net") {
+            let digits = String(jid.dropLast("@s.whatsapp.net".count))
+            if digits.allSatisfy(\.isNumber), !digits.isEmpty {
+                return "+\(digits)"
+            }
+        }
+        if jid.hasSuffix("@g.us") { return "WhatsApp group" }
+        return jid
     }
 
     private static func day(_ fields: [String: Any], now: Date) throws -> String {
@@ -682,6 +1099,243 @@ enum AssistantWorkspace {
         await OccurrenceStore.shared.recompute(reason: "calendar invite RSVP")
     }
 
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    static func sendWhatsAppMessage(_ action: AssistantAction, body: String) async throws {
+        guard action.kind == .whatsAppDraft,
+              let jid = action.whatsAppJID, !jid.isEmpty else {
+            throw AssistantFailure(message: "This WhatsApp draft is missing the recipient.")
+        }
+        let clean = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            throw AssistantFailure(message: "Write a message before sending.")
+        }
+        #if os(macOS)
+        let wa = MacWhatsAppAccount.shared
+        guard FeatureAccessStore.shared.whatsAppAvailable, let account = wa.accountID else {
+            throw AssistantFailure(message: "WhatsApp is not linked on this Mac.")
+        }
+        _ = try await wa.sendNewMessage(clean, to: jid, account: account)
+        #elseif os(iOS)
+        guard MobileWhatsApp.shared.isLinked else {
+            throw AssistantFailure(message: "WhatsApp is not linked on this device.")
+        }
+        _ = try await MobileWhatsApp.shared.send(clean, in: jid)
+        #else
+        throw AssistantFailure(message: "WhatsApp is unavailable on this platform.")
+        #endif
+    }
+
+    static func executeWhatsAppTriage(_ action: AssistantAction) async throws {
+        guard action.kind == .whatsAppTriage,
+              let raw = action.whatsAppTriageAction,
+              let parsed = AssistantDailyQuery.WhatsApp.TriageAction(rawValue: raw),
+              let targets = action.whatsAppTargets, !targets.isEmpty else {
+            throw AssistantFailure(message: "Invalid WhatsApp action.")
+        }
+        #if os(macOS)
+        let wa = MacWhatsAppAccount.shared
+        for target in targets {
+            switch parsed {
+            case .archive: try await wa.setArchived(true, chatJID: target.jid)
+            case .unarchive: try await wa.setArchived(false, chatJID: target.jid)
+            case .markRead: try await wa.setRead(true, chatJID: target.jid)
+            case .markUnread: try await wa.setRead(false, chatJID: target.jid)
+            }
+        }
+        #elseif os(iOS)
+        let wa = MobileWhatsApp.shared
+        guard let owner = wa.ownerAccount else {
+            throw AssistantFailure(message: "WhatsApp is not linked on this device.")
+        }
+        for target in targets {
+            switch parsed {
+            case .archive: try await wa.changeChat(target.jid, action: "archive")
+            case .unarchive: try await wa.changeChat(target.jid, action: "unarchive")
+            case .markRead: _ = try wa.read(target.jid, through: nil, owner: owner, read: true)
+            case .markUnread: _ = try wa.read(target.jid, through: nil, owner: owner, read: false)
+            }
+        }
+        #else
+        throw AssistantFailure(message: "WhatsApp is unavailable on this platform.")
+        #endif
+    }
+    #endif
+
+    static func executeTaskUpdate(_ action: AssistantAction) async throws {
+        guard action.kind == .taskUpdate,
+              let reminderID = action.targetTaskID,
+              let op = action.taskAction else {
+            throw AssistantFailure(message: "This reminder action is missing details.")
+        }
+        let store = OccurrenceStore.shared
+        switch op {
+        case "complete":
+            if let error = store.completeTaskNow(reminderID: reminderID) {
+                throw AssistantFailure(message: error)
+            }
+        case "reopen":
+            store.completeTask(reminderID: reminderID, completed: false)
+            await store.recompute(reason: "assistant reopen task")
+        case "delete":
+            try await store.deleteTask(reminderID: reminderID)
+        case "update":
+            guard let existing = store.editableTask(reminderID) else {
+                throw AssistantFailure(message: "Couldn’t load that reminder to edit it.")
+            }
+            let due = action.start.flatMap({ try? Date($0, strategy: .iso8601) }) ?? existing.due
+            let hasTime = action.hasTime ?? existing.hasTime
+            try await store.updateTask(
+                reminderID: reminderID,
+                title: action.title.isEmpty ? existing.title : action.title,
+                due: due,
+                hasTime: hasTime,
+                durationMinutes: TaskDurationStore.shared.minutes(for: reminderID),
+                listID: existing.listID,
+                notes: action.notes ?? existing.notes,
+                priority: action.priority ?? existing.priority,
+                recurrence: existing.recurrence
+            )
+        default:
+            throw AssistantFailure(message: "Unsupported reminder action.")
+        }
+    }
+
+    #if BANANA_MODULE_NOTES
+    static func executeNoteUpdate(_ action: AssistantAction, editedText: String) async throws {
+        guard action.kind == .noteUpdate,
+              let rawID = action.targetNoteID,
+              let id = UUID(uuidString: rawID),
+              let op = action.noteAction,
+              let existing = VoiceNoteStore.shared.note(id) else {
+            throw AssistantFailure(message: "Couldn’t find that note.")
+        }
+        switch op {
+        case "archive":
+            VoiceNoteStore.shared.setArchived(id, true)
+        case "unarchive":
+            VoiceNoteStore.shared.setArchived(id, false)
+        case "append":
+            let addition = editedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !addition.isEmpty else { throw AssistantFailure(message: "Enter text to add to the note.") }
+            let base = (existing.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let combined = base.isEmpty ? addition : "\(base)\n\n\(addition)"
+            guard VoiceNoteStore.shared.updateText(id, to: combined) else {
+                throw AssistantFailure(message: "Couldn’t update that note.")
+            }
+        case "replace":
+            let replacement = editedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !replacement.isEmpty else { throw AssistantFailure(message: "Enter text for the note.") }
+            guard VoiceNoteStore.shared.updateText(id, to: replacement) else {
+                throw AssistantFailure(message: "Couldn’t update that note.")
+            }
+        default:
+            throw AssistantFailure(message: "Unsupported note action.")
+        }
+    }
+    #endif
+
+    static func executeAlarm(_ action: AssistantAction, editedLabel: String) async throws {
+        guard action.kind == .alarm, let op = action.alarmAction else {
+            throw AssistantFailure(message: "Invalid alarm action.")
+        }
+        guard let store = OccurrenceStore.shared.alarms else {
+            throw AssistantFailure(message: "Alarms aren’t available right now.")
+        }
+        switch op {
+        case "create":
+            guard let iso = action.start, let fire = try? Date(iso, strategy: .iso8601) else {
+                throw AssistantFailure(message: "Missing alarm time.")
+            }
+            let label = editedLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let ok = await store.addOneOff(at: fire, label: label)
+            if !ok {
+                throw AssistantFailure(message: store.errorMessage ?? "Couldn’t set that alarm.")
+            }
+        case "cancel":
+            guard let rawID = action.targetAlarmID, let id = UUID(uuidString: rawID),
+                  store.cancelOneOff(id) != nil else {
+                throw AssistantFailure(message: "Couldn’t cancel that alarm.")
+            }
+        default:
+            throw AssistantFailure(message: "Unsupported alarm action.")
+        }
+    }
+
+    static func executeRoutineAction(_ action: AssistantAction, now: Date = Date()) async throws {
+        guard action.kind == .routineAction,
+              let rawID = action.targetRoutineID,
+              let id = UUID(uuidString: rawID),
+              let op = action.routineAction else {
+            throw AssistantFailure(message: "Invalid routine action.")
+        }
+        switch op {
+        case "enable":
+            RoutineStore.shared.setEnabled(id, true)
+        case "disable":
+            RoutineStore.shared.setEnabled(id, false)
+        case "complete_today", "skip_today":
+            await OccurrenceStore.shared.recomputeIfStale(reason: "assistant routine action")
+            let occ = OccurrenceStore.shared.occurrences.first {
+                $0.routineID == id && Calendar.app.isDate($0.start, inSameDayAs: now)
+            }
+            let key = occ?.occurrenceKey ?? "\(id.uuidString)|\(id.uuidString)|\(Occurrence.dayKey(now))"
+            if op == "skip_today" {
+                ExceptionStore.shared.skip(key)
+            } else {
+                ExceptionStore.shared.setOverride(key, .completed(at: now, scheduledStart: occ?.start))
+            }
+            await OccurrenceStore.shared.recompute(reason: "assistant routine \(op)")
+        default:
+            throw AssistantFailure(message: "Unsupported routine action.")
+        }
+    }
+
+    #if BANANA_MODULE_FOOD
+    static func executeTakenLog(_ action: AssistantAction, now: Date = Date()) async throws {
+        guard action.kind == .takenLog,
+              let items = action.takenItems, !items.isEmpty,
+              let rawStatus = action.takenStatus,
+              let status = SupplementLog.Status(rawValue: rawStatus) else {
+            throw AssistantFailure(message: "Invalid Taken log action.")
+        }
+        await WellnessStore.shared.whenLoaded()
+        let calendar = Calendar.app
+        let targetDate: Date
+        if let dayKey = action.day, let dayDate = try? AssistantLocalDay.date(dayKey, calendar: calendar) {
+            targetDate = calendar.isDate(dayDate, inSameDayAs: now) ? now : dayDate
+        } else {
+            targetDate = now
+        }
+        for item in items {
+            if let uuid = UUID(uuidString: item.id) {
+                WellnessStore.shared.logSupplement(uuid, status: status, at: targetDate, calendar: calendar)
+            }
+        }
+    }
+
+    static func executeMealUpdate(_ action: AssistantAction) async throws {
+        guard action.kind == .mealUpdate,
+              let rawID = action.targetMealID,
+              let id = UUID(uuidString: rawID),
+              let op = action.mealAction else {
+            throw AssistantFailure(message: "Invalid meal update action.")
+        }
+        await WellnessStore.shared.whenLoaded()
+        switch op {
+        case "delete":
+            try await WellnessStore.shared.deleteMealDurably(id)
+        case "update":
+            let resolved = mealItems(action)
+            let updatedItems = resolved.map {
+                MealItem(name: $0.name, serving: $0.serving, macros: $0.macros, confidence: $0.confidence)
+            }
+            WellnessStore.shared.updateMeal(id: id, items: updatedItems, name: action.title)
+        default:
+            throw AssistantFailure(message: "Unsupported meal action.")
+        }
+    }
+    #endif
+
     #if BANANA_MODULE_FOOD
     static func mealItems(_ action: AssistantAction) -> [ResolvedFoodItem] {
         (action.foods ?? []).map { food in
@@ -817,6 +1471,16 @@ enum AssistantWorkspace {
         return draft.id
     }
 
+    static func sendMailDraft(
+        _ action: AssistantAction,
+        reviewed: MailReviewedDraft
+    ) async throws -> MailDraftID {
+        let draftID = try await saveMailDraft(action, reviewed: reviewed, openInComposer: false)
+        let (source, _, _) = try await readyMailSession()
+        _ = source.send(draftID, MailSendOptions(hold: 5, thenDone: false))
+        return draftID
+    }
+
     static func executeMailTriage(_ action: AssistantAction) async throws -> MailReceipt? {
         guard action.kind == .mailTriage,
               let rawAction = action.mailTriageAction,
@@ -888,6 +1552,12 @@ enum AssistantWorkspace {
         guard let session = await MailApplication.shared.readySession(),
               let source = session.source.liveMailSource else { return }
         _ = source.undo(receipt)
+    }
+
+    static func cancelSentMailDraft(_ draftID: MailDraftID) async -> Bool {
+        guard let session = await MailApplication.shared.readySession(),
+              let source = session.source.liveMailSource else { return false }
+        return await source.cancelSend(draftID)
     }
 
     private static func triageTitle(

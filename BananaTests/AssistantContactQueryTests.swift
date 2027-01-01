@@ -48,4 +48,16 @@ final class AssistantContactQueryTests: XCTestCase {
         let exactEmail = AssistantContactQuery.rankAndDedupe(query: "sam@plan.example", candidates: candidates, limit: 2)
         XCTAssertEqual(exactEmail.map(\.email), ["sam@plan.example"])
     }
+
+    func testPhoneAndWhatsAppCandidatesRankAndDedupeCleanly() {
+        let candidates = [
+            AssistantContactQuery.Candidate(name: "Noor Haddad", email: "", phone: "+15550001111", whatsAppJID: "15550001111@s.whatsapp.net", source: "whatsapp", metCount: 2),
+            AssistantContactQuery.Candidate(name: "Noor Haddad", email: "", phone: "+1 555-000-1111", whatsAppJID: nil, source: "contacts", metCount: 0),
+            AssistantContactQuery.Candidate(name: "Noor Haddad", email: "noor@plan.example", phone: nil, whatsAppJID: nil, source: "calendar", metCount: 5),
+        ]
+
+        let ranked = AssistantContactQuery.rankAndDedupe(query: "Noor", candidates: candidates, limit: 8)
+        XCTAssertTrue(ranked.contains(where: { $0.whatsAppJID == "15550001111@s.whatsapp.net" }))
+        XCTAssertTrue(ranked.contains(where: { $0.email == "noor@plan.example" }))
+    }
 }

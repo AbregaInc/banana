@@ -14,6 +14,7 @@ extension EnvironmentValues {
 struct WorkspaceObjectHeader: View {
     enum Status: Equatable {
         case draft, saving, saved, undoing, saveFailed, submitted, blocked(String), results
+        case ready(String), working(String), done(String), failed(String)
         var label: String? {
             switch self {
             case .draft: "Draft"
@@ -24,25 +25,29 @@ struct WorkspaceObjectHeader: View {
             case .submitted: "Submitted"
             case .blocked(let reason): reason
             case .results: nil
+            case .ready(let text): text
+            case .working(let text): text
+            case .done(let text): text
+            case .failed(let text): text
             }
         }
         var symbol: String {
             switch self {
-            case .draft: "pencil"
-            case .saving, .undoing, .submitted: "clock"
-            case .saved: "checkmark.circle.fill"
-            case .saveFailed: "exclamationmark.circle"
+            case .draft, .ready: "pencil"
+            case .saving, .working, .undoing, .submitted: "clock"
+            case .saved, .done: "checkmark.circle.fill"
+            case .saveFailed, .failed: "exclamationmark.circle"
             case .blocked: "exclamationmark.circle"
             case .results: "magnifyingglass"
             }
         }
         var isDraft: Bool {
-            switch self { case .draft, .blocked: true; default: false }
+            switch self { case .draft, .ready, .blocked: true; default: false }
         }
         var tint: Color {
             switch self {
-            case .saved: .green
-            case .blocked, .saveFailed: .orange
+            case .saved, .done: .green
+            case .blocked, .saveFailed, .failed: .orange
             default: .secondary
             }
         }
@@ -114,7 +119,9 @@ struct AssistantWorkspaceView: View {
     @State private var editingSaved: MealEntry?
     #endif
     @State private var confirmingDiscard = false
-    @State private var savingMailDraftInComposer: Bool?
+    @State private var mailDraftSubmitMode: MailDraftSubmitMode?
+
+    private enum MailDraftSubmitMode { case send, openInComposer, saveDraft }
     @Environment(\.workspaceChrome) private var chrome
 
     private var entry: AssistantWorkspaceDraftState.Entry {
@@ -136,7 +143,8 @@ struct AssistantWorkspaceView: View {
     }
 
     private var hasUnsavedEdits: Bool {
-        status != .saved && status != .submitted && entry.isDirty
+        if case .done = status { return false }
+        return status != .saved && status != .submitted && entry.isDirty
     }
 
     private func requestDismiss() {
@@ -184,10 +192,10 @@ struct AssistantWorkspaceView: View {
             WorkspaceObjectHeader(title: title, status: status, request: request, dismiss: requestDismiss)
             switch action.kind {
             #if !BANANA_MODULE_FOOD
-            case .meal: EmptyView()
+            case .meal, .mealUpdate, .takenLog: EmptyView()
             #endif
             #if !BANANA_MODULE_NOTES
-            case .note: EmptyView()
+            case .note, .noteUpdate: EmptyView()
             #endif
             #if BANANA_MODULE_FOOD
             case .meal:
@@ -199,6 +207,10 @@ struct AssistantWorkspaceView: View {
                         .environmentObject(wellness)
                         .disabled(assistant.busy)
                 }
+            case .mealUpdate:
+                mealUpdateContent
+            case .takenLog:
+                takenLogContent
             #endif
             case .event:
                 if !eventStatus.isDraft {
@@ -228,6 +240,10 @@ struct AssistantWorkspaceView: View {
                 mailDraftContent
             case .mailTriage:
                 mailTriageContent
+            case .whatsAppDraft:
+                whatsAppDraftContent
+            case .whatsAppTriage:
+                whatsAppTriageContent
             #if BANANA_MODULE_NOTES
             case .note:
                 if let savedNote {
@@ -247,6 +263,8 @@ struct AssistantWorkspaceView: View {
                     .disabled(assistant.busy || entry.noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("assistant.note.save")
                 }
+            case .noteUpdate:
+                noteUpdateContent
             #endif
             case .task:
                 if entry.taskSaved {
@@ -260,6 +278,12 @@ struct AssistantWorkspaceView: View {
                         .environmentObject(SmartScheduleStore.shared)
                         .disabled(assistant.busy)
                 }
+            case .taskUpdate:
+                taskUpdateContent
+            case .alarm:
+                alarmContent
+            case .routineAction:
+                routineActionContent
             case .search:
                 if canShowSearchResults { searchResults }
                 else { Text("Email access changed. Run the search again.").foregroundStyle(.secondary) }
@@ -315,8 +339,10 @@ struct AssistantWorkspaceView: View {
         switch action.kind {
         #if BANANA_MODULE_FOOD
         case .meal: savedMeal.map { $0.name.isEmpty ? "Meal" : $0.name } ?? (action.title.isEmpty ? "Meal" : action.title)
+        case .mealUpdate: action.mealAction == "delete" ? "Delete “\(action.title)”" : (action.title.isEmpty ? "Update meal" : action.title)
+        case .takenLog: action.title.isEmpty ? "Log Taken" : action.title
         #else
-        case .meal: action.title.isEmpty ? "Meal" : action.title
+        case .meal, .mealUpdate, .takenLog: action.title.isEmpty ? "Food" : action.title
         #endif
         case .event: action.title
         case .eventUpdate: action.title.isEmpty ? "Update event" : action.title
@@ -329,12 +355,33 @@ struct AssistantWorkspaceView: View {
             default: action.title.isEmpty ? "New email" : action.title
             }
         case .mailTriage: action.title
+        case .whatsAppDraft: action.title.isEmpty ? "WhatsApp message" : action.title
+        case .whatsAppTriage: action.title.isEmpty ? "WhatsApp action" : action.title
         case .task: action.title
+        case .taskUpdate:
+            switch action.taskAction {
+            case "complete": "Mark “\(action.title)” done"
+            case "reopen": "Reopen “\(action.title)”"
+            case "delete": "Delete “\(action.title)”"
+            default: "Update “\(action.title)”"
+            }
         #if BANANA_MODULE_NOTES
         case .note: savedNote == nil ? "New note" : "Note saved"
+        case .noteUpdate:
+            if action.noteAction == "replace" { "Replace “\(action.originalTitle ?? action.title)”" }
+            else { action.title.isEmpty ? "Update note" : action.title }
         #else
-        case .note: "New note"
+        case .note, .noteUpdate: "Note"
         #endif
+        case .alarm: action.alarmAction == "cancel" ? "Cancel “\(action.title)”" : (action.title.isEmpty ? "New alarm" : action.title)
+        case .routineAction:
+            switch action.routineAction {
+            case "complete_today": "Mark “\(action.title)” done today"
+            case "skip_today": "Skip “\(action.title)” today"
+            case "enable": "Turn on “\(action.title)”"
+            case "disable": "Turn off “\(action.title)”"
+            default: action.title.isEmpty ? "Routine" : action.title
+            }
         case .search: action.title
         case .navigation: action.title
         }
@@ -344,23 +391,142 @@ struct AssistantWorkspaceView: View {
         switch action.kind {
         #if BANANA_MODULE_FOOD
         case .meal: return savedMeal == nil ? .draft : .saved
+        case .mealUpdate:
+            let isDelete = action.mealAction == "delete"
+            return customStatus(
+                from: entry.phase,
+                ready: isDelete ? "Confirm deletion" : "Review changes",
+                working: isDelete ? "Deleting…" : "Saving…",
+                done: isDelete ? "Deleted" : "Updated",
+                failed: isDelete ? "Couldn’t delete" : "Couldn’t save"
+            )
+        case .takenLog:
+            let isSkip = action.takenStatus == "skipped"
+            return customStatus(
+                from: entry.phase,
+                ready: "Ready to log",
+                working: "Logging…",
+                done: isSkip ? "Marked skipped" : "Logged",
+                failed: "Couldn’t log"
+            )
         #else
-        case .meal: return .draft
+        case .meal, .mealUpdate, .takenLog: return .draft
         #endif
         #if BANANA_MODULE_NOTES
         case .note: return savedNote == nil ? .draft : .saved
+        case .noteUpdate:
+            let doneLabel: String = {
+                switch action.noteAction {
+                case "archive": return "Archived"
+                case "unarchive": return "Unarchived"
+                default: return "Updated"
+                }
+            }()
+            return customStatus(
+                from: entry.phase,
+                ready: action.noteAction == "replace" ? "Replaces note" : "Confirm",
+                working: "Updating…",
+                done: doneLabel,
+                failed: "Couldn’t update"
+            )
         #else
-        case .note: return .draft
+        case .note, .noteUpdate: return .draft
         #endif
         case .task: return entry.taskSaved ? .saved : .draft
+        case .taskUpdate:
+            let isDelete = action.taskAction == "delete"
+            let doneLabel = action.taskAction == "complete" ? "Done" : (isDelete ? "Deleted" : "Updated")
+            return customStatus(
+                from: entry.phase,
+                ready: isDelete ? "Confirm deletion" : "Confirm",
+                working: isDelete ? "Deleting…" : "Updating…",
+                done: doneLabel,
+                failed: "Couldn’t update"
+            )
+        case .alarm:
+            let isCancel = action.alarmAction == "cancel"
+            return customStatus(
+                from: entry.phase,
+                ready: isCancel ? "Confirm cancellation" : "Ready to set",
+                working: isCancel ? "Cancelling…" : "Setting alarm…",
+                done: isCancel ? "Alarm cancelled" : "Alarm set",
+                failed: isCancel ? "Couldn’t cancel" : "Couldn’t set alarm"
+            )
+        case .routineAction:
+            return customStatus(
+                from: entry.phase,
+                ready: "Confirm",
+                working: "Updating…",
+                done: "Done",
+                failed: "Couldn’t update"
+            )
+        case .whatsAppDraft:
+            return customStatus(
+                from: entry.phase,
+                ready: "Ready to send",
+                working: "Sending…",
+                done: "Sent",
+                failed: "Couldn’t send"
+            )
+        case .whatsAppTriage:
+            return customStatus(
+                from: entry.phase,
+                ready: "Confirm",
+                working: "Updating…",
+                done: "Done",
+                failed: "Couldn’t update"
+            )
         case .event: return eventStatus
-        case .eventUpdate, .eventCancel, .eventRsvp:
+        case .eventCancel:
+            return customStatus(
+                from: entry.phase,
+                ready: "Confirm cancellation",
+                working: "Cancelling…",
+                done: "Cancelled",
+                failed: "Couldn’t cancel"
+            )
+        case .eventUpdate:
             return headerStatus(from: entry.phase, blockedMessage: nil)
-        case .mailDraft, .mailTriage:
-            if entry.phase == .saved { return .saved }
+        case .eventRsvp:
+            return customStatus(
+                from: entry.phase,
+                ready: "Confirm RSVP",
+                working: "Sending RSVP…",
+                done: "RSVP sent",
+                failed: "Couldn’t send RSVP"
+            )
+        case .mailDraft:
+            #if !BANANA_PUBLIC
+            if entry.phase == .saved { return .done(entry.mailDraftWasSent ? "Sent" : "Saved to Drafts") }
             if entry.phase == .undoing { return .undoing }
-            return headerStatus(from: entry.phase, blockedMessage: canAccessMailDraft ? nil : "Email access changed")
+            if !canAccessMailDraft { return .blocked("Email access changed") }
+            let working = mailDraftSubmitMode == .send ? "Sending…" : "Saving…"
+            return customStatus(from: entry.phase, ready: "Draft", working: working, done: "Saved", failed: "Couldn’t finish")
+            #else
+            return .blocked("Email unavailable")
+            #endif
+        case .mailTriage:
+            if entry.phase == .saved { return .done("Done") }
+            if entry.phase == .undoing { return .undoing }
+            if !canAccessMailDraft { return .blocked("Email access changed") }
+            return customStatus(from: entry.phase, ready: "Confirm", working: "Updating…", done: "Done", failed: "Couldn’t update")
         case .search, .navigation: return .results
+        }
+    }
+
+    private func customStatus(
+        from phase: AssistantWorkspaceDraftState.Phase,
+        ready: String,
+        working: String,
+        done: String,
+        failed: String
+    ) -> WorkspaceObjectHeader.Status {
+        switch phase {
+        case .draft: return .ready(ready)
+        case .saving: return .working(working)
+        case .saved: return .done(done)
+        case .undoing: return .undoing
+        case .failed: return .failed(failed)
         }
     }
 
@@ -556,12 +722,41 @@ struct AssistantWorkspaceView: View {
         #if !BANANA_PUBLIC
         let current = entry
         let phase = current.phase
-        if phase == .saved {
-            Button("Open Email") { open(AppSection.mail.rawValue) }
-                .accessibilityIdentifier("assistant.workspace.mailDraft.openMail")
+        if phase == .saved || phase == .undoing {
+            VStack(alignment: .leading, spacing: 6) {
+                if let actionError = current.actionError {
+                    Text(actionError).font(.footnote).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 12) {
+                    if current.mailDraftWasSent, current.mailSentDraftID != nil {
+                        Button {
+                            Task { await undoMailSend() }
+                        } label: {
+                            actionButtonLabel("Undo Send", inProgress: phase == .undoing)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(assistant.busy || phase == .undoing)
+                        .accessibilityIdentifier("assistant.workspace.mailDraft.undo")
+                    }
+                    Button("Open Messages") { open(AppSection.mail.rawValue) }
+                        .disabled(phase == .undoing)
+                        .accessibilityIdentifier("assistant.workspace.mailDraft.openMail")
+                }
+            }
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let account = action.mailAccount, !account.isEmpty {
+                        LabeledContent {
+                            Text(account).foregroundStyle(.secondary).lineLimit(1)
+                        } label: {
+                            Text("From").foregroundStyle(.secondary)
+                        }
+                        .font(.footnote)
+                        .padding(.horizontal, DS.Space.m)
+                        .padding(.vertical, 6)
+                        Divider().padding(.leading, DS.Space.m)
+                    }
                     recipientField("To", text: draftBinding(\.mailToText))
                     if !(action.mailCc ?? []).isEmpty || !current.mailCcText.isEmpty {
                         Divider().padding(.leading, DS.Space.m)
@@ -586,23 +781,45 @@ struct AssistantWorkspaceView: View {
                 if let actionError = current.actionError {
                     Text(actionError).font(.footnote).foregroundStyle(.orange)
                 }
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Button {
-                        Task { await commitMailDraft(openInComposer: true) }
+                        Task { await commitMailDraft(.send) }
                     } label: {
-                        actionButtonLabel("Open in Mail", inProgress: phase == .saving && savingMailDraftInComposer != false)
+                        actionButtonLabel("Send", inProgress: phase == .saving && mailDraftSubmitMode == .send)
                     }
                         .buttonStyle(.borderedProminent)
                         .disabled(assistant.busy || phase == .saving || !canAccessMailDraft)
-                        .accessibilityIdentifier("assistant.workspace.mailDraft.openComposer")
+                        .accessibilityIdentifier("assistant.workspace.mailDraft.send")
                     Button {
-                        Task { await commitMailDraft(openInComposer: false) }
+                        Task { await commitMailDraft(.openInComposer) }
                     } label: {
-                        actionButtonLabel("Save Draft", inProgress: phase == .saving && savingMailDraftInComposer != true)
+                        actionButtonLabel("Edit in Mail", inProgress: phase == .saving && mailDraftSubmitMode == .openInComposer)
                     }
                         .buttonStyle(.bordered)
                         .disabled(assistant.busy || phase == .saving || !canAccessMailDraft)
+                        .accessibilityIdentifier("assistant.workspace.mailDraft.openComposer")
+                    Menu {
+                        Button("Save Draft", systemImage: "tray.and.arrow.down") {
+                            Task { await commitMailDraft(.saveDraft) }
+                        }
                         .accessibilityIdentifier("assistant.workspace.mailDraft.save")
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            #if os(iOS)
+                            .frame(minWidth: 44, minHeight: 44)
+                            #else
+                            .frame(minWidth: 28, minHeight: 28)
+                            #endif
+                            .contentShape(Rectangle())
+                    }
+                    #if os(macOS)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    #endif
+                    .disabled(assistant.busy || phase == .saving || !canAccessMailDraft)
+                    .accessibilityLabel("More draft options")
                 }
             }
             .disabled(!current.canEdit)
@@ -648,7 +865,7 @@ struct AssistantWorkspaceView: View {
                         .disabled(assistant.busy || phase == .undoing)
                         .accessibilityIdentifier("assistant.workspace.mailTriage.undo")
                     }
-                    Button("Open Email") { open(AppSection.mail.rawValue) }
+                    Button("Open Messages") { open(AppSection.mail.rawValue) }
                         .disabled(phase == .undoing)
                         .accessibilityIdentifier("assistant.workspace.mailTriage.openMail")
                 }
@@ -668,6 +885,332 @@ struct AssistantWorkspaceView: View {
         Text("Email isn’t available in this build.").foregroundStyle(.secondary)
         #endif
     }
+
+    @ViewBuilder private var whatsAppDraftContent: some View {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let current = entry
+        let phase = current.phase
+        if phase == .saved {
+            Button("Open Messages") { open(AppSection.mail.rawValue) }
+                .accessibilityIdentifier("assistant.workspace.whatsAppDraft.open")
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: action.whatsAppIsGroup == true ? "person.2" : "person")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Text(action.whatsAppChatTitle ?? "WhatsApp")
+                        .font(.subheadline.weight(.medium))
+                    if action.whatsAppIsGroup == true {
+                        Text("Group chat")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.primary.opacity(0.07), in: Capsule())
+                    }
+                }
+                draftEditor("WhatsApp message", text: draftBinding(\.whatsAppBodyText))
+                    .accessibilityIdentifier("assistant.workspace.whatsAppDraft.body")
+                if let actionError = current.actionError {
+                    Text(actionError).font(.footnote).foregroundStyle(.orange)
+                }
+                Button {
+                    Task { await commitWhatsAppDraft() }
+                } label: {
+                    actionButtonLabel(phase == .failed ? "Retry" : "Send Message", inProgress: phase == .saving)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(assistant.busy || phase == .saving || current.whatsAppBodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("assistant.workspace.whatsAppDraft.send")
+            }
+            .disabled(!current.canEdit)
+        }
+        #else
+        Text("WhatsApp isn’t available in this build.").foregroundStyle(.secondary)
+        #endif
+    }
+
+    @ViewBuilder private var whatsAppTriageContent: some View {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let current = entry
+        let phase = current.phase
+        let targets = action.whatsAppTargets ?? []
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(targets.prefix(10)) { target in
+                Label(target.title, systemImage: target.isGroup ? "person.2" : "message")
+                    .font(.subheadline)
+                    .lineLimit(1)
+            }
+            if let actionError = current.actionError {
+                Text(actionError).font(.footnote).foregroundStyle(.orange)
+            }
+            if phase == .saved {
+                Button("Open Messages") { open(AppSection.mail.rawValue) }
+                    .accessibilityIdentifier("assistant.workspace.whatsAppTriage.open")
+            } else {
+                let verb: String = {
+                    switch action.whatsAppTriageAction {
+                    case "archive": return "Archive"
+                    case "unarchive": return "Unarchive"
+                    case "mark_read": return "Mark as Read"
+                    case "mark_unread": return "Mark as Unread"
+                    default: return "Confirm"
+                    }
+                }()
+                Button {
+                    Task { await commitWhatsAppTriage() }
+                } label: {
+                    actionButtonLabel(phase == .failed ? "Retry" : verb, inProgress: phase == .saving)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(assistant.busy || phase == .saving)
+                .accessibilityIdentifier("assistant.workspace.whatsAppTriage.confirm")
+            }
+        }
+        #else
+        Text("WhatsApp isn’t available in this build.").foregroundStyle(.secondary)
+        #endif
+    }
+
+    @ViewBuilder private var taskUpdateContent: some View {
+        let current = entry
+        let phase = current.phase
+        VStack(alignment: .leading, spacing: 10) {
+            if let orig = action.originalTitle, orig != action.title {
+                diffRow(label: "Title", before: orig, after: action.title)
+            }
+            if let newISO = action.start, let newDate = try? Date(newISO, strategy: .iso8601) {
+                let formatted = action.hasTime == true
+                    ? newDate.formatted(date: .abbreviated, time: .shortened)
+                    : newDate.formatted(date: .abbreviated, time: .omitted)
+                Text("Due: \(formatted)").font(.subheadline).foregroundStyle(.secondary)
+            } else if let origISO = action.originalStart, let origDate = try? Date(origISO, strategy: .iso8601) {
+                Text("Due: \(origDate.formatted(date: .abbreviated, time: .omitted))").font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let notes = action.notes, !notes.isEmpty {
+                Text(notes).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+            }
+            if let actionError = current.actionError {
+                Text(actionError).font(.footnote).foregroundStyle(.orange)
+            }
+            if phase == .saved {
+                Button("Show in Plan") { open(AppSection.plan.rawValue) }
+                    .accessibilityIdentifier("assistant.workspace.taskUpdate.showPlan")
+            } else {
+                let isDelete = action.taskAction == "delete"
+                let verb: String = {
+                    switch action.taskAction {
+                    case "complete": return "Mark Done"
+                    case "reopen": return "Reopen"
+                    case "delete": return "Delete Reminder"
+                    default: return "Save Changes"
+                    }
+                }()
+                Button(role: isDelete ? .destructive : nil) {
+                    Task { await commitTaskUpdate() }
+                } label: {
+                    actionButtonLabel(phase == .failed ? "Retry" : verb, inProgress: phase == .saving)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(assistant.busy || phase == .saving)
+                .accessibilityIdentifier("assistant.workspace.taskUpdate.confirm")
+            }
+        }
+    }
+
+    #if BANANA_MODULE_NOTES
+    @ViewBuilder private var noteUpdateContent: some View {
+        let current = entry
+        let phase = current.phase
+        let isTextEdit = action.noteAction == "append" || action.noteAction == "replace"
+        VStack(alignment: .leading, spacing: 10) {
+            if isTextEdit && phase != .saved {
+                if action.noteAction == "replace" {
+                    Label("This replaces the existing text in this note.", systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+                draftEditor("Note text", text: draftBinding(\.noteText))
+                    .accessibilityIdentifier("assistant.workspace.noteUpdate.text")
+            } else if let preview = action.notes, !preview.isEmpty {
+                Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
+            }
+            if let actionError = current.actionError {
+                Text(actionError).font(.footnote).foregroundStyle(.orange)
+            }
+            if phase == .saved {
+                Button("Show in Notes") {
+                    if let id = action.targetNoteID { open(AppSection.notes.rawValue, itemID: "note:\(id)") }
+                    else { open(AppSection.notes.rawValue) }
+                }
+                .accessibilityIdentifier("assistant.workspace.noteUpdate.showNotes")
+            } else {
+                let verb: String = {
+                    switch action.noteAction {
+                    case "append": return "Add to Note"
+                    case "replace": return "Replace Note"
+                    case "archive": return "Archive Note"
+                    case "unarchive": return "Unarchive Note"
+                    default: return "Confirm"
+                    }
+                }()
+                Button {
+                    Task { await commitNoteUpdate() }
+                } label: {
+                    actionButtonLabel(phase == .failed ? "Retry" : verb, inProgress: phase == .saving)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(assistant.busy || phase == .saving || (isTextEdit && current.noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                .accessibilityIdentifier("assistant.workspace.noteUpdate.confirm")
+            }
+        }
+        .disabled(!current.canEdit)
+    }
+    #endif
+
+    @ViewBuilder private var alarmContent: some View {
+        let current = entry
+        let phase = current.phase
+        let isCancel = action.alarmAction == "cancel"
+        VStack(alignment: .leading, spacing: 10) {
+            if let iso = action.start, let fire = try? Date(iso, strategy: .iso8601) {
+                Label(fire.formatted(date: .abbreviated, time: .shortened), systemImage: "alarm")
+                    .font(.subheadline.weight(.medium))
+            }
+            if !isCancel && phase != .saved {
+                TextField("Alarm label", text: draftBinding(\.alarmLabelText))
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("assistant.workspace.alarm.label")
+            }
+            if let actionError = current.actionError {
+                Text(actionError).font(.footnote).foregroundStyle(.orange)
+            }
+            if phase == .saved {
+                Button("Show in Plan") { open(AppSection.plan.rawValue) }
+                    .accessibilityIdentifier("assistant.workspace.alarm.showPlan")
+            } else {
+                Button(role: isCancel ? .destructive : nil) {
+                    Task { await commitAlarm() }
+                } label: {
+                    actionButtonLabel(phase == .failed ? "Retry" : (isCancel ? "Cancel Alarm" : "Set Alarm"), inProgress: phase == .saving)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(assistant.busy || phase == .saving)
+                .accessibilityIdentifier("assistant.workspace.alarm.confirm")
+            }
+        }
+        .disabled(!current.canEdit)
+    }
+
+    @ViewBuilder private var routineActionContent: some View {
+        let current = entry
+        let phase = current.phase
+        VStack(alignment: .leading, spacing: 10) {
+            if let actionError = current.actionError {
+                Text(actionError).font(.footnote).foregroundStyle(.orange)
+            }
+            if phase == .saved {
+                Button("Show in Routines") { open(AppSection.routines.rawValue) }
+                    .accessibilityIdentifier("assistant.workspace.routine.show")
+            } else {
+                let verb: String = {
+                    switch action.routineAction {
+                    case "complete_today": return "Mark Done Today"
+                    case "skip_today": return "Skip Today"
+                    case "enable": return "Turn On Routine"
+                    case "disable": return "Turn Off Routine"
+                    default: return "Confirm"
+                    }
+                }()
+                Button {
+                    Task { await commitRoutineAction() }
+                } label: {
+                    actionButtonLabel(phase == .failed ? "Retry" : verb, inProgress: phase == .saving)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(assistant.busy || phase == .saving)
+                .accessibilityIdentifier("assistant.workspace.routine.confirm")
+            }
+        }
+    }
+
+    #if BANANA_MODULE_FOOD
+    @ViewBuilder private var takenLogContent: some View {
+        let current = entry
+        let phase = current.phase
+        let items = action.takenItems ?? []
+        let isSkipped = action.takenStatus == "skipped"
+        VStack(alignment: .leading, spacing: 8) {
+            if let day = action.day, let dayDate = try? AssistantLocalDay.date(day) {
+                Text(Calendar.app.isDateInToday(dayDate) ? "Today" : dayDate.formatted(date: .abbreviated, time: .omitted))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(items) { item in
+                HStack(spacing: 6) {
+                    Image(systemName: item.kind == "medication" ? "cross.case.fill" : "pills.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(item.name).font(.subheadline.weight(.medium))
+                    if !item.dose.isEmpty {
+                        Text("· \(item.dose)").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if let actionError = current.actionError {
+                Text(actionError).font(.footnote).foregroundStyle(.orange)
+            }
+            if phase == .saved {
+                Button("Show in Taken") { open(AppSection.nutrition.rawValue) }
+                    .accessibilityIdentifier("assistant.workspace.takenLog.show")
+            } else {
+                Button {
+                    Task { await commitTakenLog() }
+                } label: {
+                    actionButtonLabel(phase == .failed ? "Retry" : (isSkipped ? "Mark Skipped" : "Log as Taken"), inProgress: phase == .saving)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(assistant.busy || phase == .saving)
+                .accessibilityIdentifier("assistant.workspace.takenLog.confirm")
+            }
+        }
+    }
+
+    @ViewBuilder private var mealUpdateContent: some View {
+        let current = entry
+        let phase = current.phase
+        let isDelete = action.mealAction == "delete"
+        VStack(alignment: .leading, spacing: 8) {
+            if let day = action.day, let dayDate = try? AssistantLocalDay.date(day) {
+                Text(Calendar.app.isDateInToday(dayDate) ? "Today" : dayDate.formatted(date: .abbreviated, time: .omitted))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if let foods = action.foods, !foods.isEmpty {
+                ForEach(Array(foods.enumerated()), id: \.offset) { _, food in
+                    Text("\(food.name) · \(food.quantity)").font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            if let actionError = current.actionError {
+                Text(actionError).font(.footnote).foregroundStyle(.orange)
+            }
+            if phase == .saved {
+                Button("Show in Food") { open(AppSection.nutrition.rawValue) }
+                    .accessibilityIdentifier("assistant.workspace.mealUpdate.show")
+            } else {
+                Button(role: isDelete ? .destructive : nil) {
+                    Task { await commitMealUpdate() }
+                } label: {
+                    actionButtonLabel(phase == .failed ? "Retry" : (isDelete ? "Delete Meal" : "Save Changes"), inProgress: phase == .saving)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(assistant.busy || phase == .saving)
+                .accessibilityIdentifier("assistant.workspace.mealUpdate.confirm")
+            }
+        }
+    }
+    #endif
 
     @ViewBuilder private func diffRow(label: String, before: String, after: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -772,11 +1315,11 @@ struct AssistantWorkspaceView: View {
             .filter { !$0.isEmpty }
     }
 
-    private func commitMailDraft(openInComposer: Bool) async {
+    private func commitMailDraft(_ mode: MailDraftSubmitMode) async {
         let current = entry
         guard current.canEdit else { return }
-        savingMailDraftInComposer = openInComposer
-        defer { savingMailDraftInComposer = nil }
+        mailDraftSubmitMode = mode
+        defer { mailDraftSubmitMode = nil }
         workspaceDrafts.update(for: action) { draft in
             draft.phase = .saving
             draft.actionError = nil
@@ -785,9 +1328,35 @@ struct AssistantWorkspaceView: View {
             let reviewed = MailReviewedDraft(to: parseEmailField(current.mailToText), cc: parseEmailField(current.mailCcText),
                 bcc: parseEmailField(current.mailBccText), subject: current.mailSubjectText.trimmingCharacters(in: .whitespacesAndNewlines),
                 body: current.mailBodyText.trimmingCharacters(in: .whitespacesAndNewlines))
-            _ = try await AssistantWorkspace.saveMailDraft(action, reviewed: reviewed, openInComposer: openInComposer)
-            workspaceDrafts.updateIfPresent(for: action.id) { draft in
-                draft.phase = .saved
+            switch mode {
+            case .send:
+                let draftID = try await AssistantWorkspace.sendMailDraft(action, reviewed: reviewed)
+                workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                    draft.mailSentDraftID = draftID
+                    draft.mailDraftWasSent = true
+                    draft.phase = .saved
+                }
+                let actionID = action.id
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(5))
+                    workspaceDrafts.updateIfPresent(for: actionID) { draft in
+                        if draft.phase == .saved && draft.mailDraftWasSent && draft.mailSentDraftID == draftID {
+                            draft.mailSentDraftID = nil
+                        }
+                    }
+                }
+            case .openInComposer:
+                _ = try await AssistantWorkspace.saveMailDraft(action, reviewed: reviewed, openInComposer: true)
+                workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                    draft.mailDraftWasSent = false
+                    draft.phase = .saved
+                }
+            case .saveDraft:
+                _ = try await AssistantWorkspace.saveMailDraft(action, reviewed: reviewed, openInComposer: false)
+                workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                    draft.mailDraftWasSent = false
+                    draft.phase = .saved
+                }
             }
             await assistant.markWorkspaceActionsSaved([action.id])
         } catch {
@@ -822,6 +1391,89 @@ struct AssistantWorkspaceView: View {
     private func undoMailTriage() async {
         await workspaceDrafts.undoMailTriage(for: action) { receipt in
             await AssistantWorkspace.undoMailTriage(receipt)
+        }
+    }
+
+    private func undoMailSend() async {
+        await workspaceDrafts.undoMailSend(for: action) { draftID in
+            await AssistantWorkspace.cancelSentMailDraft(draftID)
+        }
+    }
+    #endif
+
+    private func commitSimpleAction(_ work: () async throws -> Void) async {
+        guard entry.canEdit else { return }
+        workspaceDrafts.update(for: action) { draft in
+            draft.phase = .saving
+            draft.actionError = nil
+        }
+        do {
+            try await work()
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.phase = .saved
+            }
+            await assistant.markWorkspaceActionsSaved([action.id])
+        } catch {
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.actionError = error.localizedDescription
+                draft.phase = .failed
+            }
+        }
+    }
+
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    private func commitWhatsAppDraft() async {
+        let body = entry.whatsAppBodyText
+        await commitSimpleAction {
+            try await AssistantWorkspace.sendWhatsAppMessage(action, body: body)
+        }
+    }
+
+    private func commitWhatsAppTriage() async {
+        await commitSimpleAction {
+            try await AssistantWorkspace.executeWhatsAppTriage(action)
+        }
+    }
+    #endif
+
+    private func commitTaskUpdate() async {
+        await commitSimpleAction {
+            try await AssistantWorkspace.executeTaskUpdate(action)
+        }
+    }
+
+    #if BANANA_MODULE_NOTES
+    private func commitNoteUpdate() async {
+        let edited = entry.noteText
+        await commitSimpleAction {
+            try await AssistantWorkspace.executeNoteUpdate(action, editedText: edited)
+        }
+    }
+    #endif
+
+    private func commitAlarm() async {
+        let label = entry.alarmLabelText
+        await commitSimpleAction {
+            try await AssistantWorkspace.executeAlarm(action, editedLabel: label)
+        }
+    }
+
+    private func commitRoutineAction() async {
+        await commitSimpleAction {
+            try await AssistantWorkspace.executeRoutineAction(action)
+        }
+    }
+
+    #if BANANA_MODULE_FOOD
+    private func commitTakenLog() async {
+        await commitSimpleAction {
+            try await AssistantWorkspace.executeTakenLog(action)
+        }
+    }
+
+    private func commitMealUpdate() async {
+        await commitSimpleAction {
+            try await AssistantWorkspace.executeMealUpdate(action)
         }
     }
     #endif

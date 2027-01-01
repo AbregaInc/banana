@@ -504,6 +504,454 @@ enum AssistantDailyQuery {
             return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
         }
     }
+
+    enum Taken {
+        struct ItemRecord: Equatable {
+            let id: String
+            let name: String
+            let kind: String
+            let dose: String
+            let scheduledTime: String
+            let status: String
+            let loggedAt: Date?
+        }
+
+        static func buildJSON(
+            dateKey: String,
+            records: [ItemRecord],
+            query: String?,
+            coverageNote: String? = nil
+        ) throws -> String {
+            let trimmed = query?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let wanted = (trimmed?.isEmpty == false) ? trimmed : nil
+            let filtered = wanted.map { needle in
+                records.filter {
+                    $0.name.localizedCaseInsensitiveContains(needle)
+                        || $0.kind.localizedCaseInsensitiveContains(needle)
+                        || $0.dose.localizedCaseInsensitiveContains(needle)
+                }
+            } ?? records
+            let takenCount = filtered.filter { $0.status == "taken" }.count
+            let skippedCount = filtered.filter { $0.status == "skipped" }.count
+            let dueCount = filtered.filter { $0.status == "due" }.count
+            let items: [[String: Any]] = filtered.map { item in
+                var dict: [String: Any] = [
+                    "id": item.id,
+                    "name": item.name,
+                    "kind": item.kind,
+                    "dose": item.dose,
+                    "scheduledTime": item.scheduledTime,
+                    "status": item.status,
+                ]
+                if let loggedAt = item.loggedAt { dict["loggedAt"] = loggedAt.ISO8601Format() }
+                return dict
+            }
+            var payload: [String: Any] = [
+                "date": dateKey,
+                "totalCount": filtered.count,
+                "takenCount": takenCount,
+                "skippedCount": skippedCount,
+                "dueCount": dueCount,
+                "items": items,
+            ]
+            if let wanted { payload["query"] = wanted }
+            if let coverageNote { payload["coverageNote"] = coverageNote }
+            return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+        }
+    }
+
+    enum Alarms {
+        struct OneOffRecord: Equatable {
+            let id: String
+            let label: String
+            let fire: Date
+            let isPast: Bool
+        }
+
+        static func buildJSON(
+            oneOffs: [OneOffRecord],
+            wakeAlarmTimes: [Date],
+            timeZone: TimeZone = .current
+        ) throws -> String {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = timeZone
+            formatter.dateFormat = "yyyy-MM-dd HH:mm"
+            let oneOffItems: [[String: Any]] = oneOffs.map { item in
+                [
+                    "id": item.id,
+                    "label": item.label,
+                    "fireAt": item.fire.ISO8601Format(),
+                    "localTime": formatter.string(from: item.fire),
+                    "isPast": item.isPast,
+                ]
+            }
+            let wakeItems = wakeAlarmTimes.sorted().map { formatter.string(from: $0) }
+            let payload: [String: Any] = [
+                "timeZone": timeZone.identifier,
+                "oneOffAlarms": oneOffItems,
+                "wakeAlarms": wakeItems,
+                "count": oneOffItems.count + wakeItems.count,
+            ]
+            return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+        }
+    }
+
+    enum Travel {
+        struct FlightRecord: Equatable {
+            let destination: String
+            let departure: Date
+            let arrival: Date
+            let boardingAt: Date?
+            let leaveBy: Date?
+            let toAirportMinutes: Int?
+            let bufferMinutes: Int
+            let international: Bool
+            let stayName: String?
+            let toStayMinutes: Int?
+        }
+
+        struct CommuteRecord: Equatable {
+            let title: String
+            let start: Date
+            let leaveBy: Date
+            let travelMinutes: Int
+            let mode: String?
+            let rainChance: Double?
+        }
+
+        static func buildJSON(
+            flights: [FlightRecord],
+            commutes: [CommuteRecord],
+            timeZone: TimeZone = .current
+        ) throws -> String {
+            let flightItems: [[String: Any]] = flights.map { flight in
+                var dict: [String: Any] = [
+                    "destination": flight.destination,
+                    "departure": flight.departure.ISO8601Format(),
+                    "arrival": flight.arrival.ISO8601Format(),
+                    "bufferMinutes": flight.bufferMinutes,
+                    "international": flight.international,
+                ]
+                if let boardingAt = flight.boardingAt { dict["boardingAt"] = boardingAt.ISO8601Format() }
+                if let leaveBy = flight.leaveBy { dict["leaveBy"] = leaveBy.ISO8601Format() }
+                if let toAirport = flight.toAirportMinutes { dict["toAirportMinutes"] = toAirport }
+                if let stayName = flight.stayName, !stayName.isEmpty { dict["stayName"] = stayName }
+                if let toStay = flight.toStayMinutes { dict["toStayMinutes"] = toStay }
+                return dict
+            }
+            let commuteItems: [[String: Any]] = commutes.map { leg in
+                var dict: [String: Any] = [
+                    "title": leg.title,
+                    "start": leg.start.ISO8601Format(),
+                    "leaveBy": leg.leaveBy.ISO8601Format(),
+                    "travelMinutes": leg.travelMinutes,
+                ]
+                if let mode = leg.mode, !mode.isEmpty { dict["mode"] = mode }
+                if let rain = leg.rainChance { dict["rainChancePercent"] = Int((rain * 100).rounded()) }
+                return dict
+            }
+            var payload: [String: Any] = [
+                "timeZone": timeZone.identifier,
+                "flights": flightItems,
+                "commutes": commuteItems,
+                "flightCount": flightItems.count,
+                "commuteCount": commuteItems.count,
+            ]
+            if flightItems.isEmpty && commuteItems.isEmpty {
+                payload["coverageNote"] = "No upcoming flights or commute legs are currently calculated."
+            }
+            return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+        }
+    }
+
+    enum WhatsApp {
+        struct ChatRecord: Equatable {
+            let jid: String
+            let title: String
+            let isGroup: Bool
+            let unread: Bool
+            let archived: Bool
+            let preview: String
+            let lastDate: Date?
+        }
+
+        struct MessageRecord: Equatable {
+            let id: String
+            let chatJID: String
+            let chatTitle: String
+            let sender: String
+            let fromMe: Bool
+            let sent: Date?
+            let text: String
+            let mediaType: String?
+        }
+
+        enum TriageAction: String, CaseIterable {
+            case archive, unarchive
+            case markRead = "mark_read"
+            case markUnread = "mark_unread"
+        }
+
+        static func buildChatsJSON(
+            chats: [ChatRecord],
+            unreadOnly: Bool,
+            includeArchived: Bool,
+            query: String?,
+            limit: Int,
+            coverageNote: String? = nil
+        ) throws -> String {
+            let bounded = min(25, max(1, limit))
+            let trimmed = query?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let wanted = (trimmed?.isEmpty == false) ? trimmed : nil
+            let filtered = chats.filter { chat in
+                if unreadOnly && !chat.unread { return false }
+                if !includeArchived && chat.archived { return false }
+                if let wanted {
+                    return chat.title.localizedCaseInsensitiveContains(wanted)
+                        || chat.preview.localizedCaseInsensitiveContains(wanted)
+                        || chat.jid.localizedCaseInsensitiveContains(wanted)
+                }
+                return true
+            }
+            let slice = Array(filtered.prefix(bounded))
+            let items: [[String: Any]] = slice.map { chat in
+                var dict: [String: Any] = [
+                    "jid": chat.jid,
+                    "title": chat.title,
+                    "isGroup": chat.isGroup,
+                    "unread": chat.unread,
+                    "archived": chat.archived,
+                    "preview": String(chat.preview.prefix(220)),
+                ]
+                if let lastDate = chat.lastDate { dict["lastDate"] = lastDate.ISO8601Format() }
+                return dict
+            }
+            var payload: [String: Any] = [
+                "totalCount": filtered.count,
+                "unreadCount": chats.filter { $0.unread && !$0.archived }.count,
+                "returnedCount": items.count,
+                "hasMore": filtered.count > slice.count,
+                "chats": items,
+            ]
+            if let wanted { payload["query"] = wanted }
+            if let coverageNote { payload["coverageNote"] = coverageNote }
+            return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+        }
+
+        static func buildMessagesJSON(
+            chat: ChatRecord?,
+            choices: [ChatRecord],
+            messages: [MessageRecord],
+            query: String?,
+            hasMore: Bool,
+            coverageNote: String? = nil
+        ) throws -> String {
+            let items: [[String: Any]] = messages.map { msg in
+                var dict: [String: Any] = [
+                    "id": msg.id,
+                    "chatJID": msg.chatJID,
+                    "chatTitle": msg.chatTitle,
+                    "sender": msg.fromMe ? "Me" : msg.sender,
+                    "fromMe": msg.fromMe,
+                    "text": String(msg.text.prefix(1200)),
+                ]
+                if let sent = msg.sent { dict["sent"] = sent.ISO8601Format() }
+                if let mediaType = msg.mediaType, !mediaType.isEmpty { dict["mediaType"] = mediaType }
+                return dict
+            }
+            var payload: [String: Any] = [
+                "returnedCount": items.count,
+                "hasMore": hasMore,
+                "messages": items,
+            ]
+            if let chat {
+                payload["chat"] = [
+                    "jid": chat.jid,
+                    "title": chat.title,
+                    "isGroup": chat.isGroup,
+                    "unread": chat.unread,
+                ] as [String: Any]
+            }
+            if !choices.isEmpty {
+                payload["choices"] = choices.prefix(6).map { choice in
+                    [
+                        "jid": choice.jid,
+                        "title": choice.title,
+                        "isGroup": choice.isGroup,
+                        "preview": String(choice.preview.prefix(120)),
+                    ] as [String: Any]
+                }
+            }
+            if let query, !query.isEmpty { payload["query"] = query }
+            if let coverageNote { payload["coverageNote"] = coverageNote }
+            return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+        }
+    }
+
+    enum PodcastControl {
+        enum Action: String {
+            case play, pause, toggle
+            case skipForward = "skip_forward"
+            case skipBack = "skip_back"
+        }
+
+        struct Request: Equatable {
+            let action: Action
+            let query: String?
+            let seconds: Double
+
+            static func parse(_ args: [String: Any]) throws -> Request {
+                guard let raw = (args["action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                      let action = Action(rawValue: raw) else {
+                    throw AssistantFailure(message: "Choose play, pause, toggle, skip_forward, or skip_back.")
+                }
+                let query = (args["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawSeconds = (args["seconds"] as? Double) ?? (args["seconds"] as? Int).map(Double.init) ?? 30
+                let seconds = min(300, max(5, rawSeconds))
+                return Request(action: action, query: query?.isEmpty == false ? query : nil, seconds: seconds)
+            }
+        }
+    }
+
+    enum PersonalPreference {
+        enum Action: String { case save, remove }
+
+        struct Request: Equatable {
+            let action: Action
+            let id: String
+            let category: String
+            let text: String
+
+            static func parse(_ args: [String: Any]) throws -> Request {
+                let rawAction = ((args["action"] as? String) ?? "save").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard let action = Action(rawValue: rawAction) else {
+                    throw AssistantFailure(message: "Choose save or remove for a personal preference.")
+                }
+                let rawCategory = ((args["category"] as? String) ?? "general").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let category = ["scheduling", "communication", "health", "general"].contains(rawCategory) ? rawCategory : "general"
+                let text = ((args["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let providedID = ((args["id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if action == .save {
+                    guard !text.isEmpty, text.count <= 240 else {
+                        throw AssistantFailure(message: "Preference text must be between 1 and 240 characters.")
+                    }
+                    let id = providedID.isEmpty ? slug(from: text) : providedID
+                    return Request(action: .save, id: id, category: category, text: text)
+                }
+                guard !providedID.isEmpty || !text.isEmpty else {
+                    throw AssistantFailure(message: "Name which preference to remove.")
+                }
+                return Request(action: .remove, id: providedID.isEmpty ? slug(from: text) : providedID, category: category, text: text)
+            }
+
+            static func slug(from text: String) -> String {
+                let words = text.lowercased()
+                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .filter { !$0.isEmpty }
+                    .prefix(6)
+                let joined = words.joined(separator: "-")
+                return joined.isEmpty ? "pref" : joined
+            }
+        }
+    }
+
+    enum WebFetch {
+        static let maxCharacters = 10_000
+
+        static func validateURL(_ raw: String) throws -> URL {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.count <= 2048 else {
+                throw AssistantFailure(message: "Enter a valid web address.")
+            }
+            let normalized: String
+            if !trimmed.contains("://") {
+                let firstSegment = trimmed.split(separator: "/", maxSplits: 1).first.map(String.init) ?? trimmed
+                normalized = firstSegment.contains(".") ? "https://" + trimmed : trimmed
+            } else {
+                normalized = trimmed
+            }
+            guard let url = URL(string: normalized),
+                  let scheme = url.scheme?.lowercased(), scheme == "https",
+                  let host = url.host?.lowercased(), !host.isEmpty else {
+                throw AssistantFailure(message: "Only secure https:// web addresses can be read.")
+            }
+            if isBlockedHost(host) {
+                throw AssistantFailure(message: "Local or private network addresses cannot be fetched.")
+            }
+            return url
+        }
+
+        static func isBlockedHost(_ host: String) -> Bool {
+            let lower = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            if lower == "localhost"
+                || lower.hasSuffix(".localhost")
+                || lower.hasSuffix(".local")
+                || lower.hasSuffix(".internal")
+                || lower == "::1"
+                || lower.hasPrefix("fe80:")
+                || lower.hasPrefix("fc")
+                || lower.hasPrefix("fd") {
+                return true
+            }
+            let octets = lower.split(separator: ".").compactMap { Int($0) }
+            if octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) {
+                if octets[0] == 10 || octets[0] == 127 || octets[0] == 0 { return true }
+                if octets[0] == 169 && octets[1] == 254 { return true }
+                if octets[0] == 192 && octets[1] == 168 { return true }
+                if octets[0] == 172 && (16...31).contains(octets[1]) { return true }
+                if octets[0] == 100 && (64...127).contains(octets[1]) { return true }
+            }
+            return false
+        }
+
+        static func extractReadableText(fromHTML html: String, maxCharacters limit: Int = maxCharacters) -> (title: String?, text: String, truncated: Bool) {
+            let title = firstMatch(in: html, pattern: "<title[^>]*>([\\s\\S]*?)</title>")
+                .map(decodeEntities)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            var cleaned = html
+            for tag in ["script", "style", "noscript", "svg"] {
+                cleaned = removingMatches(in: cleaned, pattern: "<\(tag)\\b[^>]*>[\\s\\S]*?</\(tag)>")
+            }
+            cleaned = replacingMatches(in: cleaned, pattern: "</?(?:p|div|br|li|tr|h[1-6]|section|article|header|footer)[^>]*>", with: "\n")
+            cleaned = replacingMatches(in: cleaned, pattern: "<[^>]+>", with: " ")
+            cleaned = decodeEntities(cleaned)
+            let lines = cleaned.components(separatedBy: .newlines)
+                .map { $0.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            let joined = lines.joined(separator: "\n")
+            let truncated = joined.count > limit
+            let text = truncated ? String(joined.prefix(limit)) : joined
+            return (title?.isEmpty == false ? title : nil, text, truncated)
+        }
+
+        private static func firstMatch(in text: String, pattern: String) -> String? {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  match.numberOfRanges > 1,
+                  let range = Range(match.range(at: 1), in: text) else { return nil }
+            return String(text[range])
+        }
+
+        private static func removingMatches(in text: String, pattern: String) -> String {
+            replacingMatches(in: text, pattern: pattern, with: " ")
+        }
+
+        private static func replacingMatches(in text: String, pattern: String, with replacement: String) -> String {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return text }
+            return regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: replacement)
+        }
+
+        private static func decodeEntities(_ text: String) -> String {
+            text.replacingOccurrences(of: "&amp;", with: "&")
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&#39;", with: "'")
+                .replacingOccurrences(of: "&apos;", with: "'")
+                .replacingOccurrences(of: "&nbsp;", with: " ")
+        }
+    }
 }
 
 #endif

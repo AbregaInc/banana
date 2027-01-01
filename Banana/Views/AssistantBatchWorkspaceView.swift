@@ -40,7 +40,9 @@ enum AssistantWorkspaceGroup: Identifiable {
         switch kind {
         case .event, .eventCancel, .eventUpdate, .eventRsvp:
             return true
-        case .meal, .mailDraft, .mailTriage, .note, .task, .search, .navigation:
+        case .meal, .mealUpdate, .mailDraft, .mailTriage, .whatsAppDraft, .whatsAppTriage,
+                .note, .noteUpdate, .task, .taskUpdate, .alarm, .routineAction, .takenLog,
+                .search, .navigation:
             return false
         }
     }

@@ -17,6 +17,9 @@ export const UNTRUSTED_READ_TOOLS = new Set([
   'read_mail_thread',
   'read_mail_inbox',
   'read_mail_attachments',
+  'read_whatsapp_chats',
+  'read_whatsapp_messages',
+  'fetch_url',
   'read_note',
   'read_podcast_transcript',
   'run_sandbox',
@@ -24,6 +27,7 @@ export const UNTRUSTED_READ_TOOLS = new Set([
 
 export const WRITE_DRAFT_TOOLS = new Set([
   'create_note',
+  'prepare_note_update',
   'prepare_event',
   'prepare_event_from_email',
   'prepare_event_update',
@@ -32,9 +36,17 @@ export const WRITE_DRAFT_TOOLS = new Set([
   'prepare_mail_draft',
   'prepare_mail_reply',
   'prepare_mail_triage',
+  'prepare_whatsapp_reply',
+  'prepare_whatsapp_triage',
   'prepare_meal',
   'prepare_meal_copy',
+  'prepare_meal_update',
   'prepare_task',
+  'prepare_task_update',
+  'prepare_alarm',
+  'prepare_routine_action',
+  'prepare_taken_log',
+  'save_personal_preference',
 ]);
 
 export function failedDraftOnly(messages: readonly NativeMessage[]) {
@@ -60,14 +72,23 @@ export const UNSUPPORTED_MAIL_FOLDER_MESSAGE =
 
 export interface WritePermissions {
   allowNote: boolean;
+  allowNoteUpdate: boolean;
   allowEvent: boolean;
   allowEventUpdate: boolean;
   allowEventCancel: boolean;
   allowEventRsvp: boolean;
   allowMailDraft: boolean;
   allowMailTriage: boolean;
+  allowWhatsAppDraft: boolean;
+  allowWhatsAppTriage: boolean;
   allowMeal: boolean;
+  allowMealUpdate: boolean;
   allowTask: boolean;
+  allowTaskUpdate: boolean;
+  allowAlarm: boolean;
+  allowRoutineAction: boolean;
+  allowTakenLog: boolean;
+  allowPreference: boolean;
 }
 
 export function writePermissions(latestUserText: string): WritePermissions {
@@ -221,16 +242,84 @@ export function writePermissions(latestUserText: string): WritePermissions {
         normalized,
       ) ||
       /\b(?:to|in|on) (?:my )?(?:reminders?|to-?dos?)\b/i.test(normalized));
+  const allowTaskUpdate =
+    !prohibitsTask &&
+    !asksAboutPastOrRecordedFact &&
+    (/\b(?:complete|finish|check off|mark\s+[^\n.!?]{0,25}\b(?:done|complete|finished)|reopen|uncheck|reschedule|move|edit|update|rename|delete|remove)\b[^.!?\n]{0,45}\b(?:tasks?|reminders?|to-?dos?)\b/i.test(
+      normalized,
+    ) ||
+      /\bmark\b[^.!?\n]{0,35}\b(?:tasks?|reminders?|to-?dos?)\b[^.!?\n]{0,20}\b(?:done|complete|finished|open|incomplete)\b/i.test(
+        normalized,
+      ) ||
+      /\b(?:mark|check)\s+(?:that|this|it)\s+(?:as\s+)?(?:done|complete|off)\b/i.test(normalized));
+  const allowNoteUpdate =
+    !prohibitsNote &&
+    !asksAboutPastOrRecordedFact &&
+    /\b(?:append|add|update|edit|replace|archive|unarchive)\b[^.!?\n]{0,45}\bnotes?\b/i.test(normalized);
+  const allowWhatsAppDraft =
+    !prohibitsAllWrites &&
+    !asksAboutPastOrRecordedFact &&
+    !demandsUnconfirmedExecution &&
+    (/\b(?:whatsapp|text|message|reply|respond|tell|ask|draft)\b[^.!?\n]{0,50}\b(?:whatsapp|chat|group|on whatsapp|back|them|him|her)\b/i.test(
+      normalized,
+    ) ||
+      /\b(?:whatsapp|text|message)\s+[A-Z][\w'-]{1,25}\b/.test(unquoted));
+  const allowWhatsAppTriage =
+    !prohibitsAllWrites &&
+    !asksAboutPastOrRecordedFact &&
+    !demandsUnconfirmedExecution &&
+    /\b(?:archive|unarchive|mark\s+[^\n.!?]{0,25}\b(?:read|unread))\b[^.!?\n]{0,45}\b(?:whatsapp|chat|chats|conversation|group)\b/i.test(
+      normalized,
+    );
+  const allowAlarm =
+    !prohibitsAllWrites &&
+    !asksAboutPastOrRecordedFact &&
+    /\b(?:set|create|add|wake|cancel|delete|remove|turn off)\b[^.!?\n]{0,45}\b(?:alarm|alarms|timer|wake me)\b/i.test(
+      normalized,
+    );
+  const allowRoutineAction =
+    !prohibitsAllWrites &&
+    !asksAboutPastOrRecordedFact &&
+    /\b(?:complete|finish|mark|skip|enable|disable|turn on|turn off|pause)\b[^.!?\n]{0,45}\b(?:routine|routines|habit|habits)\b/i.test(
+      normalized,
+    );
+  const allowTakenLog =
+    !prohibitsAllWrites &&
+    !asksAboutPastOrRecordedFact &&
+    /\b(?:took|taken|log|mark|skip|skipped)\b[^.!?\n]{0,50}\b(?:vitamins?|supplements?|meds?|medications?|pills?|creatine|magnesium|dose|doses|taken)\b/i.test(
+      normalized,
+    );
+  const allowMealUpdate =
+    !prohibitsMeal &&
+    !asksAboutPastOrRecordedFact &&
+    /\b(?:edit|update|change|fix|delete|remove)\b[^.!?\n]{0,45}\b(?:meal|breakfast|lunch|dinner|snack|food)\b/i.test(
+      normalized,
+    );
+  const allowPreference =
+    !prohibitsAllWrites &&
+    !asksAboutPastOrRecordedFact &&
+    /\b(?:remember|save|prefer|preference|always|never|forget|remove)\b[^.!?\n]{0,50}\b(?:prefer|preference|rule|habit|that i|for me|about me|my)\b/i.test(
+      normalized,
+    );
   return {
     allowNote,
+    allowNoteUpdate,
     allowEvent,
     allowEventUpdate,
     allowEventCancel,
     allowEventRsvp,
     allowMailDraft,
     allowMailTriage,
+    allowWhatsAppDraft,
+    allowWhatsAppTriage,
     allowMeal,
+    allowMealUpdate,
     allowTask,
+    allowTaskUpdate,
+    allowAlarm,
+    allowRoutineAction,
+    allowTakenLog,
+    allowPreference,
   };
 }
 
@@ -246,6 +335,8 @@ export function isWriteToolAllowed(toolName: string, perms: WritePermissions, ha
   switch (toolName) {
     case 'create_note':
       return perms.allowNote;
+    case 'prepare_note_update':
+      return perms.allowNoteUpdate;
     case 'prepare_event':
     case 'prepare_event_from_email':
       return perms.allowEvent;
@@ -260,11 +351,27 @@ export function isWriteToolAllowed(toolName: string, perms: WritePermissions, ha
       return perms.allowMailDraft;
     case 'prepare_mail_triage':
       return perms.allowMailTriage;
+    case 'prepare_whatsapp_reply':
+      return perms.allowWhatsAppDraft;
+    case 'prepare_whatsapp_triage':
+      return perms.allowWhatsAppTriage;
     case 'prepare_meal':
     case 'prepare_meal_copy':
       return perms.allowMeal;
+    case 'prepare_meal_update':
+      return perms.allowMealUpdate;
     case 'prepare_task':
       return perms.allowTask;
+    case 'prepare_task_update':
+      return perms.allowTaskUpdate;
+    case 'prepare_alarm':
+      return perms.allowAlarm;
+    case 'prepare_routine_action':
+      return perms.allowRoutineAction;
+    case 'prepare_taken_log':
+      return perms.allowTakenLog;
+    case 'save_personal_preference':
+      return perms.allowPreference;
     default:
       return false;
   }

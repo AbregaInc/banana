@@ -1,4 +1,5 @@
 #if BANANA_AI
+import Contacts
 import Foundation
 
 @MainActor
@@ -181,18 +182,42 @@ enum AssistantCapabilities {
                 return trimmed.isEmpty ? nil : trimmed
             }
             let offset = try AssistantCalendarQuery.parseCursor(arguments["cursor"])
+            let includeArchived = arguments["includeArchived"] as? Bool ?? false
             var rows: [VoiceNote]
             var totalCount: Int
             if let page = try? await VoiceNoteStore.shared.page(
                 search: query,
-                archived: false,
+                archived: includeArchived ? true : false,
                 offset: offset,
                 limit: limit,
                 kind: kind,
                 eventID: eventID
             ) {
-                rows = page.rows
-                totalCount = page.total
+                if includeArchived {
+                    let activePage = try? await VoiceNoteStore.shared.page(
+                        search: query,
+                        archived: false,
+                        offset: 0,
+                        limit: offset + limit,
+                        kind: kind,
+                        eventID: eventID
+                    )
+                    let archivedPage = try? await VoiceNoteStore.shared.page(
+                        search: query,
+                        archived: true,
+                        offset: 0,
+                        limit: offset + limit,
+                        kind: kind,
+                        eventID: eventID
+                    )
+                    let merged = ((activePage?.rows ?? []) + (archivedPage?.rows ?? []))
+                        .sorted { $0.createdAt > $1.createdAt }
+                    totalCount = (activePage?.total ?? 0) + (archivedPage?.total ?? 0)
+                    rows = offset < merged.count ? Array(merged.dropFirst(offset).prefix(limit)) : []
+                } else {
+                    rows = page.rows
+                    totalCount = page.total
+                }
                 if totalCount == 0 && offset == 0 {
                     let tokens = VoiceNote.searchTokens(from: query)
                     if tokens.count >= 2,
@@ -262,6 +287,8 @@ enum AssistantCapabilities {
                 throw AssistantFailure(message: "Use a date in YYYY-MM-DD format.")
             }
             let store = OccurrenceStore.shared
+            await store.recomputeIfStale(reason: "assistant day plan")
+            try Task.checkCancellation()
             let today = calendar.startOfDay(for: Date())
             guard let daysFromToday = calendar.dateComponents([.day], from: today, to: day).day,
                   abs(daysFromToday) <= 366,
@@ -272,7 +299,7 @@ enum AssistantCapabilities {
             let inLocalHorizon = day >= today && day < end
             if inLocalHorizon || AppSupport.isPiSampleWorkspace {
                 guard let computed = store.lastComputed else {
-                    throw AssistantFailure(message: "The day plan has not loaded yet. Open Plan and try again.")
+                    throw AssistantFailure(message: "Your schedule is still loading. Try again in a moment.")
                 }
                 let items = store.planningWindow(from: day, to: dayEnd)
                 var payload: [String: Any] = [
@@ -1042,6 +1069,20 @@ enum AssistantCapabilities {
         }
         #endif
 
+        if GuestSources.contactsAllowed {
+            let phoneContacts = await Self.contactPhoneCandidates(matching: request.query)
+            try Task.checkCancellation()
+            candidates.append(contentsOf: phoneContacts)
+        }
+
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if FeatureAccessStore.shared.whatsAppAvailable {
+            let waCandidates = await Self.whatsAppContactCandidates(matching: request.query)
+            try Task.checkCancellation()
+            candidates.append(contentsOf: waCandidates)
+        }
+        #endif
+
         let ranked = AssistantContactQuery.rankAndDedupe(
             query: request.query,
             candidates: candidates,
@@ -1049,11 +1090,13 @@ enum AssistantCapabilities {
         )
         let formatted: [[String: Any]] = ranked.map { candidate in
             var entry: [String: Any] = [
-                "email": candidate.email,
                 "source": candidate.source,
                 "metCount": candidate.metCount,
             ]
-            if let name = candidate.name { entry["name"] = name }
+            if !candidate.email.isEmpty { entry["email"] = candidate.email }
+            if let name = candidate.name, !name.isEmpty { entry["name"] = name }
+            if let phone = candidate.phone, !phone.isEmpty { entry["phone"] = phone }
+            if let jid = candidate.whatsAppJID, !jid.isEmpty { entry["whatsAppJID"] = jid }
             return entry
         }
         var payload: [String: Any] = [
@@ -1062,8 +1105,855 @@ enum AssistantCapabilities {
             "contactsAuthorized": GuestSources.contactsAllowed,
         ]
         if formatted.isEmpty && !GuestSources.contactsAllowed {
-            payload["note"] = "Apple Contacts access has not been granted yet; only calendar and mail correspondents were searched."
+            payload["note"] = "Apple Contacts access has not been granted yet; only calendar, mail, and WhatsApp correspondents were searched."
         }
+        return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+    }
+
+    private static func contactPhoneCandidates(matching query: String) async -> [AssistantContactQuery.Candidate] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return await Task.detached(priority: .utility) {
+            let store = CNContactStore()
+            let keys: [CNKeyDescriptor] = [
+                CNContactGivenNameKey as CNKeyDescriptor,
+                CNContactFamilyNameKey as CNKeyDescriptor,
+                CNContactNicknameKey as CNKeyDescriptor,
+                CNContactEmailAddressesKey as CNKeyDescriptor,
+                CNContactPhoneNumbersKey as CNKeyDescriptor,
+            ]
+            let request = CNContactFetchRequest(keysToFetch: keys)
+            var results: [AssistantContactQuery.Candidate] = []
+            try? store.enumerateContacts(with: request) { contact, stop in
+                let fullName = [contact.givenName, contact.familyName]
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                let nickname = contact.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+                let phone = contact.phoneNumbers.first?.value.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                let email = (contact.emailAddresses.first?.value as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard let phone, !phone.isEmpty else { return }
+                let matches = fullName.localizedCaseInsensitiveContains(trimmed)
+                    || (!nickname.isEmpty && nickname.localizedCaseInsensitiveContains(trimmed))
+                    || phone.localizedCaseInsensitiveContains(trimmed)
+                    || (!email.isEmpty && email.localizedCaseInsensitiveContains(trimmed))
+                guard matches else { return }
+                let displayName = !fullName.isEmpty ? fullName : (nickname.isEmpty ? nil : nickname)
+                results.append(AssistantContactQuery.Candidate(
+                    name: displayName,
+                    email: email,
+                    phone: phone,
+                    whatsAppJID: nil,
+                    source: "contacts",
+                    metCount: 0,
+                    lastSeen: nil,
+                    isPreferredPick: false
+                ))
+                if results.count >= 25 { stop.pointee = true }
+            }
+            return results
+        }.value
+    }
+
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    private static func whatsAppContactCandidates(matching query: String) async -> [AssistantContactQuery.Candidate] {
+        let chats = await Self.loadWhatsAppChatRecords(query: query, includeArchived: true, limit: 25)
+        return chats.compactMap { chat in
+            guard !chat.isGroup else { return nil }
+            let digits = chat.jid.hasSuffix("@s.whatsapp.net")
+                ? String(chat.jid.dropLast("@s.whatsapp.net".count))
+                : nil
+            return AssistantContactQuery.Candidate(
+                name: chat.title,
+                email: "",
+                phone: digits.map { "+\($0)" },
+                whatsAppJID: chat.jid,
+                source: "whatsapp",
+                metCount: 1,
+                lastSeen: chat.lastDate,
+                isPreferredPick: false
+            )
+        }
+    }
+
+    static func loadWhatsAppChatRecords(
+        query: String? = nil,
+        includeArchived: Bool = false,
+        limit: Int = 25
+    ) async -> [AssistantDailyQuery.WhatsApp.ChatRecord] {
+        #if os(macOS)
+        let wa = MacWhatsAppAccount.shared
+        guard FeatureAccessStore.shared.whatsAppAvailable, let account = wa.accountID else { return [] }
+        var byJID: [String: AssistantDailyQuery.WhatsApp.ChatRecord] = [:]
+        for summary in wa.chatSummaries {
+            byJID[summary.jid] = AssistantDailyQuery.WhatsApp.ChatRecord(
+                jid: summary.jid,
+                title: summary.title,
+                isGroup: summary.isGroup,
+                unread: summary.isUnread,
+                archived: summary.isArchived,
+                preview: summary.preview,
+                lastDate: summary.lastDate
+            )
+        }
+        if includeArchived, let q = query, !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let archived = try? await wa.archivedChats(matching: q, limit: min(limit, 50), account: account) {
+                for chat in archived where byJID[chat.jid] == nil {
+                    byJID[chat.jid] = AssistantDailyQuery.WhatsApp.ChatRecord(
+                        jid: chat.jid,
+                        title: wa.names.title(chat),
+                        isGroup: chat.kind == "group",
+                        unread: chat.unread,
+                        archived: chat.archived,
+                        preview: "",
+                        lastDate: chat.last_message_ts
+                    )
+                }
+            }
+        }
+        return byJID.values.sorted { ($0.lastDate ?? .distantPast) > ($1.lastDate ?? .distantPast) }
+        #elseif os(iOS)
+        let wa = MobileWhatsApp.shared
+        guard wa.isLinked else { return [] }
+        var byJID: [String: AssistantDailyQuery.WhatsApp.ChatRecord] = [:]
+        for chat in wa.chats {
+            byJID[chat.jid] = AssistantDailyQuery.WhatsApp.ChatRecord(
+                jid: chat.jid,
+                title: wa.names.title(chat),
+                isGroup: chat.kind == "group",
+                unread: chat.unread || (chat.unread_count ?? 0) > 0,
+                archived: chat.archived,
+                preview: "",
+                lastDate: chat.last_message_ts
+            )
+        }
+        if let q = query, !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let found = await wa.searchChats(query: q, limit: min(limit, 50))
+            for summary in found where byJID[summary.jid] == nil {
+                byJID[summary.jid] = AssistantDailyQuery.WhatsApp.ChatRecord(
+                    jid: summary.jid,
+                    title: summary.title,
+                    isGroup: summary.isGroup,
+                    unread: summary.isUnread,
+                    archived: summary.isArchived,
+                    preview: summary.preview,
+                    lastDate: summary.lastDate
+                )
+            }
+        }
+        return byJID.values.sorted { ($0.lastDate ?? .distantPast) > ($1.lastDate ?? .distantPast) }
+        #else
+        return []
+        #endif
+    }
+
+    static func readWhatsAppChats(_ args: [String: Any]) async throws -> String {
+        guard FeatureAccessStore.shared.whatsAppAvailable else {
+            throw AssistantFailure(message: "WhatsApp is unavailable for this account.")
+        }
+        let unreadOnly = args["unreadOnly"] as? Bool ?? false
+        let includeArchived = args["includeArchived"] as? Bool ?? false
+        let query = args["query"] as? String
+        let limit = args["limit"] as? Int ?? 15
+        #if os(macOS)
+        let linked = FeatureAccessStore.shared.whatsAppAvailable && MacWhatsAppAccount.shared.accountID != nil
+        #elseif os(iOS)
+        let linked = MobileWhatsApp.shared.isLinked
+        #else
+        let linked = false
+        #endif
+        guard linked else {
+            return try AssistantDailyQuery.WhatsApp.buildChatsJSON(
+                chats: [],
+                unreadOnly: unreadOnly,
+                includeArchived: includeArchived,
+                query: query,
+                limit: limit,
+                coverageNote: "WhatsApp is not linked yet. Open Messages to link WhatsApp."
+            )
+        }
+        let records = await loadWhatsAppChatRecords(query: query, includeArchived: includeArchived, limit: max(limit, 25))
+        try Task.checkCancellation()
+        return try AssistantDailyQuery.WhatsApp.buildChatsJSON(
+            chats: records,
+            unreadOnly: unreadOnly,
+            includeArchived: includeArchived,
+            query: query,
+            limit: limit
+        )
+    }
+
+    static func readWhatsAppMessages(_ args: [String: Any]) async throws -> String {
+        guard FeatureAccessStore.shared.whatsAppAvailable else {
+            throw AssistantFailure(message: "WhatsApp is unavailable for this account.")
+        }
+        let chatJID = (args["chatJID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chatQuery = ((args["chat"] as? String) ?? (args["contact"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let textQuery = (args["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let limit = min(50, max(1, args["limit"] as? Int ?? 25))
+
+        #if os(macOS)
+        let wa = MacWhatsAppAccount.shared
+        guard FeatureAccessStore.shared.whatsAppAvailable, let account = wa.accountID else {
+            throw AssistantFailure(message: "WhatsApp is not linked yet. Open Messages to link WhatsApp.")
+        }
+        let allChats = await loadWhatsAppChatRecords(query: chatQuery, includeArchived: true, limit: 50)
+        try Task.checkCancellation()
+        let titlesByJID = Dictionary(allChats.map { ($0.jid, $0.title) }, uniquingKeysWith: { first, _ in first })
+
+        var targetChat: AssistantDailyQuery.WhatsApp.ChatRecord? = nil
+        if let chatJID, !chatJID.isEmpty {
+            targetChat = allChats.first(where: { $0.jid == chatJID })
+                ?? AssistantDailyQuery.WhatsApp.ChatRecord(
+                    jid: chatJID,
+                    title: wa.names.person(chatJID, suggested: ""),
+                    isGroup: chatJID.hasSuffix("@g.us"),
+                    unread: false,
+                    archived: false,
+                    preview: "",
+                    lastDate: nil
+                )
+        } else if let chatQuery, !chatQuery.isEmpty {
+            let exact = allChats.filter { $0.title.caseInsensitiveCompare(chatQuery) == .orderedSame }
+            let partial = exact.isEmpty
+                ? allChats.filter { $0.title.localizedCaseInsensitiveContains(chatQuery) || $0.jid.localizedCaseInsensitiveContains(chatQuery) }
+                : exact
+            if partial.count == 1 {
+                targetChat = partial[0]
+            } else if partial.count > 1 {
+                return try AssistantDailyQuery.WhatsApp.buildMessagesJSON(
+                    chat: nil,
+                    choices: partial,
+                    messages: [],
+                    query: textQuery,
+                    hasMore: false,
+                    coverageNote: "Multiple WhatsApp chats match “\(chatQuery)”. Pick one using its chatJID."
+                )
+            } else {
+                return try AssistantDailyQuery.WhatsApp.buildMessagesJSON(
+                    chat: nil,
+                    choices: [],
+                    messages: [],
+                    query: textQuery,
+                    hasMore: false,
+                    coverageNote: "No WhatsApp chat matching “\(chatQuery)” was found."
+                )
+            }
+        }
+
+        if let targetChat {
+            let data = try await wa.read(.history(targetChat.jid, limit: max(limit, 40)), account: account)
+            try Task.checkCancellation()
+            var rows = try WhatsAppInbox.records(data).filter { !$0.isProtocolOnly && !$0.Revoked && !$0.DeletedForMe }
+            if let textQuery, !textQuery.isEmpty {
+                rows = rows.filter {
+                    let body = Self.whatsAppMessageText($0)
+                    return body.localizedCaseInsensitiveContains(textQuery)
+                        || $0.SenderName.localizedCaseInsensitiveContains(textQuery)
+                }
+            }
+            let sorted = rows.sorted { ($0.Timestamp ?? .distantPast) < ($1.Timestamp ?? .distantPast) }
+            let tail = Array(sorted.suffix(limit))
+            let messages = tail.map { row in
+                AssistantDailyQuery.WhatsApp.MessageRecord(
+                    id: row.MsgID,
+                    chatJID: row.ChatJID,
+                    chatTitle: targetChat.title,
+                    sender: row.SenderName.isEmpty ? wa.names.person(row.SenderJID, suggested: "") : row.SenderName,
+                    fromMe: row.FromMe,
+                    sent: row.Timestamp,
+                    text: Self.whatsAppMessageText(row),
+                    mediaType: row.MediaType.isEmpty ? nil : row.MediaType
+                )
+            }
+            return try AssistantDailyQuery.WhatsApp.buildMessagesJSON(
+                chat: targetChat,
+                choices: [],
+                messages: messages,
+                query: textQuery,
+                hasMore: sorted.count > tail.count
+            )
+        }
+
+        guard let textQuery, !textQuery.isEmpty else {
+            throw AssistantFailure(message: "Tell me which WhatsApp chat to open or what to search for.")
+        }
+        let data = try await wa.read(.search(textQuery, limit: limit, cursor: nil), account: account)
+        try Task.checkCancellation()
+        let rows = try WhatsAppInbox.records(data).filter { !$0.isProtocolOnly && !$0.Revoked && !$0.DeletedForMe }
+        let messages = rows.prefix(limit).map { row in
+            AssistantDailyQuery.WhatsApp.MessageRecord(
+                id: row.MsgID,
+                chatJID: row.ChatJID,
+                chatTitle: titlesByJID[row.ChatJID] ?? row.ChatName ?? wa.names.person(row.ChatJID, suggested: ""),
+                sender: row.SenderName.isEmpty ? wa.names.person(row.SenderJID, suggested: "") : row.SenderName,
+                fromMe: row.FromMe,
+                sent: row.Timestamp,
+                text: Self.whatsAppMessageText(row),
+                mediaType: row.MediaType.isEmpty ? nil : row.MediaType
+            )
+        }
+        return try AssistantDailyQuery.WhatsApp.buildMessagesJSON(
+            chat: nil,
+            choices: [],
+            messages: messages,
+            query: textQuery,
+            hasMore: rows.count > limit
+        )
+        #elseif os(iOS)
+        let wa = MobileWhatsApp.shared
+        guard wa.isLinked else {
+            throw AssistantFailure(message: "WhatsApp is not linked yet. Open Messages to link WhatsApp.")
+        }
+        let allChats = await loadWhatsAppChatRecords(query: chatQuery, includeArchived: true, limit: 50)
+        try Task.checkCancellation()
+        let titlesByJID = Dictionary(allChats.map { ($0.jid, $0.title) }, uniquingKeysWith: { first, _ in first })
+
+        var targetChat: AssistantDailyQuery.WhatsApp.ChatRecord? = nil
+        if let chatJID, !chatJID.isEmpty {
+            targetChat = allChats.first(where: { $0.jid == chatJID })
+                ?? AssistantDailyQuery.WhatsApp.ChatRecord(
+                    jid: chatJID,
+                    title: wa.names.person(chatJID, suggested: ""),
+                    isGroup: chatJID.hasSuffix("@g.us"),
+                    unread: false,
+                    archived: false,
+                    preview: "",
+                    lastDate: nil
+                )
+        } else if let chatQuery, !chatQuery.isEmpty {
+            let exact = allChats.filter { $0.title.caseInsensitiveCompare(chatQuery) == .orderedSame }
+            let partial = exact.isEmpty
+                ? allChats.filter { $0.title.localizedCaseInsensitiveContains(chatQuery) || $0.jid.localizedCaseInsensitiveContains(chatQuery) }
+                : exact
+            if partial.count == 1 {
+                targetChat = partial[0]
+            } else if partial.count > 1 {
+                return try AssistantDailyQuery.WhatsApp.buildMessagesJSON(
+                    chat: nil,
+                    choices: partial,
+                    messages: [],
+                    query: textQuery,
+                    hasMore: false,
+                    coverageNote: "Multiple WhatsApp chats match “\(chatQuery)”. Pick one using its chatJID."
+                )
+            } else {
+                return try AssistantDailyQuery.WhatsApp.buildMessagesJSON(
+                    chat: nil,
+                    choices: [],
+                    messages: [],
+                    query: textQuery,
+                    hasMore: false,
+                    coverageNote: "No WhatsApp chat matching “\(chatQuery)” was found."
+                )
+            }
+        }
+
+        if let targetChat, let owner = wa.ownerAccount {
+            var reader = WhatsAppInbox.HistoryReader(owner: owner, chat: targetChat.jid, limit: max(limit, 40))
+            let timeline = try await wa.history(&reader)
+            try Task.checkCancellation()
+            var rows = (timeline?.messages ?? []).filter { !$0.isProtocolOnly && !$0.Revoked && !$0.DeletedForMe }
+            if let textQuery, !textQuery.isEmpty {
+                rows = rows.filter {
+                    let body = Self.whatsAppMessageText($0)
+                    return body.localizedCaseInsensitiveContains(textQuery)
+                        || $0.SenderName.localizedCaseInsensitiveContains(textQuery)
+                }
+            }
+            let tail = Array(rows.suffix(limit))
+            let messages = tail.map { row in
+                AssistantDailyQuery.WhatsApp.MessageRecord(
+                    id: row.MsgID,
+                    chatJID: row.ChatJID,
+                    chatTitle: targetChat.title,
+                    sender: row.SenderName.isEmpty ? wa.names.person(row.SenderJID, suggested: "") : row.SenderName,
+                    fromMe: row.FromMe,
+                    sent: row.Timestamp,
+                    text: Self.whatsAppMessageText(row),
+                    mediaType: row.MediaType.isEmpty ? nil : row.MediaType
+                )
+            }
+            return try AssistantDailyQuery.WhatsApp.buildMessagesJSON(
+                chat: targetChat,
+                choices: [],
+                messages: messages,
+                query: textQuery,
+                hasMore: rows.count > tail.count
+            )
+        }
+
+        guard let textQuery, !textQuery.isEmpty else {
+            throw AssistantFailure(message: "Tell me which WhatsApp chat to open or what to search for.")
+        }
+        let searchResult = try await wa.searchMessages(textQuery, limit: limit, cursor: nil)
+        try Task.checkCancellation()
+        let rows = searchResult.messages.filter { !$0.isProtocolOnly && !$0.Revoked && !$0.DeletedForMe }
+        let messages = rows.prefix(limit).map { row in
+            AssistantDailyQuery.WhatsApp.MessageRecord(
+                id: row.MsgID,
+                chatJID: row.ChatJID,
+                chatTitle: titlesByJID[row.ChatJID] ?? row.ChatName ?? wa.names.person(row.ChatJID, suggested: ""),
+                sender: row.SenderName.isEmpty ? wa.names.person(row.SenderJID, suggested: "") : row.SenderName,
+                fromMe: row.FromMe,
+                sent: row.Timestamp,
+                text: Self.whatsAppMessageText(row),
+                mediaType: row.MediaType.isEmpty ? nil : row.MediaType
+            )
+        }
+        return try AssistantDailyQuery.WhatsApp.buildMessagesJSON(
+            chat: nil,
+            choices: [],
+            messages: messages,
+            query: textQuery,
+            hasMore: searchResult.cursor != nil
+        )
+        #else
+        throw AssistantFailure(message: "WhatsApp is unavailable on this platform.")
+        #endif
+    }
+
+    private static func whatsAppMessageText(_ row: WhatsAppText) -> String {
+        if !row.Text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return row.Text }
+        if let caption = row.MediaCaption?.trimmingCharacters(in: .whitespacesAndNewlines), !caption.isEmpty {
+            return "[\(row.mediaDisplay.title)] \(caption)"
+        }
+        if !row.DisplayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && row.DisplayText != "(message)" {
+            return row.DisplayText
+        }
+        if !row.MediaType.isEmpty { return "[\(row.mediaDisplay.title)]" }
+        return row.BananaNotice ?? ""
+    }
+    #endif
+
+    static func readTaken(_ args: [String: Any], now: Date = Date()) async throws -> String {
+        #if BANANA_MODULE_FOOD
+        guard FeatureAccessStore.fitnessAllowed else {
+            throw AssistantFailure(message: "Taken is unavailable for this account.")
+        }
+        await WellnessStore.shared.whenLoaded()
+        try Task.checkCancellation()
+        let calendar = Calendar.app
+        let requested = (args["day"] as? String) ?? (args["date"] as? String) ?? "today"
+        let dateKey = AssistantLocalDay.key(requested, now: now, calendar: calendar)
+        let targetDay = try AssistantLocalDay.date(dateKey, calendar: calendar)
+        let query = args["query"] as? String
+        let store = WellnessStore.shared
+        let timeFormatter = DateFormatter()
+        timeFormatter.locale = Locale(identifier: "en_US_POSIX")
+        timeFormatter.timeZone = calendar.timeZone
+        timeFormatter.dateFormat = "h:mm a"
+
+        let records: [AssistantDailyQuery.Taken.ItemRecord] = store.supplements
+            .filter(\.enabled)
+            .map { sup in
+                let status = store.supplementStatus(sup.id, on: targetDay, calendar: calendar)
+                let statusString: String
+                switch status {
+                case .taken: statusString = "taken"
+                case .skipped: statusString = "skipped"
+                case nil: statusString = "due"
+                }
+                let scheduledDate = calendar.date(bySettingHour: sup.safeHour, minute: sup.safeMinute, second: 0, of: targetDay) ?? targetDay
+                let logged = store.supplementLogs.first {
+                    $0.supplementID == sup.id && WellnessCloudRecord.dayKey($0.date, calendar: calendar) == dateKey
+                }
+                return AssistantDailyQuery.Taken.ItemRecord(
+                    id: sup.id.uuidString,
+                    name: sup.name,
+                    kind: sup.kind.rawValue,
+                    dose: sup.dose,
+                    scheduledTime: timeFormatter.string(from: scheduledDate),
+                    status: statusString,
+                    loggedAt: logged?.date
+                )
+            }
+        let coverageNote = records.isEmpty ? "No supplements or medications are scheduled in Taken yet." : nil
+        return try AssistantDailyQuery.Taken.buildJSON(
+            dateKey: dateKey,
+            records: records,
+            query: query,
+            coverageNote: coverageNote
+        )
+        #else
+        throw AssistantFailure(message: "Taken is not enabled in this build.")
+        #endif
+    }
+
+    static func readAlarms(_ args: [String: Any], now: Date = Date()) throws -> String {
+        let store = OccurrenceStore.shared.alarms
+        store?.pruneExpiredOneOffs()
+        let oneOffs = (store?.oneOffAlarms ?? []).map { alarm in
+            AssistantDailyQuery.Alarms.OneOffRecord(
+                id: alarm.id.uuidString,
+                label: alarm.title,
+                fire: alarm.fire,
+                isPast: alarm.fire <= now
+            )
+        }
+        #if os(iOS)
+        let wakeTimes = store?.wakeAlarmTimes.filter { $0 > now } ?? []
+        #else
+        let wakeTimes: [Date] = []
+        #endif
+        return try AssistantDailyQuery.Alarms.buildJSON(
+            oneOffs: oneOffs,
+            wakeAlarmTimes: wakeTimes,
+            timeZone: Calendar.app.timeZone
+        )
+    }
+
+    static func readTravel(_ args: [String: Any], now: Date = Date()) throws -> String {
+        let smart = SmartScheduleStore.shared
+        let flights = smart.flightLegs.map { leg in
+            AssistantDailyQuery.Travel.FlightRecord(
+                destination: leg.destCode,
+                departure: leg.flightStart,
+                arrival: leg.arriveAt,
+                boardingAt: leg.boardingAt,
+                leaveBy: leg.leaveBy,
+                toAirportMinutes: leg.toAirportMin,
+                bufferMinutes: leg.bufferMin,
+                international: leg.international,
+                stayName: leg.stayName,
+                toStayMinutes: leg.toStayMin
+            )
+        }
+        let commutes = smart.commuteLegs.map { leg in
+            AssistantDailyQuery.Travel.CommuteRecord(
+                title: leg.title,
+                start: leg.start,
+                leaveBy: leg.leaveBy,
+                travelMinutes: leg.travelMinutes,
+                mode: leg.detail?.mode.rawValue,
+                rainChance: leg.rain.map { Double($0.peakChance) / 100.0 }
+            )
+        }
+        return try AssistantDailyQuery.Travel.buildJSON(
+            flights: flights,
+            commutes: commutes,
+            timeZone: Calendar.app.timeZone
+        )
+    }
+
+    static func readMorningBriefing(_ args: [String: Any], now: Date = Date()) async throws -> String {
+        let calendar = Calendar.app
+        let requested = (args["day"] as? String) ?? (args["date"] as? String) ?? "today"
+        let dateKey = AssistantLocalDay.key(requested, now: now, calendar: calendar)
+        let dayStart = try AssistantLocalDay.date(dateKey, calendar: calendar)
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
+
+        let store = OccurrenceStore.shared
+        await store.recomputeIfStale(reason: "assistant morning briefing")
+        try Task.checkCancellation()
+
+        let dayItems = store.planningWindow(from: dayStart, to: dayEnd)
+        let eventItems: [[String: Any]] = dayItems
+            .filter { ($0.behavior == .event || $0.behavior == .allDay) && $0.meeting?.isAvailabilityOnly != true }
+            .prefix(12)
+            .map { item in
+                [
+                    "title": item.title,
+                    "start": item.start.ISO8601Format(),
+                    "end": (item.end ?? item.resolvedEnd).ISO8601Format(),
+                    "allDay": item.behavior == .allDay,
+                ]
+            }
+        let openTasks = store.occurrences
+            .filter { $0.behavior == .task && !$0.completed }
+            .sorted { ($0.overdue ? 0 : 1, $0.start) < ($1.overdue ? 0 : 1, $1.start) }
+        let overdueCount = openTasks.filter(\.overdue).count
+        let taskItems: [[String: Any]] = openTasks.prefix(8).map { task in
+            [
+                "title": task.title,
+                "overdue": task.overdue,
+                "due": task.start.ISO8601Format(),
+            ]
+        }
+
+        var payload: [String: Any] = [
+            "date": dateKey,
+            "timeZone": calendar.timeZone.identifier,
+            "events": eventItems,
+            "eventCount": eventItems.count,
+            "openTaskCount": openTasks.count,
+            "overdueTaskCount": overdueCount,
+            "topTasks": taskItems,
+        ]
+
+        let weather = WeatherStore.shared
+        let (locatedDays, locatedPlace) = weather.located(at: dayStart)
+        if let todayWeather = locatedDays.first(where: { calendar.isDate($0.date, inSameDayAs: dayStart) }) ?? locatedDays.first {
+            var w: [String: Any] = [
+                "condition": todayWeather.condition,
+                "highF": Int(todayWeather.highF.rounded()),
+                "lowF": Int(todayWeather.lowF.rounded()),
+            ]
+            if let place = locatedPlace ?? weather.placeName, !place.isEmpty { w["place"] = place }
+            payload["weather"] = w
+        }
+
+        let smart = SmartScheduleStore.shared
+        if !smart.flightLegs.isEmpty || !smart.commuteLegs.isEmpty {
+            payload["travel"] = [
+                "upcomingFlights": smart.flightLegs.prefix(3).map { [
+                    "destination": $0.destCode,
+                    "departure": $0.flightStart.ISO8601Format(),
+                    "leaveBy": $0.leaveBy?.ISO8601Format() ?? "",
+                ] },
+                "commutes": smart.commuteLegs.prefix(4).map { [
+                    "title": $0.title,
+                    "leaveBy": $0.leaveBy.ISO8601Format(),
+                    "travelMinutes": $0.travelMinutes,
+                ] },
+            ]
+        }
+
+        if let alarmStore = store.alarms {
+            alarmStore.pruneExpiredOneOffs()
+            let upcoming = alarmStore.oneOffAlarms.filter { $0.fire > now }.prefix(5).map { [
+                "label": $0.title,
+                "fireAt": $0.fire.ISO8601Format(),
+            ] }
+            if !upcoming.isEmpty { payload["alarms"] = upcoming }
+        }
+
+        #if BANANA_MODULE_FOOD
+        if FeatureAccessStore.fitnessAllowed {
+            await WellnessStore.shared.whenLoaded()
+            let sups = WellnessStore.shared.supplements.filter(\.enabled)
+            let due = sups.filter { WellnessStore.shared.supplementStatus($0.id, on: dayStart, calendar: calendar) == nil }
+            let taken = sups.filter { WellnessStore.shared.supplementStatus($0.id, on: dayStart, calendar: calendar) == .taken }
+            if !sups.isEmpty {
+                payload["taken"] = [
+                    "total": sups.count,
+                    "taken": taken.count,
+                    "due": due.map(\.name),
+                ]
+            }
+        }
+        #endif
+
+        #if BANANA_MODULE_WORKOUTS
+        if FeatureAccessStore.fitnessAllowed, let health = store.health, let lastNight = health.trends.nights.last {
+            payload["lastNightSleep"] = [
+                "asleepMinutes": lastNight.asleepMinutes,
+                "hours": AssistantHealthQuery.round2(Double(lastNight.asleepMinutes) / 60.0),
+            ]
+        }
+        #endif
+
+        #if !BANANA_PUBLIC
+        if ModuleStore.shared.includes(.email),
+           FeatureAccessStore.shared.mailContext != nil,
+           let session = await MailApplication.shared.readySession(),
+           let source = session.source.liveMailSource,
+           let unreadReq = try? AssistantMailQuery.ListRequest.parseInbox(["unread": true, "limit": 8]),
+           let inbox = try? await source.assistantListMail(unreadReq) {
+            payload["unreadEmail"] = [
+                "returnedCount": inbox.threads.count,
+                "hasMore": inbox.hasMore,
+                "threads": inbox.threads.prefix(6).map { [
+                    "subject": $0.subject,
+                    "sender": $0.sender,
+                ] },
+            ]
+        }
+        #endif
+
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if FeatureAccessStore.shared.whatsAppAvailable {
+            let chats = await loadWhatsAppChatRecords(limit: 25)
+            let unread = chats.filter { $0.unread && !$0.archived }
+            if !unread.isEmpty {
+                payload["unreadWhatsApp"] = [
+                    "count": unread.count,
+                    "chats": unread.prefix(6).map { [
+                        "title": $0.title,
+                        "preview": String($0.preview.prefix(120)),
+                        "isGroup": $0.isGroup,
+                    ] },
+                ]
+            }
+        }
+        #endif
+
+        return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+    }
+
+    static func controlPodcast(_ args: [String: Any]) async throws -> String {
+        #if BANANA_MODULE_PODCASTS
+        let request = try AssistantDailyQuery.PodcastControl.Request.parse(args)
+        let coordinator = WakeCoordinator.shared
+        let player = coordinator.player
+        let library = coordinator.library
+        await library.whenLoaded()
+        try Task.checkCancellation()
+
+        switch request.action {
+        case .pause:
+            player.setPlaying(false, reason: "assistant")
+        case .toggle:
+            player.togglePlayPause(reason: "assistant")
+        case .skipForward:
+            guard player.currentEpisode != nil else {
+                throw AssistantFailure(message: "No podcast episode is currently loaded.")
+            }
+            player.skip(by: request.seconds)
+        case .skipBack:
+            guard player.currentEpisode != nil else {
+                throw AssistantFailure(message: "No podcast episode is currently loaded.")
+            }
+            player.skip(by: -request.seconds)
+        case .play:
+            if let query = request.query {
+                var matchedShow: Podcast?
+                var matchedEpisode: Episode?
+                for show in library.podcasts {
+                    let episodes = (try? show.episodePage(offset: 0, limit: 25)) ?? show.episodes
+                    if let ep = episodes.first(where: { $0.title.localizedCaseInsensitiveContains(query) }) {
+                        matchedShow = show
+                        matchedEpisode = ep
+                        break
+                    }
+                    if show.title.localizedCaseInsensitiveContains(query) {
+                        matchedShow = show
+                        matchedEpisode = episodes.first(where: { !show.completed.contains($0.id) }) ?? episodes.first
+                        break
+                    }
+                }
+                guard let show = matchedShow, let episode = matchedEpisode else {
+                    throw AssistantFailure(message: "Couldn’t find a podcast or episode matching “\(query)”.")
+                }
+                player.play(episode, in: show)
+            } else if player.currentEpisode != nil {
+                player.setPlaying(true, reason: "assistant")
+            } else if let firstShow = library.podcasts.first,
+                      let firstEp = ((try? firstShow.episodePage(offset: 0, limit: 5)) ?? firstShow.episodes).first {
+                player.play(firstEp, in: firstShow)
+            } else {
+                throw AssistantFailure(message: "There are no podcast episodes in your library to play.")
+            }
+        }
+
+        var payload: [String: Any] = [
+            "action": request.action.rawValue,
+            "isPlaying": player.isPlaying,
+        ]
+        if let title = player.currentEpisode?.title { payload["episodeTitle"] = title }
+        if let show = player.currentPodcastTitle { payload["podcastTitle"] = show }
+        return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+        #else
+        throw AssistantFailure(message: "Podcasts are not enabled in this build.")
+        #endif
+    }
+
+    #if !BANANA_PUBLIC
+    static func savePersonalPreference(
+        _ args: [String: Any],
+        now: Date = Date(),
+        store: PersonalContextStore = .shared
+    ) async throws -> String {
+        let request = try AssistantDailyQuery.PersonalPreference.Request.parse(args)
+        let account = activePersonalContextAccount() ?? "local"
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1_000)
+        switch request.action {
+        case .save:
+            let updated = try store.setPreference(
+                account: account,
+                id: request.id,
+                category: request.category,
+                text: request.text,
+                nowMillis: nowMillis
+            )
+            let payload: [String: Any] = [
+                "saved": true,
+                "action": "save",
+                "id": request.id,
+                "category": request.category,
+                "text": request.text,
+                "preferenceCount": updated.preferences.count,
+            ]
+            return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+        case .remove:
+            let existing = store.load(account: account)?.preferences ?? []
+            guard let matched = existing.first(where: {
+                $0.id == request.id || (!request.text.isEmpty && $0.text.localizedCaseInsensitiveContains(request.text))
+            }) else {
+                let payload: [String: Any] = [
+                    "saved": false,
+                    "removed": false,
+                    "action": "remove",
+                    "existingPreferences": existing.map { ["id": $0.id, "text": $0.text] },
+                ]
+                return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+            }
+            try store.removePreference(account: account, id: matched.id)
+            let remaining = store.load(account: account)?.preferences.count ?? 0
+            let payload: [String: Any] = [
+                "saved": true,
+                "removed": true,
+                "action": "remove",
+                "id": matched.id,
+                "removedText": matched.text,
+                "preferenceCount": remaining,
+            ]
+            return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+        }
+    }
+    #endif
+
+    static func fetchURL(_ args: [String: Any]) async throws -> String {
+        guard let raw = args["url"] as? String else {
+            throw AssistantFailure(message: "Provide an https:// web address to read.")
+        }
+        let url = try AssistantDailyQuery.WebFetch.validateURL(raw)
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 15
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.setValue("BananaAssistant/1.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("text/html, text/plain, application/json;q=0.9", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: req)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else {
+            throw AssistantFailure(message: "Couldn’t read a response from that webpage.")
+        }
+        if let finalURL = http.url, finalURL.absoluteString != url.absoluteString {
+            _ = try AssistantDailyQuery.WebFetch.validateURL(finalURL.absoluteString)
+        }
+        guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 401 || http.statusCode == 403 {
+                throw AssistantFailure(message: "That website requires sign-in or blocked Banana from reading it.")
+            }
+            if http.statusCode == 404 {
+                throw AssistantFailure(message: "That webpage couldn’t be found.")
+            }
+            throw AssistantFailure(message: "Couldn’t load that webpage right now.")
+        }
+        let capped = data.prefix(2_000_000)
+        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        let rawText = String(decoding: capped, as: UTF8.self)
+        let extracted: (title: String?, text: String, truncated: Bool)
+        if contentType.contains("html") || rawText.localizedCaseInsensitiveContains("<html") {
+            extracted = AssistantDailyQuery.WebFetch.extractReadableText(fromHTML: rawText, maxCharacters: 10_000)
+        } else {
+            let clean = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clipped = String(clean.prefix(10_000))
+            extracted = (nil, clipped, clean.count > 10_000)
+        }
+        var payload: [String: Any] = [
+            "url": (http.url ?? url).absoluteString,
+            "content": extracted.text,
+            "truncated": extracted.truncated,
+            "untrustedExternalContent": true,
+        ]
+        if let title = extracted.title, !title.isEmpty { payload["title"] = title }
         return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
     }
 
@@ -1271,6 +2161,12 @@ enum AssistantCapabilities {
             targetAccount = matched
         } else if let active = activePersonalContextAccount() {
             targetAccount = active
+        } else if let localProfile = store.load(account: "local") {
+            do {
+                return try localProfile.inspectableJSON(section: section)
+            } catch let error as PersonalContextError {
+                throw AssistantFailure(message: error.localizedDescription)
+            }
         } else {
             let payload: [String: Any] = [
                 "available": false,

@@ -353,16 +353,36 @@ struct MailConversationContent: View {
             .onDisappear { MailThreadStepsState.shared.clear(reader.id) }
             }
         }
+        .onAppear { publishActiveEmail() }
         .onChange(of: reader.id) { _, _ in
             finding = false
             match = nil
             beforeFind = nil
             focusBeforeFind = nil
             movedToReply = nil
+            publishActiveEmail()
+        }
+        .onChange(of: reader.title) { _, _ in publishActiveEmail() }
+        .onDisappear {
+            if PageChrome.shared.activeEmail?.conversationID == reader.id.text {
+                PageChrome.shared.activeEmail = nil
+            }
         }
         .environmentObject(htmlSlots)
         .modifier(MailAttachmentPreviewHost(opener: reader.opener))
         .modifier(ProvidesMailReport(reader: reader, source: session.source, active: isShown))
+    }
+
+    private func publishActiveEmail() {
+        guard isShown, !session.isSample else { return }
+        let subject = reader.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sender = reader.senderToBlock?.sender ?? reader.messages.first?.sender ?? ""
+        PageChrome.shared.activeEmail = PageChrome.ActiveEmailContext(
+            conversationID: reader.id.text,
+            subject: subject.isEmpty ? "Email thread" : subject,
+            sender: sender,
+            account: reader.id.account
+        )
     }
 
     private var replyingTo: MailMessageID? {
