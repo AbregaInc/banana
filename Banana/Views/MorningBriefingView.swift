@@ -23,10 +23,23 @@ struct MorningBriefingView: View {
     var previewNextMeeting: Occurrence? = nil
     var previewGreeting: String? = nil
     var previewNow: Date? = nil
+    var previewBriefing: MorningBriefingSnapshot? = nil
 
+    #if BANANA_AI
+    @ObservedObject private var briefingStore = MorningBriefingStore.shared
+    #endif
     #if BANANA_MODULE_WORKOUTS
     @State private var sleepWeek: [MetricPoint] = []
     #endif
+
+    private var activeBriefing: MorningBriefingSnapshot? {
+        if let previewBriefing { return previewBriefing }
+        #if BANANA_AI
+        return briefingStore.briefing(for: previewNow ?? Date())
+        #else
+        return nil
+        #endif
+    }
 
     var body: some View {
         #if os(macOS)
@@ -37,6 +50,13 @@ struct MorningBriefingView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             MacSheetFooter {
+                #if BANANA_AI
+                Button("Ask Assistant") {
+                    openAssistant(prompt: nil)
+                }
+                .accessibilityIdentifier("briefing.askAssistant")
+                #endif
+                Spacer(minLength: 0)
                 Button("Done") { dismiss() }
                     .buttonStyle(.primary)
                     .keyboardShortcut(.defaultAction)
@@ -46,13 +66,18 @@ struct MorningBriefingView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .frame(minWidth: 440, idealWidth: 480, maxWidth: .infinity,
                minHeight: 280, idealHeight: hasRichBriefingContent ? 720 : 300, maxHeight: .infinity)
-        #if BANANA_MODULE_WORKOUTS
         .task {
+            #if BANANA_AI
+            if previewBriefing == nil {
+                Task { await briefingStore.refreshIfNeeded(force: false) }
+            }
+            #endif
+            #if BANANA_MODULE_WORKOUTS
             async let night: Void = health.refreshIfStale()
             await loadSleepWeek()
             await night
+            #endif
         }
-        #endif
         #else
         NavigationStack {
             ScrollView {
@@ -61,16 +86,32 @@ struct MorningBriefingView: View {
             .groupedPage()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                #if BANANA_AI
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        openAssistant(prompt: nil)
+                    } label: {
+                        Image(systemName: "sparkles")
+                    }
+                    .accessibilityLabel("Ask Assistant")
+                    .accessibilityIdentifier("briefing.askAssistant")
+                }
+                #endif
                 SheetClose { dismiss() }
             }
         }
-        #if BANANA_MODULE_WORKOUTS
         .task {
+            #if BANANA_AI
+            if previewBriefing == nil {
+                Task { await briefingStore.refreshIfNeeded(force: false) }
+            }
+            #endif
+            #if BANANA_MODULE_WORKOUTS
             async let night: Void = health.refreshIfStale()
             await loadSleepWeek()
             await night
+            #endif
         }
-        #endif
         #endif
     }
 
@@ -82,6 +123,9 @@ struct MorningBriefingView: View {
         #endif
         return VStack(alignment: .leading, spacing: sectionSpacing) {
             header
+            if let briefing = activeBriefing {
+                aiBriefingSections(briefing)
+            }
             if let meeting = previewNextMeeting ?? nextMeetingToday {
                 meetingCard(meeting)
             } else {
@@ -140,12 +184,227 @@ struct MorningBriefingView: View {
     #endif
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(previewGreeting ?? TodayText.greeting()).font(.largeTitle.bold())
-            Text(previewNow ?? Date(), format: .dateTime.weekday(.wide).month(.wide).day())
-                .font(.title3).foregroundStyle(DS.Palette.quietText)
+        HStack(alignment: .top, spacing: DS.Space.m) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(previewGreeting ?? TodayText.greeting()).font(.largeTitle.bold())
+                Text(previewNow ?? Date(), format: .dateTime.weekday(.wide).month(.wide).day())
+                    .font(.title3).foregroundStyle(DS.Palette.quietText)
+            }
+            Spacer(minLength: 0)
+            #if BANANA_AI
+            if previewBriefing == nil {
+                Button {
+                    Task { await briefingStore.refreshIfNeeded(force: true) }
+                } label: {
+                    if briefingStore.isRefreshing {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 28, height: 28)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(briefingStore.isRefreshing)
+                .accessibilityLabel("Refresh briefing")
+                .accessibilityIdentifier("briefing.refresh")
+            }
+            #endif
         }
     }
+
+    @ViewBuilder
+    private func aiBriefingSections(_ briefing: MorningBriefingSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(briefing.summary)
+                .font(.body)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(briefing.generatedAt, format: .dateTime.hour().minute())
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dsCard()
+        .accessibilityIdentifier("briefing.aiSummary")
+
+        if !briefing.needsYou.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Needs You")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                VStack(spacing: 0) {
+                    ForEach(Array(briefing.needsYou.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 {
+                            Divider().padding(.leading, DS.Space.m + DS.Row.glyphTile + DS.Space.m)
+                        }
+                        briefingActionRow(item)
+                    }
+                }
+                .dsCard()
+            }
+            .accessibilityIdentifier("briefing.needsYou")
+        }
+
+        if !briefing.watchOuts.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Watch-outs")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                VStack(spacing: 0) {
+                    ForEach(Array(briefing.watchOuts.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 {
+                            Divider().padding(.leading, DS.Space.m + DS.Row.glyphTile + DS.Space.m)
+                        }
+                        briefingWatchOutRow(item)
+                    }
+                }
+                .dsCard()
+            }
+            .accessibilityIdentifier("briefing.watchOuts")
+        }
+    }
+
+    private func briefingActionRow(_ item: MorningBriefingActionItem) -> some View {
+        let icon: String = {
+            switch item.kind {
+            case .email: return "envelope.fill"
+            case .whatsapp: return "message.fill"
+            case .calendar: return "calendar"
+            case .task: return "checklist"
+            case .draft: return "doc.text.fill"
+            }
+        }()
+        let tint: Color = {
+            switch item.kind {
+            case .email, .draft: return DS.Palette.accent
+            case .whatsapp: return DS.Palette.success
+            case .calendar: return DS.Palette.Feature.calendar
+            case .task: return DS.Palette.warning
+            }
+        }()
+        return Button {
+            openBriefingAction(item)
+        } label: {
+            HStack(spacing: DS.Space.m) {
+                IconTile(systemImage: icon, tint: tint, style: .soft, size: DS.Row.glyphTile)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                    if !item.detail.isEmpty {
+                        Text(item.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(DS.Space.m)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("briefing.action.\(item.id)")
+    }
+
+    private func briefingWatchOutRow(_ item: MorningBriefingWatchOut) -> some View {
+        let icon: String = {
+            switch item.kind {
+            case .conflict: return "exclamationmark.triangle.fill"
+            case .travel: return "car.fill"
+            case .prep: return "doc.text.magnifyingglass"
+            case .weather: return "cloud.rain.fill"
+            case .recovery: return "bed.double.fill"
+            }
+        }()
+        let tint: Color = {
+            switch item.kind {
+            case .conflict: return DS.Palette.danger
+            case .travel, .weather: return DS.Palette.warning
+            case .prep: return DS.Palette.Feature.calendar
+            case .recovery: return DS.Palette.success
+            }
+        }()
+        return HStack(spacing: DS.Space.m) {
+            IconTile(systemImage: icon, tint: tint, style: .soft, size: DS.Row.glyphTile)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                if !item.detail.isEmpty {
+                    Text(item.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(DS.Space.m)
+        .accessibilityIdentifier("briefing.watchOut.\(item.id)")
+    }
+
+    private func openBriefingAction(_ item: MorningBriefingActionItem) {
+        switch item.kind {
+        case .email, .draft:
+            #if !BANANA_PUBLIC
+            #if os(macOS)
+            MacNavigator.shared.section = .mail
+            #else
+            ShellNavigation.shared.state.tab = .mail
+            #endif
+            if let account = item.targetAccount, let thread = item.targetThreadID {
+                let id = MailConversationID(account: account.lowercased(), thread: thread)
+                MailApplication.shared.pendingPushOpen = .init(conversation: id, messageID: nil)
+                Task {
+                    if let session = await MailApplication.shared.readySession() {
+                        MailApplication.shared.pendingPushOpen = nil
+                        session.openFromPush(id, hintMessageID: nil)
+                    }
+                }
+            }
+            dismiss()
+            #endif
+        case .whatsapp:
+            #if os(macOS)
+            MacNavigator.shared.section = .mail
+            #else
+            ShellNavigation.shared.state.tab = .mail
+            #endif
+            dismiss()
+        case .calendar, .task:
+            #if os(macOS)
+            MacNavigator.shared.section = .plan
+            #else
+            ShellNavigation.shared.state.tab = .plan
+            #endif
+            dismiss()
+        }
+    }
+
+    #if BANANA_AI
+    private func openAssistant(prompt: String?) {
+        dismiss()
+        PageChrome.shared.showAssistant = true
+        if let prompt, !prompt.isEmpty {
+            Task { @MainActor in
+                _ = await AssistantStore.shared.send(prompt)
+            }
+        }
+    }
+    #endif
 
     #if BANANA_MODULE_WORKOUTS
     private var cards: [AnyView] {
@@ -297,6 +556,7 @@ struct MorningBriefingView: View {
     #endif
 
     private var hasRichBriefingContent: Bool {
+        if activeBriefing != nil { return true }
         #if BANANA_MODULE_WORKOUTS
         if modules.includes(.workouts), !cards.isEmpty || !(previewSleep ?? sleepWeek).isEmpty || (previewWorkout ?? yesterdaysWorkout) != nil {
             return true

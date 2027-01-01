@@ -62,6 +62,7 @@ extension SyncAdapters {
             BookingTypeAdapter.adapter(stores.bookingTypes),
             WhereaboutsAdapter.adapter(WhereaboutsStore.shared),
             AssistantConversationAdapter.adapter(assistantSyncSource),
+            MorningBriefingAdapter.adapter(morningBriefingSyncSource),
             MessagingSyncAdapter.adapter(messagingSyncSource),
             DesktopPeerSyncAdapter.adapter(desktopPeerSyncSource),
         ]
@@ -78,6 +79,26 @@ extension SyncAdapters {
         emptyAssistantSyncSource
         #endif
     }
+
+    private static var morningBriefingSyncSource: MorningBriefingSyncSource {
+        #if BANANA_AI
+        MorningBriefingStore.shared
+        #else
+        emptyMorningBriefingSyncSource
+        #endif
+    }
+
+    #if !BANANA_AI
+    @MainActor
+    private final class EmptyMorningBriefingSyncSource: MorningBriefingSyncSource {
+        func syncSnapshotBriefings() -> [String: MorningBriefingSnapshot] { [:] }
+        func syncBriefingSeedClock(for dayKey: String) -> Date? { nil }
+        func adoptSyncedBriefingsFromCloud(_ incoming: [MorningBriefingSnapshot]) -> [String: SyncApplied] { [:] }
+        func removeSyncedBriefingsFromCloud(_ ids: [String]) {}
+    }
+
+    private static let emptyMorningBriefingSyncSource = EmptyMorningBriefingSyncSource()
+    #endif
 
     #if !BANANA_AI
     @MainActor

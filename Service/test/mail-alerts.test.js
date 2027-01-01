@@ -172,7 +172,11 @@ test("new email sends alert only to mailAlerts devices, stores zero plaintext, a
   assert.equal(alerts[0].payload.aps.alert.subtitle, "Confidential Quarter Three Targets");
 
   const silent = sent.filter((p) => p.payload.b?.k === "mail");
-  assert.deepEqual(silent.map((p) => p.token).sort(), [pushToken(1), pushToken(2)].sort());
+  assert.deepEqual(
+    silent.map((p) => p.token).sort(),
+    [pushToken(2)],
+    "alerted devices already received content-available on mail-alert; silent mail push goes only to non-alerted devices",
+  );
 
   const metaRows = t.s.mailboxes.get("sub-noor") ? JSON.stringify(
     await t.s.db.all("SELECT * FROM mail_mailboxes"),

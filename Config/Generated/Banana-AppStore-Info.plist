@@ -5,6 +5,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.boris.banana.calendar.refresh</string>
+		<string>com.boris.banana.mail.refresh</string>
 	</array>
 	<key>BananaCloudContainer</key>
 	<string>$(BANANA_ICLOUD_CONTAINER)</string>

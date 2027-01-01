@@ -8,6 +8,7 @@
 		<string>com.boris.banana.feeds.overnight</string>
 		<string>com.boris.banana.transcribe.*</string>
 		<string>com.boris.banana.calendar.refresh</string>
+		<string>com.boris.banana.mail.refresh</string>
 		<string>com.boris.banana.meals.scan</string>
 		<string>com.boris.banana.meals.estimate.*</string>
 		<string>com.boris.banana.meals.catchup</string>

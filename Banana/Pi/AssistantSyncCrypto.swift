@@ -156,6 +156,46 @@ final class AssistantSyncCrypto: Sendable {
         )
     }
 
+    enum BriefingOpenResult: Equatable {
+        case ok(MorningBriefingSnapshot)
+        case missingKey
+        case invalid
+    }
+
+    func sealBriefing(_ briefing: MorningBriefingSnapshot) -> AssistantSyncEnvelope? {
+        guard !briefing.dayKey.isEmpty else { return nil }
+        return SyncEnvelopeCodec.seal(
+            briefing,
+            using: store,
+            updatedAt: Int64(briefing.updatedAt.rounded())
+        ) { keyID in
+            Self.briefingAAD(recordID: briefing.dayKey, keyID: keyID)
+        }
+    }
+
+    func openBriefing(_ envelope: AssistantSyncEnvelope, recordID: String) -> BriefingOpenResult {
+        guard !recordID.isEmpty else { return .invalid }
+        switch SyncEnvelopeCodec.open(
+            MorningBriefingSnapshot.self,
+            envelope: envelope,
+            using: store,
+            associatedData: { keyID in
+                Self.briefingAAD(recordID: recordID, keyID: keyID)
+            },
+            validate: { decoded in
+                decoded.dayKey == recordID
+            }
+        ) {
+        case .ok(let decoded): return .ok(decoded)
+        case .missingKey: return .missingKey
+        case .invalid: return .invalid
+        }
+    }
+
+    private static func briefingAAD(recordID: String, keyID: String) -> Data {
+        Data("banana.assistant.morningBriefing.v1:\(recordID):\(keyID)".utf8)
+    }
+
     private static func aad(recordID: String, keyID: String) -> Data {
         Data("banana.assistant.conversation.v1:\(recordID):\(keyID)".utf8)
     }

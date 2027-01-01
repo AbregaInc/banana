@@ -32,13 +32,32 @@ enum CalendarWriteBackRefresh {
     }
 
     private static func run(_ task: BGAppRefreshTask) async {
-        var expired = false
-        task.expirationHandler = { expired = true }
-
         schedule()
+        let mailTask: Task<Bool, Never>?
+        #if !BANANA_PUBLIC
+        MailBackgroundRefresh.schedule()
+        if ModuleStore.shared.includes(.email), MailPushWake.mailWasOpened {
+            DatabaseSuspensionGuard.shared.beginBackgroundWork()
+            mailTask = Task { @MainActor in
+                defer { DatabaseSuspensionGuard.shared.endBackgroundWork() }
+                return await MailPushWake.catchUp(budget: .seconds(12))
+            }
+        } else {
+            mailTask = nil
+        }
+        #else
+        mailTask = nil
+        #endif
+
+        var expired = false
+        task.expirationHandler = {
+            expired = true
+            mailTask?.cancel()
+        }
 
         let finished = await look(reason: "background task") { expired }
-        task.setTaskCompleted(success: finished)
+        _ = await mailTask?.value
+        task.setTaskCompleted(success: finished && !expired)
     }
 
     private static var looking = false

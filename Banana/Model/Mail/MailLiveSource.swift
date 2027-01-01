@@ -945,6 +945,32 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         )
     }
 
+    func briefingUnreadThreads(limit: Int = 10) async -> [(account: String, thread: String, sender: String, subject: String, snippet: String)] {
+        let accounts = readAccounts
+        guard !accounts.isEmpty else { return [] }
+        let req = AssistantMailQuery.ListRequest(
+            mailbox: .inbox,
+            query: nil,
+            sender: nil,
+            period: nil,
+            unread: true,
+            hasAttachment: nil,
+            label: nil,
+            limit: max(1, min(limit, 15)),
+            before: nil
+        )
+        guard let result = try? await matchingThreads(req, accounts: accounts) else { return [] }
+        return result.rows.map { row in
+            (
+                account: row.account,
+                thread: row.thread,
+                sender: Self.displayPerson(for: row, mailbox: .inbox),
+                subject: String(row.subject.prefix(160)),
+                snippet: String(row.snippet.prefix(200))
+            )
+        }
+    }
+
     struct AssistantThreadEvidence: Encodable {
         struct Message: Encodable {
             let sender: String
@@ -2451,7 +2477,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         guard let pull = cloudPull, cloudTask == nil, worksUnseen else { return }
         let token = UUID()
         cloudToken = token
-        cloudTask = Task(priority: .utility) { [weak self] in
+        cloudTask = Task(priority: active ? .userInitiated : .utility) { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 let step: MailCloudPull.Step
@@ -2715,7 +2741,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         await catchUpFromPush(budget: MailTuning.refreshCap)
     }
 
-    func catchUpFromPush(budget: Duration = .seconds(20), includeContent: Bool = true,
+    func catchUpFromPush(budget: Duration = .seconds(15), includeContent: Bool = true,
+                         includeArchiveFill: Bool = true,
                          account targetAccount: String? = nil,
                          thread targetThread: String? = nil,
                          message targetMessage: String? = nil) async -> Bool {
@@ -2724,6 +2751,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         var pull = await withTaskGroup(of: PushPull?.self) { group in
             group.addTask { @MainActor in
                 await self.pullFromPush(sync, until: deadline, includeContent: includeContent,
+                                        includeArchiveFill: includeArchiveFill,
                                         targetAccount: targetAccount, targetThread: targetThread, targetMessage: targetMessage)
             }
             group.addTask {
@@ -2741,13 +2769,20 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         return pull.reached
     }
 
+    private enum PushFeedOutcome: Sendable {
+        case progress(String, GmailMailboxSync.Progress)
+        case busy(String)
+        case failed(String, Error)
+    }
+
     private func pullFromPush(_ sync: GmailMailboxSync, until deadline: ContinuousClock.Instant,
                               includeContent: Bool,
+                              includeArchiveFill: Bool = true,
                               targetAccount: String? = nil,
                               targetThread: String? = nil,
                               targetMessage: String? = nil) async -> PushPull {
         let normalizedTarget = targetAccount?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let fillArchive = includeContent && (normalizedTarget?.isEmpty ?? true)
+        let fillArchive = includeContent && includeArchiveFill && (normalizedTarget?.isEmpty ?? true)
         let work = PowerTrace.begin("mailPushPull")
         defer { PowerTrace.end(work) }
         pushCatchUp += 1
@@ -2756,7 +2791,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             pushCatchUp -= 1
             paceGauge.leaveWindow()
             publishAccounts()
-            if fillArchive && !Task.isCancelled { kickCloud() }
+            if active && !Task.isCancelled { kickCloud() }
         }
         var result = PushPull()
         if includeContent, let account = normalizedTarget, !account.isEmpty,
@@ -2778,30 +2813,52 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         } else {
             ordered = Array(rotated)
         }
-        for account in ordered {
-            guard !Task.isCancelled, ContinuousClock.now < deadline else { result.stop = .budget; return result }
-            guard (syncRetryAt[account.id] ?? .distantPast) <= clock.now else { continue }
-            lastPushAccount = account.id
-            do {
-                let progress = try await sync.pass(account: account.id, nowMS: Int64(clock.now.timeIntervalSince1970 * 1000))
-                pushFeedFailures[account.id] = nil
-                acceptSyncProgress(progress, account: account.id)
-                let finished = clock.now
-                lastSync[account.id] = finished
-                if (syncRetryAt[account.id] ?? .distantPast) <= finished {
-                    syncRetryAt[account.id] = nil
-                    failures.remove(account.id)
-                    syncHealth[account.id] = progress.hasMore ? .catchingUp : .live
+        let eligible = ordered.filter { (syncRetryAt[$0.id] ?? .distantPast) <= clock.now }
+        if !eligible.isEmpty && !Task.isCancelled && ContinuousClock.now < deadline {
+            lastPushAccount = eligible.last?.id
+            let nowMS = Int64(clock.now.timeIntervalSince1970 * 1000)
+            let outcomes = await withTaskGroup(of: PushFeedOutcome.self) { group in
+                for account in eligible {
+                    let accountID = account.id
+                    group.addTask {
+                        do {
+                            let progress = try await sync.pass(account: accountID, nowMS: nowMS)
+                            return .progress(accountID, progress)
+                        } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
+                            return .busy(accountID)
+                        } catch {
+                            return .failed(accountID, error)
+                        }
+                    }
                 }
-                result.reached = true
-                result.feeds += 1
-            } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
-                result.reached = true
-            } catch {
-                guard !Task.isCancelled else { result.stop = .budget; return result }
-                let attempts = min((pushFeedFailures[account.id] ?? 0) + 1, 7)
-                pushFeedFailures[account.id] = attempts
-                recordReadFailure(error, account: account.id, minimumDelay: min(300, 5 * pow(2, Double(attempts - 1))))
+                var collected: [PushFeedOutcome] = []
+                for await outcome in group {
+                    collected.append(outcome)
+                }
+                return collected
+            }
+            for outcome in outcomes {
+                switch outcome {
+                case .progress(let accountID, let progress):
+                    pushFeedFailures[accountID] = nil
+                    acceptSyncProgress(progress, account: accountID)
+                    let finished = clock.now
+                    lastSync[accountID] = finished
+                    if (syncRetryAt[accountID] ?? .distantPast) <= finished {
+                        syncRetryAt[accountID] = nil
+                        failures.remove(accountID)
+                        syncHealth[accountID] = progress.hasMore ? .catchingUp : .live
+                    }
+                    result.reached = true
+                    result.feeds += 1
+                case .busy:
+                    result.reached = true
+                case .failed(let accountID, let error):
+                    guard !Task.isCancelled else { result.stop = .budget; return result }
+                    let attempts = min((pushFeedFailures[accountID] ?? 0) + 1, 7)
+                    pushFeedFailures[accountID] = attempts
+                    recordReadFailure(error, account: accountID, minimumDelay: min(300, 5 * pow(2, Double(attempts - 1))))
+                }
             }
         }
         guard includeContent, let pull = cloudPull else { return result }

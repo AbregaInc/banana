@@ -316,6 +316,7 @@ targets:
           - com.boris.banana.feeds.overnight
           - com.boris.banana.transcribe.*
           - com.boris.banana.calendar.refresh
+          - com.boris.banana.mail.refresh
           - com.boris.banana.meals.scan
           - com.boris.banana.meals.estimate.*
           - com.boris.banana.meals.catchup
@@ -961,6 +962,8 @@ targets:
       - path: Banana/Model/Sync/Adapters/TranscriptAdapter.swift
       - path: Banana/Model/Sync/Adapters/VoiceNoteAdapter.swift
       - path: Banana/Model/Sync/Adapters/EverythingElseTypes.swift
+      - path: Banana/Model/MorningBriefingModel.swift
+      - path: Banana/Model/Sync/Adapters/MorningBriefingAdapter.swift
       - path: Banana/Model/Sync/Adapters/BookingTypeAdapter.swift
       - path: Banana/Model/Booking/BookingType.swift
       - path: Banana/Model/Booking/BookingHandle.swift
@@ -1370,6 +1373,7 @@ targetTemplates:
           - com.boris.banana.feeds.overnight
           - com.boris.banana.transcribe.*
           - com.boris.banana.calendar.refresh
+          - com.boris.banana.mail.refresh
           - com.boris.banana.meals.scan
           - com.boris.banana.meals.estimate.*
           - com.boris.banana.meals.catchup
