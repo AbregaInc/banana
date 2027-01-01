@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.1.0 (278)</title>
-      <description>Coalesced server-side silent mail pushes to a 3-minute window and stopped double-sending a silent `mail` push to devices that just received a high-priority `mail-alert`, preserving iOS background-push delivery budgets.</description>
+      <title>Banana Beta 1.1.0 (279)</title>
+      <description>Added `BananaNotificationService` (`UNNotificationServiceExtension`) backed by dedicated App Group containers and an isolated notification auth Keychain group so incoming `mail-alert` notifications fetch message payloads before you open Banana.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-278/Banana.dmg" length="425346788" type="application/octet-stream" sparkle:version="278" sparkle:shortVersionString="1.1.0" sparkle:edSignature="BYxbnZRCQBvOET/SI1hV+fBOXr+EDbgk6qDckhof7X+pmW1GEFLVEe/0JO71bQar21k3SkIL/+iRYIPhbKFODQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-279/Banana.dmg" length="425426685" type="application/octet-stream" sparkle:version="279" sparkle:shortVersionString="1.1.0" sparkle:edSignature="b4wFr3zLTVezkPsB2Phup9hfcxgYBKtgU+yxp3A3iGFnsiEdYB2tYH3ZL8Vjf1Qbjn4EiswlwoRmz4FAEyYfBw==" />
     </item>
   </channel>
 </rss>
