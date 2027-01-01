@@ -15,7 +15,7 @@ Both apps let someone book time with you. Choose Banana if you use Google Calend
 | What coworkers see | A personal appointment can appear as **Busy** on your work calendar, with travel time included. Its title, guests and meeting link stay on the original. | Show busy time only or choose which event details to copy. Filter events by title, color, RSVP or working hours. |
 | Creating and editing events | Create, move and edit Google events on iPhone, iPad and Mac. Set repeats and change the guest list. | Create, move and edit events in the unified calendar, including recurring meetings. |
 | In a browser | Sign in with a Google account you’ve linked to Banana. View your day or week and change which calendars appear or send alerts. [Open Banana on the web](https://app.bananatheapp.com/) | View and edit events, RSVP to invitations and see teammates’ availability. [OneCal’s web calendar](https://www.onecal.io/calendar-view) |
-| Native apps | iPhone, iPad and Apple silicon Mac. [App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022) · [Download the Mac DMG](https://bananatheapp.com/download/mac) | iOS, Android and macOS. |
+| Native apps | iPhone, iPad and Apple silicon Mac. [App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022) | iOS, Android and macOS. |
 | Email | Read, organize, and reply in Banana. Local AI can prepare overnight drafts on your Mac. | OneCal offers calendar sync, calendar views, and booking links. For ordinary email, use your existing inbox. |
 
 Banana publishes the code for its native apps (GPL-3.0-only) and its service (AGPL-3.0-only). You can inspect how Banana handles a calendar connection. [Banana’s source and licenses](https://github.com/AbregaInc/banana/blob/main/LICENSING.md)

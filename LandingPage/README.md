@@ -48,9 +48,9 @@ The site builder uses the current icon master and retains the calendar-scene soc
 `store.json`'s `appStoreUrl` is the switch. Empty, the pages offer the direct Mac download and the
 iPhone and iPad TestFlight beta. Set it to the address App Store Connect gives the published app
 (`https://apps.apple.com/app/…/id…`), run `uv run --locked LandingPage/build_content.py` and
-`check_site.py`: the App Store becomes the first button in the header, hero and footer, structured
-data and Support and About follow, and the Mac download and the beta stay. `store_links.py` holds
-the copy for both states.
+`check_site.py`. All public install links and structured data then point to the App Store.
+TestFlight stays separate. Existing direct Mac installations keep the signed updater and download
+endpoint. `store_links.py` holds the copy for both states.
 
 The Calendar, Email, and Assistant images use native captures from
 `AppStore/Generated/email-launch/raw/`. The homepage iPad Day view is captured separately

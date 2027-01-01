@@ -2,7 +2,7 @@
 
 Banana drafts replies on your Mac and helps you find time across your calendars.
 
-[![Download on the App Store](https://bananatheapp.com/assets/img/download-on-the-app-store.svg)](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)[Download for Mac](https://bananatheapp.com/download/mac)
+[![Download on the App Store](https://bananatheapp.com/assets/img/download-on-the-app-store.svg)](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)
 
 [Join TestFlight beta](https://testflight.apple.com/join/47yxmU8U)
 
@@ -114,7 +114,7 @@ Guest in Los Angeles · Host in New York
 
 ### Which email accounts can I use?
 
-Connect Gmail or a Google Workspace account with Gmail enabled. Overnight reply drafts run on your Mac. [Email setup and help](https://bananatheapp.com/support#email).
+Banana 1.1 includes Email on iPhone, iPad and Mac. Connect Gmail or a Google Workspace account with Gmail enabled. Overnight reply drafts run on your Mac. [Email setup and help](https://bananatheapp.com/support#email).
 
 
 
@@ -146,7 +146,7 @@ Google Calendar, with as many Google accounts as you use. Calendars that live on
 
 For local weather and travel times. Forecasts come from Apple Weather and travel times from Apple Maps.
 
-[App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)[Download for Mac](https://bananatheapp.com/download/mac)
+[App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)
 
 [Join TestFlight beta](https://testflight.apple.com/join/47yxmU8U)
 

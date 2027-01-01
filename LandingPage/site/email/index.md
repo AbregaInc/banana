@@ -2,7 +2,7 @@
 
 Read, organize, and reply in Banana. Turn on overnight drafts and wake up to replies you can review on your Mac.
 
-[![Download on the App Store](https://bananatheapp.com/assets/img/download-on-the-app-store.svg)](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)[Download for Mac](https://bananatheapp.com/download/mac)
+[![Download on the App Store](https://bananatheapp.com/assets/img/download-on-the-app-store.svg)](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)
 
 [Join TestFlight beta](https://testflight.apple.com/join/47yxmU8U)
 
@@ -24,7 +24,7 @@ Start a new message, reply in the original thread, or forward a conversation. Dr
 
 ## Draft on your Mac
 
-Turn on **Prepare reply drafts overnight** for a connected account. While Banana is running on your Mac, the local model can prepare replies overnight. You decide what gets sent.
+On your Mac, open **Settings › Mail** and turn on **Prepare reply drafts overnight**. While Banana is running on your Mac, the local model can prepare replies overnight. You decide what gets sent.
 
 [How local AI works](https://bananatheapp.com/local-ai/index.md) · [Email setup](https://bananatheapp.com/support#email)
 
@@ -44,7 +44,7 @@ Check your [calendars](https://bananatheapp.com/calendar/index.md) before confir
 
 ## Connect the account you want to use
 
-Email works with Gmail and Google Workspace accounts with Gmail enabled. Connect the account and review the Google permissions. You can disconnect the account in Settings. The [Privacy Policy](https://bananatheapp.com/privacy.md) explains which data Banana’s service handles for sync.
+Banana 1.1 includes Email on iPhone, iPad and Mac. In **Settings › Accounts & calendars**, connect Gmail or a Google Workspace account with Gmail enabled. Allow Gmail access to read and send messages. Contacts permission is optional. The [Privacy Policy](https://bananatheapp.com/privacy.md) explains which data Banana’s service handles for sync.
 
 ## Compare AI email apps
 
