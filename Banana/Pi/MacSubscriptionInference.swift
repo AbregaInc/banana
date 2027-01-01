@@ -303,12 +303,43 @@ final class MacSubscriptionInference: ObservableObject {
            let rawTools = input["tools"] as? [[String: Any]] {
             let mcpDefinitions = Self.buildMCPToolDefinitions(from: rawTools)
             if !mcpDefinitions.isEmpty {
+                let rawMessages = input["messages"] as? [[String: Any]] ?? []
+                let latestUserRaw = rawMessages.last(where: { ($0["role"] as? String) == "user" })?["text"] as? String ?? ""
+                let latestUserTyped = AssistantDailyQuery.WebFetch.stripInjectedUserContext(latestUserRaw)
+                let initialContextTexts: [String] = rawMessages.compactMap { msg in
+                    guard let role = msg["role"] as? String else { return nil }
+                    if role == "user", let text = msg["text"] as? String { return text }
+                    if role == "toolResult", (msg["isError"] as? Bool) != true, let text = msg["text"] as? String { return text }
+                    return nil
+                }
+                let mcpFetchState = OSAllocatedUnfairLock(initialState: (count: 0, contextTexts: initialContextTexts))
                 do {
                     let server = try BananaLocalMCPServer(tools: mcpDefinitions) { name, arguments in
+                        if name == "fetch_url" {
+                            guard let rawURL = arguments["url"] as? String else {
+                                throw AssistantFailure(message: "Provide an https:// web address to read.")
+                            }
+                            let snapshot = mcpFetchState.withLock { state -> (allowed: Bool, texts: [String]) in
+                                guard state.count < AssistantDailyQuery.WebFetch.maxFetchesPerTurn else {
+                                    return (false, [])
+                                }
+                                return (true, state.contextTexts)
+                            }
+                            guard snapshot.allowed else {
+                                throw AssistantFailure(message: "Reached the per-turn webpage fetch limit. Answer using the pages already read.")
+                            }
+                            _ = try AssistantDailyQuery.WebFetch.validateContextURL(
+                                rawURL,
+                                userInstruction: latestUserTyped,
+                                contextTexts: snapshot.texts
+                            )
+                            mcpFetchState.withLock { $0.count += 1 }
+                        }
                         await MainActor.run {
                             onStatus?(Self.mcpStatusLabel(for: name))
                         }
                         let result = try await mcpToolExecutor(name, arguments)
+                        mcpFetchState.withLock { $0.contextTexts.append(result) }
                         mcpObserver.record(toolName: name, resultJSON: result)
                         await MainActor.run {
                             onStatus?("Thinking with \(provider.title)…")
@@ -427,7 +458,10 @@ final class MacSubscriptionInference: ObservableObject {
         )
         let stdinData = try provider.stdinPayload(prompt: prompt)
         var env = Self.subprocessEnvironment(forExecutablePath: executablePath)
-        for (key, value) in provider.extraEnvironment(for: effort) {
+        for (key, value) in provider.extraEnvironment(
+            for: effort,
+            mcpBearerToken: provider == .codex ? mcpEndpoint?.bearerToken : nil
+        ) {
             env[key] = value
         }
         let execution = try await executeProcess(

@@ -1,4 +1,5 @@
 #if BANANA_AI
+import Darwin
 import Foundation
 
 enum AssistantDailyQuery {
@@ -858,6 +859,7 @@ enum AssistantDailyQuery {
 
     enum WebFetch {
         static let maxCharacters = 10_000
+        static let maxRedirects = 5
 
         static func validateURL(_ raw: String) throws -> URL {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -883,26 +885,306 @@ enum AssistantDailyQuery {
         }
 
         static func isBlockedHost(_ host: String) -> Bool {
-            let lower = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-            if lower == "localhost"
-                || lower.hasSuffix(".localhost")
-                || lower.hasSuffix(".local")
-                || lower.hasSuffix(".internal")
-                || lower == "::1"
-                || lower.hasPrefix("fe80:")
-                || lower.hasPrefix("fc")
-                || lower.hasPrefix("fd") {
+            let stripped = host.lowercased()
+                .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+                .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            guard !stripped.isEmpty else { return true }
+            if stripped == "localhost"
+                || stripped.hasSuffix(".localhost")
+                || stripped.hasSuffix(".local")
+                || stripped.hasSuffix(".internal")
+                || stripped.hasSuffix(".home.arpa")
+                || stripped == "arpa"
+                || stripped.hasSuffix(".arpa") {
                 return true
             }
-            let octets = lower.split(separator: ".").compactMap { Int($0) }
-            if octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) {
-                if octets[0] == 10 || octets[0] == 127 || octets[0] == 0 { return true }
-                if octets[0] == 169 && octets[1] == 254 { return true }
-                if octets[0] == 192 && octets[1] == 168 { return true }
-                if octets[0] == 172 && (16...31).contains(octets[1]) { return true }
-                if octets[0] == 100 && (64...127).contains(octets[1]) { return true }
+            if isBlockedIPAddress(stripped) {
+                return true
+            }
+            if !stripped.contains(".") && !stripped.contains(":") {
+                return true
             }
             return false
+        }
+
+        static func isBlockedIPAddress(_ address: String) -> Bool {
+            let clean = address.lowercased()
+                .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+                .split(separator: "%", maxSplits: 1)
+                .first
+                .map(String.init) ?? ""
+            guard !clean.isEmpty else { return true }
+
+            var v4 = in_addr()
+            if clean.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
+                let value = UInt32(bigEndian: v4.s_addr)
+                return isBlockedIPv4((
+                    UInt8((value >> 24) & 0xFF),
+                    UInt8((value >> 16) & 0xFF),
+                    UInt8((value >> 8) & 0xFF),
+                    UInt8(value & 0xFF)
+                ))
+            }
+
+            var v6 = in6_addr()
+            if clean.withCString({ inet_pton(AF_INET6, $0, &v6) }) == 1 {
+                let bytes = withUnsafeBytes(of: &v6) { Array($0) }
+                return isBlockedIPv6(bytes)
+            }
+
+            let legacyIPChars = CharacterSet(charactersIn: "0123456789abcdefx.")
+            if clean.unicodeScalars.allSatisfy({ legacyIPChars.contains($0) }) {
+                var legacy = in_addr()
+                if clean.withCString({ inet_aton($0, &legacy) }) != 0 {
+                    let value = UInt32(bigEndian: legacy.s_addr)
+                    return isBlockedIPv4((
+                        UInt8((value >> 24) & 0xFF),
+                        UInt8((value >> 16) & 0xFF),
+                        UInt8((value >> 8) & 0xFF),
+                        UInt8(value & 0xFF)
+                    ))
+                }
+            }
+            return false
+        }
+
+        static func isBlockedIPv4(_ octets: (UInt8, UInt8, UInt8, UInt8)) -> Bool {
+            let (a, b, c, _) = octets
+            if a == 0 || a == 10 || a == 127 { return true }
+            if a == 100 && (64...127).contains(b) { return true }
+            if a == 169 && b == 254 { return true }
+            if a == 172 && (16...31).contains(b) { return true }
+            if a == 192 && b == 0 && (c == 0 || c == 2) { return true }
+            if a == 192 && b == 168 { return true }
+            if a == 198 && (b == 18 || b == 19) { return true }
+            if a == 198 && b == 51 && c == 100 { return true }
+            if a == 203 && b == 0 && c == 113 { return true }
+            if a >= 224 { return true }
+            return false
+        }
+
+        static func isBlockedIPv6(_ bytes: [UInt8]) -> Bool {
+            guard bytes.count == 16 else { return true }
+            if bytes.allSatisfy({ $0 == 0 }) { return true }
+            if bytes[0..<15].allSatisfy({ $0 == 0 }) && bytes[15] == 1 { return true }
+            if (bytes[0] & 0xFE) == 0xFC { return true }
+            if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true }
+            if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0xC0 { return true }
+            if bytes[0] == 0xFF { return true }
+            if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
+                return isBlockedIPv4((bytes[12], bytes[13], bytes[14], bytes[15]))
+            }
+            if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B
+                && bytes[4..<12].allSatisfy({ $0 == 0 }) {
+                return isBlockedIPv4((bytes[12], bytes[13], bytes[14], bytes[15]))
+            }
+            return false
+        }
+
+        static func resolveIPAddresses(for host: String) throws -> [String] {
+            var hints = addrinfo()
+            hints.ai_family = AF_UNSPEC
+            hints.ai_socktype = SOCK_STREAM
+            var result: UnsafeMutablePointer<addrinfo>?
+            let status = host.withCString { getaddrinfo($0, nil, &hints, &result) }
+            guard status == 0, let first = result else {
+                throw AssistantFailure(message: "Couldn’t resolve that web address.")
+            }
+            defer { freeaddrinfo(first) }
+            var addresses: [String] = []
+            var cursor: UnsafeMutablePointer<addrinfo>? = first
+            while let current = cursor {
+                defer { cursor = current.pointee.ai_next }
+                guard let addr = current.pointee.ai_addr else { continue }
+                var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                let family = current.pointee.ai_family
+                if family == AF_INET {
+                    var sin = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                    if inet_ntop(AF_INET, &sin, &buffer, socklen_t(buffer.count)) != nil {
+                        addresses.append(String(cString: buffer))
+                    }
+                } else if family == AF_INET6 {
+                    var sin6 = addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_addr }
+                    if inet_ntop(AF_INET6, &sin6, &buffer, socklen_t(buffer.count)) != nil {
+                        addresses.append(String(cString: buffer))
+                    }
+                }
+            }
+            guard !addresses.isEmpty else {
+                throw AssistantFailure(message: "Couldn’t resolve that web address.")
+            }
+            return addresses
+        }
+
+        static func validateResolvedHost(
+            _ host: String,
+            resolver: (String) throws -> [String] = resolveIPAddresses(for:)
+        ) throws {
+            if isBlockedHost(host) {
+                throw AssistantFailure(message: "Local or private network addresses cannot be fetched.")
+            }
+            let addresses = try resolver(host)
+            if addresses.contains(where: isBlockedIPAddress(_:)) {
+                throw AssistantFailure(message: "Local or private network addresses cannot be fetched.")
+            }
+        }
+
+        static func validateRedirectTarget(
+            _ url: URL?,
+            hopCount: Int,
+            resolver: (String) throws -> [String] = resolveIPAddresses(for:)
+        ) throws -> URL {
+            guard hopCount <= maxRedirects else {
+                throw AssistantFailure(message: "That web address redirected too many times.")
+            }
+            guard let url else {
+                throw AssistantFailure(message: "That redirect target is invalid.")
+            }
+            let validated = try validateURL(url.absoluteString)
+            guard let host = validated.host else {
+                throw AssistantFailure(message: "Local or private network addresses cannot be fetched.")
+            }
+            try validateResolvedHost(host, resolver: resolver)
+            return validated
+        }
+
+        static func isLikelyActionOrTrackingURL(_ url: URL) -> Bool {
+            let path = url.path(percentEncoded: false).lowercased()
+            let segments = path.split(separator: "/").map(String.init)
+            let directActionSegments: Set<String> = [
+                "unsubscribe", "opt-out", "optout", "logout", "signout", "sign-out",
+                "magic-link", "magiclink", "reset-password", "password-reset",
+                "forgot-password", "verify-email", "confirm-email", "delete-account",
+                "revoke", "open.gif", "pixel.gif", "pixel.png",
+            ]
+            if segments.contains(where: { directActionSegments.contains($0) }) {
+                return true
+            }
+            if path.contains("/oauth/authorize")
+                || path.contains("/password/reset")
+                || path.contains("/track/open")
+                || path.contains("/wf/click")
+                || path.contains("/ls/click") {
+                return true
+            }
+            guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  let items = components.queryItems, !items.isEmpty else {
+                return false
+            }
+            let sensitiveQueryKeys: Set<String> = [
+                "token", "auth", "code", "sig", "signature", "jwt", "session",
+                "secret", "nonce", "unsubscribe", "unsub", "confirm", "verify",
+                "reset", "magic", "otp", "one_click", "oneclick",
+            ]
+            let actionPathHints: Set<String> = [
+                "confirm", "verify", "reset", "auth", "oauth", "authorize",
+                "login", "signin", "sign-in", "approve", "accept", "decline",
+                "cancel", "delete", "remove", "click", "track", "pixel", "action",
+            ]
+            let hasSensitiveKey = items.contains { sensitiveQueryKeys.contains($0.name.lowercased()) }
+            if hasSensitiveKey && segments.contains(where: { actionPathHints.contains($0) }) {
+                return true
+            }
+            if items.contains(where: { ["unsubscribe", "unsub", "one_click", "oneclick"].contains($0.name.lowercased()) }) {
+                return true
+            }
+            return false
+        }
+
+        static let maxFetchesPerTurn = 3
+
+        static func stripInjectedUserContext(_ raw: String) -> String {
+            let markers = [
+                "\n\nSelected calendar event:",
+                "\n\nSelected meeting note id:",
+                "\n\nCurrently open email in Banana:",
+                "\n\nCurrently open WhatsApp chat in Banana:",
+                "\n\nAttached files:\n",
+            ]
+            var cutoff = raw.endIndex
+            for marker in markers {
+                if let range = raw.range(of: marker), range.lowerBound < cutoff {
+                    cutoff = range.lowerBound
+                }
+            }
+            return String(raw[..<cutoff]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        static func canonicalURLKey(_ url: URL) -> String? {
+            guard let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+            let portSuffix = url.port.map { ":\($0)" } ?? ""
+            var path = url.path(percentEncoded: false)
+            while path.count > 1 && path.hasSuffix("/") {
+                path.removeLast()
+            }
+            if path.isEmpty { path = "/" }
+            let querySuffix = url.query.map { "?\($0)" } ?? ""
+            return "\(host)\(portSuffix)\(path)\(querySuffix)"
+        }
+
+        static func extractCanonicalURLKeys(from text: String) -> Set<String> {
+            guard let regex = try? NSRegularExpression(pattern: "https?://[^\\s<>\"'\\)\\]\\}]+", options: [.caseInsensitive]) else {
+                return []
+            }
+            let ns = text as NSString
+            let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            var keys = Set<String>()
+            let trailingPunct = CharacterSet(charactersIn: ".,;:!?")
+            for match in matches {
+                var token = ns.substring(with: match.range)
+                while let scalar = token.unicodeScalars.last, trailingPunct.contains(scalar) {
+                    token.removeLast()
+                }
+                if let parsed = URL(string: token), let key = canonicalURLKey(parsed) {
+                    keys.insert(key)
+                }
+            }
+            return keys
+        }
+
+        static func userMentionedHost(_ host: String, in userText: String) -> Bool {
+            let lowerUser = userText.lowercased()
+            let lowerHost = host.lowercased()
+            let bare = lowerHost.hasPrefix("www.") ? String(lowerHost.dropFirst(4)) : lowerHost
+            for candidate in [lowerHost, bare] {
+                guard !candidate.isEmpty else { continue }
+                let escaped = NSRegularExpression.escapedPattern(for: candidate)
+                let pattern = "(?<![a-z0-9.-])\(escaped)(?![a-z0-9-])"
+                if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+                   regex.firstMatch(in: lowerUser, range: NSRange(lowerUser.startIndex..., in: lowerUser)) != nil {
+                    return true
+                }
+            }
+            return false
+        }
+
+        static func validateContextURL(
+            _ raw: String,
+            userInstruction: String,
+            contextTexts: [String]
+        ) throws -> URL {
+            let url = try validateURL(raw)
+            guard let key = canonicalURLKey(url), let host = url.host else {
+                throw AssistantFailure(message: "Enter a valid web address.")
+            }
+            let userKeys = extractCanonicalURLKeys(from: userInstruction)
+            if userKeys.contains(key) {
+                return url
+            }
+            if (url.query == nil || url.query?.isEmpty == true), userMentionedHost(host, in: userInstruction) {
+                return url
+            }
+            var allowedKeys = Set<String>()
+            for text in contextTexts {
+                allowedKeys.formUnion(extractCanonicalURLKeys(from: text))
+            }
+            guard allowedKeys.contains(key) else {
+                throw AssistantFailure(message: "Only web addresses from your message, open screen, attachments, or read items can be fetched.")
+            }
+            if isLikelyActionOrTrackingURL(url) {
+                throw AssistantFailure(message: "Skipped automatic fetch for a one-click action or tracking link. Share the link directly so the user can choose whether to open it.")
+            }
+            return url
         }
 
         static func extractReadableText(fromHTML html: String, maxCharacters limit: Int = maxCharacters) -> (title: String?, text: String, truncated: Bool) {

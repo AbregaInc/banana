@@ -709,7 +709,18 @@ struct AssistantWorkspaceView: View {
     }
 
     private func recipientField(_ title: String, text: Binding<String>) -> some View {
-        mailDraftField(title, text: text)
+        LabeledContent {
+            TextField(title, text: text, axis: .vertical)
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .foregroundStyle(.primary)
+                .lineLimit(1...4)
+        } label: {
+            Text(title).foregroundStyle(.secondary)
+        }
+        .font(.body)
+        .padding(.horizontal, DS.Space.m)
+        .padding(.vertical, DS.Space.s)
             #if os(iOS)
             .keyboardType(.emailAddress)
             .textInputAutocapitalization(.never)
@@ -775,6 +786,21 @@ struct AssistantWorkspaceView: View {
                     RoundedRectangle(cornerRadius: DS.Radius.control)
                         .strokeBorder(DS.Palette.separator)
                         .allowsHitTesting(false)
+                }
+                if let added = action.mailAddedRecipients, !added.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Added recipient")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.14), in: Capsule())
+                        Text(added.joined(separator: ", "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityIdentifier("assistant.workspace.mailDraft.addedRecipients")
                 }
                 draftEditor("Message body", text: draftBinding(\.mailBodyText))
                     .accessibilityIdentifier("assistant.workspace.mailDraft.body")
@@ -908,6 +934,15 @@ struct AssistantWorkspaceView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.primary.opacity(0.07), in: Capsule())
+                    }
+                    if action.whatsAppIsNewRecipient == true {
+                        Text("New recipient")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.14), in: Capsule())
+                            .accessibilityIdentifier("assistant.workspace.whatsAppDraft.newRecipient")
                     }
                 }
                 draftEditor("WhatsApp message", text: draftBinding(\.whatsAppBodyText))

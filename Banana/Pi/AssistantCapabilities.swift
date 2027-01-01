@@ -1,6 +1,7 @@
 #if BANANA_AI
 import Contacts
 import Foundation
+import os
 
 @MainActor
 enum AssistantCapabilities {
@@ -1903,29 +1904,84 @@ enum AssistantCapabilities {
     }
     #endif
 
+    private final class WebFetchRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        private let state = OSAllocatedUnfairLock(initialState: (hops: 0, failure: nil as Error?))
+
+        var failure: Error? {
+            state.withLock { $0.failure }
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            let nextHop = state.withLock { s -> Int in
+                s.hops += 1
+                return s.hops
+            }
+            do {
+                _ = try AssistantDailyQuery.WebFetch.validateRedirectTarget(request.url, hopCount: nextHop)
+                completionHandler(request)
+            } catch {
+                state.withLock { s in
+                    if s.failure == nil { s.failure = error }
+                }
+                completionHandler(nil)
+                task.cancel()
+            }
+        }
+    }
+
     static func fetchURL(_ args: [String: Any]) async throws -> String {
         guard let raw = args["url"] as? String else {
             throw AssistantFailure(message: "Provide an https:// web address to read.")
         }
         let url = try AssistantDailyQuery.WebFetch.validateURL(raw)
+        if let host = url.host {
+            try await Task.detached(priority: .userInitiated) {
+                try AssistantDailyQuery.WebFetch.validateResolvedHost(host)
+            }.value
+        }
+        try Task.checkCancellation()
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 12
         config.timeoutIntervalForResource = 15
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
-        let session = URLSession(configuration: config)
+        let redirectGuard = WebFetchRedirectGuard()
+        let session = URLSession(configuration: config, delegate: redirectGuard, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
         var req = URLRequest(url: url, timeoutInterval: 12)
         req.setValue("BananaAssistant/1.0", forHTTPHeaderField: "User-Agent")
         req.setValue("text/html, text/plain, application/json;q=0.9", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: req)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            if let blocked = redirectGuard.failure {
+                throw blocked
+            }
+            throw error
+        }
+        if let blocked = redirectGuard.failure {
+            throw blocked
+        }
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else {
             throw AssistantFailure(message: "Couldn’t read a response from that webpage.")
         }
         if let finalURL = http.url, finalURL.absoluteString != url.absoluteString {
-            _ = try AssistantDailyQuery.WebFetch.validateURL(finalURL.absoluteString)
+            let checked = try AssistantDailyQuery.WebFetch.validateURL(finalURL.absoluteString)
+            if let finalHost = checked.host {
+                try await Task.detached(priority: .userInitiated) {
+                    try AssistantDailyQuery.WebFetch.validateResolvedHost(finalHost)
+                }.value
+            }
         }
         guard (200...299).contains(http.statusCode) else {
             if http.statusCode == 401 || http.statusCode == 403 {
@@ -2111,6 +2167,9 @@ enum AssistantCapabilities {
                         )
                     }
                     let isRecurring = !(event.recurrence ?? []).isEmpty || event.recurringEventId != nil
+                    let isOrganizedBySelf = event.organizer == nil
+                        || event.organizer?.selfOrganizer == true
+                        || PersonalContextStore.normalizeAccount(event.organizer?.email ?? "") == normalized
                     inputs.append(PersonalContextEventInput(
                         title: event.summary ?? "",
                         calendarTitle: cal.title,
@@ -2119,7 +2178,8 @@ enum AssistantCapabilities {
                         isAllDay: isAllDay,
                         isRecurring: isRecurring,
                         recurrenceHint: event.recurrence?.first,
-                        attendees: attendees
+                        attendees: attendees,
+                        isOrganizedBySelf: isOrganizedBySelf
                     ))
                 }
             }

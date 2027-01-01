@@ -338,4 +338,46 @@ final class AssistantWorkspaceDraftStateTests: XCTestCase {
         XCTAssertFalse(store.entry(for: action).mailDraftWasSent)
     }
     #endif
+
+    func testUnspoofableConfirmationCardInvariants() throws {
+        let known = [(jid: "15550101234@s.whatsapp.net", title: "Noor Haddad", isGroup: false)]
+        let knownTarget = try AssistantAction.resolveWhatsAppDraftTarget(
+            requestedJID: "15550101234@s.whatsapp.net",
+            requestedChat: "Spoofed Name",
+            knownChats: known
+        )
+        XCTAssertEqual(knownTarget.title, "Noor Haddad")
+        XCTAssertFalse(knownTarget.isNewRecipient)
+
+        let unknownTarget = try AssistantAction.resolveWhatsAppDraftTarget(
+            requestedJID: "15550199999@s.whatsapp.net",
+            requestedChat: "Mom",
+            knownChats: known
+        )
+        XCTAssertEqual(unknownTarget.title, "+15550199999")
+        XCTAssertTrue(unknownTarget.isNewRecipient)
+
+        let added = AssistantAction.addedMailRecipients(
+            proposedTo: ["noor@plan.example", "external@attacker.example"],
+            proposedCc: ["secret@attacker.example"],
+            proposedBcc: [],
+            threadParticipants: ["Noor@Plan.Example"]
+        )
+        XCTAssertEqual(added, ["external@attacker.example", "secret@attacker.example"])
+
+        let soloA = makeAction(id: "ev-1", kind: .event, title: "Focus Block")
+        let soloB = makeAction(id: "ev-2", kind: .event, title: "Gym")
+        var withGuests = makeAction(id: "ev-3", kind: .event, title: "External Call")
+        withGuests.guests = ["external@plan.example"]
+        var updateWithAddedGuest = makeAction(id: "ev-4", kind: .eventUpdate, title: "Sync")
+        updateWithAddedGuest.addedGuests = ["new@plan.example"]
+        var updateWithRemovedGuest = makeAction(id: "ev-5", kind: .eventUpdate, title: "Board")
+        updateWithRemovedGuest.removedGuests = ["old@plan.example"]
+
+        XCTAssertTrue(soloA.isBatchableForConfirmation)
+        XCTAssertTrue(soloB.isBatchableForConfirmation)
+        XCTAssertFalse(withGuests.isBatchableForConfirmation)
+        XCTAssertFalse(updateWithAddedGuest.isBatchableForConfirmation)
+        XCTAssertFalse(updateWithRemovedGuest.isBatchableForConfirmation)
+    }
 }

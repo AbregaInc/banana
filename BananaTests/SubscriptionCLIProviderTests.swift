@@ -500,7 +500,17 @@ final class SubscriptionCLIProviderTests: XCTestCase {
             mcpBearerToken: "tok-123"
         )
         XCTAssertTrue(codexMCP.contains("mcp_servers.banana.url=\"http://127.0.0.1:51234/mcp\""))
-        XCTAssertTrue(codexMCP.contains("mcp_servers.banana.http_headers.Authorization=\"Bearer tok-123\""))
+        XCTAssertTrue(codexMCP.contains("mcp_servers.banana.bearer_token_env_var=\"\(SubscriptionCLIProvider.codexMCPBearerTokenEnvVar)\""))
+        XCTAssertFalse(codexMCP.joined(separator: " ").contains("tok-123"))
+
+        let codexEnv = SubscriptionCLIProvider.codex.extraEnvironment(for: .off, mcpBearerToken: "tok-123")
+        XCTAssertEqual(codexEnv[SubscriptionCLIProvider.codexMCPBearerTokenEnvVar], "tok-123")
+
+        XCTAssertFalse(SubscriptionCLIProvider.allowedReadOnlyMCPToolNames.contains("save_personal_preference"))
+        XCTAssertFalse(SubscriptionCLIProvider.allowedReadOnlyMCPToolNames.contains("control_podcast"))
+        XCTAssertFalse(SubscriptionCLIProvider.allowedReadOnlyMCPToolNames.contains("prepare_mail_draft"))
+        XCTAssertFalse(SubscriptionCLIProvider.allowedReadOnlyMCPToolNames.contains("prepare_whatsapp_reply"))
+        XCTAssertTrue(SubscriptionCLIProvider.allowedReadOnlyMCPToolNames.contains("read_mail_thread"))
 
         let mcpInvocation = try SubscriptionCLIProvider.prepareInvocation(
             from: [

@@ -20,47 +20,27 @@ final class BananaLocalMCPServer: @unchecked Sendable {
 
     private let tools: [ToolDefinition]
     private let executor: ToolExecutor
+    private let maxToolCalls: Int
     private let bearerToken: String
     private let sessionID = UUID().uuidString
     private let queue = DispatchQueue(label: "com.boris.banana.local-mcp", qos: .userInitiated)
     private let listener: NWListener
     private let stopped = OSAllocatedUnfairLock(initialState: false)
+    private let toolCallCount = OSAllocatedUnfairLock(initialState: 0)
 
-    static let allowedMCPToolNames: Set<String> = [
-        "list_calendar_events",
-        "find_free_time",
-        "check_calendar_interval",
-        "search_contacts",
-        "read_booking_link",
-        "read_personal_context",
-        "list_tasks",
-        "list_notes",
-        "read_note",
-        "read_mail_inbox",
-        "read_mail_thread",
-        "read_mail_attachments",
-        "read_whatsapp_chats",
-        "read_whatsapp_messages",
-        "read_taken",
-        "read_alarms",
-        "read_travel",
-        "read_morning_briefing",
-        "control_podcast",
-        "save_personal_preference",
-        "fetch_url",
-        "read_workouts",
-        "read_sleep_health",
-        "read_routines",
-        "read_weather",
-        "read_podcasts",
-        "read_podcast_transcript",
-        "read_nutrients",
-        "day_plan",
-        "run_sandbox",
-    ]
+    static let maxToolCallsPerSession = 25
 
-    init(tools: [ToolDefinition], executor: @escaping ToolExecutor) throws {
-        self.tools = tools
+    static var allowedMCPToolNames: Set<String> {
+        SubscriptionCLIProvider.allowedReadOnlyMCPToolNames
+    }
+
+    init(
+        tools: [ToolDefinition],
+        maxToolCalls: Int = BananaLocalMCPServer.maxToolCallsPerSession,
+        executor: @escaping ToolExecutor
+    ) throws {
+        self.tools = tools.filter { Self.allowedMCPToolNames.contains($0.name) }
+        self.maxToolCalls = max(1, maxToolCalls)
         self.executor = executor
         self.bearerToken = Self.generateToken()
         let params = NWParameters.tcp
@@ -249,8 +229,20 @@ final class BananaLocalMCPServer: @unchecked Sendable {
         case "tools/call":
             guard let params = rpc["params"] as? [String: Any],
                   let name = params["name"] as? String,
+                  Self.allowedMCPToolNames.contains(name),
                   tools.contains(where: { $0.name == name }) else {
                 return jsonRPCError(id: id, code: -32602, message: "Unknown tool")
+            }
+            let allowedCall = toolCallCount.withLock { count -> Bool in
+                guard count < maxToolCalls else { return false }
+                count += 1
+                return true
+            }
+            guard allowedCall else {
+                return jsonRPCResult(id: id, result: [
+                    "content": [["type": "text", "text": "Reached the per-turn tool call limit. Answer using the results already gathered."]],
+                    "isError": true,
+                ])
             }
             let arguments = params["arguments"] as? [String: Any] ?? [:]
             do {

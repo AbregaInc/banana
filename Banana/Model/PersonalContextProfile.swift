@@ -26,6 +26,7 @@ struct PersonalContextEventInput: Equatable, Sendable {
     var isRecurring: Bool
     var recurrenceHint: String?
     var attendees: [PersonalContextAttendeeInput]
+    var isOrganizedBySelf: Bool = true
 }
 
 struct PersonalContextRoutineInput: Equatable, Sendable {
@@ -542,10 +543,8 @@ struct PersonalContextProfile: Codable, Equatable, Sendable {
                 acc.count += 1
                 acc.score += weight
                 if event.start > acc.latestDate { acc.latestDate = event.start }
-                if let rawName = attendee.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !rawName.isEmpty,
-                   !rawName.contains("@") {
-                    acc.nameCounts[rawName, default: 0] += 1
+                if let safeName = safeContactDisplayName(attendee.displayName) {
+                    acc.nameCounts[safeName, default: 0] += 1
                 }
                 if !context.isEmpty {
                     acc.contextCounts[context, default: 0] += 1
@@ -624,7 +623,7 @@ struct PersonalContextProfile: Codable, Equatable, Sendable {
         timeFormatter.dateFormat = "HH:mm"
 
         var buckets: [String: EventSeriesBucket] = [:]
-        for event in events where event.isRecurring {
+        for event in events where event.isRecurring && event.isOrganizedBySelf {
             let cleanTitle = event.title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleanTitle.isEmpty else { continue }
             let normTitle = cleanTitle.lowercased()
@@ -697,6 +696,23 @@ struct PersonalContextProfile: Codable, Equatable, Sendable {
         }
         .prefix(maxPreferences)
         .map { $0 }
+    }
+
+    static func safeContactDisplayName(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let cleaned = sanitizePromptText(raw)
+        guard !cleaned.isEmpty, cleaned.count <= 40, !cleaned.contains("@") else { return nil }
+        let words = cleaned.split(whereSeparator: \.isWhitespace)
+        guard (1...4).contains(words.count) else { return nil }
+        let allowedPunct = CharacterSet(charactersIn: " -'’.,")
+        guard cleaned.unicodeScalars.allSatisfy({
+            CharacterSet.letters.contains($0)
+                || CharacterSet.nonBaseCharacters.contains($0)
+                || allowedPunct.contains($0)
+        }) else {
+            return nil
+        }
+        return cleaned
     }
 
     static func sanitizePromptText(_ raw: String) -> String {

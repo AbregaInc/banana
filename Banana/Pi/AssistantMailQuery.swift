@@ -1,6 +1,10 @@
 import Foundation
 
 enum AssistantMailQuery {
+    static let unsupportedFolderNames: Set<String> = ["spam", "junk", "trash", "bin", "deleted"]
+    static let unsupportedFolderMessage =
+        "I can’t search or read Spam or Trash folders from chat. Supported mailboxes are inbox, sent, drafts, starred, important, and all."
+
     enum Mailbox: String, CaseIterable, Codable, Sendable {
         case inbox
         case sent
@@ -12,6 +16,9 @@ enum AssistantMailQuery {
         static func parse(_ raw: Any?) throws -> Mailbox? {
             guard let text = cleanString(raw) else { return nil }
             let normalized = text.lowercased()
+            if AssistantMailQuery.unsupportedFolderNames.contains(normalized) {
+                throw AssistantFailure(message: AssistantMailQuery.unsupportedFolderMessage)
+            }
             if normalized == "draft" { return .drafts }
             guard let box = Mailbox(rawValue: normalized) else {
                 throw AssistantFailure(message: "Choose inbox, sent, drafts, starred, important, or all mail.")
@@ -113,6 +120,9 @@ enum AssistantMailQuery {
             let query = try searchTerm(args["query"], maxLength: 120, message: "Use a shorter email search.")
             let sender = try searchTerm(args["sender"], maxLength: 120, message: "Use a shorter email sender.")
             let label = try searchTerm(args["label"], maxLength: 120, message: "Use a shorter email label.")
+            if let label, AssistantMailQuery.unsupportedFolderNames.contains(label.lowercased()) {
+                throw AssistantFailure(message: AssistantMailQuery.unsupportedFolderMessage)
+            }
             let period = cleanString(args["period"])
             if let period, !supportedPeriods.contains(period) {
                 throw AssistantFailure(message: "Use a supported email date range.")
@@ -194,6 +204,9 @@ enum AssistantMailQuery {
             let sender = try searchTerm(args["sender"], maxLength: 120, message: "Use a shorter email sender.")
             let mailbox = try Mailbox.parse(args["mailbox"])
             let label = try searchTerm(args["label"], maxLength: 120, message: "Use a shorter email label.")
+            if let label, AssistantMailQuery.unsupportedFolderNames.contains(label.lowercased()) {
+                throw AssistantFailure(message: AssistantMailQuery.unsupportedFolderMessage)
+            }
             let hasAttachment = try boolValue(args["hasAttachment"], message: "The attachment filter must be true or false.")
             let includeDraftsArg = try boolValue(args["includeDrafts"], message: "The drafts option must be true or false.")
             let includeDrafts = includeDraftsArg ?? (mailbox == .drafts)

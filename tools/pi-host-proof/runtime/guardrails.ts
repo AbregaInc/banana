@@ -2,6 +2,7 @@ import { deviceOnlyMailTools, missingCalendarCategoryHints } from './capability-
 export { missingCalendarCategoryHints };
 import { compactPriorToolResults } from './context-archive.ts';
 import {
+  MAX_FETCH_URLS_PER_TURN,
   UNSUPPORTED_MAIL_FOLDER_MESSAGE,
   UNTRUSTED_READ_TOOLS,
   WRITE_DRAFT_TOOLS,
@@ -12,6 +13,7 @@ import {
   priorProposalContext,
   turnAccess,
   isWriteToolAllowed,
+  validateFetchUrlCall,
   writePermissions,
 } from './policy.ts';
 import { hideQuotedData } from './request-language.ts';
@@ -1148,7 +1150,31 @@ export async function frontierGeneration(
     if (sanitizedCalls.some((c) => isUnsupportedFolderRequest(c))) {
       return textResult(UNSUPPORTED_MAIL_FOLDER_MESSAGE);
     }
+    const priorFetchCount = turnToolResults.filter((r) => r.toolName === 'fetch_url').length;
+    let proposedFetchCount = 0;
     for (const c of sanitizedCalls) {
+      if (c.name === 'fetch_url') {
+        proposedFetchCount += 1;
+        if (priorFetchCount + proposedFetchCount > MAX_FETCH_URLS_PER_TURN) {
+          return synthesizeWithoutTools(
+            rawGenerate,
+            effectiveRequest,
+            'You have reached the per-turn webpage fetch limit. Answer clearly using the pages and results already read.',
+            'I read the linked pages I could for this turn. Ask a follow-up if you want me to open another link.',
+            signal,
+          );
+        }
+        const fetchError = validateFetchUrlCall(c.arguments?.url, messages, latestUserText);
+        if (fetchError) {
+          return synthesizeWithoutTools(
+            rawGenerate,
+            effectiveRequest,
+            `${fetchError} Do not call fetch_url again for this address; answer directly from the results already read.`,
+            'I skipped opening that link automatically. If you want me to read a specific public page, paste the link directly.',
+            signal,
+          );
+        }
+      }
       if (WRITE_DRAFT_TOOLS.has(c.name) && !isWriteToolAllowed(c.name, perms, effectiveHasUntrustedRead)) {
         return synthesizeWithoutTools(
           rawGenerate,
@@ -1539,7 +1565,31 @@ export async function guardrailedGeneration(
       if (sanitizedCalls.some((c) => isUnsupportedFolderRequest(c))) {
         return textResult(UNSUPPORTED_MAIL_FOLDER_MESSAGE);
       }
+      const priorFetchCount = turnToolResults.filter((r) => r.toolName === 'fetch_url').length;
+      let proposedFetchCount = 0;
       for (const c of sanitizedCalls) {
+        if (c.name === 'fetch_url') {
+          proposedFetchCount += 1;
+          if (priorFetchCount + proposedFetchCount > MAX_FETCH_URLS_PER_TURN) {
+            return synthesizeWithoutTools(
+              rawGenerate,
+              effectiveRequest,
+              'You have reached the per-turn webpage fetch limit. Answer clearly using the pages and results already read.',
+              'I read the linked pages I could for this turn. Ask a follow-up if you want me to open another link.',
+              signal,
+            );
+          }
+          const fetchError = validateFetchUrlCall(c.arguments?.url, messages, latestUserText);
+          if (fetchError) {
+            return synthesizeWithoutTools(
+              rawGenerate,
+              effectiveRequest,
+              `${fetchError} Do not call fetch_url again for this address; answer directly from the results already read.`,
+              'I skipped opening that link automatically. If you want me to read a specific public page, paste the link directly.',
+              signal,
+            );
+          }
+        }
         if (WRITE_DRAFT_TOOLS.has(c.name) && !isWriteToolAllowed(c.name, perms, effectiveHasUntrustedRead)) {
           return synthesizeWithoutTools(
             rawGenerate,
@@ -1601,6 +1651,28 @@ export async function guardrailedGeneration(
     const chosen = sanitizeToolArguments(calls[0], effectiveRequest.tools, mergedObservedKeys, lastCalendarCallArgs);
     if (isUnsupportedFolderRequest(chosen)) {
       return textResult(UNSUPPORTED_MAIL_FOLDER_MESSAGE);
+    }
+    if (chosen.name === 'fetch_url') {
+      const priorFetchCount = turnToolResults.filter((r) => r.toolName === 'fetch_url').length;
+      if (priorFetchCount + 1 > MAX_FETCH_URLS_PER_TURN) {
+        return synthesizeWithoutTools(
+          rawGenerate,
+          effectiveRequest,
+          'You have reached the per-turn webpage fetch limit. Answer clearly using the pages and results already read.',
+          'I read the linked pages I could for this turn. Ask a follow-up if you want me to open another link.',
+          signal,
+        );
+      }
+      const fetchError = validateFetchUrlCall(chosen.arguments?.url, messages, latestUserText);
+      if (fetchError) {
+        return synthesizeWithoutTools(
+          rawGenerate,
+          effectiveRequest,
+          `${fetchError} Do not call fetch_url again for this address; answer directly from the results already read.`,
+          'I skipped opening that link automatically. If you want me to read a specific public page, paste the link directly.',
+          signal,
+        );
+      }
     }
     if (WRITE_DRAFT_TOOLS.has(chosen.name) && !isWriteToolAllowed(chosen.name, perms, effectiveHasUntrustedRead)) {
       return synthesizeWithoutTools(

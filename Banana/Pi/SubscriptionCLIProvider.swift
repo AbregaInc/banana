@@ -734,6 +734,39 @@ enum SubscriptionCLIProvider: String, CaseIterable, Codable, Identifiable, Senda
         return sections.joined(separator: "\n\n")
     }
 
+    static let codexMCPBearerTokenEnvVar = "BANANA_MCP_BEARER_TOKEN"
+
+    static let allowedReadOnlyMCPToolNames: Set<String> = [
+        "list_calendar_events",
+        "find_free_time",
+        "check_calendar_interval",
+        "search_contacts",
+        "read_booking_link",
+        "read_personal_context",
+        "list_tasks",
+        "list_notes",
+        "read_note",
+        "read_mail_inbox",
+        "read_mail_thread",
+        "read_mail_attachments",
+        "read_whatsapp_chats",
+        "read_whatsapp_messages",
+        "read_taken",
+        "read_alarms",
+        "read_travel",
+        "read_morning_briefing",
+        "fetch_url",
+        "read_workouts",
+        "read_sleep_health",
+        "read_routines",
+        "read_weather",
+        "read_podcasts",
+        "read_podcast_transcript",
+        "read_nutrients",
+        "day_plan",
+        "run_sandbox",
+    ]
+
     func cliArguments(
         schemaJSON: String,
         schemaFilePath: String,
@@ -793,7 +826,7 @@ enum SubscriptionCLIProvider: String, CaseIterable, Codable, Identifiable, Senda
                let mcpBearerToken, !mcpBearerToken.isEmpty {
                 args += [
                     "-c", "mcp_servers.banana.url=\"\(mcpEndpointURL)\"",
-                    "-c", "mcp_servers.banana.http_headers.Authorization=\"Bearer \(mcpBearerToken)\"",
+                    "-c", "mcp_servers.banana.bearer_token_env_var=\"\(Self.codexMCPBearerTokenEnvVar)\"",
                 ]
             }
             if let model, !model.isEmpty {
@@ -830,14 +863,22 @@ enum SubscriptionCLIProvider: String, CaseIterable, Codable, Identifiable, Senda
         }
     }
 
-    func extraEnvironment(for effort: SubscriptionEffortLevel) -> [String: String] {
+    func extraEnvironment(
+        for effort: SubscriptionEffortLevel,
+        mcpBearerToken: String? = nil
+    ) -> [String: String] {
         switch self {
         case .claude where effort == .off:
             return [
                 "MAX_THINKING_TOKENS": "0",
                 "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING": "1",
             ]
-        case .claude, .codex, .agy:
+        case .codex:
+            if let mcpBearerToken, !mcpBearerToken.isEmpty {
+                return [Self.codexMCPBearerTokenEnvVar: mcpBearerToken]
+            }
+            return [:]
+        case .claude, .agy:
             return [:]
         }
     }
