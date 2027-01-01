@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.1.0 (279)</title>
-      <description>Added `BananaNotificationService` (`UNNotificationServiceExtension`) backed by dedicated App Group containers and an isolated notification auth Keychain group so incoming `mail-alert` notifications fetch message payloads before you open Banana.</description>
+      <title>Banana Beta 1.1.0 (280)</title>
+      <description>**Multi-photo gallery grouping**: Consecutive photos sent in a burst now group into a single two-column square gallery grid (even without an album container or when the first photo has a reaction), with `+N` overflow past four photos and a swipeable full-screen multi-photo lightbox on iPhone and iPad.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-279/Banana.dmg" length="425426685" type="application/octet-stream" sparkle:version="279" sparkle:shortVersionString="1.1.0" sparkle:edSignature="b4wFr3zLTVezkPsB2Phup9hfcxgYBKtgU+yxp3A3iGFnsiEdYB2tYH3ZL8Vjf1Qbjn4EiswlwoRmz4FAEyYfBw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-280/Banana.dmg" length="425445422" type="application/octet-stream" sparkle:version="280" sparkle:shortVersionString="1.1.0" sparkle:edSignature="ET0+O1fgV0GzprKn+/hzLdloAaHfpeTx1DQSSQfxyXJlYyZYuEHWTW0xQXpHnO0hw99Dg+7CpwFeAfE7k1B8AA==" />
     </item>
   </channel>
 </rss>
