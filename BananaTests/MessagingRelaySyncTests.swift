@@ -1049,4 +1049,78 @@ final class MessagingRelaySyncTests: XCTestCase {
             .ok(action)
         )
     }
+
+    func testRelayActionsCarryQuoteForwardEditAndRevokeMetadata() throws {
+        let quotedSend = MessagingRelayAction(
+            id: "act-quote",
+            ownerJID: ownerJID,
+            kind: .send,
+            chatJID: groupJID,
+            text: "Count me in",
+            messageID: nil,
+            senderJID: nil,
+            options: nil,
+            createdAtMS: 1_760_100_002_000,
+            updatedAtMS: 1_760_100_002_000,
+            status: .pending,
+            error: nil,
+            quoteID: "orig-42",
+            quoteSenderJID: "42@lid"
+        )
+        let decodedQuote = try JSONDecoder().decode(MessagingRelayAction.self, from: JSONEncoder().encode(quotedSend))
+        XCTAssertEqual(decodedQuote, quotedSend)
+        XCTAssertFalse(quotedSend.repeatsSafely)
+
+        let forwardAction = MessagingRelayAction(
+            id: "act-forward",
+            ownerJID: ownerJID,
+            kind: .forward,
+            chatJID: groupJID,
+            text: nil,
+            messageID: "orig-42",
+            senderJID: nil,
+            options: nil,
+            createdAtMS: 1_760_100_003_000,
+            updatedAtMS: 1_760_100_003_000,
+            status: .pending,
+            error: nil,
+            destinationChatJID: contactJID
+        )
+        let decodedForward = try JSONDecoder().decode(MessagingRelayAction.self, from: JSONEncoder().encode(forwardAction))
+        XCTAssertEqual(decodedForward, forwardAction)
+        XCTAssertFalse(forwardAction.repeatsSafely)
+        XCTAssertEqual(forwardAction.missingReceipt(error: "offline").deliveryUnconfirmed, true)
+
+        let editAction = MessagingRelayAction(
+            id: "act-edit",
+            ownerJID: ownerJID,
+            kind: .edit,
+            chatJID: groupJID,
+            text: "Fixed typo",
+            messageID: "orig-42",
+            senderJID: nil,
+            options: nil,
+            createdAtMS: 1_760_100_004_000,
+            updatedAtMS: 1_760_100_004_000,
+            status: .pending,
+            error: nil
+        )
+        XCTAssertTrue(editAction.repeatsSafely)
+
+        let revokeAction = MessagingRelayAction(
+            id: "act-revoke",
+            ownerJID: ownerJID,
+            kind: .revoke,
+            chatJID: groupJID,
+            text: nil,
+            messageID: "orig-42",
+            senderJID: nil,
+            options: nil,
+            createdAtMS: 1_760_100_005_000,
+            updatedAtMS: 1_760_100_005_000,
+            status: .pending,
+            error: nil
+        )
+        XCTAssertTrue(revokeAction.repeatsSafely)
+    }
 }

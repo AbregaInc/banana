@@ -316,6 +316,9 @@ struct MacMessageBubble: View {
                         if let ballot { ballot }
                         else if let album {
                             album
+                            if !tile, let caption = message.MediaCaption, !caption.isEmpty {
+                                MacWhatsAppRichText(text: caption, mentions: message.mentions ?? [])
+                            }
                         } else if message.isPhoto, let loadMedia {
                             MacWhatsAppPhoto(load: loadMedia, tile: tile)
                                 .overlay(alignment: .bottomTrailing) {

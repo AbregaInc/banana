@@ -169,16 +169,28 @@ struct WhatsAppPendingMedia: View {
 }
 
 struct MobileWhatsAppPhotoPreviewItem: Identifiable, Equatable {
-    let url: URL
-    var id: String { url.absoluteString }
+    let id = UUID()
+    var urls: [URL]
+    var initialIndex: Int
+
+    var url: URL { urls[min(max(initialIndex, 0), max(0, urls.count - 1))] }
+
+    init(url: URL) {
+        self.urls = [url]
+        self.initialIndex = 0
+    }
+
+    init(urls: [URL], initialIndex: Int = 0) {
+        self.urls = urls
+        self.initialIndex = min(max(initialIndex, 0), max(0, urls.count - 1))
+    }
 }
 
 struct MobileWhatsAppPhotoLightbox: View {
-    let url: URL
+    let urls: [URL]
+    let initialIndex: Int
     @Environment(\.dismiss) private var dismiss
-    @State private var image: UIImage?
-    @State private var scale: CGFloat = 1
-    @State private var gestureScale: CGFloat = 1
+    @State private var selectedIndex: Int
     @State private var dragOffset: CGSize = .zero
 
     static let photoExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "webp", "gif"]
@@ -187,8 +199,22 @@ struct MobileWhatsAppPhotoLightbox: View {
         photoExtensions.contains(url.pathExtension.lowercased())
     }
 
-    private var effectiveScale: CGFloat {
-        min(max(scale * gestureScale, 1), 4)
+    init(url: URL) {
+        self.urls = [url]
+        self.initialIndex = 0
+        _selectedIndex = State(initialValue: 0)
+    }
+
+    init(urls: [URL], initialIndex: Int = 0) {
+        self.urls = urls
+        let clamped = min(max(initialIndex, 0), max(0, urls.count - 1))
+        self.initialIndex = clamped
+        _selectedIndex = State(initialValue: clamped)
+    }
+
+    private var currentURL: URL? {
+        guard urls.indices.contains(selectedIndex) else { return urls.first }
+        return urls[selectedIndex]
     }
 
     private var backdropOpacity: Double {
@@ -199,53 +225,18 @@ struct MobileWhatsAppPhotoLightbox: View {
         ZStack {
             Color.black.opacity(backdropOpacity)
                 .ignoresSafeArea()
-            Group {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .scaleEffect(effectiveScale)
-                        .offset(y: scale <= 1.01 ? dragOffset.height : 0)
-                        .gesture(
-                            MagnifyGesture()
-                                .onChanged { value in
-                                    gestureScale = value.magnification
-                                }
-                                .onEnded { value in
-                                    scale = min(max(scale * value.magnification, 1), 4)
-                                    gestureScale = 1
-                                }
-                        )
-                        .simultaneousGesture(
-                            DragGesture(minimumDistance: 12)
-                                .onChanged { value in
-                                    guard scale <= 1.01 else { return }
-                                    if abs(value.translation.height) > abs(value.translation.width) {
-                                        dragOffset = value.translation
-                                    }
-                                }
-                                .onEnded { value in
-                                    guard scale <= 1.01 else { dragOffset = .zero; return }
-                                    if value.translation.height > 90 || value.predictedEndTranslation.height > 180 {
-                                        dismiss()
-                                    } else {
-                                        withAnimation(.snappy(duration: 0.2)) { dragOffset = .zero }
-                                    }
-                                }
-                        )
-                        .onTapGesture(count: 2) {
-                            withAnimation(.snappy(duration: 0.2)) {
-                                scale = scale > 1.01 ? 1 : 2.2
-                                gestureScale = 1
-                                dragOffset = .zero
-                            }
-                        }
-                } else {
-                    ProgressView()
-                        .tint(.white)
+            if urls.count > 1 {
+                TabView(selection: $selectedIndex) {
+                    ForEach(Array(urls.enumerated()), id: \.offset) { index, fileURL in
+                        MobileWhatsAppLightboxPage(url: fileURL, dragOffset: $dragOffset, onDismiss: { dismiss() })
+                            .tag(index)
+                    }
                 }
+                .tabViewStyle(.page(indexDisplayMode: .automatic))
+                .ignoresSafeArea()
+            } else if let only = urls.first {
+                MobileWhatsAppLightboxPage(url: only, dragOffset: $dragOffset, onDismiss: { dismiss() })
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .overlay(alignment: .top) {
             HStack {
@@ -264,23 +255,99 @@ struct MobileWhatsAppPhotoLightbox: View {
                 .accessibilityLabel("Close")
                 .accessibilityIdentifier("whatsapp.photo.close")
                 Spacer()
-                ShareLink(item: url) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.body.weight(.semibold))
+                if urls.count > 1 {
+                    Text("\(selectedIndex + 1) of \(urls.count)")
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
                         .foregroundStyle(.white)
-                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
-                        .background(Color.black.opacity(0.55), in: Circle())
-                        .overlay { Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5) }
-                        .contentShape(Circle())
+                        .padding(.horizontal, DS.Space.m)
+                        .padding(.vertical, DS.Space.xs)
+                        .background(Color.black.opacity(0.55), in: Capsule())
+                        .accessibilityIdentifier("whatsapp.photo.counter")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Share")
-                .accessibilityIdentifier("whatsapp.photo.share")
+                Spacer()
+                if let currentURL {
+                    ShareLink(item: currentURL) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                            .background(Color.black.opacity(0.55), in: Circle())
+                            .overlay { Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5) }
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Share")
+                    .accessibilityIdentifier("whatsapp.photo.share")
+                }
             }
             .padding(.horizontal, DS.Space.l)
             .padding(.top, DS.Space.s)
         }
         .statusBarHidden(false)
+    }
+}
+
+private struct MobileWhatsAppLightboxPage: View {
+    let url: URL
+    @Binding var dragOffset: CGSize
+    let onDismiss: () -> Void
+    @State private var image: UIImage?
+    @State private var scale: CGFloat = 1
+    @State private var gestureScale: CGFloat = 1
+
+    private var effectiveScale: CGFloat {
+        min(max(scale * gestureScale, 1), 4)
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(effectiveScale)
+                    .offset(y: scale <= 1.01 ? dragOffset.height : 0)
+                    .gesture(
+                        MagnifyGesture()
+                            .onChanged { value in
+                                gestureScale = value.magnification
+                            }
+                            .onEnded { value in
+                                scale = min(max(scale * value.magnification, 1), 4)
+                                gestureScale = 1
+                            }
+                    )
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 12)
+                            .onChanged { value in
+                                guard scale <= 1.01 else { return }
+                                if abs(value.translation.height) > abs(value.translation.width) {
+                                    dragOffset = value.translation
+                                }
+                            }
+                            .onEnded { value in
+                                guard scale <= 1.01 else { dragOffset = .zero; return }
+                                if value.translation.height > 90 || value.predictedEndTranslation.height > 180 {
+                                    onDismiss()
+                                } else {
+                                    withAnimation(.snappy(duration: 0.2)) { dragOffset = .zero }
+                                }
+                            }
+                    )
+                    .onTapGesture(count: 2) {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            scale = scale > 1.01 ? 1 : 2.2
+                            gestureScale = 1
+                            dragOffset = .zero
+                        }
+                    }
+            } else {
+                ProgressView()
+                    .tint(.white)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: url) {
             image = await Task.detached(priority: .userInitiated) {
                 UIImage(contentsOfFile: url.path(percentEncoded: false))

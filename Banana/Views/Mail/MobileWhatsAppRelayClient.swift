@@ -562,7 +562,10 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         senderJID: String? = nil,
         options: [String]? = nil,
         mentions: [MessagingRelayMention]? = nil,
-        media: (file: URL, attachment: MessagingRelayAttachment)? = nil
+        media: (file: URL, attachment: MessagingRelayAttachment)? = nil,
+        quoteID: String? = nil,
+        quoteSenderJID: String? = nil,
+        destinationChatJID: String? = nil
     ) async throws -> MobileWhatsAppDelivery {
         guard isAccessAllowed, let owner = ownerJID else {
             throw MobileWhatsAppRelayError.unavailable
@@ -583,14 +586,17 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             status: .pending,
             error: nil,
             mentions: mentions,
-            attachment: media?.attachment
+            attachment: media?.attachment,
+            quoteID: quoteID,
+            quoteSenderJID: quoteSenderJID,
+            destinationChatJID: destinationChatJID
         )
 
         var attemptedSend = false
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         if DesktopAssistantLink.shared.isPaired {
             do {
-                attemptedSend = kind == .send
+                attemptedSend = kind == .send || kind == .forward
                 let receipt = try await DesktopAssistantLink.shared.performWhatsAppAction(action)
                 guard receipt.identity == action.identity, receipt.kind == action.kind, receipt.chatJID == chatJID,
                       receipt.deliveryUnconfirmed != true else { throw MobileWhatsAppRelayError.unconfirmed }

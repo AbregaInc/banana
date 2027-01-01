@@ -517,6 +517,44 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                 try await account.changeChat(action.chatJID, action: .unarchive, account: accountID)
             case .markUnread:
                 try await account.applyRead(chat: action.chatJID, through: nil, account: accountID, read: false)
+            case .forward:
+                guard let messageID = action.messageID, !messageID.isEmpty,
+                      let destination = action.destinationChatJID, !destination.isEmpty else {
+                    throw WhatsAppRelayHostError.invalidMessage
+                }
+                receipt = action.unconfirmedReceipt
+                let forwardAction = WhatsAppAction.forward(chat: action.chatJID, message: messageID, to: destination)
+                let data = try await account.read(forwardAction, account: accountID)
+                await account.resolveReceiptIdentity(data, target: destination, account: accountID)
+                guard account.accountID == accountID,
+                      let serverID = forwardAction.acknowledgedID(data, in: destination, names: account.names) else {
+                    throw WhatsAppRelayHostError.actionFailed("Forward failed")
+                }
+                receipt.messageID = serverID
+                receipt.deliveryUnconfirmed = nil
+            case .edit:
+                guard let messageID = action.messageID, !messageID.isEmpty,
+                      let text = action.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+                    throw WhatsAppRelayHostError.invalidMessage
+                }
+                let editAction = WhatsAppAction.edit(chat: action.chatJID, message: messageID, text: text)
+                let data = try await account.read(editAction, account: accountID)
+                await account.resolveReceiptIdentity(data, target: action.chatJID, account: accountID)
+                guard account.accountID == accountID,
+                      editAction.acknowledged(data, in: action.chatJID, names: account.names) else {
+                    throw WhatsAppRelayHostError.actionFailed("Edit failed")
+                }
+            case .revoke:
+                guard let messageID = action.messageID, !messageID.isEmpty else {
+                    throw WhatsAppRelayHostError.invalidMessage
+                }
+                let revokeAction = WhatsAppAction.revoke(chat: action.chatJID, message: messageID)
+                let data = try await account.read(revokeAction, account: accountID)
+                await account.resolveReceiptIdentity(data, target: action.chatJID, account: accountID)
+                guard account.accountID == accountID,
+                      revokeAction.acknowledged(data, in: action.chatJID, names: account.names) else {
+                    throw WhatsAppRelayHostError.actionFailed("Delete failed")
+                }
             }
             receipt.status = .done
             receipt.error = nil

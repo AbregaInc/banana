@@ -54,11 +54,15 @@ extension MessagingRelayAction {
 
     #if os(macOS)
     func whatsAppMessage(_ text: String) -> WhatsAppAction {
-        .message(chatJID, text: text, mentions: whatsAppMentions)
+        if let quoteID, !quoteID.isEmpty {
+            let (wire, jids) = WhatsAppMention.outgoing(text, mentions: whatsAppMentions)
+            return .reply(chat: chatJID, message: quoteID, sender: quoteSenderJID ?? "", text: wire, mentions: jids)
+        }
+        return .message(chatJID, text: text, mentions: whatsAppMentions)
     }
 
     func whatsAppAttachment(file: URL) -> WhatsAppAction {
-        .attachment(chatJID, file: file, caption: text ?? "", mentions: whatsAppMentions)
+        .attachment(chatJID, file: file, caption: text ?? "", quote: quoteID ?? "", sender: quoteSenderJID ?? "", mentions: whatsAppMentions)
     }
     #endif
 }

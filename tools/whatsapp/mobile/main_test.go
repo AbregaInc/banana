@@ -702,3 +702,40 @@ func TestInvalidMentionJIDsFailBeforeSendingOrUploading(t *testing.T) {
 		}
 	}
 }
+
+func TestQuotedReplyAndForwardCarryContextInfo(t *testing.T) {
+	jid, err := types.ParseJID(mediaGroup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoteClient := &fakeText{id: "reply-1"}
+	quoteDB := &recordingStore{}
+	receipt, err := sendQuotedText(context.Background(), quoteClient, quoteDB, jid, mediaGroup, mediaOwner, "Count me in", nil, "orig-42", "42@lid", "Shall we come say hi?")
+	if err != nil || receipt.ServerID != "reply-1" {
+		t.Fatalf("reply = %+v err = %v", receipt, err)
+	}
+	if len(quoteClient.protos) != 1 {
+		t.Fatalf("expected 1 proto message, got %d", len(quoteClient.protos))
+	}
+	ctxInfo := quoteClient.protos[0].GetExtendedTextMessage().GetContextInfo()
+	if ctxInfo.GetStanzaID() != "orig-42" || ctxInfo.GetParticipant() != "42@lid" || ctxInfo.GetQuotedMessage().GetConversation() != "Shall we come say hi?" {
+		t.Fatalf("unexpected quote context: %+v", ctxInfo)
+	}
+	if len(quoteDB.messages) != 1 || quoteDB.messages[0].QuotedMsgID != "orig-42" || quoteDB.messages[0].QuotedSenderJID != "42@lid" {
+		t.Fatalf("unexpected stored reply: %+v", quoteDB.messages)
+	}
+
+	destJID, err := types.ParseJID("15550100123@s.whatsapp.net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fwdClient := &fakeText{id: "fwd-1"}
+	fwdDB := &recordingStore{}
+	fwdReceipt, err := forwardText(context.Background(), fwdClient, fwdDB, destJID, destJID.String(), mediaOwner, "See you Sunday")
+	if err != nil || fwdReceipt.ServerID != "fwd-1" {
+		t.Fatalf("forward = %+v err = %v", fwdReceipt, err)
+	}
+	if !fwdClient.protos[0].GetExtendedTextMessage().GetContextInfo().GetIsForwarded() {
+		t.Fatalf("expected IsForwarded flag on forwarded message")
+	}
+}

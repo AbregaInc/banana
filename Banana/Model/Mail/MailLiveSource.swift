@@ -948,7 +948,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         )
     }
 
-    func briefingUnreadThreads(limit: Int = 10) async -> [(account: String, thread: String, sender: String, subject: String, snippet: String)] {
+    func briefingUnreadThreads(limit: Int = 10) async -> [(account: String, thread: String, sender: String, subject: String, snippet: String, receivedAt: Date)] {
         let accounts = readAccounts
         guard !accounts.isEmpty else { return [] }
         let req = AssistantMailQuery.ListRequest(
@@ -969,7 +969,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 thread: row.thread,
                 sender: Self.displayPerson(for: row, mailbox: .inbox),
                 subject: String(row.subject.prefix(160)),
-                snippet: String(row.snippet.prefix(200))
+                snippet: String(row.snippet.prefix(200)),
+                receivedAt: Date(timeIntervalSince1970: Double(row.lastDate) / 1_000)
             )
         }
     }

@@ -24,6 +24,10 @@ private actor MobileWhatsAppTransport {
         var mentions: [String] = []
         var file = ""
         var mime = ""
+        var quote = ""
+        var quoteSender = ""
+        var quoteText = ""
+        var destination = ""
     }
 
     func timeline(_ reader: inout WhatsAppInbox.HistoryReader, names: WhatsAppNames) throws -> WhatsAppInbox.Timeline? {
@@ -66,6 +70,7 @@ private actor MobileWhatsAppTransport {
         case chat(WhatsAppChat, String?), mail(MailConversationID), mailResults(String)
     }
     @Published var destination: Destination?
+    @Published var pendingPrivateReply: (chatJID: String, context: WhatsAppPrivateReplyContext)?
     let relayClient = MobileWhatsAppRelayClient.shared
     #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
     @Published private(set) var historyStatus = ""
@@ -1052,11 +1057,18 @@ private actor MobileWhatsAppTransport {
     }
 
     @discardableResult
-    func send(_ text: String, in chat: String, mentions: [WhatsAppMention] = [], media: (file: URL, attachment: MessagingRelayAttachment)? = nil) async throws -> MobileWhatsAppDelivery {
+    func send(_ text: String, in chat: String, mentions: [WhatsAppMention] = [], media: (file: URL, attachment: MessagingRelayAttachment)? = nil, quoteID: String = "", quoteSender: String = "", quoteText: String = "") async throws -> MobileWhatsAppDelivery {
         guard let owner = ownerAccount else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
-            return try await relayClient.perform(kind: .send, chatJID: chat, text: text,
-                                                 mentions: mentions.isEmpty ? nil : mentions.map(MessagingRelayMention.init), media: media)
+            return try await relayClient.perform(
+                kind: .send,
+                chatJID: chat,
+                text: text,
+                mentions: mentions.isEmpty ? nil : mentions.map(MessagingRelayMention.init),
+                media: media,
+                quoteID: quoteID.isEmpty ? nil : quoteID,
+                quoteSenderJID: quoteSender.isEmpty ? nil : quoteSender
+            )
         }
         struct Result: Decodable {
             struct Receipt: Decodable { let serverID: String; let localCopySaved: Bool }
@@ -1069,14 +1081,69 @@ private actor MobileWhatsAppTransport {
             throw MobileWhatsAppRelayError.actionFailed("Invalid mention recipient.")
         }
         let mime = media.flatMap { UTType(filenameExtension: $0.file.pathExtension)?.preferredMIMEType } ?? ""
-        guard let data = try? await transport.run(.init(op: "send", owner: WhatsAppNames.userIdentity(owner), chat: chat, text: wireText,
-                                                        mentions: mentionJIDs, file: media?.file.path(percentEncoded: false) ?? "", mime: mime)),
+        guard let data = try? await transport.run(.init(
+            op: "send",
+            owner: WhatsAppNames.userIdentity(owner),
+            chat: chat,
+            text: wireText,
+            mentions: mentionJIDs,
+            file: media?.file.path(percentEncoded: false) ?? "",
+            mime: mime,
+            quote: quoteID,
+            quoteSender: quoteSender,
+            quoteText: quoteText
+        )),
               let result = try? JSONDecoder().decode(Result.self, from: data) else { throw MobileWhatsAppRelayError.unconfirmed }
         if !result.success && result.data == nil {
             throw MobileWhatsAppRelayError.actionFailed(result.error ?? "WhatsApp could not send this message.")
         }
         guard let receipt = result.data, !receipt.serverID.isEmpty else { throw MobileWhatsAppRelayError.unconfirmed }
         return .sent(serverID: receipt.serverID, localCopySaved: receipt.localCopySaved)
+    }
+
+    func forward(_ message: WhatsAppText, to destinationChatJID: String) async throws {
+        guard let owner = ownerAccount else { throw MobileWhatsAppRelayError.unavailable }
+        if isUsingMacHub {
+            _ = try await relayClient.perform(
+                kind: .forward,
+                chatJID: message.ChatJID,
+                messageID: message.id,
+                destinationChatJID: destinationChatJID
+            )
+            return
+        }
+        _ = try await transport.run(.init(
+            op: "forward",
+            owner: WhatsAppNames.userIdentity(owner),
+            chat: message.ChatJID,
+            message: message.id,
+            destination: destinationChatJID
+        ))
+    }
+
+    func edit(_ message: WhatsAppText, text: String) async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
+        guard isUsingMacHub else {
+            throw MobileWhatsAppRelayError.actionFailed("Editing messages requires a paired Mac.")
+        }
+        _ = try await relayClient.perform(
+            kind: .edit,
+            chatJID: message.ChatJID,
+            text: text,
+            messageID: message.id
+        )
+    }
+
+    func revoke(_ message: WhatsAppText) async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
+        guard isUsingMacHub else {
+            throw MobileWhatsAppRelayError.actionFailed("Deleting messages for everyone requires a paired Mac.")
+        }
+        _ = try await relayClient.perform(
+            kind: .revoke,
+            chatJID: message.ChatJID,
+            messageID: message.id
+        )
     }
 
     private var outboxAccountKey: String { ownerAccount ?? "mobile" }
@@ -1094,7 +1161,7 @@ private actor MobileWhatsAppTransport {
     }
 
     @discardableResult
-    func enqueueSend(_ text: String, in chatJID: String, mentions: [WhatsAppMention] = [], attachment: URL? = nil) -> WhatsAppPendingMessage? {
+    func enqueueSend(_ text: String, in chatJID: String, mentions: [WhatsAppMention] = [], attachment: URL? = nil, quoteID: String = "", quoteSender: String = "", quoteAuthor: String? = nil, quoteExcerpt: String? = nil) -> WhatsAppPendingMessage? {
         guard let owner = ownerAccount else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || attachment != nil else { return nil }
@@ -1105,6 +1172,10 @@ private actor MobileWhatsAppTransport {
             text: text,
             wireText: wire,
             createdAt: Date(),
+            quoteID: quoteID,
+            quoteSender: quoteSender,
+            quoteAuthor: quoteAuthor,
+            quoteExcerpt: quoteExcerpt,
             attachmentPath: attachment?.path(percentEncoded: false),
             attachmentName: attachment?.lastPathComponent,
             mentionJIDs: mentionJIDs,
@@ -1281,7 +1352,8 @@ private actor MobileWhatsAppTransport {
             media = (file, MessagingRelayAttachment(uploadID: item.id, filename: file.lastPathComponent, bytes: bytes))
         }
         do {
-            switch try await send(item.text, in: item.chatJID, mentions: item.mentions, media: media) {
+            switch try await send(item.text, in: item.chatJID, mentions: item.mentions, media: media,
+                                  quoteID: item.quoteID, quoteSender: item.quoteSender, quoteText: item.quoteExcerpt ?? "") {
             case .queued:
                 outbox.remove(id: id)
             case .sent(let serverID, let saved):
@@ -1569,6 +1641,13 @@ struct MobileWhatsAppReader: View {
     @State private var items: [WhatsAppInbox.ChatItem] = []
     @State private var preview: URL?
     @State private var photoPreview: MobileWhatsAppPhotoPreviewItem?
+    @State private var albumLoadTask: Task<Void, Never>?
+    @State private var replyQuote: (id: String, sender: String, author: String, excerpt: String)?
+    @State private var privateReply: WhatsAppPrivateReplyContext?
+    @State private var forwardTarget: WhatsAppText?
+    @State private var editTarget: WhatsAppText?
+    @State private var editText = ""
+    @State private var deleteTarget: WhatsAppText?
 
     private var mediaPreviewBinding: Binding<URL?> {
         Binding(
@@ -1727,9 +1806,12 @@ struct MobileWhatsAppReader: View {
                                                     } label: { HStack { Text(option); Spacer(); Text(String(poll.count(for: option))) } }
                                                 }
                                             } else if !item.photos.isEmpty {
-                                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))]) {
-                                                    ForEach(item.photos) { photo in MobileWhatsAppMedia(row: photo, preview: mediaPreviewBinding) }
-                                                }.frame(maxWidth: 260)
+                                                MobileWhatsAppAlbumGrid(photos: item.photos) { index, url in
+                                                    openAlbumGallery(item.photos, initialIndex: index, loadedURL: url)
+                                                }
+                                                if let caption = item.photos.compactMap(\.MediaCaption).first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                                                    Text(caption)
+                                                }
                                             } else if message.isPhoto || message.isSticker || message.canOpenAttachment {
                                                 MobileWhatsAppMedia(row: message, preview: mediaPreviewBinding)
                                                 if let caption = message.MediaCaption, !caption.isEmpty { Text(caption) }
@@ -1748,13 +1830,18 @@ struct MobileWhatsAppReader: View {
                                         }
                                         .modifier(MobileWhatsAppReactions(
                                             message: message,
-                                            reactions: shownReactions[message.id] ?? [:],
+                                            reactions: mergedReactions(for: item, shown: shownReactions),
                                             pending: account.pendingReaction(to: message.id, in: chat.id),
                                             readsAsOne: message.BananaPoll == nil && item.photos.isEmpty && quotes[message.id] == nil && !(message.isPhoto || message.isSticker || message.canOpenAttachment),
                                             name: { account.names.person($0, suggested: "") },
                                             react: { if account.enqueueReaction($0, to: message) != nil { onReading?() } },
                                             retry: { account.retryReaction(id: $0.id) },
-                                            dismiss: { account.dismissReaction(id: $0.id) }
+                                            dismiss: { account.dismissReaction(id: $0.id) },
+                                            onReply: message.canInteract ? { beginReply(to: message) } : nil,
+                                            onReplyPrivately: privateReplyAction(for: message),
+                                            onForward: canForward(message) ? { forwardTarget = message } : nil,
+                                            onEdit: canEdit(message) ? { editTarget = message; editText = message.Text } : nil,
+                                            onDeleteForEveryone: canDeleteForEveryone(message) ? { deleteTarget = message } : nil
                                         ))
                                     }
                                     if !message.FromMe { Spacer(minLength: 32) }
@@ -1767,6 +1854,16 @@ struct MobileWhatsAppReader: View {
                         HStack(alignment: .top, spacing: 0) {
                             Spacer(minLength: 32)
                             VStack(alignment: .trailing, spacing: 3) {
+                                if let quote = pending.quote {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        if let author = quote.author { Text(author).bold() }
+                                        Text(quote.excerpt).lineLimit(2)
+                                    }
+                                    .font(.caption)
+                                    .padding(6)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                                }
                                 if let path = pending.attachmentPath {
                                     WhatsAppPendingMedia(file: account.stagedMedia.current(path), isVideo: pending.isVideo, preview: mediaPreviewBinding)
                                     if !pending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1893,7 +1990,10 @@ struct MobileWhatsAppReader: View {
                 follow(proxy)
             }
             .onChange(of: anchor) { _, target in hold.show(anchor: target) }
-            .onDisappear { highlightTask?.cancel() }
+            .onDisappear {
+                highlightTask?.cancel()
+                albumLoadTask?.cancel()
+            }
             }
             if account.isUsingMacHub && hasDisplayedContent && errors.history == nil {
                 WhatsAppSyncRecovery(relay: account.relayClient, owner: owner, chat: chat.id, reload: retryHistory)
@@ -1951,6 +2051,21 @@ struct MobileWhatsAppReader: View {
                 .accessibilityLabel("Add Photo or Video")
                 .accessibilityIdentifier("whatsapp.composer.attach")
                 VStack(alignment: .leading, spacing: 0) {
+                    if let quote = replyQuote {
+                        MobileWhatsAppReplyBar(
+                            title: "Replying to \(quote.author)",
+                            excerpt: quote.excerpt,
+                            onCancel: { replyQuote = nil }
+                        )
+                    } else if let privateReply {
+                        MobileWhatsAppReplyBar(
+                            title: privateReply.groupName.isEmpty
+                                ? "Replying privately to \(privateReply.senderName)"
+                                : "Replying privately · \(privateReply.groupName)",
+                            excerpt: privateReply.excerpt,
+                            onCancel: { self.privateReply = nil }
+                        )
+                    }
                     if let attachment {
                         WhatsAppAttachmentChip(attachment: attachment, remove: discardAttachment)
                     }
@@ -2007,7 +2122,48 @@ struct MobileWhatsAppReader: View {
         })
         .quickLookPreview($preview)
         .fullScreenCover(item: $photoPreview) { item in
-            MobileWhatsAppPhotoLightbox(url: item.url)
+            MobileWhatsAppPhotoLightbox(urls: item.urls, initialIndex: item.initialIndex)
+        }
+        .sheet(item: $forwardTarget) { target in
+            MobileWhatsAppForwardSheet(account: account, message: target) { destination in
+                onReading?()
+                try await account.forward(target, to: destination)
+            }
+        }
+        .sheet(item: $editTarget) { target in
+            MobileWhatsAppEditSheet(initialText: editText) { updated in
+                onReading?()
+                try await account.edit(target, text: updated)
+                checkRevision += 1
+            }
+        }
+        .confirmationDialog(
+            "Delete this message for everyone?",
+            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete for Everyone", role: .destructive) {
+                guard let target = deleteTarget else { return }
+                deleteTarget = nil
+                onReading?()
+                Task {
+                    do {
+                        try await account.revoke(target)
+                        checkRevision += 1
+                    } catch {
+                        errors.setComposer(error.localizedDescription)
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) { deleteTarget = nil }
+        }
+        .onChange(of: account.pendingPrivateReply?.chatJID, initial: true) { _, pendingChat in
+            guard let pending = account.pendingPrivateReply,
+                  pendingChat == account.names.key(chat.jid) else { return }
+            privateReply = pending.context
+            replyQuote = nil
+            account.pendingPrivateReply = nil
+            replyFocused = true
         }
         .task(id: chat.kind == "group" && WhatsAppMention.query(in: draft) != nil) {
             guard chat.kind == "group", WhatsAppMention.query(in: draft) != nil else { return }
@@ -2231,7 +2387,18 @@ struct MobileWhatsAppReader: View {
 
     private func send() {
         guard canSend, account.ownerAccount == owner else { return }
-        guard account.enqueueSend(draft, in: chat.id, mentions: mentions, attachment: attachment?.file) != nil else {
+        let outgoingText = privateReply.map { $0.formattedOutgoingText(draft) } ?? draft
+        let quote = replyQuote
+        guard account.enqueueSend(
+            outgoingText,
+            in: chat.id,
+            mentions: mentions,
+            attachment: attachment?.file,
+            quoteID: quote?.id ?? "",
+            quoteSender: quote?.sender ?? "",
+            quoteAuthor: quote?.author,
+            quoteExcerpt: quote?.excerpt
+        ) != nil else {
             errors.setComposer("Message couldn’t be sent")
             retryComposerAction = .send
             return
@@ -2242,7 +2409,110 @@ struct MobileWhatsAppReader: View {
         mentions = []
         attachment = nil
         picked = nil
+        replyQuote = nil
+        privateReply = nil
         dismissComposerError()
+    }
+
+    private func mergedReactions(for item: WhatsAppInbox.ChatItem, shown: [String: [String: String]]) -> [String: String] {
+        guard !item.photos.isEmpty else { return shown[item.message.id] ?? [:] }
+        var combined: [String: String] = [:]
+        for row in item.allMessages {
+            for (actor, emoji) in shown[row.id] ?? [:] where !emoji.isEmpty {
+                combined[actor] = emoji
+            }
+        }
+        return combined
+    }
+
+    private func openAlbumGallery(_ photos: [WhatsAppText], initialIndex: Int, loadedURL: URL) {
+        albumLoadTask?.cancel()
+        let item = MobileWhatsAppPhotoPreviewItem(urls: [loadedURL], initialIndex: 0)
+        let targetID = item.id
+        photoPreview = item
+        guard photos.count > 1 else { return }
+        let tappedPhotoID = photos.indices.contains(initialIndex) ? photos[initialIndex].id : nil
+        albumLoadTask = Task {
+            var ordered: [URL] = []
+            var resolvedIndex = 0
+            for photo in photos {
+                guard !Task.isCancelled else { return }
+                let resolved: URL?
+                if photo.id == tappedPhotoID {
+                    resolved = loadedURL
+                } else {
+                    resolved = try? await MobileWhatsApp.shared.media(photo, recover: false)
+                }
+                if let resolved, MobileWhatsAppPhotoLightbox.isPhotoURL(resolved) {
+                    if photo.id == tappedPhotoID { resolvedIndex = ordered.count }
+                    ordered.append(resolved)
+                }
+            }
+            guard !Task.isCancelled, photoPreview?.id == targetID, ordered.count > 1 else { return }
+            photoPreview = MobileWhatsAppPhotoPreviewItem(urls: ordered, initialIndex: resolvedIndex)
+        }
+    }
+
+    private func senderName(for message: WhatsAppText) -> String {
+        if message.FromMe { return "You" }
+        if chat.kind == "dm" {
+            return account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName)
+        }
+        return account.names.person(message.SenderJID, suggested: message.SenderName)
+    }
+
+    private func replySenderJID(for message: WhatsAppText) -> String {
+        if message.FromMe { return account.names.linkedJID ?? "" }
+        if chat.kind == "dm" { return account.names.key(chat.jid) }
+        return account.names.key(message.SenderJID)
+    }
+
+    private func beginReply(to message: WhatsAppText) {
+        privateReply = nil
+        replyQuote = (
+            id: message.id,
+            sender: replySenderJID(for: message),
+            author: senderName(for: message),
+            excerpt: message.body
+        )
+        replyFocused = true
+    }
+
+    private func privateReplyAction(for message: WhatsAppText) -> (() -> Void)? {
+        guard message.canInteract, chat.kind == "group", !message.FromMe else { return nil }
+        let name = senderName(for: message)
+        guard let openDM = account.openDirectChat(for: message.SenderJID, name: name, besides: chat.id) else { return nil }
+        let canonical = account.names.key(message.SenderJID)
+        let groupTitle = account.names.title(chat)
+        let context = WhatsAppPrivateReplyContext(
+            groupJID: chat.jid,
+            groupName: groupTitle,
+            messageID: message.id,
+            senderJID: canonical,
+            senderName: name,
+            excerpt: message.body
+        )
+        return {
+            account.pendingPrivateReply = (chatJID: canonical, context: context)
+            openDM()
+        }
+    }
+
+    private func canForward(_ message: WhatsAppText) -> Bool {
+        guard message.canInteract, message.BananaPoll == nil, message.albumTitle == nil else { return false }
+        if !message.Text.isEmpty && message.MediaType.isEmpty { return true }
+        return account.isUsingMacHub && ["image", "video", "document", "audio", "sticker"].contains(message.MediaType)
+    }
+
+    private func canEdit(_ message: WhatsAppText) -> Bool {
+        guard account.isUsingMacHub, message.canInteract, message.FromMe,
+              !message.Text.isEmpty, message.MediaType.isEmpty, message.BananaPoll == nil,
+              let timestamp = message.Timestamp else { return false }
+        return (0...1200).contains(Date.now.timeIntervalSince(timestamp))
+    }
+
+    private func canDeleteForEveryone(_ message: WhatsAppText) -> Bool {
+        account.isUsingMacHub && message.canInteract && message.FromMe
     }
 
     private func attach(_ item: PhotosPickerItem) {
@@ -2469,6 +2739,305 @@ private struct MobileWhatsAppMedia: View {
         } catch {
             guard !Task.isCancelled else { return }
             failed = true
+        }
+    }
+}
+
+private struct MobileWhatsAppAlbumGrid: View {
+    let photos: [WhatsAppText]
+    let onOpen: (Int, URL) -> Void
+
+    private var visibleCount: Int { min(photos.count, 4) }
+    private var overflowCount: Int { max(0, photos.count - 4) }
+
+    var body: some View {
+        let columns = [
+            GridItem(.flexible(), spacing: 3),
+            GridItem(.flexible(), spacing: 3),
+        ]
+        LazyVGrid(columns: columns, spacing: 3) {
+            ForEach(Array(photos.prefix(visibleCount).enumerated()), id: \.element.id) { index, photo in
+                MobileWhatsAppAlbumTile(
+                    row: photo,
+                    overflowCount: index == visibleCount - 1 ? overflowCount : 0
+                ) { url in
+                    onOpen(index, url)
+                }
+            }
+        }
+        .frame(width: 244)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("whatsapp.album.grid")
+    }
+}
+
+private struct MobileWhatsAppAlbumTile: View {
+    let row: WhatsAppText
+    let overflowCount: Int
+    let onOpen: (URL) -> Void
+    @State private var thumbnail: UIImage?
+    @State private var file: URL?
+    @State private var loading = false
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        Button {
+            guard !loading else { return }
+            if let file {
+                onOpen(file)
+            } else {
+                Task { await load(open: true, recover: attempt > 0) }
+            }
+        } label: {
+            ZStack {
+                if let thumbnail {
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Color.secondary.opacity(0.12)
+                    if loading {
+                        ProgressView().controlSize(.small)
+                    } else if failed {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Image(systemName: "photo")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if overflowCount > 0 {
+                    Color.black.opacity(0.45)
+                    Text("+\(overflowCount)")
+                        .font(.title3.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                }
+            }
+            .frame(width: 120, height: 120)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .disabled(loading)
+        .accessibilityLabel(overflowCount > 0 ? "Photo, plus \(overflowCount) more" : "Photo")
+        .task(id: row.id) {
+            await load(open: false, recover: false)
+        }
+    }
+
+    private func load(open: Bool, recover: Bool) async {
+        guard !loading else { return }
+        loading = true
+        failed = false
+        attempt += 1
+        defer { loading = false }
+        do {
+            let url = try await MobileWhatsApp.shared.media(row, recover: recover)
+            guard !Task.isCancelled else { return }
+            let rendered = await Task.detached {
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 480,
+                      ] as CFDictionary) else { return nil as UIImage? }
+                return UIImage(cgImage: image)
+            }.value
+            guard !Task.isCancelled else { return }
+            guard let rendered else {
+                failed = true
+                return
+            }
+            thumbnail = rendered
+            file = url
+            if open { onOpen(url) }
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled else { return }
+            failed = true
+        }
+    }
+}
+
+private struct MobileWhatsAppReplyBar: View {
+    let title: String
+    let excerpt: String
+    let onCancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: DS.Space.s) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.accentColor)
+                .frame(width: 3, height: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(excerpt)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: DS.Space.xs)
+            Button(action: onCancel) {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel reply")
+            .accessibilityIdentifier("whatsapp.composer.cancelReply")
+        }
+        .padding(.top, DS.Space.xs)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("whatsapp.composer.replyBar")
+    }
+}
+
+private struct MobileWhatsAppForwardSheet: View {
+    @ObservedObject var account: MobileWhatsApp
+    let message: WhatsAppText
+    let onForward: (String) async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var sendingTo: String?
+    @State private var error: String?
+
+    private var candidates: [WhatsAppChat] {
+        let trimmed = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return account.chats.filter { candidate in
+            trimmed.isEmpty || account.names.title(candidate).localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error {
+                    Section {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+                Section {
+                    ForEach(candidates) { candidate in
+                        let title = account.names.title(candidate)
+                        Button {
+                            guard sendingTo == nil else { return }
+                            sendingTo = candidate.jid
+                            error = nil
+                            Task {
+                                defer { sendingTo = nil }
+                                do {
+                                    try await onForward(candidate.jid)
+                                    dismiss()
+                                } catch {
+                                    self.error = error.localizedDescription
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: DS.Space.m) {
+                                MobileWhatsAppPortrait(jid: candidate.jid, size: DS.Row.iconTile) {
+                                    Monogram(initial: MailFace.initial(name: title, address: candidate.jid),
+                                             hue: MailFace.hue(candidate.jid), size: DS.Row.iconTile)
+                                }
+                                .frame(width: DS.Row.iconTile, height: DS.Row.iconTile)
+                                .clipShape(Circle())
+                                Text(title)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: DS.Space.s)
+                                if sendingTo == candidate.jid {
+                                    ProgressView().controlSize(.small)
+                                }
+                            }
+                            .frame(minHeight: DS.Row.minHeight)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(sendingTo != nil)
+                    }
+                }
+            }
+            .searchable(text: $search, prompt: "Search chats")
+            .navigationTitle("Forward to")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                SheetClose { dismiss() }
+            }
+        }
+    }
+}
+
+private struct MobileWhatsAppEditSheet: View {
+    @State var text: String
+    let initialText: String
+    let onSave: (String) async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var saving = false
+    @State private var error: String?
+
+    init(initialText: String, onSave: @escaping (String) async throws -> Void) {
+        self.initialText = initialText
+        _text = State(initialValue: initialText)
+        self.onSave = onSave
+    }
+
+    private var canSave: Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !saving && !trimmed.isEmpty && trimmed != initialText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Message", text: $text, axis: .vertical)
+                        .lineLimit(2...8)
+                }
+                if let error {
+                    Section {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("Edit Message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: saveEdit)
+                        .sheetConfirm()
+                        .disabled(!canSave)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func saveEdit() {
+        let updated = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canSave else { return }
+        saving = true
+        error = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await onSave(updated)
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 }
