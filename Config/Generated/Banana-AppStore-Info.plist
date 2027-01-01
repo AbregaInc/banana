@@ -7,6 +7,8 @@
 		<string>com.boris.banana.calendar.refresh</string>
 		<string>com.boris.banana.mail.refresh</string>
 	</array>
+	<key>BananaAppGroup</key>
+	<string>group.$(BANANA_BUNDLE_ID)</string>
 	<key>BananaCloudContainer</key>
 	<string>$(BANANA_ICLOUD_CONTAINER)</string>
 	<key>BananaGoogleServerClient</key>
@@ -15,6 +17,8 @@
 	<string>$(BANANA_LEGACY_ICLOUD_CONTAINER)</string>
 	<key>BananaModules</key>
 	<string>$(BANANA_MODULES)</string>
+	<key>BananaNotificationAuthGroup</key>
+	<string>$(BANANA_BUNDLE_ID).notification-service.auth</string>
 	<key>BananaPrimaryBundleIdentifier</key>
 	<string>$(BANANA_BUNDLE_ID)</string>
 	<key>BananaPrivateCloudCompute</key>

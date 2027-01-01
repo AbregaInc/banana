@@ -55,6 +55,15 @@ BANANA_WATCH_EMBED_PATH = $(CONTENTS_FOLDER_PATH)/Watch
 BANANA_BETA_WATCH_EMBED_PATH = ModulesLeftOut/Watch
 BANANA_BETA_WATCH_EMBED_PATH[config=Release] = $(CONTENTS_FOLDER_PATH)/Watch
 BANANA_BETA_WATCH_EMBED_PATH[config=TestFlight] = $(CONTENTS_FOLDER_PATH)/Watch
+BANANA_APP_GROUP = group.$(BANANA_BUNDLE_ID)
+BANANA_APP_GROUP[config=Release] = group.$(BANANA_BUNDLE_ID).beta
+BANANA_APP_GROUP[config=TestFlight] = group.$(BANANA_BUNDLE_ID).beta
+BANANA_NOTIFICATION_AUTH_GROUP = $(BANANA_BUNDLE_ID).notification-service.auth
+BANANA_NOTIFICATION_AUTH_GROUP[config=Release] = $(BANANA_BUNDLE_ID).beta.notification-service.auth
+BANANA_NOTIFICATION_AUTH_GROUP[config=TestFlight] = $(BANANA_BUNDLE_ID).beta.notification-service.auth
+BANANA_BETA_NSE_EMBED_PATH = ModulesLeftOut/PlugIns
+BANANA_BETA_NSE_EMBED_PATH[config=Release] = $(CONTENTS_FOLDER_PATH)/PlugIns
+BANANA_BETA_NSE_EMBED_PATH[config=TestFlight] = $(CONTENTS_FOLDER_PATH)/PlugIns
 #include? "Generated/Modules.xcconfig"
 
 #include? "Local.xcconfig"

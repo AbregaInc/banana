@@ -2,10 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(BANANA_BUNDLE_ID).beta</string>
+	</array>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)$(BANANA_BUNDLE_ID).beta</string>
 		<string>$(AppIdentifierPrefix)$(BANANA_BUNDLE_ID).beta.widget.agenda</string>
+		<string>$(AppIdentifierPrefix)$(BANANA_BUNDLE_ID).beta.notification-service.auth</string>
 	</array>
 	<key>aps-environment</key>
 	<string>development</string>

@@ -25,10 +25,15 @@
 	<true/>
 	<key>com.apple.developer.weatherkit</key>
 	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(BANANA_BUNDLE_ID)</string>
+	</array>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)com.boris.banana</string>
 		<string>$(AppIdentifierPrefix)com.boris.banana.widget.agenda</string>
+		<string>$(AppIdentifierPrefix)$(BANANA_BUNDLE_ID).notification-service.auth</string>
 	</array>
 </dict>
 </plist>

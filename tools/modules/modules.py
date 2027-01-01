@@ -376,7 +376,10 @@ def watch_problems(app: Path, info: dict) -> list[str]:
 def agenda_widget_problems(app: Path, info: dict, prefix: str) -> list[str]:
     primary = info["CFBundleIdentifier"]
     group = primary + ".beta.widget.agenda"
-    widgets = list((app / "PlugIns").glob("*.appex"))
+    widgets = [
+        bundle for bundle in (app / "PlugIns").glob("*.appex")
+        if info_plist(bundle).get("NSExtension", {}).get("NSExtensionPointIdentifier") == "com.apple.widgetkit-extension"
+    ]
     if len(widgets) != 1:
         return ["TestFlight requires one embedded iOS widget extension"]
     bundle = widgets[0]
@@ -390,6 +393,38 @@ def agenda_widget_problems(app: Path, info: dict, prefix: str) -> list[str]:
     signed = entitlements(executable(bundle, widget))
     if signed.get("application-identifier") != prefix + primary + ".widget" or signed.get("keychain-access-groups") != [prefix + group]:
         return ["TestFlight widget must use only the Beta agenda group"]
+    return []
+
+
+def notification_service_problems(app: Path, info: dict, prefix: str) -> list[str]:
+    primary = info["CFBundleIdentifier"]
+    app_group = "group." + primary + ".beta"
+    auth_group = primary + ".beta.notification-service.auth"
+    extensions = [
+        bundle for bundle in (app / "PlugIns").glob("*.appex")
+        if info_plist(bundle).get("NSExtension", {}).get("NSExtensionPointIdentifier") == "com.apple.usernotifications.service"
+    ]
+    if len(extensions) != 1:
+        return ["TestFlight requires one embedded notification service extension"]
+    bundle = extensions[0]
+    service = info_plist(bundle)
+    expected = {key: info.get(key) for key in ("CFBundleVersion", "CFBundleShortVersionString")}
+    expected.update(
+        CFBundleIdentifier=primary + ".notification-service",
+        BananaAppGroup=app_group,
+        BananaNotificationAuthGroup=auth_group,
+    )
+    if (info.get("BananaAppGroup") != app_group
+            or info.get("BananaNotificationAuthGroup") != auth_group
+            or any(not value or service.get(key) != value for key, value in expected.items())):
+        return ["TestFlight notification service identity, app group or version does not match the app"]
+    if not service.get("CFBundleExecutable"):
+        return ["TestFlight requires a notification service executable"]
+    signed = entitlements(executable(bundle, service))
+    if (signed.get("application-identifier") != prefix + primary + ".notification-service"
+            or signed.get("com.apple.security.application-groups") != [app_group]
+            or signed.get("keychain-access-groups") != [prefix + auth_group]):
+        return ["TestFlight notification service must use only the Beta app group and notification auth group"]
     return []
 
 
@@ -485,10 +520,19 @@ def check(target: Path) -> int:
             problems.extend(watch_problems(app, info))
         prefix = signed.get("application-identifier", "").removesuffix(info.get("CFBundleIdentifier", ""))
         beta_group = prefix + info.get("CFBundleIdentifier", "") + ".beta"
-        if not prefix.endswith(".") or signed.get("keychain-access-groups") != [beta_group, beta_group + ".widget.agenda"]:
-            problems.append("TestFlight requires only the Beta app and agenda keychain groups")
+        expected_app_group = "group." + info.get("CFBundleIdentifier", "") + ".beta"
+        expected_keychain_groups = [
+            beta_group,
+            beta_group + ".widget.agenda",
+            beta_group + ".notification-service.auth",
+        ]
+        if not prefix.endswith(".") or signed.get("keychain-access-groups") != expected_keychain_groups:
+            problems.append("TestFlight requires only the Beta app, agenda and notification auth keychain groups")
+        elif signed.get("com.apple.security.application-groups") != [expected_app_group]:
+            problems.append("TestFlight requires only the Beta app group")
         elif resources == app:
             problems.extend(agenda_widget_problems(app, info, prefix))
+            problems.extend(notification_service_problems(app, info, prefix))
         if signed.get("com.apple.developer.icloud-container-identifiers") != [info.get("BananaCloudContainer")]:
             problems.append("TestFlight requires the Beta cloud entitlement alone")
     for key in signed:
