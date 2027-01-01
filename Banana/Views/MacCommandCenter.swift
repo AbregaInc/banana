@@ -90,6 +90,7 @@ final class MacCommandCenter: ObservableObject {
         case .weekView:
             nav.section = .plan
             UserDefaults.standard.set(PlanMode.week.rawValue, forKey: "planMode")
+            UserDefaults.standard.set(MacWeekSpan.sevenDays.rawValue, forKey: "macWeekSpan")
         case .span(let days):
             nav.section = .plan
             if days <= 1 {
@@ -109,7 +110,7 @@ final class MacCommandCenter: ObservableObject {
             JoinMeetingHotKey.joinNext()
         case .refresh:
             NotificationCenter.default.post(name: .macForceRefreshRequested, object: nil)
-        case .today, .nextPeriod, .previousPeriod, .goTo, .newEvent, .newTask, .shareAvailability:
+        case .today, .nextPeriod, .previousPeriod, .pickDate, .goTo, .newEvent, .newTask, .shareAvailability:
             nav.section = .plan
             NotificationCenter.default.post(name: .macCalendarAction, object: action)
         }
@@ -213,6 +214,7 @@ final class MacKeyMonitor {
     static let shared = MacKeyMonitor()
     private var monitor: Any?
     private var router = MacKeyRouter()
+    private var lastKeyDownAt: Date?
 
     func install() {
         guard monitor == nil else { return }
@@ -223,11 +225,17 @@ final class MacKeyMonitor {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
+        let now = Date()
+        let gapSinceLastKeyDown = lastKeyDownAt.map { now.timeIntervalSince($0) }
+        defer { lastKeyDownAt = now }
+
         let nav = MacNavigator.shared
         let center = MacCommandCenter.shared
         let modifiers = MacKeyModifiers(flags: event.modifierFlags)
         let key = event.charactersIgnoringModifiers
-        let inTextField = event.window?.firstResponder is NSText
+        let firstResponder = event.window?.firstResponder
+        let inTextField = firstResponder is NSText
+        let inEditableText = (firstResponder as? NSText)?.isEditable == true
         let canUndoToast = ToastCenter.shared.toast?.canUndo == true
 
         if modifiers == .command, key?.lowercased() == "z", canUndoToast, !inTextField {
@@ -251,7 +259,18 @@ final class MacKeyMonitor {
         }
         if modifiers.subtracting(.shift).isEmpty, nav.section == .mail,
            MailKeyDispatch.composerWaitsForTheCaret {
-            return MailKeyDispatch.handle(event)
+            let handled = MailKeyDispatch.handle(event)
+            if !handled {
+                recordMailKeyDrop(
+                    reason: "composer_awaiting_caret",
+                    key: key,
+                    modifiers: modifiers,
+                    event: event,
+                    inEditableText: inEditableText,
+                    gapSinceLastKeyDown: gapSinceLastKeyDown
+                )
+            }
+            return handled
         }
         #endif
 
@@ -278,13 +297,35 @@ final class MacKeyMonitor {
 
         switch decision {
         case .passThrough:
+            let reason = inTextField
+                ? (inEditableText ? "in_editable_text" : "in_readonly_text")
+                : (isBlockedByWindowOrModal ? "blocked_window_or_modal" : "router_passthrough")
+            recordMailKeyDrop(
+                reason: reason,
+                key: key,
+                modifiers: modifiers,
+                event: event,
+                inEditableText: inEditableText,
+                gapSinceLastKeyDown: gapSinceLastKeyDown
+            )
             return false
         case .undoToast:
             ToastCenter.shared.undo()
             return true
         case .delegateToMail:
             #if BANANA_UNRELEASED
-            return MailKeyDispatch.handle(event)
+            let outcome = MailKeyDispatch.handleWithDiagnostics(event)
+            if let dropReason = outcome.dropReason {
+                recordMailKeyDrop(
+                    reason: dropReason,
+                    key: key,
+                    modifiers: modifiers,
+                    event: event,
+                    inEditableText: inEditableText,
+                    gapSinceLastKeyDown: gapSinceLastKeyDown
+                )
+            }
+            return outcome.handled
             #else
             return false
             #endif
@@ -297,6 +338,71 @@ final class MacKeyMonitor {
         case .armedPrefix:
             return true
         }
+    }
+
+    private func recordMailKeyDrop(
+        reason: String,
+        key: String?,
+        modifiers: MacKeyModifiers,
+        event: NSEvent,
+        inEditableText: Bool,
+        gapSinceLastKeyDown: TimeInterval?
+    ) {
+        let nav = MacNavigator.shared
+        guard MacMailKeyDropPolicy.shouldRecord(
+            section: nav.section,
+            key: key,
+            modifiers: modifiers,
+            inEditableText: inEditableText,
+            timeSincePreviousKeyDown: gapSinceLastKeyDown
+        ) else { return }
+
+        let window = event.window
+        let responder = window?.firstResponder
+        let text = responder as? NSText
+        let view = responder as? NSView
+        var chain: [String] = []
+        var cursor = view?.superview
+        while let current = cursor, chain.count < 4 {
+            chain.append(String(describing: type(of: current)))
+            cursor = current.superview
+        }
+
+        var attributes: [String: String] = [
+            "key": (key ?? "").lowercased(),
+            "shift": String(modifiers.contains(.shift)),
+            "repeat": String(event.isARepeat),
+            "responder_class": responder.map { String(describing: type(of: $0)) } ?? "nil",
+            "responder_is_text": String(responder is NSText),
+            "responder_editable": text.map { String($0.isEditable) } ?? "n/a",
+            "responder_selectable": text.map { String($0.isSelectable) } ?? "n/a",
+            "responder_id": view?.accessibilityIdentifier() ?? "",
+            "responder_chain": chain.joined(separator: " > "),
+            "window_class": window.map { String(describing: type(of: $0)) } ?? "nil",
+            "window_is_key": window.map { String($0.isKeyWindow) } ?? "false",
+            "window_is_main": window.map { String($0.isMainWindow) } ?? "false",
+            "has_sheet": window.map { String($0.attachedSheet != nil || $0.sheetParent != nil) } ?? "false",
+            "is_panel": window.map { String($0 is NSPanel) } ?? "false",
+            "command_menu": String(MacCommandCenter.shared.showsCommandMenu),
+            "search_focused": String(ShellSearch.shared.focused),
+            "workspace_panel": nav.workspacePanel.map { String(describing: $0) } ?? "nil",
+        ]
+        #if BANANA_UNRELEASED
+        if let session = MailSession.existing {
+            attributes["mail_composer"] = String(session.composer != nil)
+            attributes["mail_awaiting_caret"] = String(session.composer?.awaitingFocus == true)
+            attributes["mail_writing"] = String(session.scope.isWriting)
+            attributes["mail_has_open"] = String(session.model.open != nil)
+            attributes["mail_has_cursor"] = String(session.model.cursor != nil)
+        } else {
+            attributes["mail_session"] = "nil"
+        }
+        #endif
+        DiagnosticJournal.shared.record(
+            operation: "mail.keyDrop",
+            name: reason,
+            attributes: attributes
+        )
     }
 }
 

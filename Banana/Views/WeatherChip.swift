@@ -27,7 +27,12 @@ struct WeatherChip: View {
                     WeatherSymbol(hour.symbol)
                     Text("\(Int(hour.tempF.rounded()))\u{00B0}").monospacedDigit()
                 }
-                #if !os(macOS)
+                #if os(macOS)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(DS.Palette.quietText)
+                .padding(.horizontal, buttonSize == nil ? DS.Space.xs : 0)
+                .frame(minHeight: buttonSize == nil ? 36 : nil)
+                #else
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, DS.Space.s)
@@ -39,7 +44,9 @@ struct WeatherChip: View {
                 #endif
                 .contentShape(Rectangle())
             }
-            #if !os(macOS)
+            #if os(macOS)
+            .buttonStyle(.borderless)
+            #else
             .buttonStyle(.plain)
             #endif
             .accessibilityLabel("\(hour.condition), \(Int(hour.tempF.rounded())) degrees")

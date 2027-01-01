@@ -35,8 +35,13 @@ and [docs/design/UX-PRINCIPLES.md](docs/design/UX-PRINCIPLES.md).
 - **Keep desktop pickers compact.** On macOS, constrain color swatches (`22 pt`, fixed spacing) and
   icon grids (`34×32 pt` fixed tiles) inside `LabeledContent`—never stretch them across a 650 pt
   detail pane.
-- **Preserve window titles.** Detail panes inside `WorkspaceColumns` must not overwrite the main
-  window title with a record date or sub-item title.
+- **Preserve window titles & geometry.** Detail panes inside `WorkspaceColumns` must not overwrite
+  the main window title with a record date or sub-item title. The macOS main scene uses a stable
+  single-window identifier (`Window("Banana", id: "main")` with `.restorationBehavior(.automatic)`),
+  `applicationSupportsSecureRestorableState`, `NSQuitAlwaysKeepsWindows` registered by default, and
+  `MacWindowRestorationController` (`MacWindowGeometry`) so display, Mission Control Space, zoom,
+  full-screen, size, and position persist across quits, restarts, and Sparkle updates without
+  touching deterministic test launches.
 - **Isolate destructive actions.** Never bundle a destructive trash button inside the same toolbar
   pill next to routine actions; place it in `MoreMenu` (`PageMenu`), a context menu, or the
   isolated leading edge of a modal footer.
@@ -114,6 +119,16 @@ and [docs/design/UX-PRINCIPLES.md](docs/design/UX-PRINCIPLES.md).
   - Form action links (`Add Google Meet`, `Look up by name…`, `Add item`) use
     `Color(nsColor: .linkColor)` on macOS, and `.iconButton()` uses `.buttonStyle(.plain)` so
     neutral glyphs never wash out in accent blue.
+- **macOS Plan top bar (`MacPeriodPagingControls`, `MacPlanModeSwitch`).** Leading navigation
+  pairs a single-line bold temporal anchor (opening `MacDatePopoverContent` on click or `G`) with
+  a unified `36 pt` Liquid Glass `[ ‹ | Today | › ]` capsule (`Color.primary.opacity(0.05)` under
+  `.glassEffect(.regular.interactive(), in: .capsule)`, matching `ShellField`) where `Today` uses
+  `DS.Palette.quietText` on today (always enabled in Plan to scroll to now) and `DS.Palette.link`
+  with an SF Symbol directional arrow when off-today. `WeatherChip` stays in one permanent
+  `plannerStatus` slot and never swaps with `Today`. Trailing controls pair a `36 pt`
+  `[ Day | Week ⌄ ]` segmented pill (1-click Day/Week switch, active `Week ⌄` menu for `3 Days` /
+  `5 Days` / `Week`, collapsing cleanly to a single `36 pt` `Week ⌄` pill on narrow windows) with
+  `MoreMenu` and Details.
 - **iOS 26 toolbar & shell chrome.** Plain non-interactive titles (`ShellPageTitle`, `Workouts`,
   and iPad `Food`) apply `.sharedBackgroundVisibility(.hidden)` so they never receive clickable
   glass pills or dropdown chevrons. `Workouts` and `Food` sit directly in the shell switcher

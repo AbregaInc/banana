@@ -114,6 +114,7 @@ final class MacNavigator: ObservableObject {
 struct MacGatedRootView: View {
     @EnvironmentObject private var onboarding: OnboardingStore
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openWindow) private var openWindow
 
     private var showsFirstRun: Bool {
         #if DEBUG
@@ -131,6 +132,12 @@ struct MacGatedRootView: View {
                     .frame(minWidth: 760, minHeight: 620)
             } else {
                 MacRootView()
+            }
+        }
+        .background { MacWindowRestorationAnchor() }
+        .onAppear {
+            MacWindowRestorationController.shared.reopenMainWindow = {
+                openWindow(id: MacMainWindow.id)
             }
         }
         .task { await onboarding.refresh() }

@@ -1,7 +1,7 @@
 import Foundation
 
 enum MacCalendarAction: Equatable, Hashable, Sendable {
-    case today, nextPeriod, previousPeriod
+    case today, nextPeriod, previousPeriod, pickDate
     case goTo(Date)
     case dayView, weekView, span(Int)
     case newEvent, newTask, refresh, shareAvailability
@@ -70,7 +70,7 @@ enum MacKeyDecision: Equatable, Sendable {
 struct MacKeyRouter: Equatable, Sendable {
     static let prefixTimeout: TimeInterval = 1.5
     static let barePlanKeys: [String] = [
-        "t", "j", "k", "d", "w", "1", "2", "3", "4", "5", "6", "7", "n", "b", "c", "s", "e"
+        "t", "j", "k", "g", "d", "w", "1", "2", "3", "4", "5", "6", "7", "n", "b", "c", "s", "e"
     ]
 
     var pendingPrefix: MacKeyPrefix?
@@ -136,6 +136,7 @@ struct MacKeyRouter: Equatable, Sendable {
         case "t": return .calendar(.today)
         case "j": return .calendar(.nextPeriod)
         case "k": return .calendar(.previousPeriod)
+        case "g": return .calendar(.pickDate)
         case "d": return .calendar(.dayView)
         case "w": return .calendar(.weekView)
         case "1", "2", "3", "4", "5", "6", "7": return .calendar(.span(Int(normalizedKey) ?? 7))
@@ -159,5 +160,31 @@ struct MacKeyRouter: Equatable, Sendable {
         #else
         false
         #endif
+    }
+}
+
+enum MacMailKeyDropPolicy {
+    static let trackedBareKeys: Set<String> = ["e", "j", "k", "r", "f", "u", "s", "z", "\\", "]"]
+    static let typingPauseThreshold: TimeInterval = 0.6
+
+    static func shouldRecord(
+        section: AppSection,
+        key: String?,
+        modifiers: MacKeyModifiers,
+        inEditableText: Bool,
+        timeSincePreviousKeyDown: TimeInterval?
+    ) -> Bool {
+        guard section == .mail,
+              modifiers.subtracting(.shift).isEmpty,
+              let normalized = key?.lowercased(),
+              trackedBareKeys.contains(normalized) else {
+            return false
+        }
+        if !inEditableText {
+            return true
+        }
+        guard normalized == "e" else { return false }
+        guard let gap = timeSincePreviousKeyDown else { return true }
+        return gap >= typingPauseThreshold
     }
 }

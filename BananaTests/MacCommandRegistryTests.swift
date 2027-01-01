@@ -28,6 +28,7 @@ final class MacCommandRegistryTests: XCTestCase {
             ("t", .today),
             ("j", .nextPeriod),
             ("k", .previousPeriod),
+            ("g", .pickDate),
             ("d", .dayView),
             ("w", .weekView),
             ("1", .span(1)),
@@ -60,6 +61,44 @@ final class MacCommandRegistryTests: XCTestCase {
             routerWithInspector.route(section: .plan, key: "e", hasOpenInspector: true, now: baseTime),
             .armedPrefix(MacKeyPrefix(key: "e", at: baseTime))
         )
+    }
+
+    func testMailKeyDropPolicyRecordsStuckFocusAndAvoidsTypingNoise() {
+        XCTAssertTrue(MacMailKeyDropPolicy.shouldRecord(
+            section: .mail,
+            key: "e",
+            modifiers: [],
+            inEditableText: false,
+            timeSincePreviousKeyDown: 0.05
+        ))
+        XCTAssertFalse(MacMailKeyDropPolicy.shouldRecord(
+            section: .mail,
+            key: "e",
+            modifiers: [],
+            inEditableText: true,
+            timeSincePreviousKeyDown: 0.12
+        ))
+        XCTAssertTrue(MacMailKeyDropPolicy.shouldRecord(
+            section: .mail,
+            key: "e",
+            modifiers: [],
+            inEditableText: true,
+            timeSincePreviousKeyDown: 0.9
+        ))
+        XCTAssertFalse(MacMailKeyDropPolicy.shouldRecord(
+            section: .mail,
+            key: "j",
+            modifiers: [],
+            inEditableText: true,
+            timeSincePreviousKeyDown: 2.0
+        ))
+        XCTAssertFalse(MacMailKeyDropPolicy.shouldRecord(
+            section: .plan,
+            key: "e",
+            modifiers: [],
+            inEditableText: false,
+            timeSincePreviousKeyDown: 2.0
+        ))
     }
 
     func testMailSectionDelegatesToMailKeyDispatchWhenEnabled() {

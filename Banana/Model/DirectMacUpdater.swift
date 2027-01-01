@@ -45,12 +45,26 @@ final class DirectMacUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
         return true
     }
 
+    nonisolated func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        MainActor.assumeIsolated {
+            MacWindowRestorationController.shared.prepareForTermination()
+            PlaybackDiagnostics.shared.log(
+                "⬆️ update",
+                "relaunching with \(MacWindowRestorationController.shared.captureSummary())"
+            )
+        }
+    }
+
     private func installWhenLeftAlone() {
         waiting?.invalidate()
         guard let installStaged else { return }
         let sinceInput = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         if MacUpdateMoment.installsNow(sinceInput: sinceInput, playing: Self.isPlaying) {
-            PlaybackDiagnostics.shared.log("⬆️ update", "installing and reopening")
+            MacWindowRestorationController.shared.prepareForTermination()
+            PlaybackDiagnostics.shared.log(
+                "⬆️ update",
+                "installing and reopening (\(MacWindowRestorationController.shared.captureSummary()))"
+            )
             installStaged()
             return
         }

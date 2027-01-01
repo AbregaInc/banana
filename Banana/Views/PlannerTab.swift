@@ -177,52 +177,384 @@ struct PlanTodayButton: View {
 }
 
 #if os(macOS)
-struct MacPeriodPagingControls<Mode: View>: View {
+struct MacPeriodPagingControls: View {
     let days: Int
-    let dates: String
-    let isCurrent: Bool
+    let anchorPrimary: String
+    var anchorSecondary: String? = nil
+    let fullRangeHelp: String
+    let offset: Int
     var canGoForward = true
+    var allowsCurrentAction = false
     var dateIdentifier = "plan.dateRange"
-    var forecastDay: Date?
+    var selectedDate: Date? = nil
+    var earliestDate: Date? = nil
+    var latestDate: Date? = nil
+    var onPickDate: ((Date) -> Void)? = nil
+    var datePickerRequested: Binding<Bool>? = nil
     let step: (Int) -> Void
     let toCurrent: () -> Void
-    @ViewBuilder var mode: Mode
+
+    @State private var internalPopover = false
+    @State private var hoveredAnchor = false
+    @State private var hoveredStep: Int?
+    @State private var hoveredToday = false
 
     private var showsPlanShortcuts: Bool { dateIdentifier == "plan.dateRange" }
-    private static var shortcutSize: CGSize { CGSize(width: 56, height: 28) }
+    private var cue: PlanPaging.TodayCue { PlanPaging.todayCue(offset: offset) }
+    private var labels: (previous: String, next: String) { PlanTopRow.stepLabels(days: days) }
+
+    private var popoverPresented: Binding<Bool> {
+        datePickerRequested ?? $internalPopover
+    }
+
+    private var anchorAccessibleLabel: String {
+        guard let anchorSecondary, !anchorSecondary.isEmpty else { return anchorPrimary }
+        return "\(anchorPrimary) \(anchorSecondary)"
+    }
+
+    private var todayHelp: String {
+        if cue == .current && allowsCurrentAction {
+            return showsPlanShortcuts ? PlanPaging.help("Scroll to now", key: "T") : "Scroll to now"
+        }
+        return showsPlanShortcuts ? PlanPaging.help("Go to today", key: "T") : "Go to today"
+    }
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
-            HStack(spacing: DS.Space.xs) {
-                PlanStepButton(delta: -1, days: days, showsPlanShortcut: showsPlanShortcuts, step: step)
-                VStack(spacing: 0) {
-                    mode
-                    Text(dates)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .truncationMode(.middle)
-                        .help(dates)
-                        .accessibilityIdentifier(dateIdentifier)
-                }
-                .frame(maxWidth: .infinity)
-                PlanStepButton(delta: 1, days: days, showsPlanShortcut: showsPlanShortcuts, step: step)
-                    .disabled(!canGoForward)
-            }
-            ZStack {
-                Color.clear.allowsHitTesting(false).accessibilityHidden(true)
-                if isCurrent, let forecastDay {
-                    WeatherChip(day: forecastDay, buttonSize: Self.shortcutSize)
-                } else {
-                    PlanTodayButton(showsPlanShortcut: showsPlanShortcuts, width: Self.shortcutSize.width, toCurrent: toCurrent)
-                        .disabled(isCurrent)
-                }
-            }
-            .frame(width: Self.shortcutSize.width, height: Self.shortcutSize.height)
+            anchorControl
+            pagingCapsule
         }
         .buttonStyle(.borderless)
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var anchorControl: some View {
+        if let selectedDate, let onPickDate {
+            let pickerSelection = Binding<Date>(
+                get: { selectedDate },
+                set: { onPickDate($0) }
+            )
+            Button {
+                popoverPresented.wrappedValue.toggle()
+            } label: {
+                anchorLabel(showsChevron: true)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: 36)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(hoveredAnchor ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .onHover { hoveredAnchor = $0 }
+            .popover(isPresented: popoverPresented, arrowEdge: .bottom) {
+                MacDatePopoverContent(
+                    selection: pickerSelection,
+                    earliest: earliestDate,
+                    latest: latestDate
+                ) {
+                    popoverPresented.wrappedValue = false
+                }
+            }
+            .help(showsPlanShortcuts
+                  ? "\(fullRangeHelp) \u{2014} Jump to date (G)"
+                  : "\(fullRangeHelp) \u{2014} Pick a date")
+            .accessibilityLabel(anchorAccessibleLabel)
+            .accessibilityValue(fullRangeHelp)
+            .accessibilityIdentifier(dateIdentifier)
+        } else {
+            anchorLabel(showsChevron: false)
+                .padding(.horizontal, 4)
+                .frame(minHeight: 36)
+                .help(fullRangeHelp)
+                .accessibilityLabel(anchorAccessibleLabel)
+                .accessibilityValue(fullRangeHelp)
+                .accessibilityIdentifier(dateIdentifier)
+        }
+    }
+
+    private func anchorLabel(showsChevron: Bool) -> some View {
+        HStack(spacing: 4) {
+            anchorTitleText
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .truncationMode(.tail)
+            if showsChevron {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(DS.Palette.quietText)
+            }
+        }
+    }
+
+    private var anchorTitleText: Text {
+        let primary = Text(anchorPrimary)
+            .font(.title3.weight(.bold))
+            .foregroundStyle(.primary)
+        guard let anchorSecondary, !anchorSecondary.isEmpty else { return primary }
+        let secondary = Text(" \(anchorSecondary)")
+            .font(.title3.weight(.regular))
+            .foregroundStyle(.secondary)
+        return primary + secondary
+    }
+
+    private var pagingCapsule: some View {
+        HStack(spacing: 0) {
+            stepButton(delta: -1, symbol: "chevron.left", name: labels.previous, key: "K", enabled: true)
+            capsuleDivider
+            todayButton
+            capsuleDivider
+            stepButton(delta: 1, symbol: "chevron.right", name: labels.next, key: "J", enabled: canGoForward)
+        }
+        .frame(height: 36)
+        .fixedSize(horizontal: true, vertical: false)
+        .background(Color.primary.opacity(0.05), in: Capsule())
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    private var capsuleDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.10))
+            .frame(width: 1, height: 16)
+            .accessibilityHidden(true)
+    }
+
+    private func stepButton(delta: Int, symbol: String, name: String, key: String, enabled: Bool) -> some View {
+        Button { step(delta) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(enabled ? .primary : .quaternary)
+                .frame(width: 28, height: 36)
+                .background(hoveredStep == delta && enabled ? Color.primary.opacity(0.06) : Color.clear)
+                .contentShape(Rectangle())
+        }
+        .disabled(!enabled)
+        .onHover { inside in hoveredStep = inside ? delta : (hoveredStep == delta ? nil : hoveredStep) }
+        .help(showsPlanShortcuts ? PlanPaging.help(name, key: key) : name)
+        .accessibilityLabel(name)
+        .accessibilityIdentifier(delta < 0 ? "plan.previous" : "plan.next")
+    }
+
+    private var todayButton: some View {
+        let isEnabled = cue != .current || allowsCurrentAction
+        return Button { toCurrent() } label: {
+            HStack(spacing: 3) {
+                if cue == .back {
+                    Image(systemName: "arrow.left")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                Text("Today")
+                    .font(.system(size: 13, weight: cue == .current ? .medium : .semibold))
+                if cue == .forward {
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 10, weight: .bold))
+                }
+            }
+            .foregroundStyle(cue == .current ? DS.Palette.quietText : DS.Palette.link)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 54)
+            .frame(height: 36)
+            .background(hoveredToday && isEnabled ? Color.primary.opacity(0.06) : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .disabled(!isEnabled)
+        .onHover { hoveredToday = $0 }
+        .help(todayHelp)
+        .accessibilityLabel(cue == .current && allowsCurrentAction ? "Scroll to now" : "Today")
+        .accessibilityIdentifier("plan.today")
+    }
+}
+
+struct MacPlanModeSwitch: View {
+    let dates: String
+    var compact = false
+
+    @AppStorage("planMode") private var mode: PlanMode = .day
+    @AppStorage("macWeekSpan") private var span: MacWeekSpan = .sevenDays
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredDay = false
+    @State private var hoveredWeek = false
+
+    private static let spanChoices: [MacWeekSpan] = [.threeDays, .fiveDays, .sevenDays]
+
+    private var weekSegmentLabel: String {
+        span.isAlignedWeek ? "Week" : span.title
+    }
+
+    private var compactLabel: String {
+        mode == .day ? "Day" : weekSegmentLabel
+    }
+
+    private var activePillFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.92)
+    }
+
+    private var activePillShadow: Color {
+        colorScheme == .dark ? .clear : Color.black.opacity(0.09)
+    }
+
+    var body: some View {
+        if compact {
+            compactMenu
+        } else {
+            segmentedCapsule
+        }
+    }
+
+    private var segmentedCapsule: some View {
+        HStack(spacing: 2) {
+            daySegment
+            weekSegment
+        }
+        .padding(3)
+        .frame(height: 36)
+        .fixedSize(horizontal: true, vertical: false)
+        .background(Color.primary.opacity(0.05), in: Capsule())
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(PlanPeriodMenu.identifier)
+        .accessibilityValue(dates)
+    }
+
+    private var daySegment: some View {
+        let active = mode == .day
+        return Button {
+            mode = .day
+        } label: {
+            Text("Day")
+                .font(.system(size: 13, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? Color.primary : DS.Palette.quietText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background(
+                    Capsule()
+                        .fill(active ? activePillFill : (hoveredDay ? Color.primary.opacity(0.05) : Color.clear))
+                        .shadow(color: active ? activePillShadow : .clear, radius: 2, y: 0.5)
+                )
+                .contentShape(Capsule())
+        }
+        .onHover { hoveredDay = $0 }
+        .help("Day view (D)")
+        .accessibilityIdentifier("plan.mode.day")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var weekSegment: some View {
+        if mode == .week {
+            Menu {
+                spanMenuItems
+            } label: {
+                weekSegmentFace(active: true)
+            }
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .onHover { hoveredWeek = $0 }
+            .help("Choose visible days (3, 5, W)")
+            .accessibilityLabel(weekSegmentLabel)
+            .accessibilityValue(dates)
+            .accessibilityIdentifier("plan.mode.week")
+            .accessibilityAddTraits(.isSelected)
+        } else {
+            Button {
+                mode = .week
+            } label: {
+                weekSegmentFace(active: false)
+            }
+            .buttonStyle(.plain)
+            .contextMenu { spanMenuItems }
+            .onHover { hoveredWeek = $0 }
+            .help("Week view (W)")
+            .accessibilityLabel("Week")
+            .accessibilityValue(dates)
+            .accessibilityIdentifier("plan.mode.week")
+        }
+    }
+
+    private func weekSegmentFace(active: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(weekSegmentLabel)
+                .font(.system(size: 13, weight: active ? .semibold : .medium))
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(active ? Color.primary.opacity(0.6) : DS.Palette.quietText)
+        }
+        .foregroundStyle(active ? Color.primary : DS.Palette.quietText)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.leading, 12)
+        .padding(.trailing, 9)
+        .frame(height: 30)
+        .background(
+            Capsule()
+                .fill(active ? activePillFill : (hoveredWeek ? Color.primary.opacity(0.05) : Color.clear))
+                .shadow(color: active ? activePillShadow : .clear, radius: 2, y: 0.5)
+        )
+        .contentShape(Capsule())
+    }
+
+    private var compactMenu: some View {
+        Menu {
+            Button {
+                mode = .day
+            } label: {
+                menuRow(title: "Day", selected: mode == .day)
+            }
+            Divider()
+            spanMenuItems
+        } label: {
+            HStack(spacing: 4) {
+                Text(compactLabel)
+                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.primary.opacity(0.6))
+            }
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.leading, 12)
+            .padding(.trailing, 10)
+            .frame(height: 36)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .frame(height: 36)
+        .fixedSize(horizontal: true, vertical: false)
+        .background(Color.primary.opacity(0.05), in: Capsule())
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .help("Day, several days, or week (D, 2–7, W)")
+        .accessibilityLabel(compactLabel)
+        .accessibilityValue(dates)
+        .accessibilityIdentifier(PlanPeriodMenu.identifier)
+    }
+
+    @ViewBuilder
+    private var spanMenuItems: some View {
+        ForEach(Self.spanChoices) { choice in
+            Button {
+                mode = .week
+                span = choice
+            } label: {
+                menuRow(title: choice.title, selected: mode == .week && span == choice)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func menuRow(title: String, selected: Bool) -> some View {
+        if selected {
+            Label(title, systemImage: "checkmark")
+        } else {
+            Text(title)
+        }
     }
 }
 #else

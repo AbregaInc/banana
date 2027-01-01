@@ -244,6 +244,182 @@ enum MacSessionRestore {
     }
 }
 
+struct MacWindowSnapshot: Codable, Equatable, Sendable {
+    let frame: CGRect
+    let normalFrame: CGRect?
+    let displayUUID: String?
+    let displayName: String?
+    let screenVisibleFrame: CGRect
+    let isZoomed: Bool
+    let isFullScreen: Bool
+}
+
+struct MacDisplayDescriptor: Equatable, Sendable {
+    let uuid: String?
+    let name: String
+    let frame: CGRect
+    let visibleFrame: CGRect
+}
+
+struct MacWindowRestorePlan: Equatable, Sendable {
+    let frame: CGRect
+    let normalFrame: CGRect?
+    let shouldEnterFullScreen: Bool
+    let shouldZoom: Bool
+}
+
+enum MacWindowGeometry {
+    static let snapshotKey = "macMainWindowSnapshotV1"
+    static let minimumSize = CGSize(width: 680, height: 520)
+
+    private static let nonPersistentFlags: Set<String> = [
+        "--ui-audit",
+        "--snapshot-app-store",
+        "--snapshot-routine-editor",
+        "--snapshot-workout-review",
+        "--mac-window-size",
+        "--calendar-rig",
+        "--mail-key-driver",
+        "--assistant-test",
+        "--assistant-real-test",
+        "-ApplePersistenceIgnoreState",
+    ]
+
+    static func capturesWindowState(arguments: [String]) -> Bool {
+        !arguments.contains(where: { nonPersistentFlags.contains($0) })
+    }
+
+    static func isEffectivelyZoomed(
+        frame: CGRect,
+        visibleFrame: CGRect,
+        reportedZoomed: Bool,
+        tolerance: CGFloat = 4
+    ) -> Bool {
+        if reportedZoomed { return true }
+        guard visibleFrame.width > 0, visibleFrame.height > 0 else { return false }
+        return frameMatches(frame, visibleFrame, tolerance: tolerance)
+    }
+
+    static func frameMatches(_ lhs: CGRect, _ rhs: CGRect, tolerance: CGFloat = 4) -> Bool {
+        abs(lhs.minX - rhs.minX) <= tolerance
+            && abs(lhs.minY - rhs.minY) <= tolerance
+            && abs(lhs.width - rhs.width) <= tolerance
+            && abs(lhs.height - rhs.height) <= tolerance
+    }
+
+    static func targetDisplay(
+        for snapshot: MacWindowSnapshot,
+        displays: [MacDisplayDescriptor],
+        fallbackIndex: Int = 0
+    ) -> MacDisplayDescriptor? {
+        guard !displays.isEmpty else { return nil }
+        if let uuid = snapshot.displayUUID, !uuid.isEmpty,
+           let exact = displays.first(where: { $0.uuid == uuid }) {
+            return exact
+        }
+        if let name = snapshot.displayName, !name.isEmpty,
+           let named = displays.first(where: { $0.name == name }) {
+            return named
+        }
+        let center = CGPoint(x: snapshot.frame.midX, y: snapshot.frame.midY)
+        if let containing = displays.first(where: { $0.frame.contains(center) }) {
+            return containing
+        }
+        if let overlapping = displays.max(by: { lhs, rhs in
+            intersectionArea(snapshot.frame, lhs.frame) < intersectionArea(snapshot.frame, rhs.frame)
+        }), intersectionArea(snapshot.frame, overlapping.frame) > 0 {
+            return overlapping
+        }
+        if displays.indices.contains(fallbackIndex) {
+            return displays[fallbackIndex]
+        }
+        return displays.first
+    }
+
+    static func clamp(
+        _ rect: CGRect,
+        into visibleFrame: CGRect,
+        minimumSize: CGSize = minimumSize
+    ) -> CGRect {
+        guard visibleFrame.width > 0, visibleFrame.height > 0 else { return rect }
+        let minWidth = min(minimumSize.width, visibleFrame.width)
+        let minHeight = min(minimumSize.height, visibleFrame.height)
+        let width = min(max(rect.width, minWidth), visibleFrame.width)
+        let height = min(max(rect.height, minHeight), visibleFrame.height)
+        let maxX = visibleFrame.maxX - width
+        let maxY = visibleFrame.maxY - height
+        let x = min(max(rect.minX, visibleFrame.minX), maxX)
+        let y = min(max(rect.minY, visibleFrame.minY), maxY)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(), height: height.rounded())
+    }
+
+    static func resolvedPlan(
+        for snapshot: MacWindowSnapshot,
+        displays: [MacDisplayDescriptor],
+        fallbackDisplayIndex: Int = 0
+    ) -> MacWindowRestorePlan? {
+        guard let target = targetDisplay(for: snapshot, displays: displays, fallbackIndex: fallbackDisplayIndex) else {
+            return nil
+        }
+        let resolvedNormal = map(snapshot.normalFrame ?? snapshot.frame,
+                                 from: snapshot.screenVisibleFrame,
+                                 to: target.visibleFrame)
+        if snapshot.isFullScreen {
+            return MacWindowRestorePlan(
+                frame: resolvedNormal,
+                normalFrame: resolvedNormal,
+                shouldEnterFullScreen: true,
+                shouldZoom: false
+            )
+        }
+        if snapshot.isZoomed {
+            return MacWindowRestorePlan(
+                frame: target.visibleFrame,
+                normalFrame: snapshot.normalFrame.map { map($0, from: snapshot.screenVisibleFrame, to: target.visibleFrame) },
+                shouldEnterFullScreen: false,
+                shouldZoom: true
+            )
+        }
+        let resolvedFrame = map(snapshot.frame, from: snapshot.screenVisibleFrame, to: target.visibleFrame)
+        return MacWindowRestorePlan(
+            frame: resolvedFrame,
+            normalFrame: nil,
+            shouldEnterFullScreen: false,
+            shouldZoom: false
+        )
+    }
+
+    private static func map(_ rect: CGRect, from sourceVisible: CGRect, to targetVisible: CGRect) -> CGRect {
+        guard sourceVisible.width > 0, sourceVisible.height > 0 else {
+            return clamp(rect, into: targetVisible)
+        }
+        if frameMatches(sourceVisible, targetVisible, tolerance: 2) {
+            return clamp(rect, into: targetVisible)
+        }
+        let width = min(rect.width, targetVisible.width)
+        let height = min(rect.height, targetVisible.height)
+        let sourceSlackX = max(0, sourceVisible.width - rect.width)
+        let sourceSlackY = max(0, sourceVisible.height - rect.height)
+        let targetSlackX = max(0, targetVisible.width - width)
+        let targetSlackY = max(0, targetVisible.height - height)
+        let ratioX = sourceSlackX > 1 ? min(max((rect.minX - sourceVisible.minX) / sourceSlackX, 0), 1) : 0.5
+        let ratioY = sourceSlackY > 1 ? min(max((rect.minY - sourceVisible.minY) / sourceSlackY, 0), 1) : 0.5
+        let mapped = CGRect(
+            x: targetVisible.minX + ratioX * targetSlackX,
+            y: targetVisible.minY + ratioY * targetSlackY,
+            width: width,
+            height: height
+        )
+        return clamp(mapped, into: targetVisible)
+    }
+
+    private static func intersectionArea(_ lhs: CGRect, _ rhs: CGRect) -> CGFloat {
+        let overlap = lhs.intersection(rhs)
+        guard !overlap.isNull, !overlap.isEmpty else { return 0 }
+        return overlap.width * overlap.height
+    }
+}
+
 enum ShellFieldMode: Equatable, Sendable {
     case idle
     case add
@@ -716,6 +892,43 @@ enum PlanPaging {
         #else
         text
         #endif
+    }
+
+    enum TodayCue: Equatable, Sendable {
+        case current, back, forward
+    }
+
+    struct AnchorTitle: Equatable, Sendable {
+        let primary: String
+        let secondary: String?
+
+        var accessible: String {
+            guard let secondary, !secondary.isEmpty else { return primary }
+            return "\(primary) \(secondary)"
+        }
+    }
+
+    static func todayCue(offset: Int) -> TodayCue {
+        offset == 0 ? .current : offset > 0 ? .back : .forward
+    }
+
+    static func anchorTitle(start: Date, days: Int, reference: Date = Date(),
+                            calendar: Calendar = .current, locale: Locale = .current) -> AnchorTitle {
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        guard days > 1, let last = calendar.date(byAdding: .day, value: days - 1, to: start) else {
+            let primary = start.formatted(style.weekday(.abbreviated).month(.abbreviated).day())
+            let sameYear = calendar.component(.year, from: start) == calendar.component(.year, from: reference)
+            return AnchorTitle(primary: primary, secondary: sameYear ? nil : start.formatted(style.year()))
+        }
+        let sameYear = calendar.component(.year, from: start) == calendar.component(.year, from: last)
+        let sameMonth = sameYear && calendar.component(.month, from: start) == calendar.component(.month, from: last)
+        if sameMonth {
+            return AnchorTitle(primary: start.formatted(style.month(.wide)), secondary: start.formatted(style.year()))
+        }
+        return AnchorTitle(
+            primary: "\(start.formatted(style.month(.abbreviated))) \u{2013} \(last.formatted(style.month(.abbreviated)))",
+            secondary: last.formatted(style.year())
+        )
     }
 
     static func dates(start: Date, days: Int, calendar: Calendar = .current, locale: Locale = .current) -> String {

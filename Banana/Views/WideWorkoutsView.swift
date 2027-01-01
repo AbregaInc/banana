@@ -219,12 +219,35 @@ struct WideWorkoutsView: View {
             .addListButton(identifier: "workouts.add")
             #else
             .macToolbarLeading {
-                MacPeriodPagingControls(days: 7, dates: periodDates.isEmpty ? periodTitle : periodDates,
-                                        isCurrent: !showAll && period.offset == 0,
-                                        canGoForward: !showAll && period.canGoForward,
-                                        dateIdentifier: "workouts.period",
-                                        step: stepPeriod, toCurrent: currentPeriod) { EmptyView() }
-                    .disabled(!filter.isEmpty)
+                let calendar = Calendar.app
+                let range = period.range(calendar)
+                let showsCustom = !filter.isEmpty || showAll
+                let anchor = showsCustom
+                    ? PlanPaging.AnchorTitle(primary: periodTitle, secondary: nil)
+                    : PlanPaging.anchorTitle(start: range.start, days: 7, calendar: calendar)
+                MacPeriodPagingControls(
+                    days: 7,
+                    anchorPrimary: anchor.primary,
+                    anchorSecondary: anchor.secondary,
+                    fullRangeHelp: periodDates.isEmpty ? periodTitle : periodDates,
+                    offset: showsCustom ? 0 : period.offset,
+                    canGoForward: !showAll && period.canGoForward,
+                    dateIdentifier: "workouts.period",
+                    selectedDate: showsCustom ? nil : range.start,
+                    latestDate: showsCustom ? nil : Date(),
+                    onPickDate: showsCustom ? nil : { picked in
+                        let todayStart = calendar.dateInterval(of: .weekOfYear, for: Date())?.start
+                            ?? calendar.startOfDay(for: Date())
+                        let pickedStart = calendar.dateInterval(of: .weekOfYear, for: picked)?.start
+                            ?? calendar.startOfDay(for: picked)
+                        let delta = calendar.dateComponents([.weekOfYear], from: todayStart, to: pickedStart).weekOfYear ?? 0
+                        showAll = false
+                        period = RhythmPeriod(granularity: .week, offset: min(0, delta))
+                    },
+                    step: stepPeriod,
+                    toCurrent: currentPeriod
+                )
+                .disabled(!filter.isEmpty)
             }
             .macToolbarActions {
                 ViewThatFits(in: .horizontal) {
