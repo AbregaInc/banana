@@ -1450,7 +1450,7 @@ enum AssistantCapabilities {
         }
 
         if let targetChat, let owner = wa.ownerAccount {
-            var reader = WhatsAppInbox.HistoryReader(owner: owner, chat: targetChat.jid, limit: max(limit, 40))
+            var reader = WhatsAppInbox.HistoryReader(owner: owner, chat: targetChat.jid, limit: max(limit, 40), anchor: nil)
             let timeline = try await wa.history(&reader)
             try Task.checkCancellation()
             var rows = (timeline?.messages ?? []).filter { !$0.isProtocolOnly && !$0.Revoked && !$0.DeletedForMe }
