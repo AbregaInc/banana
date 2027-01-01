@@ -725,6 +725,62 @@ private func executeSQLite(_ file: URL, _ sql: String) throws {
     #expect(WhatsAppInbox.chatItems([album, photo, photo, photo], names: .init()).count == 2)
 }
 
+@Test func consecutivePhotosGroupIntoAGalleryEvenWithoutAnAlbumWrapperOrWithReactions() throws {
+    let base = Date(timeIntervalSince1970: 1_767_282_060)
+    let iso = ISO8601DateFormatter()
+    func photoRow(_ id: String, offset: TimeInterval, sender: String = "2@lid", caption: String = "", quote: String = "", kind: String = "") -> [String: Any] {
+        var row: [String: Any] = [
+            "ChatJID": "1@g.us", "MsgID": id, "SenderJID": sender, "SenderName": "Noor",
+            "Timestamp": iso.string(from: base.addingTimeInterval(offset)),
+            "FromMe": false, "Text": "", "DisplayText": "Sent image", "MediaType": "image",
+            "MediaCaption": caption, "Revoked": false, "DeletedForMe": false,
+        ]
+        if !quote.isEmpty { row["quoted_msg_id"] = quote }
+        if !kind.isEmpty { row["PayloadKind"] = kind }
+        return row
+    }
+    let reaction: [String: Any] = [
+        "ChatJID": "1@g.us", "MsgID": "r1", "SenderJID": "3@lid", "SenderName": "Sam",
+        "Timestamp": iso.string(from: base.addingTimeInterval(5)),
+        "FromMe": false, "Text": "", "DisplayText": "", "MediaType": "",
+        "ReactionToID": "p1", "ReactionEmoji": "🙏", "Revoked": false, "DeletedForMe": false,
+    ]
+    let rows: [[String: Any]] = [
+        photoRow("p4", offset: 3),
+        photoRow("p3", offset: 2),
+        photoRow("p2-hd", offset: 1, kind: "dualUpload:p2"),
+        photoRow("p2", offset: 1),
+        reaction,
+        photoRow("p1", offset: 0),
+    ]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    let page = try WhatsAppInbox.timeline(data, in: "1@g.us", names: .init())
+    #expect(page.reactions["p1"]?["3@lid"] == "🙏")
+    let items = WhatsAppInbox.chatItems(page.messages, names: .init())
+    #expect(items.count == 1)
+    #expect(items[0].id == "p1")
+    #expect(items[0].photos.map(\.id) == ["p1", "p2", "p3", "p4"])
+    #expect(items[0].allMessages.map(\.id) == ["p1", "p2", "p3", "p4"])
+    #expect(items[0].contains(messageID: "p3"))
+
+    let chat = WhatsAppChat(jid: "1@g.us", name: "Group", kind: "group", last_message_ts: base.addingTimeInterval(10), archived: false, unread: true, unread_count: 4)
+    var divider = try #require(WhatsAppInbox.UnreadDivider(chat: chat, shownRead: nil))
+    #expect(divider.place(in: items, hasEarlier: false, canGrow: false) == .done)
+    #expect(divider.band?.count == 4)
+    #expect(divider.band?.item == "p1")
+
+    let separatedRows: [[String: Any]] = [
+        photoRow("late", offset: 120),
+        photoRow("other", offset: 2, sender: "9@lid"),
+        photoRow("quoted", offset: 1, quote: "orig"),
+        photoRow("solo", offset: 0),
+    ]
+    let separatedData = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": separatedRows]])
+    let separatedItems = WhatsAppInbox.chatItems(try WhatsAppInbox.timeline(separatedData, in: "1@g.us", names: .init()).messages, names: .init())
+    #expect(separatedItems.map(\.id) == ["solo", "quoted", "other", "late"])
+    #expect(separatedItems.allSatisfy { $0.photos.isEmpty })
+}
+
 @Test func explicitGroupParticipantOverridesAContradictoryDirection() throws {
     var names = WhatsAppNames()
     try names.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"123@s.whatsapp.net"}}"#.utf8))

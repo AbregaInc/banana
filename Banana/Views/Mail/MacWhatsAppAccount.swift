@@ -188,6 +188,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         let account, chat, message: String
     }
     @Published var searchDestination: SearchDestination?
+    @Published var pendingPrivateReply: (chatJID: String, context: WhatsAppPrivateReplyContext)?
 
     @Published private(set) var listLimit = 50
     private(set) var listing = MessagingRelayListing()

@@ -12,6 +12,7 @@ final class MorningBriefingStore: ObservableObject, MorningBriefingSyncSource {
     @Published private(set) var briefingsByDay: [String: MorningBriefingSnapshot] = [:]
     @Published private(set) var isRefreshing = false
     @Published private(set) var lastError: String?
+    @Published private(set) var lastTrace: MorningBriefingTrace?
 
     private let directory: URL
     private var activeRefresh: Task<MorningBriefingSnapshot?, Never>?
@@ -24,10 +25,24 @@ final class MorningBriefingStore: ObservableObject, MorningBriefingSyncSource {
     init(directory: URL = AppSupport.directory.appending(path: "MorningBriefing", directoryHint: .isDirectory)) {
         self.directory = directory
         self.briefingsByDay = Self.loadFromDisk(directory: directory)
+        self.lastTrace = Self.loadTraceFromDisk(directory: directory)
     }
 
     private var fileURL: URL {
         directory.appending(path: "briefings.json")
+    }
+
+    private var traceFileURL: URL {
+        directory.appending(path: "last-run.json")
+    }
+
+    func debugTraceJSON() -> String? {
+        guard let trace = lastTrace else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(trace) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
     func briefing(for date: Date = Date(), calendar: Calendar = .app) -> MorningBriefingSnapshot? {
@@ -116,26 +131,119 @@ final class MorningBriefingStore: ObservableObject, MorningBriefingSyncSource {
     #endif
 
     private func generateBriefing(for now: Date) async -> MorningBriefingSnapshot? {
-        let input = await collectInput(now: now)
-        guard input.hasAnySignal else { return nil }
-        do {
-            let (requestJSON, targets) = try MorningBriefingCodec.buildRequest(input: input)
-            let (envelope, sourceLabel) = try await runInference(requestJSON: requestJSON)
-            guard let parsed = MorningBriefingCodec.parseResponse(
-                envelopeJSON: envelope,
+        let startedAt = Date()
+        var droppedNotes: [String] = []
+        let input = await collectInput(now: now, droppedNotes: &droppedNotes)
+        guard input.hasAnySignal else {
+            recordTrace(
                 dayKey: input.dayKey,
-                sourceLabel: sourceLabel,
-                targets: targets,
-                generatedAt: now
+                startedAt: startedAt,
+                sourceLabel: nil,
+                status: .noSignal,
+                errorMessage: nil,
+                inputSnapshotJSON: nil,
+                rawResponseEnvelope: nil,
+                parsedSnapshot: nil,
+                droppedNotes: droppedNotes
+            )
+            return nil
+        }
+        var snapshotJSON: String?
+        var sourceLabel: String?
+        var envelope: String?
+        do {
+            let built = try MorningBriefingCodec.buildRequestWithSnapshot(input: input)
+            snapshotJSON = built.snapshotJSON
+            let result = try await runInference(requestJSON: built.requestJSON)
+            envelope = result.envelope
+            sourceLabel = result.sourceLabel
+            guard let parsed = MorningBriefingCodec.parseResponse(
+                envelopeJSON: result.envelope,
+                dayKey: input.dayKey,
+                sourceLabel: result.sourceLabel,
+                targets: built.targets,
+                generatedAt: now,
+                hasSleep: input.sleep != nil,
+                notes: &droppedNotes
             ) else {
                 lastError = "Couldn’t prepare today’s briefing."
+                recordTrace(
+                    dayKey: input.dayKey,
+                    startedAt: startedAt,
+                    sourceLabel: sourceLabel,
+                    status: .parseFailed,
+                    errorMessage: lastError,
+                    inputSnapshotJSON: snapshotJSON,
+                    rawResponseEnvelope: envelope,
+                    parsedSnapshot: nil,
+                    droppedNotes: droppedNotes
+                )
                 return nil
             }
+            recordTrace(
+                dayKey: input.dayKey,
+                startedAt: startedAt,
+                sourceLabel: sourceLabel,
+                status: .ok,
+                errorMessage: nil,
+                inputSnapshotJSON: snapshotJSON,
+                rawResponseEnvelope: envelope,
+                parsedSnapshot: parsed,
+                droppedNotes: droppedNotes
+            )
             return parsed
         } catch {
             lastError = nil
+            recordTrace(
+                dayKey: input.dayKey,
+                startedAt: startedAt,
+                sourceLabel: sourceLabel,
+                status: .error,
+                errorMessage: error.localizedDescription,
+                inputSnapshotJSON: snapshotJSON,
+                rawResponseEnvelope: envelope,
+                parsedSnapshot: nil,
+                droppedNotes: droppedNotes
+            )
             return nil
         }
+    }
+
+    private func recordTrace(
+        dayKey: String,
+        startedAt: Date,
+        sourceLabel: String?,
+        status: MorningBriefingTrace.Status,
+        errorMessage: String?,
+        inputSnapshotJSON: String?,
+        rawResponseEnvelope: String?,
+        parsedSnapshot: MorningBriefingSnapshot?,
+        droppedNotes: [String]
+    ) {
+        let finishedAt = Date()
+        let durationMS = max(0, Int((finishedAt.timeIntervalSince(startedAt) * 1_000).rounded()))
+        let trace = MorningBriefingTrace(
+            dayKey: dayKey,
+            startedAt: startedAt,
+            finishedAt: finishedAt,
+            durationMS: durationMS,
+            sourceLabel: sourceLabel,
+            status: status,
+            errorMessage: errorMessage,
+            inputSnapshotJSON: inputSnapshotJSON,
+            rawResponseEnvelope: rawResponseEnvelope,
+            parsedSnapshot: parsedSnapshot,
+            droppedNotes: droppedNotes
+        )
+        lastTrace = trace
+        saveTraceToDisk(trace)
+        let model = sourceLabel ?? "none"
+        let notesSummary = droppedNotes.isEmpty ? "" : " notes=\(droppedNotes.count)"
+        let errSummary = errorMessage.map { " err=\($0)" } ?? ""
+        PlaybackDiagnostics.shared.log(
+            "☀️ briefing",
+            "\(dayKey) \(status.rawValue) model=\(model) \(durationMS)ms\(notesSummary)\(errSummary)"
+        )
     }
 
     private func runInference(requestJSON: String) async throws -> (envelope: String, sourceLabel: String) {
@@ -166,7 +274,7 @@ final class MorningBriefingStore: ObservableObject, MorningBriefingSyncSource {
         #endif
     }
 
-    private func collectInput(now: Date) async -> MorningBriefingInput {
+    private func collectInput(now: Date, droppedNotes: inout [String]) async -> MorningBriefingInput {
         let calendar = Calendar.app
         let dayKey = MorningBriefingTiming.dayKey(for: now, calendar: calendar)
         let dayStart = calendar.startOfDay(for: now)
@@ -176,6 +284,11 @@ final class MorningBriefingStore: ObservableObject, MorningBriefingSyncSource {
         weekdayFormatter.locale = Locale(identifier: "en_US_POSIX")
         weekdayFormatter.timeZone = calendar.timeZone
         weekdayFormatter.dateFormat = "EEEE"
+
+        let clockFormatter = DateFormatter()
+        clockFormatter.locale = Locale(identifier: "en_US_POSIX")
+        clockFormatter.timeZone = calendar.timeZone
+        clockFormatter.dateFormat = "h:mm a"
 
         let store = OccurrenceStore.shared
         await store.recomputeIfStale(reason: "morning briefing")
@@ -211,14 +324,26 @@ final class MorningBriefingStore: ObservableObject, MorningBriefingSyncSource {
             }
 
         let smart = SmartScheduleStore.shared
-        let flights: [MorningBriefingInput.FlightItem] = smart.flightLegs.prefix(3).map { leg in
+        let eligibleFlights = smart.flightLegs.filter {
+            MorningBriefingTiming.isTodayOrUpcomingSoon($0.flightStart, now: now, calendar: calendar)
+        }
+        if eligibleFlights.count < smart.flightLegs.count {
+            droppedNotes.append("skipped \(smart.flightLegs.count - eligibleFlights.count) non-today flight(s)")
+        }
+        let flights: [MorningBriefingInput.FlightItem] = eligibleFlights.prefix(3).map { leg in
             MorningBriefingInput.FlightItem(
                 destination: leg.destCode,
                 departureISO: leg.flightStart.ISO8601Format(),
                 leaveByISO: leg.leaveBy?.ISO8601Format()
             )
         }
-        let commutes: [MorningBriefingInput.CommuteItem] = smart.commuteLegs.prefix(4).map { leg in
+        let eligibleCommutes = smart.commuteLegs.filter {
+            MorningBriefingTiming.isTodayOrUpcomingSoon($0.leaveBy, now: now, calendar: calendar)
+        }
+        if eligibleCommutes.count < smart.commuteLegs.count {
+            droppedNotes.append("skipped \(smart.commuteLegs.count - eligibleCommutes.count) non-today commute(s)")
+        }
+        let commutes: [MorningBriefingInput.CommuteItem] = eligibleCommutes.prefix(4).map { leg in
             MorningBriefingInput.CommuteItem(
                 title: leg.title,
                 leaveByISO: leg.leaveBy.ISO8601Format(),
@@ -267,10 +392,14 @@ final class MorningBriefingStore: ObservableObject, MorningBriefingSyncSource {
         var sleepInfo: MorningBriefingInput.SleepInfo? = nil
         #if BANANA_MODULE_WORKOUTS
         if FeatureAccessStore.fitnessAllowed, let health = store.health, let lastNight = health.trends.nights.last {
-            let hours = ((Double(lastNight.asleepMinutes) / 60.0) * 10.0).rounded() / 10.0
-            let rhr = health.trends.restingHR.last.map { Int($0.value.rounded()) }
-            let hrv = health.trends.hrv.last.map { Int($0.value.rounded()) }
-            sleepInfo = MorningBriefingInput.SleepInfo(hours: hours, restingHR: rhr, hrv: hrv)
+            if MorningBriefingTiming.isRecentSleep(night: lastNight.night, wake: lastNight.wake, now: now, calendar: calendar) {
+                let hours = ((Double(lastNight.asleepMinutes) / 60.0) * 10.0).rounded() / 10.0
+                let rhr = health.trends.restingHR.last.map { Int($0.value.rounded()) }
+                let hrv = health.trends.hrv.last.map { Int($0.value.rounded()) }
+                sleepInfo = MorningBriefingInput.SleepInfo(hours: hours, restingHR: rhr, hrv: hrv)
+            } else {
+                droppedNotes.append("skipped stale sleep from \(MorningBriefingTiming.dayKey(for: lastNight.night, calendar: calendar))")
+            }
         }
         #endif
 
@@ -282,13 +411,19 @@ final class MorningBriefingStore: ObservableObject, MorningBriefingSyncSource {
            let session = await MailApplication.shared.readySession(),
            let source = session.source.liveMailSource {
             let unread = await source.briefingUnreadThreads(limit: 10)
-            emails = unread.map { thread in
+            let cutoff = now.addingTimeInterval(-7 * 86_400)
+            let recentUnread = unread.filter { $0.receivedAt >= cutoff }
+            if recentUnread.count < unread.count {
+                droppedNotes.append("skipped \(unread.count - recentUnread.count) unread email(s) older than 7 days")
+            }
+            emails = recentUnread.map { thread in
                 MorningBriefingInput.EmailItem(
                     account: thread.account,
                     threadID: thread.thread,
                     sender: thread.sender,
                     subject: thread.subject,
-                    snippet: thread.snippet
+                    snippet: thread.snippet,
+                    receivedAtISO: thread.receivedAt.ISO8601Format()
                 )
             }
         }
@@ -321,6 +456,8 @@ final class MorningBriefingStore: ObservableObject, MorningBriefingSyncSource {
             dayKey: dayKey,
             weekday: weekdayFormatter.string(from: now),
             timeZoneID: calendar.timeZone.identifier,
+            currentTimeISO: now.ISO8601Format(),
+            currentTimeLocal: clockFormatter.string(from: now),
             events: events,
             tasks: tasks,
             emails: emails,
@@ -359,6 +496,26 @@ final class MorningBriefingStore: ObservableObject, MorningBriefingSyncSource {
             try data.write(to: fileURL, options: .atomic)
         } catch {
         }
+    }
+
+    private func saveTraceToDisk(_ trace: MorningBriefingTrace) {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(trace)
+            try data.write(to: traceFileURL, options: .atomic)
+        } catch {
+        }
+    }
+
+    private static func loadTraceFromDisk(directory: URL) -> MorningBriefingTrace? {
+        let url = directory.appending(path: "last-run.json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(MorningBriefingTrace.self, from: data)
     }
 
     private static func loadFromDisk(directory: URL) -> [String: MorningBriefingSnapshot] {

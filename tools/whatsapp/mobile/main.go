@@ -29,13 +29,14 @@ import (
 
 type request struct {
 	Op, Directory, DeviceLabel, Phone, Chat, Text, Message, Owner, File, Mime string
+	Quote, QuoteSender, QuoteText, Destination                                string
 	Limit                                                                     int
 	Unread                                                                    bool
 	Options, Mentions                                                         []string
 }
 
 func (r request) allowsLinkedAccount(jid string) bool {
-	if r.Op != "read" && r.Op != "read-receipts" && r.Op != "send" {
+	if r.Op != "read" && r.Op != "read-receipts" && r.Op != "send" && r.Op != "forward" {
 		return true
 	}
 	linked, err := types.ParseJID(jid)
@@ -233,19 +234,32 @@ func validateMentions(values []string) ([]string, error) {
 	return out, nil
 }
 
-func mentionContext(mentions []string) *waE2E.ContextInfo {
-	if len(mentions) == 0 {
+func sendContext(mentions []string, quoteID, quoteSender, quoteText string) *waE2E.ContextInfo {
+	if len(mentions) == 0 && quoteID == "" {
 		return nil
 	}
-	return &waE2E.ContextInfo{MentionedJID: append([]string(nil), mentions...)}
+	info := &waE2E.ContextInfo{}
+	if len(mentions) > 0 {
+		info.MentionedJID = append([]string(nil), mentions...)
+	}
+	if quoteID != "" {
+		info.StanzaID = new(quoteID)
+		if quoteSender != "" {
+			info.Participant = new(quoteSender)
+		}
+		if quoteText != "" {
+			info.QuotedMessage = &waE2E.Message{Conversation: new(quoteText)}
+		}
+	}
+	return info
 }
 
-func mediaMessage(kind string, upload whatsmeow.UploadResponse, mimeType, name, caption string, preview imagePreview, mentions []string) *waE2E.Message {
+func mediaMessage(kind string, upload whatsmeow.UploadResponse, mimeType, name, caption string, preview imagePreview, mentions []string, quoteID, quoteSender, quoteText string) *waE2E.Message {
 	var captionField *string
 	if caption != "" {
 		captionField = new(caption)
 	}
-	contextInfo := mentionContext(mentions)
+	contextInfo := sendContext(mentions, quoteID, quoteSender, quoteText)
 	switch kind {
 	case "image":
 		return &waE2E.Message{ImageMessage: &waE2E.ImageMessage{URL: new(upload.URL), DirectPath: new(upload.DirectPath), MediaKey: upload.MediaKey, FileEncSHA256: upload.FileEncSHA256, FileSHA256: upload.FileSHA256, FileLength: new(upload.FileLength), Mimetype: new(mimeType), Caption: captionField, Width: new(preview.width), Height: new(preview.height), JPEGThumbnail: preview.thumbnail, ContextInfo: contextInfo}}
@@ -260,6 +274,10 @@ type notSent struct{ error }
 func (n notSent) Unwrap() error { return n.error }
 
 func sendText(ctx context.Context, whatsapp textClient, db messageStore, jid types.JID, chat, linked, text string, mentions []string) (sendReceipt, error) {
+	return sendQuotedText(ctx, whatsapp, db, jid, chat, linked, text, mentions, "", "", "")
+}
+
+func sendQuotedText(ctx context.Context, whatsapp textClient, db messageStore, jid types.JID, chat, linked, text string, mentions []string, quoteID, quoteSender, quoteText string) (sendReceipt, error) {
 	if strings.TrimSpace(text) == "" {
 		return sendReceipt{}, notSent{errors.New("Empty message")}
 	}
@@ -267,9 +285,10 @@ func sendText(ctx context.Context, whatsapp textClient, db messageStore, jid typ
 	if err != nil {
 		return sendReceipt{}, notSent{err}
 	}
+	contextInfo := sendContext(validated, quoteID, quoteSender, quoteText)
 	var id types.MessageID
-	if len(validated) > 0 {
-		msg := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: new(text), ContextInfo: mentionContext(validated)}}
+	if contextInfo != nil {
+		msg := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: new(text), ContextInfo: contextInfo}}
 		id, err = whatsapp.SendProtoMessage(ctx, jid, msg)
 	} else {
 		id, err = whatsapp.SendText(ctx, jid, text)
@@ -280,10 +299,36 @@ func sendText(ctx context.Context, whatsapp textClient, db messageStore, jid typ
 	if id == "" {
 		return sendReceipt{}, errors.New("WhatsApp did not confirm delivery")
 	}
-	return recordSent(db, store.UpsertMessageParams{ChatJID: chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: text, DisplayText: text}, chatKind(jid)), nil
+	display := text
+	if quoteID != "" && strings.TrimSpace(quoteText) != "" {
+		display = "> " + strings.TrimSpace(quoteText) + "\n" + text
+	}
+	return recordSent(db, store.UpsertMessageParams{ChatJID: chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: text, DisplayText: display, QuotedMsgID: quoteID, QuotedSenderJID: quoteSender}, chatKind(jid)), nil
+}
+
+func forwardText(ctx context.Context, whatsapp textClient, db messageStore, destination types.JID, destChat, linked, text string) (sendReceipt, error) {
+	if strings.TrimSpace(text) == "" {
+		return sendReceipt{}, notSent{errors.New("Only text messages can be forwarded without a paired Mac")}
+	}
+	msg := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text:        new(text),
+		ContextInfo: &waE2E.ContextInfo{IsForwarded: new(true)},
+	}}
+	id, err := whatsapp.SendProtoMessage(ctx, destination, msg)
+	if err != nil {
+		return sendReceipt{}, err
+	}
+	if id == "" {
+		return sendReceipt{}, errors.New("WhatsApp did not confirm delivery")
+	}
+	return recordSent(db, store.UpsertMessageParams{ChatJID: destChat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: text, DisplayText: text}, chatKind(destination)), nil
 }
 
 func sendMedia(ctx context.Context, whatsapp mediaClient, db messageStore, jid types.JID, chat, linked, path, mimeType, caption string, mentions []string) (sendReceipt, error) {
+	return sendQuotedMedia(ctx, whatsapp, db, jid, chat, linked, path, mimeType, caption, mentions, "", "", "")
+}
+
+func sendQuotedMedia(ctx context.Context, whatsapp mediaClient, db messageStore, jid types.JID, chat, linked, path, mimeType, caption string, mentions []string, quoteID, quoteSender, quoteText string) (sendReceipt, error) {
 	validated, err := validateMentions(mentions)
 	if err != nil {
 		return sendReceipt{}, notSent{err}
@@ -311,14 +356,14 @@ func sendMedia(ctx context.Context, whatsapp mediaClient, db messageStore, jid t
 		return sendReceipt{}, notSent{err}
 	}
 	name := filepath.Base(path)
-	id, err := whatsapp.SendProtoMessage(ctx, jid, mediaMessage(kind, upload, mimeType, name, caption, preview, validated))
+	id, err := whatsapp.SendProtoMessage(ctx, jid, mediaMessage(kind, upload, mimeType, name, caption, preview, validated, quoteID, quoteSender, quoteText))
 	if err != nil {
 		return sendReceipt{}, err
 	}
 	if id == "" {
 		return sendReceipt{}, errors.New("WhatsApp did not confirm delivery")
 	}
-	return recordSent(db, store.UpsertMessageParams{ChatJID: chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: caption, DisplayText: "Sent " + kind, MediaType: kind, MediaCaption: caption, Filename: name, MimeType: mimeType, DirectPath: upload.DirectPath, MediaKey: upload.MediaKey, FileSHA256: upload.FileSHA256, FileEncSHA256: upload.FileEncSHA256, FileLength: upload.FileLength}, chatKind(jid)), nil
+	return recordSent(db, store.UpsertMessageParams{ChatJID: chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: caption, DisplayText: "Sent " + kind, MediaType: kind, MediaCaption: caption, Filename: name, MimeType: mimeType, DirectPath: upload.DirectPath, MediaKey: upload.MediaKey, FileSHA256: upload.FileSHA256, FileEncSHA256: upload.FileEncSHA256, FileLength: upload.FileLength, QuotedMsgID: quoteID, QuotedSenderJID: quoteSender}, chatKind(jid)), nil
 }
 
 var client *app.App
@@ -578,7 +623,7 @@ func call(r request) (any, error) {
 			return nil, err
 		}
 		return path, a.DB().MarkMediaDownloaded(r.Chat, r.Message, path, time.Now())
-	case "archive", "unarchive", "mark-read", "mark-unread", "read", "read-receipts", "send", "vote", "react":
+	case "archive", "unarchive", "mark-read", "mark-unread", "read", "read-receipts", "send", "forward", "vote", "react":
 		jid, err := types.ParseJID(r.Chat)
 		if err != nil || jid.IsEmpty() {
 			return nil, errors.New("Invalid chat")
@@ -637,14 +682,35 @@ func call(r request) (any, error) {
 			}
 			return id, a.DB().UpsertPollVote(store.PollVote{ChatJID: r.Chat, PollMsgID: msg.MsgID, VoterJID: a.WA().LinkedJID(), VoteMsgID: id, Selected: r.Options, VotedAt: time.Now()})
 		}
-		if r.File != "" {
-			receipt, err := sendMedia(ctx, a.WA(), a.DB(), jid, r.Chat, linked, r.File, r.Mime, r.Text, r.Mentions)
+		if r.Op == "forward" {
+			destJID, err := types.ParseJID(r.Destination)
+			if err != nil || destJID.IsEmpty() {
+				return nil, errors.New("Invalid destination chat")
+			}
+			msg, err := a.DB().GetMessage(r.Chat, r.Message)
+			if err != nil {
+				return nil, err
+			}
+			if msg.PayloadKind == "viewOnce" || msg.Revoked || msg.DeletedForMe {
+				return nil, errors.New("Message unavailable")
+			}
+			if msg.MediaType != "" {
+				return nil, errors.New("Forwarding media requires a paired Mac")
+			}
+			receipt, err := forwardText(ctx, a.WA(), a.DB(), destJID, r.Destination, linked, msg.Text)
 			if refused := (notSent{}); errors.As(err, &refused) {
 				return nil, refused.error
 			}
 			return receipt, err
 		}
-		receipt, err := sendText(ctx, a.WA(), a.DB(), jid, r.Chat, linked, r.Text, r.Mentions)
+		if r.File != "" {
+			receipt, err := sendQuotedMedia(ctx, a.WA(), a.DB(), jid, r.Chat, linked, r.File, r.Mime, r.Text, r.Mentions, r.Quote, r.QuoteSender, r.QuoteText)
+			if refused := (notSent{}); errors.As(err, &refused) {
+				return nil, refused.error
+			}
+			return receipt, err
+		}
+		receipt, err := sendQuotedText(ctx, a.WA(), a.DB(), jid, r.Chat, linked, r.Text, r.Mentions, r.Quote, r.QuoteSender, r.QuoteText)
 		if refused := (notSent{}); errors.As(err, &refused) {
 			return nil, refused.error
 		}

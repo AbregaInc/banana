@@ -123,4 +123,95 @@ final class MorningBriefingTests: XCTestCase {
         XCTAssertEqual(crypto.openBriefing(envelope, recordID: "2027-01-01"), .ok(snapshot))
         XCTAssertEqual(crypto.openBriefing(envelope, recordID: "2027-01-02"), .invalid)
     }
+
+    func testSleepAndTravelFreshnessGuardsRejectStaleData() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/New_York")!
+        let jan1Morning = try XCTUnwrap(cal.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 5, minute: 4)))
+        let dec24Night = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 0, minute: 0)))
+        let dec24Wake = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 7, minute: 31)))
+        XCTAssertFalse(MorningBriefingTiming.isRecentSleep(night: dec24Night, wake: dec24Wake, now: jan1Morning, calendar: cal))
+
+        let dec31Night = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23, minute: 0)))
+        let jan1Wake = try XCTUnwrap(cal.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 4, minute: 55)))
+        XCTAssertTrue(MorningBriefingTiming.isRecentSleep(night: dec31Night, wake: jan1Wake, now: jan1Morning, calendar: cal))
+
+        let jan4Flight = try XCTUnwrap(cal.date(from: DateComponents(year: 2027, month: 1, day: 4, hour: 9, minute: 0)))
+        let jan1Flight = try XCTUnwrap(cal.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 16, minute: 0)))
+        XCTAssertFalse(MorningBriefingTiming.isTodayOrUpcomingSoon(jan4Flight, now: jan1Morning, calendar: cal))
+        XCTAssertTrue(MorningBriefingTiming.isTodayOrUpcomingSoon(jan1Flight, now: jan1Morning, calendar: cal))
+    }
+
+    func testParserStripsLeakedInternalRefsDeduplicatesWatchOutsAndGuardsRecovery() throws {
+        let input = MorningBriefingInput(
+            dayKey: "2027-01-01",
+            weekday: "Friday",
+            timeZoneID: "America/New_York",
+            currentTimeISO: "2027-01-01T05:04:00-05:00",
+            currentTimeLocal: "5:04 AM",
+            events: [
+                .init(id: "evt-1", title: "Pitch and Run", startISO: "2027-01-01T09:00:00-05:00", endISO: "2027-01-01T10:00:00-05:00", allDay: false, location: nil),
+            ],
+            tasks: [],
+            emails: [
+                .init(account: "noor@plan.example", threadID: "thr-1", sender: "Synology", subject: "Security risks detected on Synology", snippet: "Security Advisor detected risks", receivedAtISO: "2027-01-01T02:00:00-05:00"),
+                .init(account: "noor@plan.example", threadID: "thr-2", sender: "Sam", subject: "Calendar check", snippet: "Can we meet Jan 6?", receivedAtISO: "2027-01-01T01:00:00-05:00"),
+            ],
+            whatsApps: [],
+            overnightDraftCount: 0,
+            flights: [],
+            commutes: [],
+            weather: nil,
+            dueTaken: [],
+            sleep: nil
+        )
+
+        let built = try MorningBriefingCodec.buildRequestWithSnapshot(input: input)
+        XCTAssertTrue(built.snapshotJSON.contains("\"currentTime\":\"5:04 AM\""))
+        XCTAssertTrue(built.snapshotJSON.contains("\"receivedAt\":\"2027-01-01T02:00:00-05:00\""))
+
+        let modelPayload: [String: Any] = [
+            "summary": "Pitch and Run starts at 9:00 AM.",
+            "needsYou": [
+                ["ref": "email_1", "title": "Security risks detected on Synology", "detail": "DSM alert", "urgency": "high", "assistantPrompt": "Address the risks in email_1 immediately"],
+                ["ref": "email_2", "title": "Calendar check", "detail": "Sam asked about Jan 6", "urgency": "normal", "assistantPrompt": "Reply to Sam about meeting on Jan 6"],
+            ],
+            "watchOuts": [
+                ["kind": "recovery", "title": "Security risks detected on Synology", "detail": "Duplicate of needsYou"],
+                ["kind": "recovery", "title": "Unrelated IT alert", "detail": "No sleep data present"],
+                ["kind": "prep", "title": "Pitch and Run gear", "detail": "Starts at 9:00 AM"],
+            ],
+        ]
+        let payloadString = String(decoding: try JSONSerialization.data(withJSONObject: modelPayload), as: UTF8.self)
+        let envelopeString = String(decoding: try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": payloadString]]]), as: UTF8.self)
+
+        var notes: [String] = []
+        let parsed = try XCTUnwrap(MorningBriefingCodec.parseResponse(
+            envelopeJSON: envelopeString,
+            dayKey: "2027-01-01",
+            sourceLabel: "Codex",
+            targets: built.targets,
+            hasSleep: false,
+            notes: &notes
+        ))
+        XCTAssertFalse(MorningBriefingCodec.containsInternalRefToken(parsed.needsYou[0].assistantPrompt))
+        XCTAssertEqual(parsed.needsYou[1].assistantPrompt, "Reply to Sam about meeting on Jan 6")
+        XCTAssertEqual(parsed.watchOuts.map(\.title), ["Pitch and Run gear"])
+        XCTAssertEqual(notes.count, 3)
+    }
+
+    func testPrivateReplyContextFormatsQuotedGroupMessage() {
+        let context = WhatsAppPrivateReplyContext(
+            groupJID: "1@g.us",
+            groupName: "Neighbors",
+            messageID: "m1",
+            senderJID: "2@lid",
+            senderName: "Noor",
+            excerpt: "Shall we come say hi on Sunday?"
+        )
+        XCTAssertEqual(
+            context.formattedOutgoingText("Yes, come by at 2!"),
+            "> Neighbors: Shall we come say hi on Sunday?\n\nYes, come by at 2!"
+        )
+    }
 }

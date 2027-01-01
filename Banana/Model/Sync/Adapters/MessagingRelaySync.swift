@@ -168,6 +168,28 @@ struct MessagingRelayThread: Codable, Equatable, Sendable {
     }
 }
 
+struct WhatsAppPrivateReplyContext: Equatable, Sendable {
+    var groupJID: String
+    var groupName: String
+    var messageID: String
+    var senderJID: String
+    var senderName: String
+    var excerpt: String
+
+    func formattedOutgoingText(_ reply: String) -> String {
+        let trimmedReply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedExcerpt = excerpt
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedExcerpt.isEmpty else { return trimmedReply }
+        let clipped = trimmedExcerpt.count > 140 ? String(trimmedExcerpt.prefix(139)) + "…" : trimmedExcerpt
+        let header = groupName.isEmpty ? "> \(clipped)" : "> \(groupName): \(clipped)"
+        guard !trimmedReply.isEmpty else { return header }
+        return header + "\n\n" + trimmedReply
+    }
+}
+
 struct MessagingRelayAction: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Equatable, Sendable {
         case send
@@ -177,6 +199,9 @@ struct MessagingRelayAction: Codable, Equatable, Sendable {
         case archive
         case unarchive
         case markUnread
+        case forward
+        case edit
+        case revoke
     }
 
     enum Status: String, Codable, Equatable, Sendable {
@@ -201,10 +226,13 @@ struct MessagingRelayAction: Codable, Equatable, Sendable {
     var claimedBy: String?
     var mentions: [MessagingRelayMention]?
     var attachment: MessagingRelayAttachment?
+    var quoteID: String? = nil
+    var quoteSenderJID: String? = nil
+    var destinationChatJID: String? = nil
 
     var identity: String { ownerJID + "\n" + id }
 
-    var repeatsSafely: Bool { kind != .send }
+    var repeatsSafely: Bool { kind != .send && kind != .forward }
 
     func claim(by device: String, at ms: Int64) -> Self {
         Self(id: id, ownerJID: ownerJID, kind: kind, chatJID: chatJID, createdAtMS: ms, updatedAtMS: ms,
@@ -220,7 +248,7 @@ struct MessagingRelayAction: Codable, Equatable, Sendable {
     }
 
     func missingReceipt(error: String) -> Self {
-        if kind == .send { return unconfirmedReceipt }
+        if kind == .send || kind == .forward { return unconfirmedReceipt }
         var failed = self
         failed.status = .failed
         failed.error = error

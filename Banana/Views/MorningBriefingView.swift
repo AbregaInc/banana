@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 struct MorningBriefingView: View {
     #if BANANA_MODULE_WORKOUTS
@@ -27,6 +32,7 @@ struct MorningBriefingView: View {
 
     #if BANANA_AI
     @ObservedObject private var briefingStore = MorningBriefingStore.shared
+    @State private var copiedTrace = false
     #endif
     #if BANANA_MODULE_WORKOUTS
     @State private var sleepWeek: [MetricPoint] = []
@@ -193,28 +199,61 @@ struct MorningBriefingView: View {
             Spacer(minLength: 0)
             #if BANANA_AI
             if previewBriefing == nil {
-                Button {
-                    Task { await briefingStore.refreshIfNeeded(force: true) }
-                } label: {
-                    if briefingStore.isRefreshing {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 28, height: 28)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
+                HStack(spacing: DS.Space.xs) {
+                    if briefingStore.lastTrace != nil {
+                        Button {
+                            copyDebugTrace()
+                        } label: {
+                            Image(systemName: copiedTrace ? "checkmark" : "doc.on.doc")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(copiedTrace ? Color.accentColor : .secondary)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Copy briefing debug trace")
+                        .accessibilityLabel("Copy briefing debug trace")
+                        .accessibilityIdentifier("briefing.copyTrace")
                     }
+                    Button {
+                        Task { await briefingStore.refreshIfNeeded(force: true) }
+                    } label: {
+                        if briefingStore.isRefreshing {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 28, height: 28)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(briefingStore.isRefreshing)
+                    .accessibilityLabel("Refresh briefing")
+                    .accessibilityIdentifier("briefing.refresh")
                 }
-                .buttonStyle(.plain)
-                .disabled(briefingStore.isRefreshing)
-                .accessibilityLabel("Refresh briefing")
-                .accessibilityIdentifier("briefing.refresh")
             }
             #endif
         }
     }
+
+    #if BANANA_AI
+    private func copyDebugTrace() {
+        guard let json = briefingStore.debugTraceJSON() else { return }
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(json, forType: .string)
+        #else
+        UIPasteboard.general.string = json
+        #endif
+        copiedTrace = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copiedTrace = false
+        }
+    }
+    #endif
 
     @ViewBuilder
     private func aiBriefingSections(_ briefing: MorningBriefingSnapshot) -> some View {

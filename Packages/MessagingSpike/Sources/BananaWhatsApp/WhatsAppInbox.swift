@@ -825,7 +825,7 @@ public enum WhatsAppInbox {
 
         mutating func place(in items: [ChatItem], hasEarlier: Bool, canGrow: Bool) -> Step {
             guard !settled else { return .done }
-            let rows = items.enumerated().flatMap { index, item in ([item.message] + item.photos).map { (item: index, message: $0) } }
+            let rows = items.enumerated().flatMap { index, item in item.allMessages.map { (item: index, message: $0) } }
             var remaining = run
             var start: Int?
             for position in rows.indices.reversed() where rows[position].message.isInboundReadBoundary && within(rows[position].message) {
@@ -854,6 +854,12 @@ public enum WhatsAppInbox {
         public var startsDay = false
         public var id: String { message.id }
 
+        public var allMessages: [WhatsAppText] {
+            guard !photos.isEmpty else { return [message] }
+            if photos.first?.id == message.id { return photos }
+            return [message] + photos
+        }
+
         public func contains(messageID: String) -> Bool {
             id == messageID || photos.contains { $0.id == messageID }
         }
@@ -866,28 +872,47 @@ public enum WhatsAppInbox {
             if let target = message.BananaPollTarget { latestPollUpdate[target] = message.id }
         }
         let shown = Set(messages.map { names.key($0.ChatJID) + " " + $0.id })
-        var index = messages.startIndex
-        while index < messages.endIndex {
-            let message = messages[index]
+        let visible = messages.filter { message in
+            if let target = message.BananaPollTarget, latestPollUpdate[target] != message.id { return false }
+            if let parent = message.dualUploadParent, shown.contains(names.key(message.ChatJID) + " " + parent) { return false }
+            return true
+        }
+        var index = visible.startIndex
+        while index < visible.endIndex {
+            let message = visible[index]
             index += 1
-            if let target = message.BananaPollTarget, latestPollUpdate[target] != message.id { continue }
-            if let parent = message.dualUploadParent, shown.contains(names.key(message.ChatJID) + " " + parent) { continue }
             var item = ChatItem(message: message)
             if let count = message.albumPhotoCount {
-                while index < messages.endIndex && item.photos.count < count {
-                    let photo = messages[index]
+                while index < visible.endIndex && item.photos.count < count {
+                    let photo = visible[index]
                     guard photo.isPhoto, photo.ChatJID == message.ChatJID, photo.FromMe == message.FromMe,
                           names.key(photo.SenderJID) == names.key(message.SenderJID) else { break }
                     if let start = message.Timestamp, let sent = photo.Timestamp,
-                       !(0...60).contains(sent.timeIntervalSince(start)) { break }
+                       !(-5.0...60.0).contains(sent.timeIntervalSince(start)) { break }
                     item.photos.append(photo)
                     index += 1
+                }
+            } else if message.isPhoto, (message.quoted_msg_id ?? "").isEmpty {
+                var burst: [WhatsAppText] = []
+                while index < visible.endIndex {
+                    let photo = visible[index]
+                    let caption = photo.MediaCaption?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    guard photo.isPhoto, (photo.quoted_msg_id ?? "").isEmpty, caption.isEmpty,
+                          photo.ChatJID == message.ChatJID, photo.FromMe == message.FromMe,
+                          names.key(photo.SenderJID) == names.key(message.SenderJID) else { break }
+                    if let previousTime = (burst.last ?? message).Timestamp, let sent = photo.Timestamp,
+                       !(-5.0...60.0).contains(sent.timeIntervalSince(previousTime)) { break }
+                    burst.append(photo)
+                    index += 1
+                }
+                if !burst.isEmpty {
+                    item.photos = [message] + burst
                 }
             }
             if let date = message.Timestamp {
                 item.startsDay = items.last?.message.Timestamp.map { !Calendar.current.isDate($0, inSameDayAs: date) } ?? true
             }
-            if let previous = items.last?.message, message.BananaNotice == nil, previous.BananaNotice == nil,
+            if let previous = items.last?.allMessages.last, message.BananaNotice == nil, previous.BananaNotice == nil,
                !message.SenderJID.isEmpty, names.key(previous.SenderJID) == names.key(message.SenderJID),
                previous.ChatJID == message.ChatJID, previous.FromMe == message.FromMe,
                let start = previous.Timestamp, let end = message.Timestamp,

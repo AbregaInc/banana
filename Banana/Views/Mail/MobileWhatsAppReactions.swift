@@ -11,6 +11,11 @@ struct MobileWhatsAppReactions: ViewModifier {
     let react: (String) -> Void
     let retry: (WhatsAppPendingReaction) -> Void
     let dismiss: (WhatsAppPendingReaction) -> Void
+    var onReply: (() -> Void)? = nil
+    var onReplyPrivately: (() -> Void)? = nil
+    var onForward: (() -> Void)? = nil
+    var onEdit: (() -> Void)? = nil
+    var onDeleteForEveryone: (() -> Void)? = nil
     @State private var showsBar = false
     @State private var showsReactors = false
     @State private var choosingEmoji = false
@@ -74,19 +79,49 @@ struct MobileWhatsAppReactions: ViewModifier {
             .menuActionDismissBehavior(.enabled)
             Button { choosingEmoji = true } label: { Label("More Reactions", systemImage: "face.smiling") }
                 .accessibilityIdentifier("whatsapp.react.more")
+            if let onReply {
+                Button(action: onReply) { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                    .accessibilityIdentifier("whatsapp.action.reply")
+            }
+            if let onReplyPrivately {
+                Button(action: onReplyPrivately) { Label("Reply Privately", systemImage: "arrowshape.turn.up.left.2") }
+                    .accessibilityIdentifier("whatsapp.action.replyPrivately")
+            }
+            if let onForward {
+                Button(action: onForward) { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                    .accessibilityIdentifier("whatsapp.action.forward")
+            }
         }
         if let copyText {
             Button { UIPasteboard.general.string = copyText } label: { Label("Copy", systemImage: "doc.on.doc") }
                 .accessibilityIdentifier("whatsapp.copy")
+        }
+        if message.canInteract, let onEdit {
+            Button(action: onEdit) { Label("Edit", systemImage: "pencil") }
+                .accessibilityIdentifier("whatsapp.action.edit")
+        }
+        if message.canInteract, let onDeleteForEveryone {
+            Divider()
+            Button(role: .destructive, action: onDeleteForEveryone) { Label("Delete for Everyone", systemImage: "trash") }
+                .accessibilityIdentifier("whatsapp.action.delete")
         }
     }
 
     @ViewBuilder private func actions(_ summary: WhatsAppReactionSummary) -> some View {
         if message.canInteract {
             Button("React") { showsBar = true }
+            if let onReply { Button("Reply", action: onReply) }
+            if let onReplyPrivately { Button("Reply Privately", action: onReplyPrivately) }
+            if let onForward { Button("Forward", action: onForward) }
         }
         if let copyText {
             Button("Copy") { UIPasteboard.general.string = copyText }
+        }
+        if message.canInteract, let onEdit {
+            Button("Edit", action: onEdit)
+        }
+        if message.canInteract, let onDeleteForEveryone {
+            Button("Delete for Everyone", action: onDeleteForEveryone)
         }
         if !summary.isEmpty {
             Button("Show reactions") { showsReactors = true }

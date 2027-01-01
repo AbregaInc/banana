@@ -443,6 +443,7 @@ struct WhatsAppConversationView: View {
     @State private var albumURLs: [URL] = []
     @State private var albumSelection: URL?
     @State private var albumLoad: Task<Void,Never>?
+    @State private var privateReply: WhatsAppPrivateReplyContext?
     private var sending: Bool { account.sendingThreads.contains(accountID + ":" + chat.id) }
     @State private var drafting = false
     @StateObject private var draftHolder: MacWhatsAppDraftHolder
@@ -674,6 +675,37 @@ struct WhatsAppConversationView: View {
                 WhatsAppUnconfirmedBar(actionKind: unconfirmedActionKind, onUnlock: unlockUnconfirmedAction)
                     .accessibilityIdentifier("whatsapp.mac.unconfirmedBanner")
             }
+            if let privateReply {
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.accentColor)
+                        .frame(width: 3, height: 28)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(privateReply.groupName.isEmpty
+                             ? "Replying privately to \(privateReply.senderName)"
+                             : "Replying privately · \(privateReply.groupName)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Text(privateReply.excerpt)
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        self.privateReply = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Cancel private reply")
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
             MacWhatsAppComposer(
                 controller: draftController,
                 isGroup: chat.kind == "group",
@@ -746,6 +778,13 @@ struct WhatsAppConversationView: View {
             originalError = false
             sheet = .original
             account.searchDestination = nil
+        }
+        .onChange(of: account.pendingPrivateReply?.chatJID, initial: true) { _, pendingChat in
+            guard let pending = account.pendingPrivateReply,
+                  pendingChat == account.names.key(chat.jid) else { return }
+            privateReply = pending.context
+            account.pendingPrivateReply = nil
+            draftController.requestFocus()
         }
         .task(id: readBoundary) {
             guard let boundary = readBoundary else { return }
@@ -988,7 +1027,9 @@ struct WhatsAppConversationView: View {
                    highlighted: highlightedID == item.id, onJumpToQuote: { jumpToQuoted($0, proxy: proxy) })
         } else {
             bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun,
-                   highlighted: highlightedID == item.id, onJumpToQuote: { jumpToQuoted($0, proxy: proxy) },
+                   highlighted: highlightedID == item.id,
+                   omitReactions: item.photos.first?.id == item.message.id,
+                   onJumpToQuote: { jumpToQuoted($0, proxy: proxy) },
                    album: AnyView(
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3, alignment: .topLeading), count: 2), alignment: .leading, spacing: 3) {
                     ForEach(item.photos) { photo in bubble(photo, tile: true) }
@@ -1231,12 +1272,12 @@ struct WhatsAppConversationView: View {
     }
 
     private func bubble(_ message: WhatsAppText, tile: Bool = false, showsSender: Bool = true, showsTime: Bool = true,
-                        highlighted: Bool = false, onJumpToQuote: ((String) -> Void)? = nil, album: AnyView? = nil) -> MacMessageBubble {
+                        highlighted: Bool = false, omitReactions: Bool = false, onJumpToQuote: ((String) -> Void)? = nil, album: AnyView? = nil) -> MacMessageBubble {
         let sender = message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName))
         let participant = message.FromMe ? account.names.linkedJID : (chat.kind == "dm" ? chat.jid : message.SenderJID)
         let reference = participant.flatMap { EntityReference.whatsAppParticipant(account.names.key($0), name: sender) }
-        let pendingReaction = account.pendingReaction(to: message.id, in: chat.id, account: accountID)
-        var shownReactions = reactions[message.id] ?? [:]
+        let pendingReaction = omitReactions ? nil : account.pendingReaction(to: message.id, in: chat.id, account: accountID)
+        var shownReactions = omitReactions ? [:] : (reactions[message.id] ?? [:])
         if let pendingReaction { shownReactions[WhatsAppReactionSummary.mine] = pendingReaction.emoji }
         return MacMessageBubble(message: message, sender: sender, senderReference: reference, showsSender: showsSender && !message.FromMe && chat.kind == "group", showsTime: showsTime,
             quote: quotes[message.id], reactions: shownReactions,
@@ -1312,11 +1353,12 @@ struct WhatsAppConversationView: View {
     }
 
     private func sendDraft() {
-        let text = draftController.text
+        let rawText = draftController.text
+        let text = privateReply.map { $0.formattedOutgoingText(rawText) } ?? rawText
         let attachment = draftController.attachment
         let mentions = draftController.mentions
         let canSend = account.connection == .online && !sending && !unconfirmed &&
-            (attachment != nil || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            (attachment != nil || !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         guard canSend else { return }
         jumpToLatest()
         let (outgoing, mentionJIDs) = WhatsAppMention.outgoing(text, mentions: mentions)
@@ -1360,6 +1402,7 @@ struct WhatsAppConversationView: View {
             return
         }
         onReading?()
+        privateReply = nil
         draftController.clearAfterSend()
         let pasteRoot = FileManager.default.temporaryDirectory
             .appending(path: "whatsapp-paste", directoryHint: .isDirectory).path(percentEncoded: false)
@@ -1389,6 +1432,25 @@ struct WhatsAppConversationView: View {
 
     @ViewBuilder private func actions(for message: WhatsAppText, sender: String) -> some View {
         if message.canInteract {
+            if chat.kind == "group", !message.FromMe,
+               let openDM = account.openDirectChat(for: message.SenderJID) {
+                Button("Reply Privately") {
+                    let canonical = account.names.key(message.SenderJID)
+                    let groupTitle = account.names.title(chat)
+                    account.pendingPrivateReply = (
+                        chatJID: canonical,
+                        context: WhatsAppPrivateReplyContext(
+                            groupJID: chat.jid,
+                            groupName: groupTitle,
+                            messageID: message.id,
+                            senderJID: canonical,
+                            senderName: sender,
+                            excerpt: message.body
+                        )
+                    )
+                    openDM()
+                }
+            }
             if message.BananaPoll == nil, message.albumTitle == nil,
                (!message.Text.isEmpty && message.MediaType.isEmpty || ["image","video","document","audio","sticker"].contains(message.MediaType)) {
                 Button("Forward…") { target = message; destination = nil; forwardSearch = ""; sheet = .forward }
