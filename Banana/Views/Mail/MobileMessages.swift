@@ -1568,6 +1568,27 @@ struct MobileWhatsAppReader: View {
     @State private var reactions: [String: [String: String]] = [:]
     @State private var items: [WhatsAppInbox.ChatItem] = []
     @State private var preview: URL?
+    @State private var photoPreview: MobileWhatsAppPhotoPreviewItem?
+
+    private var mediaPreviewBinding: Binding<URL?> {
+        Binding(
+            get: { photoPreview?.url ?? preview },
+            set: { next in
+                guard let next else {
+                    photoPreview = nil
+                    preview = nil
+                    return
+                }
+                if MobileWhatsAppPhotoLightbox.isPhotoURL(next) {
+                    photoPreview = MobileWhatsAppPhotoPreviewItem(url: next)
+                    preview = nil
+                } else {
+                    photoPreview = nil
+                    preview = next
+                }
+            }
+        )
+    }
     @AppStorage private var draft: String
     @State private var mentions: [WhatsAppMention] = []
     @State private var members: [String] = []
@@ -1707,10 +1728,10 @@ struct MobileWhatsAppReader: View {
                                                 }
                                             } else if !item.photos.isEmpty {
                                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))]) {
-                                                    ForEach(item.photos) { photo in MobileWhatsAppMedia(row: photo, preview: $preview) }
+                                                    ForEach(item.photos) { photo in MobileWhatsAppMedia(row: photo, preview: mediaPreviewBinding) }
                                                 }.frame(maxWidth: 260)
                                             } else if message.isPhoto || message.isSticker || message.canOpenAttachment {
-                                                MobileWhatsAppMedia(row: message, preview: $preview)
+                                                MobileWhatsAppMedia(row: message, preview: mediaPreviewBinding)
                                                 if let caption = message.MediaCaption, !caption.isEmpty { Text(caption) }
                                             } else { MobileWhatsAppBody(message: message) }
                                             if let stamp = message.Timestamp { Text(stamp, style: .time).font(.caption2).foregroundStyle(.secondary) }
@@ -1747,7 +1768,7 @@ struct MobileWhatsAppReader: View {
                             Spacer(minLength: 32)
                             VStack(alignment: .trailing, spacing: 3) {
                                 if let path = pending.attachmentPath {
-                                    WhatsAppPendingMedia(file: account.stagedMedia.current(path), isVideo: pending.isVideo, preview: $preview)
+                                    WhatsAppPendingMedia(file: account.stagedMedia.current(path), isVideo: pending.isVideo, preview: mediaPreviewBinding)
                                     if !pending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                         Text(pending.text).textSelection(.enabled)
                                     }
@@ -1985,6 +2006,9 @@ struct MobileWhatsAppReader: View {
                                  online: account.status.Online, messageIDs: messages.map(\.id), waiting: account.reportedWaiting(in: chat.id))
         })
         .quickLookPreview($preview)
+        .fullScreenCover(item: $photoPreview) { item in
+            MobileWhatsAppPhotoLightbox(url: item.url)
+        }
         .task(id: chat.kind == "group" && WhatsAppMention.query(in: draft) != nil) {
             guard chat.kind == "group", WhatsAppMention.query(in: draft) != nil else { return }
             members = await account.mentionMembers(in: chat.id, senders: messages.filter { !$0.FromMe }.map(\.SenderJID))

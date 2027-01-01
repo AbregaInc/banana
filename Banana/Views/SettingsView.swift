@@ -996,7 +996,13 @@ struct SettingsView: View {
     }
     #endif
     private var humanizedGoogleError: String? {
-        guard let error = googleCalendar.lastError else { return nil }
+        let degraded = !googleCalendar.accountsToSignInAgain.isEmpty || !googleCalendar.accountsWithUnreadableCalendars.isEmpty
+        guard let error = GoogleCalendarError.displayableAccountError(
+            googleCalendar.lastError,
+            isConnected: googleCalendar.isConnected,
+            hasCalendars: !googleCalendar.calendars.isEmpty,
+            hasDegradedAccounts: degraded
+        ) else { return nil }
         if error.lowercased().hasPrefix("calendar list unreadable:") {
             let count = max(googleCalendar.accountsWithUnreadableCalendars.count, 1)
             return "Couldn\u{2019}t load calendars for \(count) account\(count == 1 ? "" : "s"). Try refreshing or reconnecting."

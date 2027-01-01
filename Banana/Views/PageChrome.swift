@@ -576,6 +576,7 @@ struct MoreMenu<Items: View>: View {
     var identifier = "page.more"
     var accessibilityName: LocalizedStringKey = "More"
     var hasOwnItems = true
+    var labelSize: CGFloat? = nil
     @ViewBuilder var items: Items
     @Environment(\.addOpensList) private var tabBarShell
     @Environment(\.bottomBarShell) private var bottomBarShell
@@ -614,6 +615,8 @@ struct MoreMenu<Items: View>: View {
         } label: {
             Image(systemName: "ellipsis")
                 .foregroundStyle(.primary)
+                .frame(width: labelSize, height: labelSize)
+                .contentShape(Circle())
         }
         .tint(.primary)
         .menuIndicator(.hidden)

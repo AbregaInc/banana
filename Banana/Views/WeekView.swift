@@ -4094,12 +4094,11 @@ struct WeekView: View {
                         PadPlanDetailsButton()
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options") {
+                        MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options", labelSize: DS.Row.minHeight) {
                             if booking.canShare { BookingShareButton() }
                             planMoreItems
                         }
                         .font(.title3)
-                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
                         .glassEffect(.regular.interactive(), in: .circle)
                     }
                     .sharedBackgroundVisibility(.hidden)
@@ -4399,12 +4398,11 @@ struct WeekView: View {
         if dayMode { mobileDayOverflowSlot }
         if !verticalBarShell {
             if spread { Spacer(minLength: 0) }
-            MoreMenu(identifier: "mobile.week.more") {
+            MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options", labelSize: DS.Row.minHeight) {
                 if booking.canShare { BookingShareButton() }
                 planMoreItems
             }
             .font(.title3)
-            .frame(width: 44, height: 44)
             .glassEffect(.regular.interactive(), in: .circle)
         }
     }

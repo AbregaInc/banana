@@ -42,6 +42,15 @@ enum GoogleCalendarError: LocalizedError {
         if case .changedElsewhere? = error as? GoogleCalendarError { return true }
         return false
     }
+
+    static func displayableAccountError(_ error: String?, isConnected: Bool, hasCalendars: Bool,
+                                        hasDegradedAccounts: Bool) -> String? {
+        guard let error, !error.isEmpty else { return nil }
+        if isConnected && hasCalendars && !hasDegradedAccounts && error == Self.notConnected.errorDescription {
+            return nil
+        }
+        return error
+    }
 }
 
 struct CloudOperationHeld: LocalizedError, Equatable {

@@ -392,6 +392,13 @@ private struct ShellSwitcherButton: View {
     }
 }
 
+private struct ShellShortcutAnchors: PreferenceKey {
+    static var defaultValue: [ShellPage: Anchor<CGRect>] { [:] }
+    static func reduce(value: inout [ShellPage: Anchor<CGRect>], nextValue: () -> [ShellPage: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 private struct ShellShortcutBar: View {
     let section: AppSection
     let shortcuts: [ShellPage]
@@ -404,27 +411,37 @@ private struct ShellShortcutBar: View {
             ForEach(shortcuts) { page in
                 let selected = ShellPage.showing(section) == page
                 let count = ShellBadge.count(page, badges.counts, mail: badges.mailInbox)
-                ZStack(alignment: .topTrailing) {
-                    Button {
-                        ShellChrome.shared.switcherOpen = false
-                        if !selected { open(page) }
-                    } label: {
-                        shellBarButtonLabel(symbol: page.symbol, selected: selected, width: widthClass == .regular ? 64 : 52)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(page.title)
-                    .accessibilityValue(ShellBadge.spoken(count) ?? "")
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("shell.page.\(page.rawValue)")
-                    ShellBadgeMark(count: count)
-                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                        .offset(x: 1, y: -8)
-                        .allowsHitTesting(false)
+                Button {
+                    ShellChrome.shared.switcherOpen = false
+                    if !selected { open(page) }
+                } label: {
+                    shellBarButtonLabel(symbol: page.symbol, selected: selected, width: widthClass == .regular ? 64 : 52)
                 }
+                .buttonStyle(.plain)
+                .anchorPreference(key: ShellShortcutAnchors.self, value: .bounds) { [page: $0] }
+                .accessibilityLabel(page.title)
+                .accessibilityValue(ShellBadge.spoken(count) ?? "")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("shell.page.\(page.rawValue)")
             }
         }
         .padding(3)
         .glassEffect(.regular, in: .capsule)
+        .overlayPreferenceValue(ShellShortcutAnchors.self) { anchors in
+            GeometryReader { proxy in
+                ForEach(shortcuts) { page in
+                    let count = ShellBadge.count(page, badges.counts, mail: badges.mailInbox)
+                    if count > 0, let anchor = anchors[page] {
+                        let rect = proxy[anchor]
+                        ShellBadgeMark(count: count)
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                            .fixedSize()
+                            .position(x: rect.maxX - 9, y: rect.minY + 2)
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+        }
     }
 }
 
