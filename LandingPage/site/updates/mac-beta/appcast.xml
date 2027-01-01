@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.1.0 (275)</title>
-      <description>Redesigned the macOS Plan top bar with a clickable date anchor (`G` / `⇧⌘G`), a unified `[ ‹ | Today | › ]` navigation capsule with directional return cues and scroll-to-now on Today, a fixed weather status slot, and a `[ Day | Week ⌄ ]` segmented mode switch.</description>
+      <title>Banana Beta 1.1.0 (276)</title>
+      <description>Full WhatsApp access in Banana Assistant (read/search chats and messages, confirmed replies with group badges, archive/read triage, and WhatsApp + Apple Contacts phone/nickname lookup).</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-275/Banana.dmg" length="424899440" type="application/octet-stream" sparkle:version="275" sparkle:shortVersionString="1.1.0" sparkle:edSignature="ngazIgJ2a4e5Wk/oSrbO8Ew3sviWb3vWDYlopeMYkgMJ6VIIom8YpoVqAllemJRRNKjVgJmTQ9iK0tChj8pfAQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.0-276/Banana.dmg" length="425257365" type="application/octet-stream" sparkle:version="276" sparkle:shortVersionString="1.1.0" sparkle:edSignature="QZ0K8CbhL8WPIfRKhEsH3xXfHMfrnwaLd4+Cj59ooquV4yGdD3RZaVH+pKrRuJdmOE7nmE9Nn980CYTT3XEBDA==" />
     </item>
   </channel>
 </rss>
