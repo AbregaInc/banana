@@ -895,6 +895,12 @@ final class MailComposerModel: ObservableObject {
         }
         if suggestionField != field {
             clearSuggestions()
+        } else if !suggestions.isEmpty {
+            let needle = typed.lowercased()
+            let kept = suggestions.filter { Self.suggestionMatches($0, needle: needle) }
+            if navigatingSuggestions { navigatingSuggestions = false }
+            if suggestions != kept { suggestions = kept }
+            if highlighted != 0 { highlighted = 0 }
         }
         let source = self.source
         suggesting = Task { @MainActor [weak self] in
@@ -908,6 +914,19 @@ final class MailComposerModel: ObservableObject {
             if self.suggestions != next { self.suggestions = next }
             if self.highlighted != 0 { self.highlighted = 0 }
         }
+    }
+
+    private static func suggestionMatches(_ person: MailPerson, needle: String) -> Bool {
+        let address = person.address.lowercased()
+        if address.hasPrefix(needle) { return true }
+        if let at = address.lastIndex(of: "@"),
+           address[address.index(after: at)...].hasPrefix(needle) {
+            return true
+        }
+        guard let name = person.name?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else { return false }
+        if name.hasPrefix(needle) { return true }
+        return name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { $0.hasPrefix(needle) }
     }
 
     func waitForSuggestions() async {

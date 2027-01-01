@@ -34,14 +34,17 @@ final class FeedbackSweepJan01Tests: XCTestCase {
         let source = MailFixtureSource()
         let model = MailComposerModel(start: .new, source: source, timers: .live, clock: Date.init,
                                       device: "Mac", requestFocus: false)
-        model.toText = "a"
+        model.toText = "s"
         await model.waitForSuggestions()
-        let first = model.suggestions
-        XCTAssertFalse(first.isEmpty)
+        XCTAssertTrue(model.suggestions.contains { $0.address == "sam@lee.example" })
 
-        model.toText = "al"
-        XCTAssertEqual(model.suggestions, first)
+        model.toText = "sa"
+        XCTAssertFalse(model.suggestions.isEmpty)
+        XCTAssertTrue(model.suggestions.contains { $0.address == "sam@lee.example" })
         await model.waitForSuggestions()
+
+        model.toText = "noor@plan.example"
+        XCTAssertTrue(model.suggestions.isEmpty)
 
         model.toText = ""
         XCTAssertTrue(model.suggestions.isEmpty)
