@@ -355,9 +355,11 @@ struct TravelLocationsSection: View {
                 Text("Used for your first trip to a meeting and for nearby searches. Wake times still use Home.")
             }
         }
+        #if os(macOS)
         .sheet(item: $editing) { kind in
             HomeLocationPicker(kind: kind)
         }
+        #endif
     }
 
     @ViewBuilder
@@ -383,8 +385,8 @@ struct TravelLocationsSection: View {
         #else
         let value = address ?? "Add"
         let symbol = kind == .home ? "house" : "briefcase"
-        Button {
-            editing = kind
+        NavigationLink {
+            HomeLocationPicker(kind: kind, embeddedInNavigation: true)
         } label: {
             HStack(spacing: DS.Space.s) {
                 Image(systemName: symbol)
@@ -414,7 +416,6 @@ struct TravelLocationsSection: View {
             .frame(maxWidth: .infinity, minHeight: DS.Row.minHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(kind.title)
         .accessibilityValue(address ?? "Not set")
         .accessibilityHint(address == nil ? "Add an address" : "Change or clear this address")

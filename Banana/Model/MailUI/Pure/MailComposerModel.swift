@@ -886,9 +886,16 @@ final class MailComposerModel: ObservableObject {
     }
 
     private func refreshSuggestions(for field: MailRecipientField) {
-        clearSuggestions()
+        suggesting?.cancel()
+        suggesting = nil
         let typed = text(of: field).trimmingCharacters(in: .whitespaces)
-        guard !typed.isEmpty else { return }
+        guard !typed.isEmpty else {
+            clearSuggestions()
+            return
+        }
+        if suggestionField != field {
+            clearSuggestions()
+        }
         let source = self.source
         suggesting = Task { @MainActor [weak self] in
             let found = await source.people(matching: typed, limit: Self.suggestionLimit)

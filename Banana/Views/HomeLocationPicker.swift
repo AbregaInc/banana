@@ -300,6 +300,7 @@ struct EventLocationField: View {
 
 struct HomeLocationPicker: View {
     var kind: LocationKind = .home
+    var embeddedInNavigation = false
     @EnvironmentObject var smart: SmartScheduleStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = LocationSearchModel()
@@ -441,20 +442,29 @@ struct HomeLocationPicker: View {
         .onDisappear { lookup?.cancel() }
         .frame(minWidth: 440, idealWidth: 460, maxWidth: .infinity, minHeight: 220, idealHeight: 224, maxHeight: .infinity)
         #else
-        NavigationStack {
+        if embeddedInNavigation {
             addressList
                 .searchable(text: $model.query, prompt: "Search for an address")
                 .onChange(of: model.query) { lookupError = nil }
                 .navigationTitle("\(kind.title) location")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    SheetCancel {
-                        lookup?.cancel()
-                        dismiss()
+                .onDisappear { lookup?.cancel() }
+        } else {
+            NavigationStack {
+                addressList
+                    .searchable(text: $model.query, prompt: "Search for an address")
+                    .onChange(of: model.query) { lookupError = nil }
+                    .navigationTitle("\(kind.title) location")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        SheetCancel {
+                            lookup?.cancel()
+                            dismiss()
+                        }
                     }
-                }
+            }
+            .onDisappear { lookup?.cancel() }
         }
-        .onDisappear { lookup?.cancel() }
         #endif
     }
 

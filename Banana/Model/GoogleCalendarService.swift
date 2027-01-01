@@ -648,6 +648,14 @@ final class GoogleCalendarService: ObservableObject {
         defer { isWorking = false }
         do {
             try await loadCalendars()
+        } catch CloudCalendarSnapshot.Failure.contextChanged {
+            do {
+                try await loadCalendars()
+            } catch is CancellationError {
+            } catch {
+                lastError = Self.friendlyMessage(for: error)
+            }
+        } catch is CancellationError {
         } catch {
             lastError = Self.friendlyMessage(for: error)
         }
@@ -2424,6 +2432,14 @@ final class GoogleCalendarService: ObservableObject {
         }
         do {
             try await loadCalendars()
+        } catch CloudCalendarSnapshot.Failure.contextChanged {
+            do {
+                try await loadCalendars()
+            } catch is CancellationError {
+            } catch {
+                lastError = Self.friendlyMessage(for: error)
+            }
+        } catch is CancellationError {
         } catch {
             lastError = Self.friendlyMessage(for: error)
         }
@@ -2659,6 +2675,7 @@ final class GoogleCalendarService: ObservableObject {
             lastError = failures.joined(separator: "; ")
         }
         if failures.isEmpty {
+            lastError = nil
             let listed = Set(merged.map(\.id))
             for id in eventCache.keys where !listed.contains(id) { eventCache[id] = nil }
             Task.detached(priority: .utility) { GoogleEventDiskCache.prune(keeping: listed) }

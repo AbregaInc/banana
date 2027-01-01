@@ -168,6 +168,127 @@ struct WhatsAppPendingMedia: View {
     }
 }
 
+struct MobileWhatsAppPhotoPreviewItem: Identifiable, Equatable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
+struct MobileWhatsAppPhotoLightbox: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+    @State private var scale: CGFloat = 1
+    @State private var gestureScale: CGFloat = 1
+    @State private var dragOffset: CGSize = .zero
+
+    static let photoExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "webp", "gif"]
+
+    static func isPhotoURL(_ url: URL) -> Bool {
+        photoExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    private var effectiveScale: CGFloat {
+        min(max(scale * gestureScale, 1), 4)
+    }
+
+    private var backdropOpacity: Double {
+        max(0.25, 1.0 - Double(abs(dragOffset.height)) / 360.0)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(backdropOpacity)
+                .ignoresSafeArea()
+            Group {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .scaleEffect(effectiveScale)
+                        .offset(y: scale <= 1.01 ? dragOffset.height : 0)
+                        .gesture(
+                            MagnifyGesture()
+                                .onChanged { value in
+                                    gestureScale = value.magnification
+                                }
+                                .onEnded { value in
+                                    scale = min(max(scale * value.magnification, 1), 4)
+                                    gestureScale = 1
+                                }
+                        )
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 12)
+                                .onChanged { value in
+                                    guard scale <= 1.01 else { return }
+                                    if abs(value.translation.height) > abs(value.translation.width) {
+                                        dragOffset = value.translation
+                                    }
+                                }
+                                .onEnded { value in
+                                    guard scale <= 1.01 else { dragOffset = .zero; return }
+                                    if value.translation.height > 90 || value.predictedEndTranslation.height > 180 {
+                                        dismiss()
+                                    } else {
+                                        withAnimation(.snappy(duration: 0.2)) { dragOffset = .zero }
+                                    }
+                                }
+                        )
+                        .onTapGesture(count: 2) {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                scale = scale > 1.01 ? 1 : 2.2
+                                gestureScale = 1
+                                dragOffset = .zero
+                            }
+                        }
+                } else {
+                    ProgressView()
+                        .tint(.white)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .overlay(alignment: .top) {
+            HStack {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                        .background(Color.black.opacity(0.55), in: Circle())
+                        .overlay { Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5) }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("whatsapp.photo.close")
+                Spacer()
+                ShareLink(item: url) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                        .background(Color.black.opacity(0.55), in: Circle())
+                        .overlay { Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5) }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Share")
+                .accessibilityIdentifier("whatsapp.photo.share")
+            }
+            .padding(.horizontal, DS.Space.l)
+            .padding(.top, DS.Space.s)
+        }
+        .statusBarHidden(false)
+        .task(id: url) {
+            image = await Task.detached(priority: .userInitiated) {
+                UIImage(contentsOfFile: url.path(percentEncoded: false))
+            }.value
+        }
+    }
+}
+
 extension MobileWhatsApp {
     static let reviewsMedia = ["--ui-preview", "--mail-fixtures", "--messages-review-media"].allSatisfy(ProcessInfo.processInfo.arguments.contains)
 
