@@ -225,7 +225,7 @@ struct MorningBriefingView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text(briefing.generatedAt, format: .dateTime.hour().minute())
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
         }
         .padding(DS.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)

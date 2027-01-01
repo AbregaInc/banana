@@ -2775,6 +2775,50 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         case failed(String, Error)
     }
 
+    private nonisolated static func runPushFeedPass(sync: GmailMailboxSync, accountID: String, nowMS: Int64) async -> PushFeedOutcome {
+        do {
+            let progress = try await sync.pass(account: accountID, nowMS: nowMS)
+            return .progress(accountID, progress)
+        } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
+            return .busy(accountID)
+        } catch {
+            return .failed(accountID, error)
+        }
+    }
+
+    private func applyPushFeedOutcome(_ outcome: PushFeedOutcome, result: inout PushPull) -> Bool {
+        switch outcome {
+        case .progress(let accountID, let progress):
+            lastPushAccount = accountID
+            pushFeedFailures[accountID] = nil
+            acceptSyncProgress(progress, account: accountID)
+            let finished = clock.now
+            lastSync[accountID] = finished
+            if (syncRetryAt[accountID] ?? .distantPast) <= finished {
+                syncRetryAt[accountID] = nil
+                failures.remove(accountID)
+                syncHealth[accountID] = progress.hasMore ? .catchingUp : .live
+            }
+            result.reached = true
+            result.feeds += 1
+            return true
+        case .busy(let accountID):
+            lastPushAccount = accountID
+            result.reached = true
+            return true
+        case .failed(let accountID, let error):
+            guard !Task.isCancelled else {
+                result.stop = .budget
+                return false
+            }
+            lastPushAccount = accountID
+            let attempts = min((pushFeedFailures[accountID] ?? 0) + 1, 7)
+            pushFeedFailures[accountID] = attempts
+            recordReadFailure(error, account: accountID, minimumDelay: min(300, 5 * pow(2, Double(attempts - 1))))
+            return true
+        }
+    }
+
     private func pullFromPush(_ sync: GmailMailboxSync, until deadline: ContinuousClock.Instant,
                               includeContent: Bool,
                               includeArchiveFill: Bool = true,
@@ -2814,50 +2858,35 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             ordered = Array(rotated)
         }
         let eligible = ordered.filter { (syncRetryAt[$0.id] ?? .distantPast) <= clock.now }
-        if !eligible.isEmpty && !Task.isCancelled && ContinuousClock.now < deadline {
-            lastPushAccount = eligible.last?.id
-            let nowMS = Int64(clock.now.timeIntervalSince1970 * 1000)
-            let outcomes = await withTaskGroup(of: PushFeedOutcome.self) { group in
-                for account in eligible {
-                    let accountID = account.id
-                    group.addTask {
-                        do {
-                            let progress = try await sync.pass(account: accountID, nowMS: nowMS)
-                            return .progress(accountID, progress)
-                        } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
-                            return .busy(accountID)
-                        } catch {
-                            return .failed(accountID, error)
+        if let first = eligible.first {
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { result.stop = .budget; return result }
+            lastPushAccount = first.id
+            let firstNowMS = Int64(clock.now.timeIntervalSince1970 * 1000)
+            let firstOutcome = await Self.runPushFeedPass(sync: sync, accountID: first.id, nowMS: firstNowMS)
+            if !applyPushFeedOutcome(firstOutcome, result: &result) {
+                return result
+            }
+            let remaining = Array(eligible.dropFirst())
+            if !remaining.isEmpty {
+                guard !Task.isCancelled, ContinuousClock.now < deadline else { result.stop = .budget; return result }
+                let restNowMS = Int64(clock.now.timeIntervalSince1970 * 1000)
+                let outcomes = await withTaskGroup(of: PushFeedOutcome.self) { group in
+                    for account in remaining {
+                        let accountID = account.id
+                        group.addTask {
+                            await Self.runPushFeedPass(sync: sync, accountID: accountID, nowMS: restNowMS)
                         }
                     }
-                }
-                var collected: [PushFeedOutcome] = []
-                for await outcome in group {
-                    collected.append(outcome)
-                }
-                return collected
-            }
-            for outcome in outcomes {
-                switch outcome {
-                case .progress(let accountID, let progress):
-                    pushFeedFailures[accountID] = nil
-                    acceptSyncProgress(progress, account: accountID)
-                    let finished = clock.now
-                    lastSync[accountID] = finished
-                    if (syncRetryAt[accountID] ?? .distantPast) <= finished {
-                        syncRetryAt[accountID] = nil
-                        failures.remove(accountID)
-                        syncHealth[accountID] = progress.hasMore ? .catchingUp : .live
+                    var collected: [PushFeedOutcome] = []
+                    for await outcome in group {
+                        collected.append(outcome)
                     }
-                    result.reached = true
-                    result.feeds += 1
-                case .busy:
-                    result.reached = true
-                case .failed(let accountID, let error):
-                    guard !Task.isCancelled else { result.stop = .budget; return result }
-                    let attempts = min((pushFeedFailures[accountID] ?? 0) + 1, 7)
-                    pushFeedFailures[accountID] = attempts
-                    recordReadFailure(error, account: accountID, minimumDelay: min(300, 5 * pow(2, Double(attempts - 1))))
+                    return collected
+                }
+                for outcome in outcomes {
+                    if !applyPushFeedOutcome(outcome, result: &result) {
+                        return result
+                    }
                 }
             }
         }
