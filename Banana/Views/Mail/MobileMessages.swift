@@ -2587,12 +2587,20 @@ struct MobileWhatsAppReader: View {
         if unreadFits != fits { unreadFits = fits }
     }
 
+    private func revealUnmeasuredUnread(_ item: String, proxy: ScrollViewProxy) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard hold.target == .unread(item), unreadFits == nil else { return }
+            proxy.scrollTo(item, anchor: UnitPoint(x: 0.5, y: WhatsAppInbox.UnreadBand.contextAbove))
+        }
+    }
+
     private func follow(_ proxy: ScrollViewProxy) {
         switch hold.target {
         case .latest: proxy.scrollTo(Self.end, anchor: .bottom)
         case let .unread(item):
             if unreadFits == nil {
-                proxy.scrollTo(item, anchor: UnitPoint(x: 0.5, y: WhatsAppInbox.UnreadBand.contextAbove))
+                revealUnmeasuredUnread(item, proxy: proxy)
             } else if unreadFits == false {
                 proxy.scrollTo(WhatsAppInbox.UnreadBand.identifier, anchor: UnitPoint(x: 0.5, y: WhatsAppInbox.UnreadBand.contextAbove))
             } else {
