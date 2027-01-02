@@ -133,6 +133,38 @@ def store_versions(asc, app: str) -> None:
         print(f"  App Store {version['platform']:6} {version['versionString']:7} {version['appStoreState']}")
 
 
+APPROVED = {"READY_FOR_SALE", "PENDING_DEVELOPER_RELEASE", "PENDING_APPLE_RELEASE", "PROCESSING_FOR_APP_STORE",
+            "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE", "DEVELOPER_REMOVED_FROM_SALE"}
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    parts = [int(part) for part in version.split(".")]
+    return tuple(parts + [0] * (3 - len(parts)))
+
+
+def closed_by(versions: list[dict], platform: str, version: str) -> str | None:
+    approved = [v["versionString"] for v in versions if v["platform"] == platform and v["appStoreState"] in APPROVED]
+    highest = max(approved, key=version_key, default=None)
+    return highest if highest and version_key(version) <= version_key(highest) else None
+
+
+def require_open(platform: str, version: str) -> int:
+    name = {"ios": "IOS", "mac": "MAC_OS"}[platform]
+    try:
+        asc = _load_asc()
+        found = asc.fetch(f"/v1/apps/{asc.app_for_bundle()}/appStoreVersions", **{
+            "limit": "50", "filter[platform]": name, "fields[appStoreVersions]": "versionString,platform,appStoreState"})
+        closed = closed_by([d["attributes"] for d in found["data"]], name, version)
+    except (ImportError, SystemExit, KeyError, ValueError, OSError, TypeError) as error:
+        print(f"could not ask Apple whether {platform} {version} is open: {error}")
+        return 0
+    if closed:
+        print(f"Apple takes no more {platform} builds of {version}: {closed} is approved. Use a higher --version.")
+        return 1
+    print(f"{platform} {version} is open for builds")
+    return 0
+
+
 def apple() -> list[int]:
     print("\nAPP STORE / TESTFLIGHT (read-only)")
     seen: list[int] = []
@@ -167,7 +199,11 @@ def approvals() -> None:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--no-apple", action="store_true", help="skip App Store Connect")
+    parser.add_argument("--require-open", nargs=2, metavar=("PLATFORM", "VERSION"),
+                        help="exit 1 when Apple no longer takes builds of this version for ios or mac")
     args = parser.parse_args(argv)
+    if args.require_open:
+        return require_open(*args.require_open)
     git("fetch", "-q", "origin")
     print(f"main is {git('rev-parse', '--short', 'origin/main')}; this checkout is {git('rev-parse', '--short', 'HEAD')} on {git('rev-parse', '--abbrev-ref', 'HEAD')}\n")
     services()

@@ -78,6 +78,8 @@ with open("checks", "a") as output:
 if os.getenv("REFUSE") in sys.argv:
     sys.exit(3)
 ''')
+        self.write('tools/release/status.py', 'import os, sys\nprint(*sys.argv[1:], file=open("asked", "a"))\n'
+                   'sys.exit(sys.argv[2] in os.getenv("CLOSED", "").split())')
         self.write('tools/mac-release-tests.py', 'import sys\nsys.exit(0)')
         self.write('tools/check-mac-package.py', 'import sys\nsys.exit(0)')
         self.write('tools/modules/fences.py', 'import sys\nsys.exit(0)')
@@ -284,6 +286,17 @@ esac'''
         self.assertEqual((self.root / 'checks').read_text().splitlines(), ['require upload beta:direct:123 --bind-revision'])
         self.assertFalse((self.root / '.build/preflight').exists())
         self.assertFalse((self.root / 'archive-args').exists())
+
+    def test_a_version_apple_has_closed_stops_the_ship_before_anything_is_built(self):
+        self.env['CLOSED'] = 'ios'
+        for channel, extra in (('beta', ['--testflight']), ('stable', [])):
+            for mode in ([], ['--dry-run']):
+                with self.subTest(channel=channel, mode=mode):
+                    self.assertIn('nothing was built', self.ship(channel, *extra, *mode, expected=1))
+        self.assertEqual(set((self.root / 'asked').read_text().splitlines()), {'--require-open ios 1.2.3'})
+        self.assertFalse((self.root / '.build/preflight').exists())
+        self.assertFalse((self.root / 'archive-args').exists())
+        self.ship('beta', '--dry-run')
 
     def test_a_missing_stable_approval_stops_the_ship_before_anything_is_built(self):
         self.env['REFUSE'] = 'stable:direct:123'

@@ -19,6 +19,22 @@ def words(live, ancestors=(), have=True, behind=0):
                            is_ancestor=lambda a, b: (a, b) in ancestors, count=lambda a, b: behind)
 
 
+class OpenVersionTests(unittest.TestCase):
+    def closed(self, version, *seen, platform="IOS"):
+        return status.closed_by([dict(platform=p, versionString=v, appStoreState=s) for p, v, s in seen], platform, version)
+
+    def test_an_approved_version_and_everything_below_it_is_closed(self):
+        seen = [("IOS", "1.0.9", "REPLACED_WITH_NEW_VERSION"), ("IOS", "1.1.0", "READY_FOR_SALE")]
+        for version in ("1.1.0", "1.1", "1.0.9", "1.0.10"):
+            self.assertEqual(self.closed(version, *seen), "1.1.0", version)
+        for version in ("1.1.1", "1.2", "1.1.10", "2.0.0"):
+            self.assertIsNone(self.closed(version, *seen), version)
+
+    def test_a_version_still_in_review_or_approved_on_the_other_platform_is_open(self):
+        self.assertIsNone(self.closed("1.1.0", ("IOS", "1.1.0", "IN_REVIEW"), ("MAC_OS", "1.1.0", "READY_FOR_SALE")))
+        self.assertEqual(self.closed("1.1.0", ("IOS", "1.1.0", "PENDING_DEVELOPER_RELEASE")), "1.1.0")
+
+
 class RelationTests(unittest.TestCase):
     def test_a_service_that_did_not_answer_is_unknown_not_fine(self):
         self.assertIn("UNKNOWN", words(""))

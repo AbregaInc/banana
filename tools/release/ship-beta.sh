@@ -74,6 +74,8 @@ if [ "$preflight" = 1 ] && [ "$DRY_RUN" != 1 ]; then
   fi
 fi
 
+if [ "$testflight" = 1 ]; then require_open_version ios beta "$build" "$version"; fi
+
 release_priority "ship-beta $build"
 
 step plan

@@ -70,6 +70,8 @@ if [ "$preflight" = 1 ] && [ "$DRY_RUN" != 1 ]; then
   fi
 fi
 
+for platform in $store; do require_open_version "$platform" appstore "$build" "$version"; done
+
 if [ "$resuming" = 0 ]; then
   step plan
   [ "$DRY_RUN" = 1 ] && rm -f "$plan"
