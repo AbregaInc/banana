@@ -50,7 +50,8 @@ final class MailBodyRulesTests: XCTestCase {
                 XCTAssertFalse(body.contains(call), "\(name) uses \(call)")
             }
             if body.contains("openURL") {
-                XCTAssertTrue(body.contains("MailBodyHTML.safeLink(") || body.contains("LinkPolicy.allowed("),
+                XCTAssertTrue(body.contains("MailBodyHTML.safeLink(") || body.contains("LinkPolicy.allowed(")
+                                || body.contains("LinkPolicy.whatsAppChat("),
                               "\(name) opens a URL that safeLink has not passed")
             }
         }
@@ -59,6 +60,18 @@ final class MailBodyRulesTests: XCTestCase {
             XCTAssertNil(MailBodyHTML.safeLink(URL(string: url)), url)
             XCTAssertNil(LinkPolicy.allowed(URL(string: url)), url)
         }
+    }
+
+    func testOnlyAPlainPhoneChatOpensWhatsApp() {
+        let chat = URL(string: "whatsapp://send?phone=15550100123")
+        XCTAssertEqual(LinkPolicy.whatsAppChat(chat), chat)
+        XCTAssertNil(LinkPolicy.allowed(chat))
+        for url in ["whatsapp://send?phone=", "whatsapp://send?phone=1555010012345678", "whatsapp://send?phone=1555&text=a",
+                    "whatsapp://send?text=a", "whatsapp://chat?code=a", "https://send?phone=1555", "file:///tmp/a",
+                    "shortcuts://run-shortcut?name=a"] {
+            XCTAssertNil(LinkPolicy.whatsAppChat(URL(string: url)), url)
+        }
+        XCTAssertNil(LinkPolicy.whatsAppChat(nil))
     }
 
     private func attachmentPathArguments(_ source: String) -> [Substring] {

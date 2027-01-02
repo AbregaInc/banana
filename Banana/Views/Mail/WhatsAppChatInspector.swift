@@ -118,7 +118,7 @@ struct WhatsAppChatInspector: View {
         var items = actions()
         if let onOpenChat {
             items.append(openAction(onOpenChat))
-        } else if let url = WhatsAppChat.nativeChatURL(jid: jid) {
+        } else if let url = LinkPolicy.whatsAppChat(WhatsAppChat.nativeChatURL(jid: jid)) {
             items.append(openAction { openURL(url) })
         }
         if let onTimer {

@@ -13,6 +13,11 @@ enum LinkPolicy {
         return url
     }
 
+    static func whatsAppChat(_ url: URL?) -> URL? {
+        guard let url, url.absoluteString.wholeMatch(of: #/whatsapp:\/\/send\?phone=[0-9]{1,15}/#) != nil else { return nil }
+        return url
+    }
+
     static func web(_ url: URL?) -> URL? {
         guard let url = allowed(url), url.scheme?.lowercased() != "mailto" else { return nil }
         return url
