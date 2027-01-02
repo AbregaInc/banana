@@ -4,7 +4,9 @@ locked or unreachable device instead of failing the rollout.
 
     devices.py list                                   # physical iPhones and iPads, their state
     devices.py find phone                             # the identifier for a role
-    devices.py run phone ipad -- CMD ... {id} ...     # wait, run CMD per device, retry
+    devices.py run phone ipad -- CMD ... {id} ...     # wait, run CMD on each device at once, retry
+    devices.py run phone --later 12 -- CMD ...        # leave an unreachable device to a background retry
+    devices.py cancel phone ipad                      # stop the background retries
 
 Roles are kinds of device, never ids: `phone` is a physical iPhone, `ipad` a physical iPad. When
 devicectl lists more than one of a kind, BANANA_RELEASE_PHONE_MODEL / BANANA_RELEASE_PAD_MODEL
@@ -13,11 +15,15 @@ devicectl lists more than one of a kind, BANANA_RELEASE_PHONE_MODEL / BANANA_REL
 A device is ready when it is paired and its tunnel is not "unavailable" (devicectl's table shows
 "available (paired)" or "connected"; note that "unavailable" contains "available", so the JSON is
 read, not the table). A failure that reads like a locked or unreachable device waits and retries;
-any other failure is reported at once. Exit status: 0 when every role succeeded.
+any other failure is reported at once. Exit status: 0 when every role succeeded or was left to a
+background retry.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -96,7 +102,7 @@ def run_on(role, command, args, log):
         try:
             device = wait_ready(role, args.wait, args.poll)
         except (LookupError, TimeoutError) as error:
-            return f"FAILED {role}: {error}"
+            return f"{'unreachable' if isinstance(error, TimeoutError) else 'FAILED'} {role}: {error}"
         argv = [part.replace("{id}", device["identifier"]) for part in command]
         print(f"  {role}: {describe(device)}: attempt {attempt}", flush=True)
         result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -112,7 +118,39 @@ def run_on(role, command, args, log):
             return f"FAILED {role}: exit {result.returncode}: {tail[:400]}"
         print(f"  {role}: looks locked or unreachable ({transient[0]}); retrying in {args.poll}s", flush=True)
         time.sleep(args.poll)
-    return f"FAILED {role}: still locked or unreachable after {args.retries} attempts"
+    return f"unreachable {role}: still locked or unreachable after {args.retries} attempts"
+
+
+def retry_record(role):
+    return Path(os.environ.get("BANANA_DEVICE_RETRIES", Path.home() / ".cache/banana/device-retries")) / role
+
+
+def cancel(role):
+    record = retry_record(role)
+    try:
+        pid = int(record.read_text())
+    except (OSError, ValueError):
+        return False
+    record.unlink(missing_ok=True)
+    running = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+    if "devices.py" not in running:
+        return False
+    os.killpg(pid, signal.SIGTERM)
+    return True
+
+
+def leave_to_background(role, command, args):
+    cancel(role)
+    output = os.devnull if args.log == "-" else f"{args.log}.{role}-later"
+    with open(output, "a") as log:
+        child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", role,
+                                  "--wait", str(int(args.later * 3600)), "--poll", os.environ.get("BANANA_DEVICE_RETRY_POLL", "30"),
+                                  "--retries", "20", "--", *command],
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    record = retry_record(role)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(str(child.pid))
+    return f"later  {role}: not reachable now; trying in the background for {args.later:g} h ({output})"
 
 
 def main():
@@ -127,6 +165,10 @@ def main():
     r.add_argument("--retries", type=int, default=3)
     r.add_argument("--poll", type=int, default=20)
     r.add_argument("--log", default="-")
+    r.add_argument("--later", type=float, default=0, metavar="HOURS",
+                   help="leave an unreachable device to a background retry for this long")
+    c = sub.add_parser("cancel")
+    c.add_argument("roles", nargs="+", choices=KINDS)
     argv = sys.argv[1:]
     command = []
     if "--" in argv:
@@ -144,13 +186,22 @@ def main():
         except LookupError as error:
             print(error, file=sys.stderr)
             return 1
+    if args.action == "cancel":
+        for role in args.roles:
+            if cancel(role):
+                print(f"stopped the background retry for {role}")
+        return 0
     if not command:
         parser.error("run needs a command after --, with {id} where the device goes")
     log = sys.stdout if args.log == "-" else open(args.log, "a")
-    results = [run_on(role, command, args, log) for role in args.roles]
+    with ThreadPoolExecutor(len(args.roles)) as pool:
+        results = list(pool.map(lambda role: run_on(role, command, args, log), args.roles))
+    if args.later:
+        results = [leave_to_background(role, command, args) if line.startswith("unreachable") else line
+                   for role, line in zip(args.roles, results)]
     for line in results:
         print(line)
-    return 0 if all(line.startswith("ok") for line in results) else 1
+    return 0 if all(line.startswith(("ok", "later")) for line in results) else 1
 
 
 if __name__ == "__main__":

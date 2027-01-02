@@ -105,7 +105,7 @@ if [[ "$mode" != check && ! -d "$archive" && -d "$checked" ]]; then
   echo "Adopted the preflight archive of $revision, build $build"
   rmdir ".build/$platform-$channel-check" 2>/dev/null || true
 elif [[ ! -d "$archive" ]]; then
-  xcodegen generate
+  [[ "${BANANA_PROJECT_GENERATED:-0}" == 1 ]] || xcodegen generate
   banana_xcode -project Banana.xcodeproj -scheme "$scheme" -configuration "$configuration" \
     "${platform_args[@]}" -derivedDataPath "$derived" -archivePath "$archive" \
     BANANA_UNRELEASED=NO BANANA_LOCAL_AI=YES "BANANA_LOCAL_EMAIL=$email" \
