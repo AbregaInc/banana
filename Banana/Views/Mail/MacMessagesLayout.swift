@@ -32,20 +32,20 @@ struct MacConversationRow<Portrait: View>: View {
     @ViewBuilder let portrait: () -> Portrait
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            portrait().frame(width: 20, height: 20)
+        HStack(alignment: .top, spacing: 10) {
+            portrait().frame(width: 34, height: 34).clipShape(Circle())
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(title).font(.callout.weight(unread ? .semibold : .regular))
+                    Text(title).font(.callout.weight(unread ? .semibold : .medium)).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(date, style: Calendar.current.isDateInToday(date) ? .time : .date)
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                        .font(.caption).monospacedDigit().foregroundStyle(DS.Palette.quietText).fixedSize()
                 }
-                if let subject { Text(subject).font(.subheadline) }
-                if !preview.isEmpty { Text(preview).font(.subheadline).foregroundStyle(.secondary) }
+                if let subject { Text(subject).font(.subheadline).lineLimit(1) }
+                if !preview.isEmpty { Text(preview).font(.subheadline).foregroundStyle(DS.Palette.quietText).lineLimit(subject == nil ? 2 : 1) }
             }
         }
-        .lineLimit(1).padding(.vertical, 4)
+        .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
     }
@@ -56,10 +56,8 @@ struct MacPollUpdateNotice: View {
     let open: () -> Void
 
     var body: some View {
-        Button("Poll updated", action: open)
-            .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+        WhatsAppSystemNoticePill(text: "Poll updated", action: open)
             .help(description).accessibilityLabel(description).accessibilityHint("Opens original poll")
-            .frame(maxWidth: .infinity)
     }
 }
 
@@ -78,6 +76,7 @@ struct MacPollView: View {
     let mine: Set<String>
     let online: Bool
     let submit: ([String]) async throws -> Void
+    @Environment(\.colorScheme) private var colorScheme
     @State private var draft: Set<String>?
     @State private var submitting = false
     @AppStorage private var pending: Data?
@@ -99,11 +98,18 @@ struct MacPollView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Label("Poll", systemImage: "chart.bar").font(.caption).foregroundStyle(.secondary)
-            Text(verbatim: poll.question).font(.headline)
+        let totalVotes = max(1, poll.options.map { poll.count(for: $0) }.reduce(0, +))
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: poll.question).font(.headline)
+                Text(poll.limit == 1 ? "Select one" : "Select one or more")
+                    .font(.caption)
+                    .foregroundStyle(DS.Palette.quietText)
+            }
             ForEach(Array(poll.options.enumerated()), id: \.offset) { _, option in
                 let selected = draft ?? mine
+                let votes = poll.count(for: option)
+                let fraction = CGFloat(votes) / CGFloat(totalVotes)
                 Button {
                     var next = selected
                     if next.contains(option) { next.remove(option) }
@@ -111,22 +117,36 @@ struct MacPollView: View {
                     else { next.insert(option) }
                     draft = next
                 } label: {
-                    HStack {
-                        Image(systemName: selected.contains(option) ? "checkmark.circle.fill" : "circle")
-                        Text(verbatim: option)
-                        Spacer(minLength: 10)
-                        Text(String(poll.count(for: option))).monospacedDigit().foregroundStyle(.secondary)
-                    }.contentShape(Rectangle())
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Image(systemName: selected.contains(option) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selected.contains(option) ? DS.Palette.success : DS.Palette.quietText)
+                            Text(verbatim: option)
+                            Spacer(minLength: 10)
+                            Text(String(votes)).font(.caption).monospacedDigit().foregroundStyle(DS.Palette.quietText)
+                        }
+                        GeometryReader { bar in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.primary.opacity(0.08))
+                                Capsule()
+                                    .fill(WhatsAppTheme.sendButtonFill(colorScheme))
+                                    .frame(width: votes > 0 ? max(6, bar.size.width * fraction) : 0)
+                            }
+                        }
+                        .frame(height: 4)
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityValue("\(poll.count(for: option)) votes")
+                .accessibilityValue("\(votes) votes")
                 .accessibilityAddTraits(selected.contains(option) ? .isSelected : [])
                 .disabled(!online || pending != nil || submitting || (poll.limit > 1 && selected.count >= poll.limit && !selected.contains(option)))
             }
-            if poll.incomplete { Text("Some votes could not be decoded").font(.caption).foregroundStyle(.secondary) }
+            if poll.incomplete { Text("Some votes could not be decoded").font(.caption).foregroundStyle(DS.Palette.quietText) }
             if pending != nil && !submitting {
-                Text("Vote awaiting confirmation").font(.caption)
+                Text("Vote awaiting confirmation").font(.caption).foregroundStyle(DS.Palette.quietText)
                 Button("I’ve checked the results") { pending = nil }
+                    .buttonStyle(.secondarySmall)
             }
             if let draft, draft != mine, pending == nil || submitting {
                 Button(submitting ? "Submitting…" : (draft.isEmpty ? "Remove vote" : "Submit vote")) {
@@ -140,10 +160,72 @@ struct MacPollView: View {
                             self.draft = nil
                         } catch { return }
                     }
-                }.disabled(!online || submitting)
+                }
+                .buttonStyle(.primary)
+                .disabled(!online || submitting)
             }
-        }.frame(idealWidth: 240, maxWidth: 300, alignment: .leading)
+        }.frame(idealWidth: 250, maxWidth: 310, alignment: .leading)
         .onChange(of: mine, initial: true) { reconcile() }
+    }
+}
+
+private struct MacWhatsAppTrailingContent: LayoutValueKey {
+    static let defaultValue = false
+}
+
+private struct MacWhatsAppInlineText: LayoutValueKey {
+    static let defaultValue = false
+}
+
+private struct MacWhatsAppBubbleContent: Layout {
+    let maxWidth: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = sizes(for: proposal, subviews: subviews)
+        let visible = sizes.indices.filter { sizes[$0].height > 0 }
+        if let (text, meta) = inlinePair(visible, sizes: sizes, subviews: subviews, width: availableWidth(proposal)) {
+            return CGSize(width: sizes[text].width + 8 + sizes[meta].width, height: max(sizes[text].height, sizes[meta].height))
+        }
+        return CGSize(
+            width: sizes.map(\.width).max() ?? 0,
+            height: sizes.map(\.height).reduce(0, +) + CGFloat(max(0, visible.count - 1)) * 4
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = sizes(for: ProposedViewSize(width: bounds.width, height: nil), subviews: subviews)
+        let visible = sizes.indices.filter { sizes[$0].height > 0 }
+        let inline = inlinePair(visible, sizes: sizes, subviews: subviews, width: bounds.width)
+        var y = bounds.minY
+        for index in visible {
+            let view = subviews[index]
+            let size = sizes[index]
+            let trailing = view[MacWhatsAppTrailingContent.self]
+            view.place(
+                at: CGPoint(x: trailing ? bounds.maxX - size.width : bounds.minX, y: inline == nil ? y : bounds.maxY - size.height),
+                proposal: ProposedViewSize(size)
+            )
+            y += size.height + 4
+        }
+    }
+
+    private func availableWidth(_ proposal: ProposedViewSize) -> CGFloat {
+        min(proposal.width ?? .infinity, maxWidth ?? .infinity)
+    }
+
+    private func inlinePair(_ visible: [Int], sizes: [CGSize], subviews: Subviews, width: CGFloat) -> (Int, Int)? {
+        guard visible.count == 2, let text = visible.first, let meta = visible.last,
+              subviews[text][MacWhatsAppInlineText.self], subviews[meta][MacWhatsAppTrailingContent.self],
+              sizes[text].width + 8 + sizes[meta].width <= width else { return nil }
+        return (text, meta)
+    }
+
+    private func sizes(for proposal: ProposedViewSize, subviews: Subviews) -> [CGSize] {
+        subviews.map { view in
+            let ideal = view.sizeThatFits(.unspecified)
+            let width = min(ideal.width, availableWidth(proposal))
+            return view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        }
     }
 }
 
@@ -153,6 +235,9 @@ struct MacMessageBubble: View {
     var senderReference: EntityReference? = nil
     var showsSender = true
     var showsTime = true
+    var startsSenderRun = true
+    var endsSenderRun = true
+    var isGroup = false
     var quote: WhatsAppInbox.Quote? = nil
     let reactions: [String: String]
     let canReact: Bool
@@ -176,11 +261,39 @@ struct MacMessageBubble: View {
     @State private var hovering = false
     @FocusState private var reactionFocused: Bool
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.colorScheme) private var colorScheme
     @State private var choosingEmoji = false
     @State private var customEmoji = ""
     @State private var showsReactors = false
 
     private var summary: WhatsAppReactionSummary { WhatsAppReactionSummary(reactions) }
+
+    private var isFramelessMedia: Bool {
+        if tile { return true }
+        if message.isSticker { return true }
+        if album != nil { return (message.MediaCaption ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if message.isPhoto { return (message.MediaCaption ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return false
+    }
+
+    private var bubbleShape: UnevenRoundedRectangle {
+        WhatsAppTheme.bubbleShape(
+            fromMe: message.FromMe,
+            startsRun: startsSenderRun,
+            endsRun: endsSenderRun,
+            outerRadius: WhatsAppTheme.macOuterRadius
+        )
+    }
+
+    private var bubbleFill: Color {
+        if isFramelessMedia { return .clear }
+        return message.FromMe ? WhatsAppTheme.outgoingFill(colorScheme) : WhatsAppTheme.incomingFill(colorScheme)
+    }
+
+    private var senderKey: String {
+        if let senderReference, case let .whatsApp(jid) = senderReference.endpoint { return jid }
+        return message.SenderJID.isEmpty ? sender : message.SenderJID
+    }
 
     private var copyText: String? {
         guard let text = message.content?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
@@ -213,16 +326,27 @@ struct MacMessageBubble: View {
     private var reactionBadge: some View {
         let summary = summary
         return Button { showsReactors = true } label: {
-            HStack(spacing: 2) {
+            HStack(spacing: 3) {
                 Text(summary.shown.joined())
-                if summary.total > 1 { Text("\(summary.total)").monospacedDigit() }
+                if summary.total > 1 { Text("\(summary.total)").monospacedDigit().foregroundStyle(DS.Palette.quietText) }
                 if let pendingReaction { WhatsAppReactionProgress(pending: pendingReaction) }
             }
-            .font(.caption).padding(.horizontal, 5).padding(.vertical, 1)
-            .background(.background, in: Capsule())
+            .font(.caption)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                summary.mine != nil
+                    ? WhatsAppTheme.unreadPillFill(colorScheme)
+                    : Color(nsColor: .controlBackgroundColor),
+                in: Capsule()
+            )
             .overlay {
-                Capsule().strokeBorder(summary.mine == nil ? Color.secondary.opacity(0.4) : Color.accentColor.opacity(0.7), lineWidth: summary.mine == nil ? 0.5 : 1)
+                Capsule().strokeBorder(
+                    summary.mine == nil ? Color.primary.opacity(0.14) : WhatsAppTheme.sendButtonFill(colorScheme).opacity(0.75),
+                    lineWidth: summary.mine == nil ? 0.5 : 1.25
+                )
             }
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.10), radius: 2, y: 1)
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -230,7 +354,7 @@ struct MacMessageBubble: View {
         .accessibilityLabel("Reactions: " + summary.spoken)
         .accessibilityValue(pendingReaction.map(WhatsAppReactionProgress.spoken) ?? "")
         .popover(isPresented: $showsReactors, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(summary.reactors, id: \.actor) { reactor in
                     HStack(spacing: 8) {
                         Text(reactor.emoji)
@@ -238,101 +362,171 @@ struct MacMessageBubble: View {
                         Spacer(minLength: 12)
                         if reactor.isMine && canReact {
                             Button("Remove") { react(""); showsReactors = false }
+                                .buttonStyle(.secondarySmall)
                         }
                     }
                 }
             }
-            .padding()
-            .frame(minWidth: 200, alignment: .leading)
+            .padding(DS.Space.m)
+            .frame(minWidth: 220, alignment: .leading)
         }
     }
 
     @ViewBuilder private var reactionMenu: some View {
         if statusFooter == nil && !tile && message.canInteract && message.content != nil {
-            Menu { choices } label: {
-                Image(systemName: "face.smiling").frame(width: 24, height: 24)
+            HStack(spacing: 2) {
+                Menu { choices } label: {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(DS.Palette.quietText)
+                        .frame(width: 24, height: 24)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .focused($reactionFocused)
+                .accessibilityLabel("React").help("React").disabled(!canReact)
+                .popover(isPresented: $choosingEmoji) {
+                    VStack(spacing: 10) {
+                        TextField("Emoji", text: $customEmoji).frame(width: 120)
+                        HStack(spacing: 8) {
+                            Button("Picker…") { NSApp.orderFrontCharacterPalette(nil) }
+                                .buttonStyle(.secondarySmall)
+                            Button("React") { react(customEmoji); choosingEmoji = false }
+                                .buttonStyle(.primary)
+                                .disabled(!canReact || !WhatsAppInbox.isReactionEmoji(customEmoji))
+                        }
+                    }.padding(DS.Space.m)
+                }
+                if let onReply {
+                    Button(action: onReply) {
+                        Image(systemName: "arrowshape.turn.up.left")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(DS.Palette.quietText)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Reply")
+                    .help("Reply")
+                }
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .focused($reactionFocused)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(.regularMaterial, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
             .opacity(hovering || reactionFocused || voiceOver || choosingEmoji ? 1 : 0)
-            .accessibilityLabel("React").help("React").disabled(!canReact)
-            .popover(isPresented: $choosingEmoji) {
-                VStack {
-                    TextField("Emoji", text: $customEmoji).frame(width: 110)
-                    Button("Emoji picker…") { NSApp.orderFrontCharacterPalette(nil) }
-                    Button("React") { react(customEmoji); choosingEmoji = false }
-                        .disabled(!canReact || !WhatsAppInbox.isReactionEmoji(customEmoji))
-                }.padding()
+        }
+    }
+
+    @ViewBuilder private var groupGutterAvatar: some View {
+        if !tile && isGroup && !message.FromMe {
+            if endsSenderRun {
+                let avatarView = WhatsAppProfilePhoto(jid: senderKey, thumbnailSize: 28) {
+                    ZStack {
+                        Circle().fill(WhatsAppTheme.senderColor(for: senderKey, scheme: colorScheme).opacity(0.18))
+                        Text(String(sender.prefix(1)).uppercased())
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(WhatsAppTheme.senderColor(for: senderKey, scheme: colorScheme))
+                    }
+                }
+                .frame(width: 28, height: 28)
+                .clipShape(Circle())
+                if let senderReference {
+                    EntityNameButton(reference: senderReference) { avatarView }
+                        .accessibilityLabel(sender)
+                } else {
+                    avatarView.accessibilityHidden(true)
+                }
+            } else {
+                Color.clear.frame(width: 28, height: 1)
             }
         }
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            if !tile && message.FromMe { Spacer(minLength: 8) }
-            VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 4) {
-                if !tile && showsSender {
-                    if let senderReference, case let .whatsApp(jid) = senderReference.endpoint {
+        let delivery = statusFooter != nil ? WhatsAppDeliveryVisual.sending : WhatsAppDeliveryVisual(message: message)
+        let horizontalInset: CGFloat = isFramelessMedia ? 0 : (album != nil || message.isPhoto ? 4 : 12)
+        let hasMetadata = statusFooter == nil && (message.Timestamp != nil || message.Edited == true || delivery != .none)
+        HStack(alignment: .bottom, spacing: 8) {
+            if !tile && message.FromMe { Spacer(minLength: 48) }
+            groupGutterAvatar
+                .padding(.bottom, hasReactions && !tile ? 14 : 0)
+            VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 3) {
+                if !tile && showsSender && !message.FromMe {
+                    let nameColor = WhatsAppTheme.senderColor(for: senderKey, scheme: colorScheme)
+                    if let senderReference {
                         EntityNameButton(reference: senderReference) {
-                            HStack(spacing: 4) {
-                                WhatsAppProfilePhoto(jid: jid, thumbnailSize: 20) { Color.clear.frame(width: 0, height: 1) }
-                                    .clipShape(Circle()).accessibilityHidden(true)
-                                Text(verbatim: sender)
-                            }.font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
+                            Text(verbatim: sender)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(nameColor)
+                                .padding(.leading, 4)
+                                .contentShape(Rectangle())
                         }
-                    } else { Text(verbatim: sender).font(.caption).foregroundStyle(.secondary) }
+                    } else {
+                        Text(verbatim: sender)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(nameColor)
+                            .padding(.leading, 4)
+                    }
                 }
-                HStack(alignment: .center, spacing: 2) {
+                HStack(alignment: .center, spacing: 6) {
                     if message.FromMe { reactionMenu }
-                    VStack(alignment: .leading, spacing: 6) {
-                        if message.IsForwarded == true { Label("Forwarded",systemImage: "arrowshape.turn.up.right").font(.caption).foregroundStyle(.secondary) }
+                    MacWhatsAppBubbleContent(maxWidth: tile ? nil : WhatsAppTheme.macMaxBubbleWidth - 2 * horizontalInset) {
+                        if message.IsForwarded == true {
+                            Label("Forwarded", systemImage: "arrowshape.turn.up.right")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(message.FromMe ? WhatsAppTheme.outgoingMetaInk(colorScheme) : DS.Palette.quietText)
+                        }
                         if let quote {
-                            let quoteContent = HStack(spacing: 7) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(quote.author ?? "Quoted message").font(.caption.weight(.semibold))
-                                    MacWhatsAppRichText(text: quote.excerpt, mentions: quote.mentions, selectable: onJumpToQuote == nil || quote.messageID.isEmpty)
-                                        .font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                                }
-                                .padding(.leading, 8)
-                            }
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(Color.accentColor).frame(width: 3)
-                            }
+                            let quoteView = WhatsAppQuoteCard(
+                                author: quote.author ?? "Quoted message",
+                                excerpt: quote.excerpt,
+                                fromMe: message.FromMe,
+                                accentKey: message.quoted_sender_jid ?? quote.author ?? ""
+                            )
                             if !quote.messageID.isEmpty, let onJumpToQuote {
                                 Button { onJumpToQuote(quote.messageID) } label: {
-                                    quoteContent
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .contentShape(Rectangle())
+                                    quoteView.contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .help("Jump to quoted message")
                                 .accessibilityLabel("\(quote.author ?? "Quoted message"): \(quote.excerpt)")
                                 .accessibilityHint("Scrolls to quoted message")
                             } else {
-                                quoteContent
-                                    .accessibilityElement(children: quote.mentions.isEmpty ? .combine : .contain)
+                                quoteView
                             }
                         }
-                        if let ballot { ballot }
-                        else if let album {
+                        if message.Revoked {
+                            WhatsAppDeletedMessageLabel(fromMe: message.FromMe)
+                        } else if let ballot {
+                            ballot
+                        } else if let album {
                             album
                             if !tile, let caption = message.MediaCaption, !caption.isEmpty {
                                 MacWhatsAppRichText(text: caption, mentions: message.mentions ?? [])
+                                    .padding(.horizontal, 8)
+                                    .padding(.top, 2)
                             }
                         } else if message.isPhoto, let loadMedia {
                             MacWhatsAppPhoto(load: loadMedia, tile: tile)
                                 .overlay(alignment: .bottomTrailing) {
                                     if tile && hasReactions { reactionBadge.padding(3) }
                                 }
-                            if let caption = message.MediaCaption, !caption.isEmpty { MacWhatsAppRichText(text: caption, mentions: message.mentions ?? []) }
+                            if let caption = message.MediaCaption, !caption.isEmpty {
+                                MacWhatsAppRichText(text: caption, mentions: message.mentions ?? [])
+                                    .padding(.horizontal, 8)
+                                    .padding(.top, 2)
+                            }
                         } else if message.canInteract, let location = message.BananaLocation, let url = location.mapsURL {
                             Link(destination: url) {
                                 Label(location.name.isEmpty ? "Open in Maps" : location.name, systemImage: "mappin.and.ellipse")
                             }
                             if !location.address.isEmpty { Text(verbatim: location.address).font(.caption).textSelection(.enabled) }
-                            if location.live { Text("View live updates on your phone").font(.caption).foregroundStyle(.secondary) }
+                            if location.live { Text("View live updates on your phone").font(.caption).foregroundStyle(DS.Palette.quietText) }
                             if location.live, let date = message.Timestamp {
-                                Text("Location shared \(date.formatted())").font(.caption).foregroundStyle(.secondary)
+                                Text("Location shared \(date.formatted())").font(.caption).foregroundStyle(DS.Palette.quietText)
                             }
                         } else if message.canOpenAttachment, let loadMedia {
                             MacWhatsAppAttachment(message: message, load: loadMedia)
@@ -340,69 +534,97 @@ struct MacMessageBubble: View {
                             MacWhatsAppSticker(load: loadMedia)
                         } else if let title = message.albumTitle {
                             Label(title, systemImage: "photo.stack")
-                                .font(.callout).foregroundStyle(.secondary)
+                                .font(.callout).foregroundStyle(DS.Palette.quietText)
                         } else if let content = message.content {
                             MacWhatsAppRichText(text: content, mentions: message.mentions ?? [])
+                                .layoutValue(key: MacWhatsAppInlineText.self, value: !content.contains(where: \.isNewline))
                         } else if let recoveryLabel {
                             WhatsAppRecoveryLabel(notice: recoveryLabel, online: online)
                         } else {
-                            Text(message.body).italic().foregroundStyle(.secondary)
+                            Text(message.body).italic().foregroundStyle(DS.Palette.quietText)
                         }
                         if !tile {
                             if let controls { controls }
-                            if let statusFooter {
-                                statusFooter
-                            } else if (showsTime && message.Timestamp != nil) || message.Edited == true || message.receiptLabel != nil {
-                                Text([message.Timestamp?.formatted(date: .omitted, time: .shortened),message.Edited == true ? "Edited" : nil,message.receiptLabel].compactMap { $0 }.joined(separator: " · "))
-                                    .font(.caption2).foregroundStyle(.secondary)
+                            if !isFramelessMedia && hasMetadata {
+                                WhatsAppBubbleMeta(
+                                    timestamp: message.Timestamp,
+                                    edited: message.Edited == true,
+                                    delivery: delivery,
+                                    receiptSpoken: message.receiptLabel,
+                                    fromMe: message.FromMe
+                                )
+                                .layoutValue(key: MacWhatsAppTrailingContent.self, value: true)
                             }
                         }
                     }
-                    .padding(.horizontal, tile ? 0 : (album == nil ? 10 : 4)).padding(.vertical, tile ? 0 : (album == nil ? 7 : 4))
-                    .background(message.isSticker || tile || (message.isPhoto && (message.MediaCaption ?? "").isEmpty) ? Color.clear : (message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)),
-                                in: RoundedRectangle(cornerRadius: 10))
+                    .foregroundStyle(message.FromMe && !isFramelessMedia ? WhatsAppTheme.outgoingPrimaryInk(colorScheme) : .primary)
+                    .padding(.horizontal, horizontalInset)
+                    .padding(.vertical, isFramelessMedia ? 0 : (album != nil || message.isPhoto ? 4 : 8))
+                    .background(bubbleFill, in: bubbleShape)
+                    .overlay(alignment: .bottomTrailing) {
+                        if !tile && isFramelessMedia && hasMetadata {
+                            WhatsAppBubbleMeta(
+                                timestamp: message.Timestamp,
+                                edited: message.Edited == true,
+                                delivery: delivery,
+                                receiptSpoken: message.receiptLabel,
+                                fromMe: message.FromMe,
+                                overMedia: true
+                            )
+                            .padding(6)
+                        }
+                    }
                     .overlay {
                         if highlighted {
-                            RoundedRectangle(cornerRadius: 10)
+                            bubbleShape
                                 .strokeBorder(Color.accentColor, lineWidth: 2)
-                                .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                                .background(Color.accentColor.opacity(0.1), in: bubbleShape)
                                 .allowsHitTesting(false)
                         }
                     }
-                    .padding(.bottom, hasReactions && !tile ? 8 : 0)
                     .overlay(alignment: message.FromMe ? .bottomTrailing : .bottomLeading) {
-                        if hasReactions && !tile { reactionBadge.padding(.horizontal, 4) }
+                        if hasReactions && !tile {
+                            reactionBadge
+                                .padding(.horizontal, 6)
+                                .offset(y: 12)
+                        }
                     }
+                    .padding(.bottom, hasReactions && !tile ? 14 : 0)
                     if !message.FromMe { reactionMenu }
                 }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(sender)
-                .accessibilityActions {
-                    if statusFooter == nil && canReact && message.content != nil { Button("React") { choosingEmoji = true } }
-                    if let onReply { Button("Reply", action: onReply) }
-                    if copyText != nil { Button("Copy", action: copy) }
-                    if hasReactions { Button("Show reactions") { showsReactors = true } }
+                if !tile, let statusFooter {
+                    statusFooter
+                        .padding(.horizontal, 4)
+                        .padding(.top, 2)
                 }
-                .help(message.Timestamp?.formatted() ?? sender)
-                .contentShape(Rectangle())
-                .onHover { hovering = $0 }
-                .contextMenu {
-                    if statusFooter == nil {
-                        if canReact && !message.Revoked && message.content != nil {
-                            choices
-                            Divider()
-                        }
-                        if let onReply { Button("Reply", action: onReply) }
-                        if copyText != nil { Button("Copy", action: copy) }
-                        if let actions { actions }
-                    }
+                if !tile, let pendingReaction, pendingReaction.canRetry, let onRetryReaction, let onDismissReaction {
+                    WhatsAppReactionFooter(pending: pendingReaction, onRetry: onRetryReaction, onDismiss: onDismissReaction)
+                        .padding(.horizontal, 4)
                 }
-                if !tile, let pendingReaction, pendingReaction.canRetry {
-                    WhatsAppReactionFooter(pending: pendingReaction, onRetry: { onRetryReaction?() }, onDismiss: { onDismissReaction?() })
-                }
-
             }
-            if !tile && !message.FromMe { Spacer(minLength: 8) }
+            if !tile && !message.FromMe { Spacer(minLength: 48) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(sender)
+        .accessibilityActions {
+            if statusFooter == nil && canReact && message.content != nil { Button("React") { choosingEmoji = true } }
+            if let onReply { Button("Reply", action: onReply) }
+            if copyText != nil { Button("Copy", action: copy) }
+            if hasReactions { Button("Show reactions") { showsReactors = true } }
+        }
+        .help(message.Timestamp?.formatted() ?? sender)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu {
+            if statusFooter == nil {
+                if canReact && !message.Revoked && message.content != nil {
+                    choices
+                    Divider()
+                }
+                if let onReply { Button("Reply", action: onReply) }
+                if copyText != nil { Button("Copy", action: copy) }
+                if let actions { actions }
+            }
         }
         .frame(maxWidth: .infinity, alignment: message.FromMe ? .trailing : .leading)
     }
@@ -420,6 +642,7 @@ final class MacWhatsAppInputTextView: NSTextView {
     var onSubmit: (() -> Void)?
     var onCancel: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
+    var onNavigateSuggestions: ((Int) -> Bool)? = nil
     var onPasteFile: ((URL) -> Void)? {
         didSet { updateDraggedTypes() }
     }
@@ -509,6 +732,8 @@ final class MacWhatsAppInputTextView: NSTextView {
             return
         }
         let mods = event.modifierFlags.intersection([.shift, .option, .control, .command])
+        if mods.isEmpty, event.keyCode == 125 || event.keyCode == 126,
+           onNavigateSuggestions?(event.keyCode == 125 ? 1 : -1) == true { return }
         let isReturn = event.keyCode == 36 || event.keyCode == 76
         if isReturn {
             if mods == .shift || mods == .option || mods == [.shift, .option] {
@@ -751,6 +976,7 @@ struct MacWhatsAppTextEditor: NSViewRepresentable {
     var onSubmit: (() -> Void)? = nil
     var onCancel: (() -> Void)? = nil
     var onPasteFile: ((URL) -> Void)? = nil
+    var onNavigateSuggestions: ((Int) -> Bool)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -814,6 +1040,7 @@ struct MacWhatsAppTextEditor: NSViewRepresentable {
         textView.onSubmit = onSubmit
         textView.onCancel = onCancel
         textView.onPasteFile = onPasteFile
+        textView.onNavigateSuggestions = onNavigateSuggestions
         let coordinator = context.coordinator
         textView.onFocusChange = { [weak coordinator] focused in
             coordinator?.updateFocus(focused)
@@ -1016,6 +1243,15 @@ final class MacWhatsAppDraftController: ObservableObject {
         persistQuote()
     }
 
+    func beginMention() {
+        loadIfNeeded()
+        if !text.hasSuffix("@") {
+            let separator = text.isEmpty || text.last?.isWhitespace == true ? "" : " "
+            _ = applyEdit(text + separator + "@", isGroup: true)
+        }
+        requestFocus()
+    }
+
     func insertMention(jid: String, name: String) {
         loadIfNeeded()
         (text, mentions) = WhatsAppMention.picking(jid: jid, name: name, in: text, mentions: mentions)
@@ -1122,7 +1358,15 @@ struct MacWhatsAppComposer<MenuItems: View>: View {
     let onTriggerMention: () -> Void
     let onSend: () -> Void
     let onAttachmentBlockedByMentions: () -> Void
+    var privateReply: WhatsAppPrivateReplyContext? = nil
+    var onCancelPrivateReply: () -> Void = {}
+    var mentionCandidates: [(id: String, name: String)] = []
+    var mentionsLoading = false
+    var showsMentions = false
+    var onDismissMentions: () -> Void = {}
     @ViewBuilder let menuItems: (MacWhatsAppDraftController) -> MenuItems
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var selectedMention = 0
     @State private var isFocused = false
     @State private var isDropTargeted = false
 
@@ -1134,7 +1378,7 @@ struct MacWhatsAppComposer<MenuItems: View>: View {
     private var borderColor: Color {
         if isDropTargeted { return Color.accentColor }
         if isFocused { return Color.accentColor.opacity(0.75) }
-        return Color(nsColor: .separatorColor)
+        return WhatsAppTheme.composerBorder(colorScheme)
     }
 
     private var borderWidth: CGFloat {
@@ -1177,38 +1421,92 @@ struct MacWhatsAppComposer<MenuItems: View>: View {
         return true
     }
 
+    private var matches: [(id: String, name: String)] {
+        let query = WhatsAppMention.query(in: controller.text) ?? ""
+        return mentionCandidates.filter { query.isEmpty || $0.name.range(of: query, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+
+    private func pickMention(_ member: (id: String, name: String)) {
+        controller.insertMention(jid: member.id, name: member.name)
+        onDismissMentions()
+    }
+
+    private var mentionBar: some View {
+        let options = matches
+        return Group {
+            if options.isEmpty {
+                HStack {
+                    if mentionsLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("No matching participants").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else {
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(options.enumerated()), id: \.element.id) { index, member in
+                                Button { pickMention(member) } label: {
+                                    Text(member.name)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, 8)
+                                        .frame(height: 24)
+                                        .background(Color.accentColor.opacity(index == selectedMention ? 0.18 : 0), in: RoundedRectangle(cornerRadius: 5))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(index == selectedMention ? .isSelected : [])
+                            }
+                        }
+                    }
+                    .frame(height: CGFloat(min(options.count, 5)) * 24)
+                    .onChange(of: selectedMention) { _, index in
+                        if options.indices.contains(index) { scroll.scrollTo(options[index].id) }
+                    }
+                }
+            }
+        }
+        .padding(6)
+        .onChange(of: options.map(\.id)) { _, _ in selectedMention = 0 }
+        .onAppear { selectedMention = 0 }
+    }
+
+    private func quoteBanner(author: String, excerpt: String, key: String, cancelLabel: String, cancel: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            WhatsAppQuoteCard(author: author, excerpt: excerpt, fromMe: false, accentKey: key, fillsWidth: true)
+            Button(action: cancel) {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(cancelLabel)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !controller.quoteID.isEmpty {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(controller.quoteName)
-                            .font(.caption.weight(.semibold))
-                        Text(controller.quotePreview)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .padding(.leading, 8)
-                    Spacer(minLength: 8)
-                    Button { controller.clearQuote() } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Cancel reply")
-                }
-                .padding(.vertical, 6)
-                .padding(.trailing, 8)
-                .overlay(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.accentColor)
-                        .frame(width: 3)
-                        .padding(.vertical, 4)
-                }
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .padding(.horizontal, 8)
-                .padding(.top, 8)
+            if showsMentions {
+                mentionBar
+            }
+            if let privateReply {
+                quoteBanner(
+                    author: "Replying privately to \(privateReply.senderName)",
+                    excerpt: privateReply.excerpt,
+                    key: privateReply.senderJID,
+                    cancelLabel: "Cancel private reply",
+                    cancel: onCancelPrivateReply
+                )
+            } else if !controller.quoteID.isEmpty {
+                quoteBanner(
+                    author: controller.quoteName,
+                    excerpt: controller.quotePreview,
+                    key: controller.quoteSender,
+                    cancelLabel: "Cancel reply",
+                    cancel: controller.clearQuote
+                )
             }
             if let attachment = controller.attachment {
                 HStack(spacing: 8) {
@@ -1260,10 +1558,12 @@ struct MacWhatsAppComposer<MenuItems: View>: View {
                         set: { value in
                             if controller.applyEdit(value, isGroup: isGroup) {
                                 onTriggerMention()
+                            } else if showsMentions && WhatsAppMention.query(in: value) == nil {
+                                onDismissMentions()
                             }
                         }
                     ),
-                    placeholder: online ? "Message via WhatsApp" : "WhatsApp offline",
+                    placeholder: "Message via WhatsApp",
                     minLines: 1,
                     maxLines: 8,
                     isDisabled: sending,
@@ -1272,15 +1572,28 @@ struct MacWhatsAppComposer<MenuItems: View>: View {
                     focusRequest: controller.focusRequest,
                     accessibilityLabel: "Message via WhatsApp",
                     accessibilityIdentifier: "mail.whatsApp.composer",
-                    onSubmit: { if canSend { onSend() } },
+                    onSubmit: {
+                        if showsMentions && matches.indices.contains(selectedMention) {
+                            pickMention(matches[selectedMention])
+                        } else if canSend { onSend() }
+                    },
                     onCancel: {
-                        if !controller.quoteID.isEmpty {
+                        if showsMentions {
+                            onDismissMentions()
+                        } else if privateReply != nil {
+                            onCancelPrivateReply()
+                        } else if !controller.quoteID.isEmpty {
                             controller.clearQuote()
                         } else {
                             NSApp.keyWindow?.makeFirstResponder(nil)
                         }
                     },
-                    onPasteFile: handleIncomingFile
+                    onPasteFile: handleIncomingFile,
+                    onNavigateSuggestions: { direction in
+                        guard showsMentions, !matches.isEmpty else { return false }
+                        selectedMention = (selectedMention + direction + matches.count) % matches.count
+                        return true
+                    }
                 )
                 .frame(maxWidth: .infinity)
 
@@ -1299,7 +1612,7 @@ struct MacWhatsAppComposer<MenuItems: View>: View {
                         .foregroundStyle(canSend ? Color.white : Color.secondary)
                         .frame(width: 28, height: 28)
                         .background(
-                            canSend ? Color.accentColor : Color.primary.opacity(0.08),
+                            canSend ? WhatsAppTheme.sendButtonFill(colorScheme) : Color.primary.opacity(0.08),
                             in: Circle()
                         )
                         .contentShape(Circle())
@@ -1315,7 +1628,7 @@ struct MacWhatsAppComposer<MenuItems: View>: View {
         }
         .background {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(nsColor: .textBackgroundColor))
+                .fill(WhatsAppTheme.composerSurface(colorScheme))
                 .onTapGesture {
                     if !isFocused && !sending {
                         controller.requestFocus()

@@ -778,7 +778,7 @@ private struct MailColumns: View {
                             .frame(width: MailArrangement.detailsWidth)
                             .overlay(alignment: .leading) { MailDivider(axis: .vertical) }
                     } else if arrangement.showsDetails {
-                        MailDetailsColumn(pane: session.pane)
+                        MailDetailsColumn(pane: session.pane, session: session)
                             .frame(width: MailArrangement.detailsWidth)
                             .overlay(alignment: .leading) { MailDivider(axis: .vertical) }
                     }
@@ -871,26 +871,18 @@ struct MailWhatsAppConversationScreen: View {
         #endif
     }
 
-    @ViewBuilder private var titleView: some View {
-        #if os(iOS)
-        let jid = account.names.key(chat.id)
-        let label = HStack(spacing: DS.Space.s) {
-            MobileWhatsAppPortrait(jid: jid, size: DS.Row.iconTile) {
-                Monogram(initial: MailFace.initial(name: chatTitle, address: jid), hue: MailFace.hue(jid), size: DS.Row.iconTile)
-            }
-            .accessibilityHidden(true)
-            Text(chatTitle).font(.headline).lineLimit(1)
+    #if os(iOS)
+    @State private var showingChatInfo = WhatsAppInspectorPreview.opensOnLaunch
+
+    private var titleView: some View {
+        Button { showingChatInfo = true } label: {
+            MobileWhatsAppChatTitle(chat: chat, title: chatTitle, online: account.status.Online)
         }
-        if let ref = EntityReference.whatsAppChat(jid, name: chatTitle) {
-            EntityNameButton(reference: ref) { label }
-                .environment(\.whatsAppChatOnScreen, chat.id)
-        } else {
-            label
-        }
-        #else
-        Text(chatTitle).font(.headline).lineLimit(1)
-        #endif
+        .buttonStyle(.plain)
+        .accessibilityHint("Show chat info")
+        .accessibilityIdentifier("mail.whatsApp.chatInfo")
     }
+    #endif
 
     @ViewBuilder private var menuItems: some View {
         Button(chat.unread ? "Mark read" : "Mark unread") { session.act(.toggleRead, on: id) }
@@ -901,32 +893,32 @@ struct MailWhatsAppConversationScreen: View {
         Button("Snooze") { session.askToSnooze(id) }
     }
 
+    #if os(iOS)
     private var headerRow: some View {
         HStack(spacing: DS.Space.s) {
             Button { session.close() } label: {
-                Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
-                    .lineLimit(1)
-                    .frame(minHeight: DS.Row.minHeight)
-                    .contentShape(Rectangle())
+                Image(systemName: "chevron.backward")
+                    .fontWeight(.semibold)
+                    .modifier(MobileWhatsAppGlassButton())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
+            .accessibilityLabel(MailPlacesModel.title(of: session.scope))
             .accessibilityIdentifier(MailID.back)
             Spacer(minLength: 0)
             titleView
             Spacer(minLength: 0)
             PageMenu { menuItems } label: {
                 Image(systemName: "ellipsis")
-                    .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
-                    .contentShape(Rectangle())
+                    .modifier(MobileWhatsAppGlassButton())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .accessibilityLabel("More")
         }
         .padding(.horizontal, DS.Space.m)
         .frame(minHeight: DS.Mail.header)
+        .background(Color.mailBackground)
     }
 
-    #if os(iOS)
     private var barRow: some View {
         Color.clear.frame(height: 0).toolbar {
             ToolbarItem(placement: .principal) { titleView }
@@ -952,22 +944,24 @@ struct MailWhatsAppConversationScreen: View {
         VStack(spacing: 0) {
             #if os(iOS)
             if bottomBarShell && verticalBarShell { barRow } else { headerRow }
-            #else
-            headerRow
-            #endif
             if !bottomBarShell { MailDivider(axis: .horizontal) }
-            #if os(iOS)
-            MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
+            MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) },
+                                 inspectorPresentation: $showingChatInfo, inspector: { messages in
+                                     AnyView(MailWhatsAppInspectorSheet(session: session, id: id, messages: messages))
+                                 })
                 .id(id)
                 .onDisappear { anchor = nil }
             #elseif os(macOS)
-            WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
+            WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) }, onBack: { session.close() }, extraMenuItems: { AnyView(menuItems) }, inspectorActions: { session.whatsAppInspectorActions(for: id) })
                 .id(id)
                 .onAppear { account.selected = chat }
                 .onChange(of: id) { _, _ in account.selected = chat }
                 .onDisappear { if account.selected?.id == chat.id { account.selected = nil } }
             #endif
         }
+        #if os(iOS)
+        .modifier(MailEdgeBack(session: session))
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.conversation)
     }

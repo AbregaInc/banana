@@ -602,10 +602,12 @@ final class MessagesCompositeSourceTests: XCTestCase {
         let email = MailFixtureSource(clock: { now })
         let waChat = MessagesChatSummary(
             jid: "3@s.whatsapp.net", title: "Noor Haddad", preview: "Bring the notes",
-            lastDate: now.addingTimeInterval(-300), isUnread: true, isArchived: false, isGroup: false, isDraft: false)
+            lastDate: now.addingTimeInterval(-300), isUnread: true, isArchived: false, isGroup: false, isDraft: false,
+            unreadCount: 4, draftPreview: "I can bring them")
         let waDraft = MessagesChatSummary(
-            jid: "4@g.us", title: "Planning", preview: "Draft agenda",
-            lastDate: now.addingTimeInterval(-100), isUnread: false, isArchived: false, isGroup: false, isDraft: true)
+            jid: "4@g.us", title: "Planning", preview: "Latest message",
+            lastDate: now.addingTimeInterval(-100), isUnread: false, isArchived: false, isGroup: true, isDraft: true,
+            draftPreview: "Draft agenda")
         let feed = MockWhatsAppFeed(chats: [waChat], drafts: [waDraft])
         feed.searchResults = [MessagesChatSummary(
             jid: "5@g.us", title: "Reading group", preview: "Remote hit",
@@ -627,12 +629,15 @@ final class MessagesCompositeSourceTests: XCTestCase {
         controller.wakeExpiredSnoozes(now: now)
         var inboxSnap: MailListSnapshot?
         let inboxObs = source.observeList(MailSession.inbox, limit: 20) { inboxSnap = $0 }
-        XCTAssertTrue(inboxSnap?.rows.contains(where: { $0.id == waID }) == true)
+        let inboxRow = try XCTUnwrap(inboxSnap?.rows.first(where: { $0.id == waID }))
+        XCTAssertEqual(inboxRow.chatUnreadCount, 4)
+        XCTAssertEqual(inboxRow.reason, .draft(firstLine: "I can bring them"))
         inboxObs.cancel()
 
         var draftSnap: MailListSnapshot?
         let draftObs = source.observeList(MailScope(place: .mailbox(.drafts)), limit: 20) { draftSnap = $0 }
-        XCTAssertTrue(draftSnap?.rows.contains(where: { $0.id.thread == "4@g.us" }) == true)
+        let draftRow = try XCTUnwrap(draftSnap?.rows.first(where: { $0.id.thread == "4@g.us" }))
+        XCTAssertEqual(draftRow.reason, .draft(firstLine: "Draft agenda"))
         draftObs.cancel()
 
         var searchSnap: MailListSnapshot?

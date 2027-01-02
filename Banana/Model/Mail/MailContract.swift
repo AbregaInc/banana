@@ -248,6 +248,7 @@ struct MailRow: Identifiable, Equatable, Codable, Sendable {
     var reason: MailRowReason?
     var isOnDevice: Bool = true
     var actionBoundary: Int64? = nil
+    var chatUnreadCount: Int? = nil
 }
 
 struct MailListSnapshot: Equatable, Codable, Sendable {

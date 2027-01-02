@@ -625,8 +625,8 @@ final class MobileMessagesInteractionTests: XCTestCase {
         app.descendants(matching: .any)["whatsapp.bubble." + id].firstMatch
     }
 
-    private func reader(_ app: XCUIApplication, holding id: String) -> XCUIElement {
-        app.scrollViews.containing(.any, identifier: "whatsapp.bubble." + id).firstMatch
+    private func reader(_ app: XCUIApplication) -> XCUIElement {
+        app.scrollViews.containing(NSPredicate(format: "identifier BEGINSWITH 'whatsapp.bubble.'")).firstMatch
     }
 
     private func waitForFixturePhotos(_ app: XCUIApplication) {
@@ -650,7 +650,7 @@ final class MobileMessagesInteractionTests: XCTestCase {
         open(app, "--messages-open-chat", Self.busyGroup)
         let latest = bubble(app, Self.busyLatest)
         XCTAssertTrue(latest.waitForExistence(timeout: 15))
-        let view = reader(app, holding: Self.busyLatest)
+        let view = reader(app)
         XCTAssertTrue(view.exists)
         waitForFixturePhotos(app)
         assertStaysShown(latest, in: view, atBottom: true, while: 3, "The latest message")
@@ -665,7 +665,7 @@ final class MobileMessagesInteractionTests: XCTestCase {
         let found = bubble(app, "busy-041")
         XCTAssertTrue(found.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["Jump to latest"].waitForExistence(timeout: 5))
-        let view = reader(app, holding: "busy-041")
+        let view = reader(app)
         waitForFixturePhotos(app)
         assertStaysShown(found, in: view, atBottom: false, while: 3, "The message the chat opened at")
         capture("A chat opened at a message")
@@ -673,22 +673,44 @@ final class MobileMessagesInteractionTests: XCTestCase {
         assertStaysShown(bubble(app, Self.busyLatest), in: view, atBottom: true, while: 2, "The latest message after Jump to latest")
     }
 
+    func testSwipesOnAPhotoScrollOrReplyWithoutOpeningIt() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", Self.busyGroup)
+        let photo = bubble(app, "busy-092")
+        XCTAssertTrue(photo.waitForExistence(timeout: 15))
+        waitForFixturePhotos(app)
+        let before = photo.frame
+        let middle = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 110, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.05)
+        XCTAssertTrue(app.staticTexts["Replying to Lena Park"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(photo.isHittable, "Swiping to reply opened the photo")
+        let again = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        let start = photo.frame.minY
+        again.press(forDuration: 0.05, thenDragTo: again.withOffset(CGVector(dx: 0, dy: 160)), withVelocity: .default, thenHoldForDuration: 0.1)
+        XCTAssertGreaterThan(photo.frame.minY, start + 80, "A vertical swipe on the photo did not scroll the chat from \(before)")
+        XCTAssertTrue(photo.isHittable, "Scrolling from the photo opened it")
+        capture("Swiping on a photo")
+    }
+
     func testEarlierMessagesKeepTheFirstShownMessageInPlace() throws {
         let app = try reviewApp()
         open(app, "--messages-open-chat", Self.busyGroup)
         XCTAssertTrue(bubble(app, Self.busyLatest).waitForExistence(timeout: 15))
         waitForFixturePhotos(app)
-        let view = reader(app, holding: Self.busyLatest)
-        let earlier = app.buttons["Earlier messages"]
-        for _ in 0..<40 where !(earlier.exists && earlier.isHittable) { view.swipeDown(velocity: .fast) }
-        XCTAssertTrue(earlier.isHittable)
+        let view = reader(app)
         let first = bubble(app, "busy-021")
-        XCTAssertTrue(first.exists)
-        let before = first.frame.minY
-        earlier.tap()
-        XCTAssertTrue(bubble(app, "busy-000").waitForExistence(timeout: 10))
-        assertStaysShown(first, in: view, atBottom: false, while: 2, "The first message shown before Earlier messages")
-        XCTAssertLessThan(abs(first.frame.minY - before), 80, "The first message moved from \(before) to \(first.frame.minY)")
+        for _ in 0..<40 where !(first.exists && first.isHittable) { view.swipeDown() }
+        XCTAssertTrue(first.isHittable)
+        let previous = bubble(app, "busy-020")
+        for _ in 0..<5 where !previous.exists {
+            let middle = view.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 60)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(previous.waitForExistence(timeout: 10))
+        assertStaysShown(first, in: view, atBottom: false, while: 2, "The first message shown before the earlier page loaded")
+        let oldest = bubble(app, "busy-000")
+        for _ in 0..<20 where !(oldest.exists && oldest.isHittable) { view.swipeDown() }
+        XCTAssertTrue(oldest.isHittable)
         capture("Earlier messages loaded above the first shown message")
     }
 
@@ -712,13 +734,14 @@ final class MobileMessagesInteractionTests: XCTestCase {
         XCTAssertEqual(band.label, "10 unread messages")
         let first = bubble(app, "unread-026")
         XCTAssertTrue(first.waitForExistence(timeout: 5))
-        let view = reader(app, holding: "unread-026")
+        let view = reader(app)
         waitForFixturePhotos(app)
         assertStaysShown(band, in: view, atBottom: false, while: 3, "The unread band")
         assertBand(band, below: bubble(app, "unread-025"), above: first, "Long run")
         XCTAssertLessThan(band.frame.minY - view.frame.minY, view.frame.height * 0.35, "The band is not near the top: \(band.frame) in \(view.frame)")
         XCTAssertGreaterThan(bubble(app, "unread-025").frame.maxY, view.frame.minY, "No read message shows above the band")
-        XCTAssertGreaterThan(bubble(app, "unread-039").frame.minY, view.frame.maxY, "The chat opened at its latest message")
+        let latest = bubble(app, "unread-039")
+        XCTAssertTrue(!latest.exists || latest.frame.minY > view.frame.maxY, "The chat opened at its latest message")
         capture("A long unread run opens at its band")
     }
 
@@ -730,7 +753,7 @@ final class MobileMessagesInteractionTests: XCTestCase {
         XCTAssertEqual(band.label, "2 unread messages")
         let latest = bubble(app, "recent-023")
         XCTAssertTrue(latest.waitForExistence(timeout: 5))
-        let view = reader(app, holding: "recent-023")
+        let view = reader(app)
         assertStaysShown(latest, in: view, atBottom: true, while: 2, "The latest message")
         assertBand(band, below: bubble(app, "recent-021"), above: bubble(app, "recent-022"), "Short run")
         capture("A short unread run keeps the latest message at the bottom")

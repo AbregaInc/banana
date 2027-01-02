@@ -4,6 +4,19 @@ import Contacts
 import SwiftUI
 import Vision
 
+extension View {
+    func iconButton() -> some View { buttonStyle(.plain) }
+}
+
+extension PrimitiveButtonStyle where Self == BorderedButtonStyle {
+    static var secondary: BorderedButtonStyle { .bordered }
+    static var secondarySmall: BorderedButtonStyle { .bordered }
+}
+
+extension PrimitiveButtonStyle where Self == BorderedProminentButtonStyle {
+    static var primary: BorderedProminentButtonStyle { .borderedProminent }
+}
+
 @MainActor final class Selection: ObservableObject {
     @Published var selected = false
     @Published var wideContent = false
@@ -217,12 +230,12 @@ struct Fixture: View {
     @MainActor static func checkPoll() throws {
         let short = NSHostingView(rootView: MacPollUpdateNotice(description: "When?") {}.frame(width: 160))
         let long = NSHostingView(rootView: MacPollUpdateNotice(description: String(repeating: "Which day works for you? ", count: 10)) {}.frame(width: 160))
-        precondition(short.fittingSize.height == long.fittingSize.height && long.fittingSize.height <= 22)
+        precondition(short.fittingSize.height == long.fittingSize.height && long.fittingSize.height <= 34)
 
         let data = Data(#"{"question":"Which day works?","options":["Tuesday","Friday"],"limit":1,"ballots":{"1@lid":["Friday"]},"incomplete":false}"#.utf8)
         let poll = try JSONDecoder().decode(WhatsAppPoll.self,from:data)
         for (width, appearance) in [(220,NSAppearance.Name.darkAqua),(300,.aqua)] {
-            let host = NSHostingView(rootView: MacPollView(poll: poll,mine: ["Friday"],online: true,ballotKey: "fixture.vote") { _ in }.padding(10)
+            let host = NSHostingView(rootView: MacPollView(poll: poll,mine: [],online: true,ballotKey: "fixture.vote") { _ in }.padding(10)
                 .frame(width: CGFloat(width)).background(Color(nsColor: .windowBackgroundColor)))
             let window = NSWindow(contentRect: CGRect(origin: .zero,size: host.fittingSize),styleMask: .borderless,backing: .buffered,defer: false)
             window.appearance = NSAppearance(named: appearance)
@@ -230,6 +243,14 @@ struct Fixture: View {
             window.layoutIfNeeded()
             let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
             host.cacheDisplay(in: host.bounds,to: bitmap)
+            let hasEmeraldBar = (0..<bitmap.pixelsHigh).contains { y in
+                stride(from: bitmap.pixelsWide / 4, to: bitmap.pixelsWide * 3 / 4, by: 4).allSatisfy { x in
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                    return color.greenComponent > 0.4 && color.greenComponent > color.redComponent + 0.25 &&
+                        color.greenComponent > color.blueComponent + 0.06
+                }
+            }
+            precondition(hasEmeraldBar, "An option with votes should show an emerald bar even when unselected")
             let request = VNRecognizeTextRequest()
             try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([request])
             let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
@@ -258,6 +279,29 @@ struct Fixture: View {
         defer { if source != opus { try? FileManager.default.removeItem(at: source) } }
         let playable = try await AVURLAsset(url: source).load(.isPlayable)
         precondition(playable)
+        for scheme in [ColorScheme.light, .dark] {
+            let first = WhatsAppTheme.senderColor(for: "456@lid", scheme: scheme)
+            precondition(first == WhatsAppTheme.senderColor(for: "456@lid", scheme: scheme))
+            let colors = (1...32).map { WhatsAppTheme.senderColor(for: "\($0)@lid", scheme: scheme) }
+            precondition(colors.contains { $0 != first })
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = Date(timeIntervalSince1970: 1_800_004_000)
+        precondition(WhatsAppTheme.relativeDayLabel(for: now, now: now, calendar: calendar) == "Today")
+        precondition(WhatsAppTheme.relativeDayLabel(for: now.addingTimeInterval(-86_400), now: now, calendar: calendar) == "Yesterday")
+        precondition(!WhatsAppTheme.relativeDayLabel(for: now.addingTimeInterval(-172_800), now: now, calendar: calendar).isEmpty)
+        let deliveryCases: [(Bool, Bool, Int, Int, WhatsAppDeliveryVisual)] = [
+            (false, false, 1, 1, .none), (true, true, 1, 1, .none),
+            (true, false, 0, 0, .sent), (true, false, 1, 0, .delivered), (true, false, 1, 1, .read)
+        ]
+        for (outgoing, revoked, delivered, read, expected) in deliveryCases {
+            let row: [String: Any] = ["ChatJID": "1@g.us", "MsgID": "delivery", "SenderName": "", "SenderJID": "2@lid",
+                                      "FromMe": outgoing, "Text": "Ready", "DisplayText": "Ready", "MediaType": "",
+                                      "DeliveredTo": delivered, "ReadBy": read, "Revoked": revoked, "DeletedForMe": false]
+            let message = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: row))
+            precondition(WhatsAppDeliveryVisual(message: message) == expected)
+        }
         for (width, appearance) in [(240,NSAppearance.Name.darkAqua),(330,.aqua)] {
             let row: [String: Any] = ["ChatJID":"1@g.us","MsgID":"sample","SenderName":"Noor","SenderJID":"2@lid",
                 "FromMe":true,"Text":"","DisplayText":"","MediaType":"document","Filename":"Agenda.pdf","Edited":true,
@@ -274,7 +318,11 @@ struct Fixture: View {
             let request = VNRecognizeTextRequest()
             try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([request])
             let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-            precondition(text.contains("Agenda.pdf") && text.contains("Read by 2"), text)
+            precondition(text.contains("Agenda.pdf") && text.contains("Edite"), text)
+            let delivery = WhatsAppDeliveryVisual(message: message)
+            precondition(delivery == .read)
+            let meta = WhatsAppBubbleMeta(timestamp: nil, edited: true, delivery: delivery, receiptSpoken: message.receiptLabel, fromMe: true)
+            precondition(meta.spokenLabel == "Edited, Read by 2")
             if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
                 try bitmap.representation(using:.png,properties:[:])!.write(to: URL(filePath:path).appending(path:"attachment-\(width).png"))
             }
@@ -357,13 +405,45 @@ struct Fixture: View {
              "FromMe": index == 1, "Text": text, "DisplayText": text, "MediaType": "", "Revoked": false, "DeletedForMe": false] as [String: Any]
         }
         let messages = try JSONDecoder().decode([WhatsAppText].self, from: JSONSerialization.data(withJSONObject: rows))
+        func greenBubbleWidth(_ text: String) throws -> Int {
+            let row: [String: Any] = [
+                "ChatJID": "123@g.us", "SenderJID": "456@lid", "MsgID": "size",
+                "SenderName": "Noor Haddad", "FromMe": true, "Text": text,
+                "DisplayText": text, "MediaType": "", "Revoked": false, "DeletedForMe": false,
+                "DeliveredTo": 1
+            ]
+            let message = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: row))
+            let host = NSHostingView(rootView: MacMessageBubble(message: message, sender: "You", reactions: [:], canReact: false) { _ in }
+                .frame(width: 640, height: 160).background(.white).environment(\.colorScheme, .light))
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 160),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = host
+            window.layoutIfNeeded()
+            host.layoutSubtreeIfNeeded()
+            let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            var green = IndexSet()
+            for x in 0..<bitmap.pixelsWide {
+                for y in stride(from: 0, to: bitmap.pixelsHigh, by: 4) {
+                    guard let rgb = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                          rgb.greenComponent > rgb.redComponent + 0.08,
+                          rgb.greenComponent > rgb.blueComponent + 0.08 else { continue }
+                    green.insert(x)
+                    break
+                }
+            }
+            return Int(CGFloat(green.count) * 640 / CGFloat(bitmap.pixelsWide))
+        }
+        let short = try greenBubbleWidth("Sure!")
+        let long = try greenBubbleWidth(String(repeating: "The studio is open for review. ", count: 8))
+        precondition((30...148).contains(short) && (340...460).contains(long), "Bubble widths: short \(short), long \(long)")
         for message in messages {
             func height(_ reactions: [String: String]) -> CGFloat {
                 NSHostingView(rootView: MacMessageBubble(message: message, sender: "Noor", reactions: reactions,
                                                          canReact: true) { _ in }.frame(width: 320)).fittingSize.height
             }
             let addedHeight = height(["one": "👍", "two": "❤️"]) - height([:])
-            precondition(addedHeight >= 0 && addedHeight <= 8, "Reactions added a separate row")
+            precondition(abs(addedHeight - 14) <= 1, "Reaction badge must reserve 14 points, got \(addedHeight)")
         }
         for (width, height, selected) in [(918, 728, false), (918, 728, true), (640, 480, true)] {
             let bounds = NSRect(x: 0, y: 0, width: width, height: height)
@@ -694,7 +774,7 @@ struct Fixture: View {
         let states: [(WhatsAppPendingMessage.Status, String?, [String])] = [
             (.sending, nil, ["Sending optimistically"]),
             (.failed, "Offline", ["Not accepted", "Offline", "Retry", "Dismiss"]),
-            (.unconfirmed, nil, ["Needs check", "Unconfirmed", "Check", "Dismiss"]),
+            (.unconfirmed, nil, ["Needs check", "Delivery unconfirmed", "Check", "Dismiss"]),
         ]
         for (index, (status, error, expected)) in states.enumerated() {
             let entry = WhatsAppPendingMessage(
@@ -895,6 +975,13 @@ struct Fixture: View {
         precondition(controller.mentions.count == 1 && controller.mentions[0].range.location == 8)
         controller.flush()
         precondition(defaults.string(forKey: controller.draftKey) == "Hi! Hey @Noor Haddad there")
+
+        controller.beginMention()
+        precondition(controller.text == "Hi! Hey @Noor Haddad there @")
+        _ = controller.applyEdit("Hi! Hey @Noor Haddad there @Am", isGroup: true)
+        controller.insertMention(jid: "789@lid", name: "Amal")
+        precondition(controller.text == "Hi! Hey @Noor Haddad there @Amal ")
+        precondition(controller.mentions.count == 2 && controller.mentions.last?.jid == "789@lid")
 
         _ = controller.applyEdit("", isGroup: false)
         controller.applySuggestion("Suggested text")

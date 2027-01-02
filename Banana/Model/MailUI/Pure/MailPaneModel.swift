@@ -11,6 +11,8 @@ final class MailPaneModel: ObservableObject {
     @Published private(set) var whatsAppID: MailConversationID?
     @Published private(set) var readsWhatsApp = false
 
+    let whatsAppTimerRequests = PassthroughSubject<Void, Never>()
+
     private let source: MailSource
     private let timers: MailTimers
     private let markRead: @MainActor (MailTarget) -> Void

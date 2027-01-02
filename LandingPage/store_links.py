@@ -20,6 +20,8 @@ MAC = "/download/mac"
 APP_STORE_BADGE = "/assets/img/download-on-the-app-store.svg"
 APP_STORE = re.compile(r"https://apps\.apple\.com/(?:[a-z]{2}/)?app/(?:[a-z0-9-]+/)?id\d{6,}")
 PAGES = ("index.html", "support.html")
+BANNER = re.compile(r'[ \t]*<meta name="apple-itunes-app"[^>]*>\n')
+VIEWPORT = re.compile(r'^([ \t]*)<meta name="viewport"[^>]*>\n', re.M)
 REGION = re.compile(r"(<!--store:(\w+)-->)(.*?)(<!--/store-->)", re.S)
 
 
@@ -107,6 +109,15 @@ def render(html: str, url: str | None) -> str:
         return match.group(1) + wanted[match.group(2)] + match.group(4)
 
     return REGION.sub(swap, html)
+
+
+def smart_banner(html: str, url: str | None) -> str:
+    """The page with Safari's Smart App Banner tag for `url`, or without one."""
+    html = BANNER.sub("", html)
+    if url is None:
+        return html
+    tag = f'<meta name="apple-itunes-app" content="app-id={url.rsplit("/id", 1)[1]}">'
+    return VIEWPORT.sub(lambda found: found.group(0) + found.group(1) + tag + "\n", html, count=1)
 
 
 def apply(site: Path, url: str | None) -> None:

@@ -518,6 +518,7 @@ private struct MailWhatsAppPaneReader: View {
     #if os(iOS)
     @ObservedObject private var account = MobileWhatsApp.shared
     @State private var anchor: String?
+    @State private var showingChatInfo = WhatsAppInspectorPreview.opensOnLaunch
     #elseif os(macOS)
     @ObservedObject private var account = MacWhatsAppAccount.shared
     #endif
@@ -526,7 +527,36 @@ private struct MailWhatsAppPaneReader: View {
 
     var body: some View {
         #if os(iOS)
-        MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), marksRead: marksRead, onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
+        VStack(spacing: 0) {
+            HStack {
+                Button { showingChatInfo = true } label: {
+                    MobileWhatsAppChatTitle(chat: chat, title: account.names.title(chat), online: account.status.Online)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Show chat info")
+                .accessibilityIdentifier("mail.whatsApp.chatInfo")
+                Spacer()
+                PageMenu {
+                    Button(chat.unread ? "Mark read" : "Mark unread") { session.act(.toggleRead, on: id) }
+                        .disabled(!session.canPerform(.toggleRead, on: id))
+                    let archive: MailAction = chat.archived ? .notDone : .done
+                    Button(chat.archived ? "Unarchive" : "Archive") { session.act(archive, on: id) }
+                        .disabled(!session.canPerform(archive, on: id))
+                    Button("Snooze") { session.askToSnooze(id) }
+                } label: {
+                    Image(systemName: "ellipsis").modifier(MobileWhatsAppGlassButton())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("More")
+            }
+            .padding(.horizontal, DS.Space.m)
+            .frame(minHeight: DS.Mail.header)
+            MailDivider(axis: .horizontal)
+            MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), marksRead: marksRead, onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) },
+                                 inspectorPresentation: $showingChatInfo, inspector: { messages in
+                                     AnyView(MailWhatsAppInspectorSheet(session: session, id: id, messages: messages))
+                                 })
+        }
             .id(id)
             .onAppear { publishActiveWhatsApp() }
             .onChange(of: id) { _, _ in publishActiveWhatsApp() }
@@ -536,7 +566,7 @@ private struct MailWhatsAppPaneReader: View {
                 }
             }
         #elseif os(macOS)
-        WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), marksRead: marksRead, onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
+        WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), marksRead: marksRead, onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) }, inspectorActions: { session.whatsAppInspectorActions(for: id) }, timerRequests: session.pane.whatsAppTimerRequests.eraseToAnyPublisher())
             .id(id)
             .onAppear {
                 account.selected = chat

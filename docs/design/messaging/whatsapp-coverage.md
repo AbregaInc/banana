@@ -233,3 +233,13 @@ tools/agents/xcode-lock.sh -l sim-phone -l sim-pad -- \
     --phone "$BANANA_SIM_PHONE" --pad "$BANANA_SIM_PAD" --accessibility
 python3 tools/whatsapp/test_panel_screenshots.py "$CAPTURE_DIRECTORY"
 ```
+
+## Conversation and inbox design
+
+Mac, iPhone and iPad share sender colors, date separators, receipt labels and bubble-run rules. A run ends at a speaker change, a day boundary, a notice or a five-minute gap. Photos and albums use the media itself as the bubble surface, and stickers keep their transparency and stay out of the photo viewer. The composer groups drafts, quotes and attachments next to the message field. Mobile uses swipe to reply and touch menus. Mac uses hover, keyboard focus and context menus.
+
+The chat header opens Chat Info on each platform. The split-view Details column uses the same inspector for WhatsApp selections. It shows connection status, available group roster data, recent photos and chat actions. Mac exposes the existing disappearing-message sheet. The roster depends on locally available participant data, and the timer notice reports a recorded change.
+
+The unified inbox uses the same leading text rail for mail and WhatsApp at accessibility text sizes. Chats retain an inline WhatsApp glyph, and counts above one appear as unread badges. On Mac and mobile the recipient picker uses the same chat portrait conventions as the inspector. Mobile outgoing draft text appears in the inbox preview and Drafts under its linked account.
+
+Package tests cover roster normalization, visible-photo selection, sticker exclusion and sender runs. The offscreen Mac layout harness checks sender colors, day labels, receipts, scroll anchoring and composer geometry. The Mac gallery includes Chat Info, and the headless simulator capture covers Inbox and Conversation at standard and accessibility sizes on iPhone and iPad.

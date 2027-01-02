@@ -81,6 +81,11 @@ def seed(device):
                        "display_text,banana_payload_kind) VALUES (?,?,?,?,?,0,?,?)",
                        (GROUP, "Study group", name, OWNER, stamp, "(message)", kind))
         seed_busy_group(db, whatsapp, now - 600)
+        db.execute("INSERT OR IGNORE INTO groups(jid,name,owner_jid,updated_at) VALUES (?,?,?,?)",
+                   (BUSY_GROUP, "Trail club", OWNER, now))
+        for member in [OWNER, *(jid for jid, _ in BUSY_PEOPLE)]:
+            db.execute("INSERT OR IGNORE INTO group_participants(group_jid,user_jid,updated_at) VALUES (?,?,?)",
+                       (BUSY_GROUP, member, now))
         seed_unread_group(db, whatsapp, now - 1200)
         seed_recent_group(db, now - 1800)
     (whatsapp / "linked").write_text(OWNER)
@@ -89,7 +94,7 @@ def seed(device):
 def fixture_photo(folder, name, seed, size):
     path = folder / f"{name}.jpg"
     width, height = size
-    run("magick", "-size", f"{width}x{height}", "plasma:fractal", "-seed", str(seed), "-quality", "70", str(path))
+    run("magick", "-size", f"{width}x{height}", "-seed", str(seed), "plasma:fractal", "-quality", "70", str(path))
     data = path.read_bytes()
     return path, hashlib.sha256(data).digest(), len(data)
 
@@ -182,6 +187,7 @@ def capture(device, name, output, accessibility):
         ("Inbox", "mail", [], "study group"),
         ("Focus", "mail", ["--messages-focus-settings"], "all inbox emails"),
         ("Conversation", "mail", ["--messages-open-chat", GROUP], "will read them today"),
+        ("Inspector", "mail", ["--messages-open-chat", BUSY_GROUP, "--messages-review-inspector"], ("7 members", "archive")),
         ("Media", "mail", ["--messages-open-chat", GROUP, "--messages-review-media"], "trail map for saturday"),
         ("Newsletter", "mail", ["--mail-open", "newsletter"], "quiet return of plain text"),
         ("Secondary", "mail", ["-messagesInboxLane", "secondary"], "secondary is empty"),
@@ -190,7 +196,7 @@ def capture(device, name, output, accessibility):
     if accessibility:
         appearance = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         scenes.insert(3, ("Large Inbox", "mail", appearance, "noor haddad"))
-        scenes.append(("Large Conversation", "mail", [*appearance, "--messages-open-chat", GROUP], "will read them today"))
+        scenes.append(("Large Conversation", "mail", [*appearance, "--messages-open-chat", GROUP], "here is the reading"))
     for scene, tab, args, expected in scenes:
         if accessibility:
             sim("ui", device, "appearance", "dark" if scene.startswith("Large ") else "light")
@@ -200,7 +206,8 @@ def capture(device, name, output, accessibility):
         while True:
             sim("io", device, "screenshot", str(picture))
             text = " ".join(run("tesseract", str(picture), "stdout", "--psm", "11").lower().split())
-            if expected in text:
+            checks = (expected,) if isinstance(expected, str) else expected
+            if all(check in text for check in checks):
                 time.sleep(0.6)
                 sim("io", device, "screenshot", str(picture))
                 break

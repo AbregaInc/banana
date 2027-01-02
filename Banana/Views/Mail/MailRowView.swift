@@ -99,6 +99,7 @@ private struct MailOneLineRow: View {
                     .fontWeight(display.isUnread ? .semibold : .regular)
                     .lineLimit(1)
                 if let count = display.count { MailRowCount(count: count) }
+                if let count = display.chatUnreadCount { MailChatUnreadCount(count: count) }
                 Spacer(minLength: 0)
             }
             .frame(width: DS.Mail.senderColumn)
@@ -134,7 +135,7 @@ struct MailThreeLineRow: View {
     private var isWhatsApp: Bool { conversationID?.isWhatsApp == true }
 
     var body: some View {
-        let tighterSpacing = textSize.isAccessibilitySize && !isWhatsApp
+        let tighterSpacing = textSize.isAccessibilitySize
         HStack(alignment: .top, spacing: 0) {
             MailUnreadDot(isUnread: display.isUnread)
                 .frame(height: DS.Mail.face)
@@ -147,7 +148,14 @@ struct MailThreeLineRow: View {
                     Text(display.who)
                         .font(.callout.weight(display.isUnread ? .semibold : .regular))
                         .lineLimit(1)
+                    if isWhatsApp && tighterSpacing {
+                        Image(systemName: "bubble.left.fill")
+                            .font(.caption)
+                            .foregroundStyle(DS.Palette.success)
+                            .accessibilityLabel("WhatsApp")
+                    }
                     if let count = display.count { MailRowCount(count: count) }
+                    if let count = display.chatUnreadCount { MailChatUnreadCount(count: count) }
                     Spacer(minLength: DS.Space.s)
                     Text(display.date).font(.footnote).monospacedDigit().foregroundStyle(DS.Palette.quietText)
                         .lineLimit(1)
@@ -185,6 +193,28 @@ private struct MailRowCount: View {
     }
 }
 
+private struct MailChatUnreadCount: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(.caption.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background {
+                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                Capsule().fill(WhatsAppTheme.sendButtonFill(.light))
+                #else
+                Capsule().fill(DS.Palette.success)
+                #endif
+            }
+            .fixedSize()
+            .accessibilityLabel("\(count) unread messages")
+    }
+}
+
 private struct MailRowFace: View {
     let face: MailFace
     let inline: Bool
@@ -197,8 +227,8 @@ private struct MailRowFace: View {
                 Image(systemName: "bubble.left.fill")
                     .font(.system(size: inline ? size * 0.42 : size / 3))
                     .foregroundStyle(DS.Palette.success)
-                    .padding(inline ? DS.Space.hair / 2 : DS.Space.hair)
-                    .background(.background, in: Circle())
+                    .padding(2)
+                    .background(Color.mailBackground, in: Circle())
                     .accessibilityLabel("WhatsApp")
             }
         }
@@ -208,6 +238,14 @@ private struct MailRowFace: View {
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if let jid = conversationID?.whatsAppChatJID {
             MobileWhatsAppPortrait(jid: jid, size: size) { MailFaceView(face: face, size: size) }
+        } else {
+            MailFaceView(face: face, size: size)
+        }
+        #elseif os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if let jid = conversationID?.whatsAppChatJID {
+            WhatsAppProfilePhoto(jid: jid, thumbnailSize: size) { MailFaceView(face: face, size: size) }
+                .frame(width: size, height: size)
+                .clipShape(Circle())
         } else {
             MailFaceView(face: face, size: size)
         }

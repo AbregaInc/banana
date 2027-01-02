@@ -156,9 +156,29 @@ final class MailRowDisplayTests: XCTestCase {
         XCTAssertNotNil(entry.face)
         XCTAssertNil(entry.listPortrait(accessibilityText: true, isChat: false))
         XCTAssertEqual(entry.listPortrait(accessibilityText: false, isChat: false), entry.face)
-        XCTAssertEqual(entry.listPortrait(accessibilityText: true, isChat: true), entry.face)
+        XCTAssertNil(entry.listPortrait(accessibilityText: true, isChat: true))
         XCTAssertEqual(entry.who, "Noor")
         XCTAssertEqual(entry.count, 12)
+    }
+
+    func testWhatsAppUnreadCountIsDistinctFromMailThreadCount() {
+        var chat = MailRow(id: .whatsApp(account: "fixture", chat: "1@g.us"),
+                           key: MailOrderKey(group: 0, sortKey: 1, tie: 0), date: now,
+                           people: [person("Study group")], peopleTotal: 1, messageCount: 18,
+                           subject: "Study group", snippet: "Bring the notes", isUnread: true,
+                           isStarred: false, isImportant: false, hasAttachment: false,
+                           isInvitation: false, inInbox: true, isMuted: false,
+                           hasPendingChange: false, fromGmailSearch: false, labels: [],
+                           reason: nil, chatUnreadCount: 4)
+        XCTAssertEqual(display(chat).chatUnreadCount, 4)
+        XCTAssertNil(display(chat).count)
+        XCTAssertNotNil(display(chat).listPortrait(accessibilityText: false, isChat: true))
+        XCTAssertNil(display(chat).listPortrait(accessibilityText: true, isChat: true))
+        chat.chatUnreadCount = 1
+        XCTAssertNil(display(chat).chatUnreadCount)
+        chat.chatUnreadCount = 4
+        chat.isUnread = false
+        XCTAssertNil(display(chat).chatUnreadCount)
     }
 
     func testOnlyPresentStatusesTakeSpaceWithoutChangingRowIdentityOrPreview() {

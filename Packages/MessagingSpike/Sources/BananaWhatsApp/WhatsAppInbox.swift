@@ -19,6 +19,24 @@ public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+enum WhatsAppInspectorContent {
+    static func members(_ roster: [String], names: WhatsAppNames) -> [String] {
+        Set(roster.map(names.key).filter(WhatsAppMention.isValidJID)).sorted { lhs, rhs in
+            let order = names.person(lhs, suggested: "").localizedStandardCompare(names.person(rhs, suggested: ""))
+            return order == .orderedSame ? lhs < rhs : order == .orderedAscending
+        }
+    }
+
+    static func recentPhotos(_ messages: [WhatsAppText]) -> [WhatsAppText] {
+        var seen = Set<String>()
+        let ids = Set(messages.map(\.id))
+        let photos = messages.reversed().filter { message in
+            message.isPhoto && message.dualUploadParent.map { !ids.contains($0) } != false && seen.insert(message.id).inserted
+        }
+        return Array(photos.prefix(6))
+    }
+}
+
 public struct WhatsAppPoll: Codable, Equatable, Sendable {
     public let question: String
     public let options: [String]

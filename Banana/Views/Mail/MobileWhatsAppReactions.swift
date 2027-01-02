@@ -2,6 +2,46 @@
 import SwiftUI
 import UIKit
 
+private struct MobileWhatsAppReplyPan: UIGestureRecognizerRepresentable {
+    @Binding var shift: CGFloat
+    let onReply: (() -> Void)?
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: nil)
+            return pan.location(in: nil).x > 28 && velocity.x > abs(velocity.y) * 1.4
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        pan.isEnabled = onReply != nil
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        pan.isEnabled = onReply != nil
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let distance = pan.translation(in: nil).x
+        switch pan.state {
+        case .began, .changed:
+            shift = min(62, max(0, distance * 0.75))
+        default:
+            withAnimation(.snappy) { shift = 0 }
+            guard pan.state == .ended, distance >= 64 else { return }
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            onReply?()
+        }
+    }
+}
+
 struct MobileWhatsAppReactions: ViewModifier {
     let message: WhatsAppText
     let reactions: [String: String]
@@ -19,7 +59,7 @@ struct MobileWhatsAppReactions: ViewModifier {
     @State private var showsBar = false
     @State private var showsReactors = false
     @State private var choosingEmoji = false
-    @ScaledMetric(relativeTo: .subheadline) private var overlap: CGFloat = 8
+    @State private var replyDrag: CGFloat = 0
 
     private var summary: WhatsAppReactionSummary { WhatsAppReactionSummary(reactions) }
     private var copyText: String? {
@@ -30,11 +70,21 @@ struct MobileWhatsAppReactions: ViewModifier {
     func body(content: Content) -> some View {
         let summary = summary
         VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 2) {
-            VStack(alignment: message.FromMe ? .trailing : .leading, spacing: summary.isEmpty ? 0 : -overlap) {
+            VStack(alignment: message.FromMe ? .trailing : .leading, spacing: summary.isEmpty ? 0 : -16) {
                 content
                     .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14))
                     .contextMenu { menu(summary) }
-                    .simultaneousGesture(TapGesture(count: 2).onEnded { if message.canInteract { showsBar = true } })
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { if message.canInteract { showsBar = true } }, including: readsAsOne ? .all : .none)
+                    .offset(x: replyDrag)
+                    .background(alignment: .leading) {
+                        if replyDrag > 0 {
+                            Image(systemName: "arrowshape.turn.up.left.fill")
+                                .foregroundStyle(DS.Palette.quietText)
+                                .opacity(min(1, Double(replyDrag / 52)))
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .gesture(MobileWhatsAppReplyPan(shift: $replyDrag, onReply: onReply))
                     .popover(isPresented: $showsBar, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                         MobileWhatsAppReactionBar(mine: summary.mine) { emoji in
                             showsBar = false
@@ -152,6 +202,8 @@ struct MobileWhatsAppReactionPill: View {
                                        lineWidth: summary.mine == nil ? 2 : 1)
             }
             .fixedSize()
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Reactions: " + summary.spoken)
