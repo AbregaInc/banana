@@ -161,6 +161,8 @@ def check() -> list[str]:
         page = Page()
         page.feed(html)
         pages[name] = page
+        if store_links.smart_banner(html, app_store) != html or (app_store and 'name="apple-itunes-app"' not in html):
+            faults.append(f"{name}: Smart App Banner doesn't match store.json; run build_content.py")
         if name != "404.html":
             directory = re.search(r"<!--directory-->(.*?)<!--/directory-->", html, re.S)
             if not directory:

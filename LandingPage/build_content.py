@@ -407,6 +407,8 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
             ET.SubElement(item, f"{{{ns}}}lastmod").text = matching["updated"].isoformat()
     write("sitemap.xml", '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(sitemap, encoding="unicode") + "\n")
     export_readers(out, ORIGIN, store)
+    for page in out.rglob("*.html"):
+        page.write_text(store_links.smart_banner(page.read_text(encoding="utf-8"), store), encoding="utf-8")
     manifest.write_text(json.dumps(sorted(generated), indent=2) + "\n")
     if preview:
         for file in out.rglob("*.html"):

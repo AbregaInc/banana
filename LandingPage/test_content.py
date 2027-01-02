@@ -287,6 +287,15 @@ class StoreSwitchTests(unittest.TestCase):
             self.assertEqual(page.select_one('.intro .download-actions + .beta-link a')['href'], store_links.TESTFLIGHT)
             self.assertIsNone(page.select_one('a[href="/download/mac-beta"]'))
 
+    def test_smart_banner_follows_store_switch_and_repeats_cleanly(self):
+        import store_links
+
+        page = '<head>\n  <meta name="viewport" content="width=device-width">\n  <title>Banana</title>\n</head>\n'
+        shown = store_links.smart_banner(page, self.URL)
+        self.assertIn('\n  <meta name="apple-itunes-app" content="app-id=1234567890">\n', shown)
+        self.assertEqual(store_links.smart_banner(shown, self.URL), shown)
+        self.assertEqual(store_links.smart_banner(shown, None), page)
+
     def test_subpage_headers_local_ai_and_footers_follow_store_switch(self):
         from bs4 import BeautifulSoup
         import store_links
