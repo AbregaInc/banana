@@ -634,6 +634,12 @@ private actor MobileWhatsAppTransport {
 
     var isUsingMacHub: Bool { !hasSavedSession }
     var directSessionLinked: Bool { isAccessAllowed && hasSavedSession && directStatus.Linked }
+    var showsOnline: Bool {
+        #if DEBUG
+        if SmartScheduleStore.isStoreCapture { return true }
+        #endif
+        return status.Online
+    }
     var canSendNow: Bool { isAccessAllowed && (status.Online || (isUsingMacHub && isLinked && AppSettings.currentWhatsAppCloudSyncEnabled)) }
 
     func relayThreadRevision(for chatJID: String) -> Int {
@@ -2018,7 +2024,7 @@ struct MobileWhatsAppReader: View {
                 .padding(.horizontal, DS.Space.l)
                 .accessibilityIdentifier("whatsapp.composer.error")
             }
-            if !account.status.Online {
+            if !account.showsOnline {
                 WhatsAppSystemNoticePill(text: composerPolicy.statusNotice ?? (account.isUsingMacHub ? "Mac offline" : "WhatsApp offline")) {
                     retryHistory()
                     if !account.isUsingMacHub { Task { await account.recoverDirectSessionIfPresent() } }
@@ -2686,7 +2692,7 @@ struct MobileWhatsAppReader: View {
     private var composerPolicy: WhatsAppMobileComposerPolicy {
         WhatsAppMobileComposerPolicy(
             isUsingMacHub: account.isUsingMacHub,
-            isOnline: account.status.Online,
+            isOnline: account.showsOnline,
             canSendNow: account.canSendNow,
             draft: draft,
             hasAttachment: attachment != nil,

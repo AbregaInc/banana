@@ -34,6 +34,7 @@ CAPTURES = [
     ("phone-assistant", SHOTS / "iphone/05-assistant.png", 660, 0),
     ("ipad-assistant", SHOTS / "ipad/05-assistant.png", 1500, 0),
     ("ipad-email", SHOTS / "ipad/02-email.png", 1500, 0),
+    ("ipad-chats", ROOT / "AppStore/Generated/whatsapp-launch/raw/ipad/01-chats.png", 1500, 0),
     ("mac-email-draft", SHOTS / "mac/03-reply.png", 1320, 0),
     ("guides/event-details", SHOTS / "ipad/06-event.png", 1500, 0),
 ]

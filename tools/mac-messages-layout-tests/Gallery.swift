@@ -73,7 +73,8 @@ struct ProvidesConversationReport: ViewModifier {
     func resolveNames(_ ids: Set<String>, account: String) async {}
     func resolveReceiptIdentity(_ data: Data, target: String, account: String) async {}
     func rememberHistory(_ records: [WhatsAppText]) { names.rememberSenders(records) }
-    func roster(in chat: String, account: String) async -> [String] { ["456@lid"] }
+    var members = ["456@lid"]
+    func roster(in chat: String, account: String) async -> [String] { members }
     func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool { preconditionFailure() }
     func markRead(chat: String, through message: String, account: String) async -> Bool { false }
     func recordRead(chat: String, through message: String?, account: String, read isRead: Bool = true) -> UUID? { nil }
@@ -325,6 +326,21 @@ enum UnreadReview {
             "pending-unconfirmed": .unconfirmed, "pending-sent": .sent
         ]
         screens += delivery.keys.sorted().map { ($0, chat) }
+        if ProcessInfo.processInfo.environment["BANANA_GALLERY_STATES"] == "store-chat" {
+            func at(_ minute: Int, _ text: String, _ extra: Row = [:]) -> Row {
+                row(text, ["Timestamp":"2026-10-05T14:\(minute):00Z"].merging(extra) { _, new in new })
+            }
+            let mine: Row = ["FromMe":true,"SenderJID":"100@s.whatsapp.net","ReadBy":2]
+            let jane: Row = ["SenderJID":"201@s.whatsapp.net","SenderName":"Jane Park"]
+            let sam: Row = ["SenderJID":"202@s.whatsapp.net","SenderName":"Sam Lee"]
+            screens = [("store-chat", [
+                at(10,"The updated screens are ready.",jane),
+                at(11,"Could we go through them before Thursday?",jane),
+                at(14,"Thanks, I’ll review them today.",mine),
+                at(16,"Tuesday at 2 works for me if you’re both free.",mine),
+                at(21,"Tuesday is good.",jane),
+                at(22,"Works for me too. I’ll bring the printed sketches.",sam)])]
+        }
         let conversations = Set(screens.map { $0.0 })
         screens.append(("inspector", [media("image", "first.jpg"), media("image", "second.jpg")]))
         for sheet in ["poll","edit","voice","voters","reactions","original","forward","contact","addOption","timer","link","linking","qr","link-failed"] { screens.append((sheet,[poll])) }
@@ -358,6 +374,7 @@ enum UnreadReview {
                 if mode == "reaction-failed" { account.outbox.markReactionFailed(id: reaction.id, message: "WhatsApp is offline") }
             }
             account.reviewChat = UnreadReview.screens[mode]?.chat
+            account.members = mode == "store-chat" ? ["100@s.whatsapp.net", "201@s.whatsapp.net", "202@s.whatsapp.net"] : ["456@lid"]
             account.activity.labels = mode == "typing" ? ["456":"Noor is typing…"] : mode == "recording-indicator" ? ["456":"Noor is recording…"] : [:]
             account.olderData = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":[row("Earlier review notes.")],"page":[:]]])
 
@@ -380,7 +397,7 @@ enum UnreadReview {
                         ] } : nil).surface(mode,message:target,defaults:defaults)
                 let setup = ["qr","link","linking","link-failed"].contains(mode)
                 let fitted = isChat || setup ? nil : NSHostingView(rootView: content).fittingSize
-                let width: CGFloat = isChat ? (compact ? 330 : 540) : setup ? 420 : min(520, fitted?.width ?? 380)
+                let width: CGFloat = mode == "store-chat" ? 760 : isChat ? (compact ? 330 : 540) : setup ? 420 : min(520, fitted?.width ?? 380)
                 let height: CGFloat = isChat ? 480 : setup ? 440 : max(60, min(560, fitted?.height ?? 370))
                 let view = content.defaultAppStorage(defaults).environment(\.whatsAppDirectory, account).environment(\.whatsAppPhotoSession, "gallery").frame(width:width,height:height).background(Color(nsColor:.windowBackgroundColor)).environment(\.colorScheme,dark ? .dark : .light)
                 let host = NSHostingView(rootView:view)

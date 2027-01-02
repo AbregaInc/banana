@@ -184,6 +184,11 @@ sys.exit(0 if receipt.get("action") == "upload" and receipt.get("revision") == s
 PY
 }
 
+require_open_version() {  # require_open_version PLATFORM FLAVOUR BUILD VERSION
+  [ "$DRY_RUN" != 1 ] && uploaded "$1" "$2" "$3" && return 0
+  python3 tools/release/status.py --require-open "$1" "$4" || die "nothing was built"
+}
+
 apple_uploads() {  # apple_uploads FLAVOUR BUILD [PLATFORMS]
   local flavour=$1 build=$2 platform label pending=()
   case "$flavour" in

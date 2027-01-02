@@ -16,6 +16,12 @@ If Email is missing, check that you’re on the latest version of Banana. If Goo
 
 To disconnect Email, disconnect that Google account in Settings › Accounts & calendars. This also disconnects its calendars. See the [Privacy Policy](https://bananatheapp.com/privacy.md) for what happens to stored data.
 
+## WhatsApp
+
+On your Mac, choose Link WhatsApp in Email, then scan the code from Linked Devices in WhatsApp on your phone. On iPhone, you can enter a linking code instead.
+
+To stop, choose Disconnect WhatsApp in Settings. You can also remove Banana from Linked Devices in WhatsApp.
+
 ## Local AI
 
 Banana can run its model on a supported device or your paired Mac. See [how local AI works](https://bananatheapp.com/local-ai/index.md) and where your requests are processed.

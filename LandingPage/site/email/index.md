@@ -34,6 +34,12 @@ Open your inbox, find the conversation you need, then switch to your plan to che
 
 [![Banana’s iPad inbox with Calendar and Email accessible from the same sidebar.](https://bananatheapp.com/assets/img/ipad-email.webp)](https://bananatheapp.com/assets/img/ipad-email.webp)
 
+## WhatsApp in the same inbox.
+
+Link WhatsApp to read and answer your chats next to your email. [How to link it](https://bananatheapp.com/support#whatsapp)
+
+[![A group chat open in Banana on iPad.](https://bananatheapp.com/assets/img/ipad-chats.webp)](https://bananatheapp.com/assets/img/ipad-chats.webp)
+
 ## Answer the part only you know
 
 If Banana needs a decision, it can ask a specific question before it drafts. Pick an option or give it the missing detail, then review the reply.

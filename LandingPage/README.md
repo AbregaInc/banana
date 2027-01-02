@@ -111,7 +111,7 @@ only bind a draft server to a trusted interface and stop it when finished.
 Checks (run from the repository root):
 
 ```sh
-uv run --with markdown-it-py==4.0.0 --with markdownify==1.2.0 python -m unittest discover -s LandingPage -p test_content.py
+uv run --with markdown-it-py==4.0.0 --with markdownify==1.2.0 --with pillow python -m unittest discover -s LandingPage -p test_content.py
 uv run --locked LandingPage/build_content.py
 python3 LandingPage/check_site.py
 # With Wrangler dev running on port 8897; headless, no desktop input:

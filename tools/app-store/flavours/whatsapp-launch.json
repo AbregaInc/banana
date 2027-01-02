@@ -1,0 +1,55 @@
+{
+  "metadata": "metadata/email-launch/en-US",
+  "output": "AppStore/Generated/whatsapp-launch",
+  "capture": {
+    "mac_modules": "email",
+    "mac_appearance": "light",
+    "headline_only": true,
+    "mac_offscreen": true
+  },
+  "iphone_scenes": [
+    {
+      "id": "01-chats",
+      "route": [],
+      "mode": "feature",
+      "crop": [
+        0,
+        0.045,
+        1,
+        0.9
+      ],
+      "align": "right",
+      "headline": "Your chats,\nsame inbox",
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "green"
+    }
+  ],
+  "ipad_scenes": [
+    {
+      "id": "01-chats",
+      "route": [],
+      "crop": [
+        0,
+        0.021,
+        1,
+        0.979
+      ],
+      "headline": "Your chats,\nsame inbox",
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "green"
+    }
+  ],
+  "mac_scenes": [
+    {
+      "id": "01-chats",
+      "section": "mail",
+      "route": [],
+      "headline": "Your chats,\nsame inbox",
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "green"
+    }
+  ]
+}

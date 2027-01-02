@@ -27,6 +27,7 @@ ALSO = {
     "food": ["MealEntry", "ResolvedFoodItem", "ExtractedFoodItem", "FoodTextExtractor", "FoodTextCaptureView",
              "AssistantNutrition", "AssistantNutritionSurface", "AssistantNutritionView"],
     "notes": ["VoiceNote"],
+    "workouts": ["MetricPoint", "FitnessSession", "FitnessSessionSummary", "WorkoutEntry"],
 }
 
 

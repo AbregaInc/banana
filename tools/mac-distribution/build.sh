@@ -27,14 +27,16 @@ if [[ "$mode" == check ]]; then
   export_dir=$scratch/export
   mkdir -p "$log_dir"
 fi
-xcodegen generate
+[[ "${BANANA_PROJECT_GENERATED:-0}" == 1 ]] || xcodegen generate
+packages=.build/mac-distribution/SourcePackages
+if [[ ! -d "$packages" && -d .build/ios-prod/SourcePackages ]]; then cp -Rc .build/ios-prod/SourcePackages "$packages"; fi
 scheme=BananaMacDirect
 [[ "$channel" != beta ]] || scheme=BananaMacBetaDirect
 [[ "$mode" != test ]] || scheme=BananaMacInstallerTest
 args=(-project Banana.xcodeproj -scheme "$scheme" -configuration Release
   -destination 'generic/platform=macOS' -derivedDataPath .build/mac-distribution
   -packageAuthorizationProvider netrc
-  -clonedSourcePackagesDirPath .build/ios-prod/SourcePackages
+  -clonedSourcePackagesDirPath "$packages"
   BANANA_UNRELEASED=NO ARCHS=arm64 ENABLE_HARDENED_RUNTIME=YES
   "BANANA_UPDATE_FEED_URL=$BANANA_UPDATE_FEED_URL"
   "BANANA_UPDATE_PUBLIC_KEY=$BANANA_UPDATE_PUBLIC_KEY")

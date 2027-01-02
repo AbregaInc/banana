@@ -78,6 +78,8 @@ with open("checks", "a") as output:
 if os.getenv("REFUSE") in sys.argv:
     sys.exit(3)
 ''')
+        self.write('tools/release/status.py', 'import os, sys\nprint(*sys.argv[1:], file=open("asked", "a"))\n'
+                   'sys.exit(sys.argv[2] in os.getenv("CLOSED", "").split())')
         self.write('tools/mac-release-tests.py', 'import sys\nsys.exit(0)')
         self.write('tools/check-mac-package.py', 'import sys\nsys.exit(0)')
         self.write('tools/modules/fences.py', 'import sys\nsys.exit(0)')
@@ -204,13 +206,36 @@ touch "$2/Test.pkg"''')
         self.assertEqual(output.count('preflight: beta, build 123'), 1, output)
         self.assertNotIn('waiting for build', output)
 
-    def test_packaging_runs_beside_the_unit_tests_and_does_not_decide_the_preflight(self):
-        package = 'name=package; echo "begin $name" >> events; sleep 2; echo "end $name" >> events; exit 3'
+    def test_the_testflight_archive_and_the_mac_app_build_side_by_side_from_one_generated_project(self):
+        self.write('bin/xcodegen', 'echo generated >> events')
+        self.write('tools/testflight.sh', 'echo "begin testflight-$3 ${BANANA_PROJECT_GENERATED:-0}" >> events; sleep 1; echo "end testflight-$3" >> events')
+        code, output, at = self.run_checks(0, '--testflight')
+        self.assertEqual(code, 0, output)
+        self.assertLess(at['begin testflight-check 1'], at['end mac'])
+        self.assertLess(at['begin mac'], at['end testflight-check'])
+        self.assertNotIn('begin testflight-prepare 1', at)
+        self.assertEqual((self.root / 'events').read_text().count('generated'), 1)
+        shutil.rmtree(self.root / '.cache')
+        code, output, at = self.run_checks(0, '--testflight', '--package', 'true')
+        self.assertEqual(code, 0, output)
+        self.assertGreater(at['begin testflight-prepare 1'], at['end testflight-check'])
+        self.assertGreater(at['begin test-Release'], at['end testflight-prepare'])
+
+    def test_packaging_starts_when_the_mac_app_is_checked_and_holds_up_no_test(self):
+        self.write('tools/testflight.sh', 'echo "begin testflight-$3" >> events; sleep 4; echo "end testflight-$3" >> events')
+        package = 'echo "begin package" >> events; sleep 7; echo "end package" >> events'
+        code, output, at = self.run_checks(0, '--testflight', '--skip', 'service,ios-testflight-export', '--package', package)
+        self.assertEqual(code, 0, output)
+        self.assertGreater(at['begin package'], at['end mac'])
+        self.assertLess(at['begin package'], at['end testflight-check'])
+        self.assertLess(at['begin test-Release'], at['end package'])
+        self.assertRegex(output, r'\npackage +ok ')
+        self.assertFalse((self.root / '.build/preflight/mac-direct.result').exists())
+
+    def test_packaging_that_fails_does_not_decide_the_preflight(self):
+        package = 'echo "begin package" >> events; exit 3'
         code, output, at = self.run_checks(0, '--package', package)
         self.assertEqual(code, 0, output)
-        builds = max(at[name] for name in ('end mac', 'end build-Debug', 'end build-Release'))
-        self.assertGreater(at['begin package'], builds)
-        self.assertLess(at['begin package'], at['end test-Release'])
         self.assertRegex(output, r'\npackage +FAIL ')
         self.assertIn('PREFLIGHT PASSED', output)
         code, output, at = self.run_checks(4, '--package', package)
@@ -262,6 +287,17 @@ esac'''
         self.assertFalse((self.root / '.build/preflight').exists())
         self.assertFalse((self.root / 'archive-args').exists())
 
+    def test_a_version_apple_has_closed_stops_the_ship_before_anything_is_built(self):
+        self.env['CLOSED'] = 'ios'
+        for channel, extra in (('beta', ['--testflight']), ('stable', [])):
+            for mode in ([], ['--dry-run']):
+                with self.subTest(channel=channel, mode=mode):
+                    self.assertIn('nothing was built', self.ship(channel, *extra, *mode, expected=1))
+        self.assertEqual(set((self.root / 'asked').read_text().splitlines()), {'--require-open ios 1.2.3'})
+        self.assertFalse((self.root / '.build/preflight').exists())
+        self.assertFalse((self.root / 'archive-args').exists())
+        self.ship('beta', '--dry-run')
+
     def test_a_missing_stable_approval_stops_the_ship_before_anything_is_built(self):
         self.env['REFUSE'] = 'stable:direct:123'
         output = self.ship('stable', '--direct-mac', expected=1)
@@ -286,7 +322,7 @@ esac'''
 
     def test_stable_notarizes_the_mac_app_beside_the_unit_tests(self):
         output = self.ship('stable', '--direct-mac', '--dry-run')
-        self.assertIn('packaging beside the unit tests', output)
+        self.assertIn('packaging once the Mac app is checked', output)
         self.assertLess(output.index('package and notarize'), output.index('upload App Store ios'))
 
     def test_a_stable_rerun_sends_apple_only_the_builds_it_does_not_have(self):
@@ -347,7 +383,7 @@ esac'''
         with open(self.root / 'tools/config.sh', 'a') as config:
             config.write('banana_xcodebuild() { :; }\n')
         self.write('bin/codesign', 'exit 0')
-        self.write('tools/release/devices.py', 'import sys, time\nopen("events", "a").write("begin devices\\n")\ntime.sleep(3)\n'
+        self.write('tools/release/devices.py', 'import sys, time\nif sys.argv[1] == "cancel": sys.exit(0)\nopen("events", "a").write("begin devices\\n")\ntime.sleep(3)\n'
                    'open("events", "a").write("end devices\\n")\n')
         self.write('bin/gh', 'echo "gh $1" >> events; case "$*" in "release view"*) echo published ;; *) exit 9 ;; esac')
         self.write('bin/curl', 'echo \'sparkle:version="123"\'')

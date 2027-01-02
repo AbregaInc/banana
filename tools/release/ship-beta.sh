@@ -74,6 +74,8 @@ if [ "$preflight" = 1 ] && [ "$DRY_RUN" != 1 ]; then
   fi
 fi
 
+if [ "$testflight" = 1 ]; then require_open_version ios beta "$build" "$version"; fi
+
 release_priority "ship-beta $build"
 
 step plan
@@ -133,16 +135,23 @@ PY
 
   step "iOS Beta install"
   bundle=$( [ "$DRY_RUN" = 1 ] && echo '<beta bundle id>' || /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$IOS_BETA_APP/Info.plist")
+  installable=".build/ios-install/Banana Beta.app"
+  run python3 tools/release/devices.py cancel phone ipad
+  run rm -rf .build/ios-install
+  run mkdir -p .build/ios-install
+  run cp -Rc "$IOS_BETA_APP" "$installable" || die "could not copy the iOS app for its installs"
   ios_install() {
-    run python3 tools/release/devices.py run phone ipad --log "$OUT/ios-install-devices.log" -- \
-      xcrun devicectl device install app --device '{id}' "$IOS_BETA_APP" --timeout 180 || return 1
-    run python3 tools/release/devices.py run phone ipad --wait 60 --log "$OUT/ios-launch-devices.log" -- \
-      xcrun devicectl device process launch --device '{id}' "$bundle" --terminate-existing --timeout 30
+    run python3 tools/release/devices.py run phone ipad --wait 30 --later 12 --log "$OUT/ios-install-devices.log" -- \
+      xcrun devicectl device install app --device '{id}' "$PWD/$installable" --timeout 180 || return 1
+    run python3 tools/release/devices.py run phone ipad --wait 0 --retries 1 --log "$OUT/ios-launch-devices.log" -- \
+      xcrun devicectl device process launch --device '{id}' "$bundle" --terminate-existing --timeout 30 ||
+      say "  not every device opened it; the install above is what counts"
   }
   if [ "$DRY_RUN" = 1 ]; then
     ios_install
   else
-    touch .build/ios-beta/.keep-build
+    touch .build/ios-beta/.keep-build .build/ios-install/.keep-build
+    STEP_IOS_LOG=$STEP_LOG
     ios_install > "$OUT/ios-install.out" 2>&1 &
     ios_job=$!
     say "  installing on the phone and iPad beside the Mac release; a locked or unreachable device no longer holds it up"
@@ -170,6 +179,7 @@ if [ -n "${ios_job:-}" ]; then
   step "iOS Beta install result"
   if wait "$ios_job"; then ios_status=ok; else ios_status=FAIL; fi
   sed 's/^/  /' "$OUT/ios-install.out"
+  grep -h '^later' "$STEP_IOS_LOG" 2>/dev/null | sed 's/^/  /'
   [ "$ios_status" = ok ] || say "  retry: tools/release/devices.py run phone ipad -- xcrun devicectl device install app --device {id} \"$IOS_BETA_APP\""
   step_done "$ios_status"
 fi

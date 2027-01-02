@@ -10,15 +10,15 @@ They replace the per-build scripts that were copied with `sed` from the previous
 | Command | What it does |
 |---|---|
 | `tools/preflight.sh --channel stable --build N --version V` | Check the App Store archives, Mac launch evidence, direct Mac build and tests. Use `--channel appstore` to check only the Apple distribution. |
-| `tools/preflight.sh --channel beta --build N --version V` | Check direct Mac Beta and run both unit suites. Add `--testflight` for iOS with Watch. The separate `--ios` flag checks the device build. |
+| `tools/preflight.sh --channel beta --build N --version V` | Check direct Mac Beta and run both unit suites. Add `--testflight` for iOS with Watch. The separate `--ios` flag checks the device build. Each app builds beside the others. |
 | `tools/release/ship-beta.sh N --version V --notes-file F` | Publish direct Mac Beta. Add `--testflight` for iPhone, iPad and Watch. Use `--public-beta --what-to-test F --review-notes F` for upload and external review. |
 | `tools/release/ship-stable.sh N --version V --notes-file F` | Upload both production apps for the App Store. Use `--hold-mac-app-store` for iOS alone. An update to the legacy direct Mac feed requires `--direct-mac` and explicit release approval. |
 | `tools/asc-submit.py N --version V --whats-new F --wait 60 --apply` | Submit build N for App Review: it makes or reuses each platform's manual draft of V, sets its What's New from F, waits for Apple to process the build, selects it and submits. Add `--platform IOS` when the Mac App Store is held. |
-| `python3 tools/release/status.py` | What is live where (both services against `main`, App Store, TestFlight, Mac feeds), the recent deploys, what is approved, the next build number. Read-only. |
+| `python3 tools/release/status.py` | What is live where (both services against `main`, App Store, TestFlight, Mac feeds), the recent deploys, what is approved, the next build number. Read-only. `--require-open ios\|mac VERSION` exits 1 once Apple has approved that version, and both ship scripts ask it before building. |
 | `python3 tools/release/approval.py approve\|require\|status …` | The owner's recorded word for an upload, a submission, the listing, the public group or a production deploy. Every Apple-bound script and `deploy-service.sh prod` checks it first. |
 | `tools/release/deploy-service.sh beta\|prod [--yes-prod] [--hotfix] [--replace-baseline]` | Service tests, additive migrations, deploy with the source offer, smoke test. For prod, deploy a branch made from the live revision (`/v1/source`) with the change cherry-picked. |
 | `tools/release/install-mac.sh beta\|stable DMG` | Verify a released DMG, back up the installed app, install it, relaunch. |
-| `tools/release/devices.py list\|find\|run` | The owner's iPhone and iPad by kind, waiting out locked or unreachable devices. |
+| `tools/release/devices.py list\|find\|run` | The owner's iPhone and iPad by kind, waiting out locked or unreachable devices. `run … --later HOURS` leaves an unreachable one to a background retry; `cancel` stops it. |
 | `python3 tools/mac-release-tests.py build` | Build only the Mac release UI runner, in the background; no app target or launch. |
 | `python3 tools/mac-release-tests.py run ARCHIVE --out NEW_FOLDER --interactive` | Visible tests of the exact archived Mac App Store app, in a dedicated test account. |
 | `python3 tools/mac-release-tests.py verify ARCHIVE [--evidence FOLDER]` | Read-only upload gate: checks exact candidate, symbols, test cases and macOS/SDK coverage. |
@@ -149,7 +149,19 @@ tools/release/ship-beta.sh "$BUILD" --version "$VERSION" --notes-file "$NOTES" \
   --public-beta --what-to-test "$WHAT_TO_TEST" --review-notes "$REVIEW_NOTES" --dry-run
 ```
 
-The direct installer can be notarized while unit tests run. Distribution waits for preflight to pass.
+Run the full preflight on the branch before merging it, up to date with `main`:
+
+```sh
+tools/preflight.sh --channel beta --build "$BUILD" --version "$VERSION" --testflight --ios
+```
+
+A failure is then fixed before the merge, and the ship reuses the test passes because the merged source
+is the same. The ship still builds the apps, which carry the merged commit.
+
+The iPhone, iPad and Mac apps build side by side. The Mac installer is notarized as soon as the Mac app
+passes its check. Distribution waits for the whole preflight to pass. The TestFlight upload comes before
+publishing, so a failed upload can be run again with the same command. An iPhone or iPad that isn't
+reachable gets the build from a background retry for 12 hours, and the ship ends without waiting for it.
 Allow for Apple processing time. After an interruption, retain the plan and receipts and retry on
 the same source. Confirm the public download, signed feed and Apple review state independently.
 

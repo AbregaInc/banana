@@ -11,7 +11,7 @@ Usage: tools/preflight.sh [--channel beta|stable|appstore] [--testflight] [--ios
 Beta checks the direct Mac app. Add --ios for the iOS device app, --testflight for the iOS TestFlight archive with Watch.
 A full Beta pass is recorded for its source; --reuse accepts that record and runs nothing.
 Each passed test step is recorded for its source too, so a rerun of the same source repeats only what failed.
---package runs CMD beside the unit tests once the builds pass; its result does not decide the preflight.
+--package runs CMD as soon as the direct Mac app passes its check, beside everything else; its result does not decide the preflight.
 Stable checks both App Store archives, Mac launch evidence and the direct Mac app.
 Appstore runs the Stable checks for Apple distribution only.
 USAGE
@@ -98,7 +98,7 @@ clean_tree() {
   [ "$allow_dirty" = 1 ] && { say "  continuing (--allow-dirty); a rollout refuses this tree"; return 0; }
   return 1
 }
-LANES=()
+LANES=() LANE_PID=""
 lane() {  # lane TAG FUNCTION: runs FUNCTION's checks beside the other lanes and shows its output when it ends
   local tag=$1; shift
   if [ "$DRY_RUN" = 1 ]; then STEP_TAG=$tag; "$@"; STEP_TAG=; return; fi
@@ -106,12 +106,14 @@ lane() {  # lane TAG FUNCTION: runs FUNCTION's checks beside the other lanes and
     "$@" > "$OUT/lane-$tag.out" 2>&1
     { [ ${#SUMMARY[@]} -eq 0 ] || printf '%s\n' "${SUMMARY[@]}"; } > "$OUT/lane-$tag.summary"
     printf '%s %s\n' "$failed" "$STEP_NO" > "$OUT/lane-$tag.result" ) &
-  LANES+=("$tag:$!")
+  LANE_PID=$!
+  LANES+=("$tag:$LANE_PID")
 }
-join_lanes() {
-  local entry tag line result last=$STEP_NO
+join_lanes() {  # join_lanes [TAG]: waits for every lane, or leaves TAG running
+  local entry tag line result last=$STEP_NO running=()
   for entry in ${LANES[@]+"${LANES[@]}"}; do
     tag=${entry%%:*}
+    if [ "$tag" = "${1:-}" ]; then running+=("$entry"); continue; fi
     wait "${entry##*:}"
     cat "$OUT/lane-$tag.out" 2>/dev/null
     while IFS= read -r line; do SUMMARY+=("$line"); done < "$OUT/lane-$tag.summary"
@@ -120,7 +122,7 @@ join_lanes() {
     [ "${result##* }" -gt "$last" ] 2>/dev/null && last=${result##* }
     rm -f "$OUT/lane-$tag.out" "$OUT/lane-$tag.summary" "$OUT/lane-$tag.result"
   done
-  LANES=() STEP_NO=$last
+  LANES=(${running[@]+"${running[@]}"}) STEP_NO=$last
 }
 stop_lanes() {
   local entry
@@ -130,17 +132,25 @@ trap 'stop_lanes; exit 130' INT TERM
 
 check clean-tree clean_tree
 check xcodegen run xcodegen generate
+[ "$failed" = 1 ] || export BANANA_PROJECT_GENERATED=1
 
 tools_lane() { check tools-tests run python3 -m unittest discover -s tools/tests; }
 
 ios_beta_lane() { check ios-beta build_ios_beta "$build" "$version"; }
 
+testflight_lane() {
+  check ios-testflight run tools/testflight.sh ios "$build" check beta
+  [ -n "$package" ] && [ "$failed" = 0 ] || return 0
+  check ios-testflight-export run tools/testflight.sh ios "$build" prepare beta
+}
+
+MAC_CHECKED="$OUT/mac-direct.result"
+mac_direct_checked() { [ "$DRY_RUN" = 1 ] || printf '%s\n' "$failed" > "$MAC_CHECKED"; }
+
 apple_lane() {
   if [ "$channel" = beta ]; then
-    if [ "$testflight" = 1 ]; then
-      check ios-testflight run tools/testflight.sh ios "$build" check beta
-    fi
     check mac-beta check_mac_direct beta "$build" "$version"
+    mac_direct_checked
   else
     check ios-appstore run tools/testflight.sh ios "$build" check appstore
     check mac-appstore run tools/testflight.sh mac "$build" check appstore
@@ -152,6 +162,7 @@ apple_lane() {
     check mac-appstore-launch mac_launch_evidence
     if [ "$channel" = stable ]; then
       check mac-stable check_mac_direct stable "$build" "$version"
+      mac_direct_checked
     fi
   fi
 }
@@ -199,6 +210,10 @@ optimized_build_lane() {
     check unit-optimized-build unit_build Release BananaModelTests .build/sim-release
 }
 package_lane() {
+  if [ "$DRY_RUN" != 1 ]; then
+    until [ -f "$MAC_CHECKED" ]; do kill -0 "$1" 2>/dev/null || return 0; sleep 1; done
+    [ "$(cat "$MAC_CHECKED")" = 0 ] || return 0
+  fi
   step package
   if [ "$DRY_RUN" = 1 ]; then DRY_RUN=1 bash -c "$package"; step_done; return; fi
   if DRY_RUN=0 bash -c "$package" > "$STEP_LOG" 2>&1; then step_done ok; else step_done FAIL; say "  package step failed; see $STEP_LOG"; fi
@@ -207,14 +222,16 @@ package_lane() {
 say "  building side by side: tools tests, $channel builds, Debug and optimized unit builds; the Debug unit tests start once their build is done, the optimized ones then run alone"
 lane a tools_lane
 if [ "$channel" = beta ] && [ "$ios" = 1 ]; then lane e ios_beta_lane; fi
+if [ "$testflight" = 1 ]; then lane t testflight_lane; fi
+rm -f "$MAC_CHECKED" 2>/dev/null
 lane b apple_lane
+if [ -n "$package" ]; then
+  say "  packaging once the Mac app is checked, beside the other builds and the tests"
+  lane p package_lane "$LANE_PID"
+fi
 lane c unit_build_lane
 lane d optimized_build_lane
-join_lanes
-if [ -n "$package" ] && [ "$failed" = 0 ]; then
-  say "  packaging beside the unit tests"
-  lane p package_lane
-fi
+join_lanes p
 check unit-optimized unit_run Release BananaModelTests .build/sim-release
 
 service_tests() {
@@ -230,6 +247,7 @@ service_tests() {
 }
 check service service_tests
 join_lanes
+rm -f "$MAC_CHECKED"
 
 summary
 if [ "$DRY_RUN" = 1 ]; then say "PREFLIGHT DRY RUN: nothing was built"

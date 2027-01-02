@@ -250,6 +250,7 @@ enum MacDebugSnapshotViews {
             return AnyView(GoogleCalendarEventView(meeting: meeting, preloaded: preloaded, preloadedCalendars: calendars))
         case "new-task":
             return AnyView(NewTaskSheet())
+        #if BANANA_MODULE_WORKOUTS
         case "morning-briefing":
             let cal = Calendar.current
             let today = cal.startOfDay(for: Date())
@@ -290,6 +291,7 @@ enum MacDebugSnapshotViews {
                 previewGreeting: "Good morning",
                 previewNow: previewNow
             ))
+        #endif
         case "one-off-alarm":
             return AnyView(OneOffAlarmSheet())
         case "calendar-picker":

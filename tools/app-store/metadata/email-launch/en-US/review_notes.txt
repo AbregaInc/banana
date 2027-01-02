@@ -2,4 +2,6 @@ Email is available to every user. In Settings › Accounts & calendars, connect 
 
 Open Email to read a conversation, compose a message or save a draft. Google Calendar can still be used if Gmail permission is declined. In Calendar, choose which calendars should exchange Busy blocks.
 
+To try chats, choose Link WhatsApp in Email and scan the code from Linked Devices in WhatsApp on a phone. Everything else works without it.
+
 On Mac, open Settings › Mail and turn on Prepare reply drafts overnight. Leave Banana running overnight. Drafts are available for review and editing before sending. This option runs on the Mac.
