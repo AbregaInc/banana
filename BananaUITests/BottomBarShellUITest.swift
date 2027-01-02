@@ -263,6 +263,44 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertLessThan(unread, 40, "the badge is unread (\(unread)), not every conversation")
     }
 
+    func testEveryShortcutBadgeIsDrawnAboveTheGlass() throws {
+        for tab in ["plan", "mail"] {
+            let app = try launch(["--tab", tab, "--plan", "--outstanding-reminders", "--mail-fresh"])
+            for page in ["plan", "mail"] {
+                let button = app.buttons["shell.page.\(page)"]
+                XCTAssertTrue(waitUntil(timeout: 10) { (button.value as? String)?.contains("need") == true })
+                XCTAssertTrue(waitUntil(timeout: 5) {
+                    guard let filled = try? self.solidBadge(over: button) else { return false }
+                    return filled.above > 0.45 && filled.onGlass > 0.45
+                }, "\(page)'s count on \(tab): \(String(describing: try? solidBadge(over: button)))")
+            }
+            shot("badges-above-the-glass-\(tab)")
+            app.terminate()
+        }
+    }
+
+    private func solidBadge(over button: XCUIElement) throws -> (above: Double, onGlass: Double) {
+        let picture = XCUIScreen.main.screenshot().image
+        let image = try XCTUnwrap(picture.cgImage)
+        let scale = CGFloat(image.width) / picture.size.width
+        let center = CGPoint(x: button.frame.maxX - 9, y: button.frame.minY + 2)
+        func red(_ area: CGRect) throws -> Double {
+            let pixels = CGRect(x: area.minX * scale, y: area.minY * scale, width: area.width * scale, height: area.height * scale).integral
+            let part = try XCTUnwrap(image.cropping(to: pixels))
+            var bytes = [UInt8](repeating: 0, count: part.width * part.height * 4)
+            let context = try XCTUnwrap(CGContext(data: &bytes, width: part.width, height: part.height, bitsPerComponent: 8,
+                                                  bytesPerRow: part.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+            let solid = stride(from: 0, to: bytes.count, by: 4).filter {
+                bytes[$0] > 170 && bytes[$0 + 1] < 75 && bytes[$0 + 2] < 85
+            }
+            return Double(solid.count) / Double(part.width * part.height)
+        }
+        return (try red(CGRect(x: center.x - 6, y: center.y - 8, width: 12, height: 6)),
+                try red(CGRect(x: center.x - 6, y: center.y + 2, width: 12, height: 6)))
+    }
+
     func testThePagingButtonsStepEachModeAndTodayReturns() throws {
         for (mode, name, unit) in [("week", "Week", "week"), ("day", "Day", "day")] {
             let app = try launch(["--tab", "plan", "--plan", "-planMode", mode])

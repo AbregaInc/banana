@@ -317,6 +317,9 @@ struct ShellBottomBar: View {
             .overlayPreferenceValue(ShellSwitcherAnchor.self) { anchor in
                 ShellSwitcherBadgeOverlay(anchor: anchor, remaining: remaining, switcherOpen: switcher.open)
             }
+            .overlayPreferenceValue(ShellShortcutAnchors.self) { anchors in
+                ShellShortcutBadgesOverlay(anchors: anchors, shortcuts: shownShortcuts)
+            }
         }
         .padding(.horizontal, ShellMetrics.gutter)
         .padding(.top, DS.Space.s)
@@ -399,6 +402,27 @@ private struct ShellShortcutAnchors: PreferenceKey {
     }
 }
 
+private struct ShellShortcutBadgesOverlay: View {
+    let anchors: [ShellPage: Anchor<CGRect>]
+    let shortcuts: [ShellPage]
+    @ObservedObject private var badges = ActionBadges.shared
+
+    var body: some View {
+        GeometryReader { proxy in
+            ForEach(shortcuts) { page in
+                if let anchor = anchors[page] {
+                    let button = proxy[anchor]
+                    ShellBadgeMark(count: ShellBadge.count(page, badges.counts, mail: badges.mailInbox))
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                        .fixedSize()
+                        .position(x: button.maxX - 9, y: button.minY + 2)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 private struct ShellShortcutBar: View {
     let section: AppSection
     let shortcuts: [ShellPage]
@@ -427,21 +451,6 @@ private struct ShellShortcutBar: View {
         }
         .padding(3)
         .glassEffect(.regular, in: .capsule)
-        .overlayPreferenceValue(ShellShortcutAnchors.self) { anchors in
-            GeometryReader { proxy in
-                ForEach(shortcuts) { page in
-                    let count = ShellBadge.count(page, badges.counts, mail: badges.mailInbox)
-                    if count > 0, let anchor = anchors[page] {
-                        let rect = proxy[anchor]
-                        ShellBadgeMark(count: count)
-                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                            .fixedSize()
-                            .position(x: rect.maxX - 9, y: rect.minY + 2)
-                    }
-                }
-            }
-            .allowsHitTesting(false)
-        }
     }
 }
 
