@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated 22 December 2026.
+Last updated 1 January 2027.
 
 Banana is made by Abrega, Inc. (“we”). This policy says what the app and this website do with information, in plain words. We are responsible for the information described here; write to [support@abrega.com](mailto:support@abrega.com) about any of it.
 
@@ -88,6 +88,10 @@ When Banana crashes, freezes, or uses too much battery or storage, your device's
 ## Problem reports
 
 When Banana stalls, uses too much battery or memory, or crashes, and Share usage is on, the app sends us a report: the device model, system and app version, the page in front, the readings that triggered it and the last lines of the app's log with names, titles, addresses and typed words removed. When you use Report a Problem, it sends what you write, the same log, and a screenshot unless you untick it. A report about an assistant answer can include that conversation; a report from the mail reader can include that email. Reports carry no account or device id and no IP address, and we delete them after 90 days.
+
+## WhatsApp
+
+If you link WhatsApp, Banana connects as one of your linked devices. Your chats are kept on your devices. With Encrypted cloud sync on, as it is at first, our service also holds a copy of recent chats and the messages you queue, so your other devices can show and send them. That copy is encrypted with a key in your iCloud Keychain, which we don’t have. You can turn the sync off or disconnect WhatsApp in Settings.
 
 ## Email
 

@@ -36,7 +36,7 @@ Email
 
 ## Open your inbox to a head start.
 
-Turn on overnight drafts and Banana prepares replies for review while it runs on your Mac. Edit and send them when you’re ready. Archive, snooze, or label the rest as you go.
+Turn on overnight drafts and Banana prepares replies for review while it runs on your Mac. Edit and send them when you’re ready. Archive, snooze, or label the rest as you go. Link WhatsApp to answer your chats from the same inbox.
 
 [Explore Email](https://bananatheapp.com/email/index.md)
 
@@ -115,6 +115,12 @@ Guest in Los Angeles · Host in New York
 ### Which email accounts can I use?
 
 Connect Gmail or a Google Workspace account with Gmail enabled. Overnight reply drafts run on your Mac. [Email setup and help](https://bananatheapp.com/support#email).
+
+
+
+### Can I use WhatsApp?
+
+Yes. Link WhatsApp and your chats appear in the same inbox as your email. [How to link it](https://bananatheapp.com/support#whatsapp).
 
 
 
