@@ -1,6 +1,27 @@
 import XCTest
 
 final class ShellRulesTests: XCTestCase {
+    func testAPaneTheSystemRestoresWithNothingInItOpensAndThenCloses() {
+        var presence = InspectorPresence()
+        XCTAssertFalse(presence.isPresented(panel: nil))
+        presence.systemSets(true, panel: nil)
+        XCTAssertTrue(presence.isPresented(panel: nil), "the request is taken, so closing it is a change the system sees")
+        XCTAssertFalse(presence.shouldClose, "not before the column is on screen")
+        presence.measured(width: 0.5)
+        XCTAssertFalse(presence.shouldClose)
+        presence.measured(width: 280)
+        XCTAssertTrue(presence.shouldClose)
+        presence.closeRestored()
+        XCTAssertFalse(presence.isPresented(panel: nil))
+        for panel in [WorkspacePanel.details, .chat, .availability] {
+            presence.systemSets(true, panel: panel)
+            XCTAssertFalse(presence.shouldClose, "a pane with something in it stays open")
+            XCTAssertTrue(presence.isPresented(panel: panel))
+            presence.systemSets(false, panel: panel)
+            XCTAssertFalse(presence.isPresented(panel: nil))
+        }
+    }
+
     func testAgendaYieldsToEveryWorkspacePanelAndReturnsOnlyWhenRequested() {
         var agenda = PlanDayAgenda()
         for width in [799.0, 800, 1024, 1440] {

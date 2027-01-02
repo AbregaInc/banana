@@ -126,6 +126,26 @@ enum WorkspacePanel: Equatable {
     }
 }
 
+struct InspectorPresence: Equatable, Sendable {
+    private(set) var restoredWithoutPanel = false
+    private(set) var onScreen = false
+
+    var shouldClose: Bool { restoredWithoutPanel && onScreen }
+
+    func isPresented(panel: WorkspacePanel?) -> Bool { panel != nil || restoredWithoutPanel }
+
+    mutating func systemSets(_ visible: Bool, panel: WorkspacePanel?) {
+        restoredWithoutPanel = visible && panel == nil
+    }
+
+    mutating func measured(width: Double) {
+        let shown = width > 1
+        if onScreen != shown { onScreen = shown }
+    }
+
+    mutating func closeRestored() { restoredWithoutPanel = false }
+}
+
 enum ShellCalendarRules {
     static func includes(_ calendarID: String?, alsoOn: [String], in calendarIDs: Set<String>) -> Bool {
         guard let calendarID else { return true }

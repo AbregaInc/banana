@@ -1055,6 +1055,7 @@ private struct PageChromeHost: ViewModifier {
     var inspector = false
     var detailsSheet = false
     var inspectorWidth: Binding<Double> = .constant(ShellLayout.inspectorColumn)
+    @State private var presence = InspectorPresence()
     private var usesInspector: Bool { inspector && !(chrome.workspacePanel == .details && detailsSheet) }
     @Environment(\.weekSmartStore) private var smart
     @ObservedObject private var chrome = PageChrome.shared
@@ -1082,8 +1083,15 @@ private struct PageChromeHost: ViewModifier {
                 .inspectorColumnWidth(min: ShellLayout.inspectorBounds.lowerBound, ideal: ShellLayout.inspectorColumn,
                                       max: ShellLayout.inspectorBounds.upperBound)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    presence.measured(width: width)
                     if ShellLayout.inspectorBounds.contains(Double(width)) { inspectorWidth.wrappedValue = Double(width) }
                 }
+            }
+            .task(id: presence.shouldClose) {
+                guard presence.shouldClose else { return }
+                var still = Transaction()
+                still.disablesAnimations = true
+                withTransaction(still) { presence.closeRestored() }
             }
             .sheet(isPresented: planPanelSheet) {
                 if !chrome.showAssistant { workspacePanel }
@@ -1138,8 +1146,10 @@ private struct PageChromeHost: ViewModifier {
     }
 
     private var inspectorPresentation: Binding<Bool> {
-        Binding(get: { usesInspector && chrome.workspacePanel != nil }, set: { visible in
-            if usesInspector && !visible { setWorkspacePanel(nil) }
+        Binding(get: { usesInspector && presence.isPresented(panel: chrome.workspacePanel) }, set: { visible in
+            guard usesInspector else { return }
+            presence.systemSets(visible, panel: chrome.workspacePanel)
+            if !visible { setWorkspacePanel(nil) }
         })
     }
 
