@@ -116,15 +116,18 @@ def boot(udid: str) -> None:
     run(["xcrun", "simctl", "bootstatus", udid, "-b"])
 
 
-def deterministic_status_bar(udid: str) -> None:
-    run(
-        [
-            "xcrun", "simctl", "status_bar", udid, "override",
-            "--time", "9:41", "--batteryState", "charged", "--batteryLevel", "100",
-            "--wifiBars", "3", "--cellularBars", "4",
-        ],
-        check=False,
-    )
+def status_bar_time(clock: dict[str, str] | None, now: datetime.datetime | None = None) -> str:
+    if clock is None:
+        return "9:41"
+    zone = ZoneInfo(clock["TZ"]) if clock else None
+    day = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(zone).date()
+    return datetime.datetime.combine(day, datetime.time(9, 41)).astimezone().isoformat(timespec="milliseconds")
+
+
+def deterministic_status_bar(udid: str, clock: dict[str, str] | None = None) -> None:
+    override = ["xcrun", "simctl", "status_bar", udid, "override"]
+    run([*override, "--batteryState", "charged", "--batteryLevel", "100", "--wifiBars", "3", "--cellularBars", "4"])
+    run([*override, "--time", status_bar_time(clock)])
 
 
 def write_demo_audio(data_container: Path) -> None:
@@ -340,6 +343,10 @@ def scene_clock(scene: dict) -> dict[str, str]:
     return {"TZ": morning_zone(datetime.datetime.now(datetime.timezone.utc))}
 
 
+def at_home(clock: dict[str, str]) -> list[str]:
+    return ["-tripTimeZoneHome", clock["TZ"]] if clock else []
+
+
 def settled_screenshot(udid: str, destination: Path, settle: float) -> None:
     """Screenshot after first render, not before it, and only once two in a row are the same.
 
@@ -406,7 +413,7 @@ def capture_ios(manifest: dict, output: Path, skip_build: bool, ios_app: Path | 
     data_path = Path(run(["xcrun", "simctl", "get_app_container", udid, BUNDLE_ID, "data"], capture=True).strip())
     write_demo_audio(data_path)
     run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, BUNDLE_ID,
-         "--ui-audit", "--disable-icloud", "--ui-preview"])
+         "--ui-audit", "--disable-icloud", "--ui-preview", STORE_CAPTURE])
     time.sleep(10)
     run(["xcrun", "simctl", "terminate", udid, BUNDLE_ID], check=False)
 
@@ -419,15 +426,17 @@ def capture_ios(manifest: dict, output: Path, skip_build: bool, ios_app: Path | 
     for scene in manifest[f"{platform}_scenes"]:
         raw = raw_dir / f"{scene['id']}.png"
         final = final_dir / f"{scene['id']}.png"
+        clock = scene_clock(scene)
+        deterministic_status_bar(udid, clock)
         run(["xcrun", "simctl", "terminate", udid, BUNDLE_ID], check=False)
         run(
             [
                 "xcrun", "simctl", "launch", "--terminate-running-process", udid, BUNDLE_ID,
                 "--ui-audit", "--disable-icloud", STORE_CAPTURE,
                 "-finishSetupDismissed", "YES", "-planNotificationsLater", "YES",
-                "-planRemindersLater", "YES", "-planBusyCalendarsLater", "YES", *scene["route"],
+                "-planRemindersLater", "YES", "-planBusyCalendarsLater", "YES", *at_home(clock), *scene["route"],
             ],
-            environment={f"SIMCTL_CHILD_{key}": value for key, value in scene_clock(scene).items()},
+            environment={f"SIMCTL_CHILD_{key}": value for key, value in clock.items()},
         )
         settled_screenshot(udid, raw, scene.get("settle_seconds", manifest["capture"]["settle_seconds"]))
         with Image.open(raw) as image:
@@ -502,14 +511,15 @@ def capture_mac_offscreen(manifest: dict, output: Path, app: Path) -> None:
             destination = work / scene_id
             settle = scene.get("settle_seconds", manifest["capture"]["settle_seconds"])
             width, height = scene.get("window", manifest["capture"]["mac_window"]).split("x")
+            clock = scene_clock(scene)
             script.write_text(f"size {width} {height}\nwait {settle}\nshot store\n")
             run([
                 str(executable), "--ui-audit", "--ui-preview", "--disable-icloud", "--no-space-sync", STORE_CAPTURE,
                 "--mail-key-never-ordered", "--mail-key-script", str(script), "--mail-key-out", str(destination),
                 "--appearance", manifest["capture"]["mac_appearance"], "--mac-section", scene["section"],
                 "--modules", manifest["capture"]["mac_modules"], "-onboardingCompleted", "YES",
-                "-planBusyCalendarsLater", "YES", *scene["route"],
-            ], environment=scene_clock(scene))
+                "-planBusyCalendarsLater", "YES", *at_home(clock), *scene["route"],
+            ], environment=clock)
             steps = json.loads((destination / "log.json").read_text())
             shot = next(step["step"] for step in steps if step["label"] == "shot store")
             raw = output / "raw/mac" / f"{scene_id}.png"

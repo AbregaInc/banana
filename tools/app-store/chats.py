@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import datetime
 import json
 import os
 import pathlib
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import generate
@@ -35,17 +37,31 @@ def sim(*args):
     return subprocess.check_output(["xcrun", "simctl", *args], text=True).strip()
 
 
-def launch(udid, *args):
-    sim("launch", "--terminate-running-process", udid, BUNDLE, "--ui-preview", "--ui-audit", "--tab", "mail",
-        "--mail-fixtures", "--messages-lanes", "--disable-icloud", generate.STORE_CAPTURE,
-        "-finishSetupDismissed", "YES", *args)
+def clock():
+    return generate.scene_clock({"route": []})
 
 
-def seed(udid):
+def last_message(morning, now):
+    shown = now.astimezone(ZoneInfo(morning["TZ"])).replace(hour=9, minute=36, second=0, microsecond=0)
+    return int(min(shown, now - datetime.timedelta(minutes=5)).timestamp())
+
+
+def presented(values):
+    return {**values, "CFBundleIdentifier": BUNDLE, "CFBundleDisplayName": "Banana", "CFBundleName": "Banana"}
+
+
+def launch(udid, morning, *args):
+    generate.run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, BUNDLE, "--ui-preview",
+                  "--ui-audit", "--tab", "mail", "--mail-fixtures", "--messages-lanes", "--disable-icloud",
+                  generate.STORE_CAPTURE, "-finishSetupDismissed", "YES", *generate.at_home(morning), *args],
+                 environment={f"SIMCTL_CHILD_{key}": value for key, value in morning.items()})
+
+
+def seed(udid, morning):
     store = pathlib.Path(sim("get_app_container", udid, BUNDLE, "data")) / "Library/Application Support/WhatsApp"
     store.mkdir(parents=True, exist_ok=True)
     (store / "linked").write_text(OWNER)
-    launch(udid)
+    launch(udid, morning)
     database = store / "wacli.db"
     deadline = time.monotonic() + 60
     while not database.exists():
@@ -54,7 +70,7 @@ def seed(udid):
         time.sleep(0.5)
     time.sleep(2)
     sim("terminate", udid, BUNDLE)
-    latest = int(time.time()) - 300
+    latest = last_message(morning, datetime.datetime.now(datetime.timezone.utc))
     with sqlite3.connect(database) as db:
         db.execute("INSERT OR REPLACE INTO chats(jid,name,kind,last_message_ts,unread,unread_count) VALUES (?,?,?,?,0,0)",
                    (GROUP, TITLE, "group", latest))
@@ -69,7 +85,9 @@ def seed(udid):
 
 def capture(platform, source, udid, raw):
     generate.boot(udid)
-    generate.deterministic_status_bar(udid)
+    morning = clock()
+    generate.deterministic_status_bar(udid, morning)
+    generate.run(["xcrun", "simctl", "terminate", udid, generate.BUNDLE_ID], check=False)
     if platform == "ipad":
         emulator = [os.environ.get("ORCA_CLI_COMMAND", "orca"), "emulator"]
         target = ["--device", udid, "--worktree", "path:" + str(generate.ROOT), "--json"]
@@ -80,14 +98,13 @@ def capture(platform, source, udid, raw):
         app = pathlib.Path(work) / "Chats.app"
         shutil.copytree(source, app, symlinks=True)
         info = app / "Info.plist"
-        values = plistlib.loads(info.read_bytes())
-        values["CFBundleIdentifier"] = BUNDLE
+        values = presented(plistlib.loads(info.read_bytes()))
         info.write_bytes(plistlib.dumps(values, fmt=plistlib.FMT_BINARY))
         subprocess.check_call(["codesign", "--force", "--deep", "--sign", "-", str(app)])
         sim("install", udid, str(app))
     try:
-        seed(udid)
-        launch(udid, "--messages-open-chat", GROUP)
+        seed(udid, morning)
+        launch(udid, morning, "--messages-open-chat", GROUP)
         generate.settled_screenshot(udid, raw, 12)
     finally:
         sim("uninstall", udid, BUNDLE)
