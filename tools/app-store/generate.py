@@ -19,6 +19,7 @@ import tempfile
 import time
 import wave
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from PIL import Image
 
@@ -52,11 +53,12 @@ WATCH_BUNDLE_ID = BUNDLE_ID + ".watchkitapp"
 MAC_APP = "Banana Beta.app"
 
 
-def run(command: list[str], *, check: bool = True, capture: bool = False) -> str:
+def run(command: list[str], *, check: bool = True, capture: bool = False, environment: dict[str, str] | None = None) -> str:
     print("+", " ".join(command))
     result = subprocess.run(
         command,
         cwd=ROOT,
+        env={**os.environ, **(environment or {})},
         check=False,
         text=True,
         stdout=subprocess.PIPE if capture else None,
@@ -318,24 +320,49 @@ def stop_mac_app(app: Path) -> None:
     run(["pkill", "-KILL", "-f", pattern], check=False)
 
 
+MORNING_ZONES = ("America/New_York", "America/Los_Angeles", "Pacific/Honolulu", "Pacific/Auckland", "Australia/Sydney", "Asia/Tokyo",
+                 "Asia/Singapore", "Asia/Dhaka", "Asia/Dubai", "Europe/Athens", "Europe/Paris", "Europe/London",
+                 "America/Sao_Paulo")
+
+
+def morning_zone(now: datetime.datetime) -> str:
+    def distance(name: str) -> float:
+        local = now.astimezone(ZoneInfo(name))
+        hours = abs(local.hour + local.minute / 60 - 10)
+        return min(hours, 24 - hours)
+
+    return min(MORNING_ZONES, key=distance)
+
+
+def scene_clock(scene: dict) -> dict[str, str]:
+    if "--assistant-canned" in scene["route"]:
+        return {}
+    return {"TZ": morning_zone(datetime.datetime.now(datetime.timezone.utc))}
+
+
 def settled_screenshot(udid: str, destination: Path, settle: float) -> None:
-    """Screenshot after first render, not before it.
+    """Screenshot after first render, not before it, and only once two in a row are the same.
 
     A cold launch right after a fresh install can take longer than the settle window to put
     its first frame up; the capture then lands on the empty window background and every scene
     in the run ships blank. A near-uniform frame is never a real scene, so treat it as
     "not rendered yet", wait, and recapture — and fail loudly rather than emit a blank.
     """
-    from PIL import Image, ImageStat
+    from PIL import Image, ImageChops, ImageStat
 
-    for attempt in range(4):
-        time.sleep(settle * (attempt + 1))
+    previous = None
+    for attempt in range(12):
+        time.sleep(settle if attempt == 0 else 2)
         run(["xcrun", "simctl", "io", udid, "screenshot", "--type=png", str(destination)])
-        stddev = ImageStat.Stat(Image.open(destination).convert("L")).stddev[0]
-        if stddev >= 15:
+        with Image.open(destination) as shot:
+            pixels = shot.convert("RGB")
+        if ImageStat.Stat(pixels.convert("L")).stddev[0] < 15:
+            print("  blank frame, waiting for first render…")
+            continue
+        if previous is not None and ImageChops.difference(pixels, previous).getbbox() is None:
             return
-        print(f"  blank frame (stddev {stddev:.1f}), waiting for first render…")
-    raise RuntimeError(f"Capture stayed blank after retries: {destination}")
+        previous = pixels
+    raise RuntimeError(f"Capture stayed blank or kept moving: {destination}")
 
 
 def forget_retired_scenes(scenes: list[dict], *folders: Path) -> None:
@@ -399,7 +426,8 @@ def capture_ios(manifest: dict, output: Path, skip_build: bool, ios_app: Path | 
                 "--ui-audit", "--disable-icloud", STORE_CAPTURE,
                 "-finishSetupDismissed", "YES", "-planNotificationsLater", "YES",
                 "-planRemindersLater", "YES", "-planBusyCalendarsLater", "YES", *scene["route"],
-            ]
+            ],
+            environment={f"SIMCTL_CHILD_{key}": value for key, value in scene_clock(scene).items()},
         )
         settled_screenshot(udid, raw, scene.get("settle_seconds", manifest["capture"]["settle_seconds"]))
         with Image.open(raw) as image:
@@ -481,7 +509,7 @@ def capture_mac_offscreen(manifest: dict, output: Path, app: Path) -> None:
                 "--appearance", manifest["capture"]["mac_appearance"], "--mac-section", scene["section"],
                 "--modules", manifest["capture"]["mac_modules"], "-onboardingCompleted", "YES",
                 "-planBusyCalendarsLater", "YES", *scene["route"],
-            ])
+            ], environment=scene_clock(scene))
             steps = json.loads((destination / "log.json").read_text())
             shot = next(step["step"] for step in steps if step["label"] == "shot store")
             raw = output / "raw/mac" / f"{scene_id}.png"
