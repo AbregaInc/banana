@@ -3,6 +3,9 @@ Run your day with email, calendars, and local AI in Banana.
 KEEP UP WITH EMAIL
 Connect a Gmail or Google Workspace account to read, organize, and reply to conversations. Search messages, open attachments, snooze replies for later, and use labels to keep track of what matters. Your drafts sync with Gmail so you can keep writing wherever you left off.
 
+ANSWER YOUR CHATS
+Link WhatsApp to read and reply to your chats in the same inbox as your email.
+
 GIVE YOUR INBOX A HEAD START
 On your Mac, Banana can use a local AI model to prepare reply drafts overnight. Review and edit drafts before you send them.
 

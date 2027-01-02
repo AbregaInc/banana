@@ -530,7 +530,7 @@ private struct MailWhatsAppPaneReader: View {
         VStack(spacing: 0) {
             HStack {
                 Button { showingChatInfo = true } label: {
-                    MobileWhatsAppChatTitle(chat: chat, title: account.names.title(chat), online: account.status.Online)
+                    MobileWhatsAppChatTitle(chat: chat, title: account.names.title(chat), online: account.showsOnline)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Show chat info")

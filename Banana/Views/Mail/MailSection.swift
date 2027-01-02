@@ -876,7 +876,7 @@ struct MailWhatsAppConversationScreen: View {
 
     private var titleView: some View {
         Button { showingChatInfo = true } label: {
-            MobileWhatsAppChatTitle(chat: chat, title: chatTitle, online: account.status.Online)
+            MobileWhatsAppChatTitle(chat: chat, title: chatTitle, online: account.showsOnline)
         }
         .buttonStyle(.plain)
         .accessibilityHint("Show chat info")
