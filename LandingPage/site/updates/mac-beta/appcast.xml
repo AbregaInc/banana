@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.1.1 (281)</title>
-      <description>Redesigned WhatsApp conversations with Chat Info, in-place editing and unread counts.</description>
+      <title>Banana Beta 1.1.1 (282)</title>
+      <description>The unread counts on Messages and Calendar sit above the bar on iPhone, so you can read them.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.1-281/Banana.dmg" length="425588052" type="application/octet-stream" sparkle:version="281" sparkle:shortVersionString="1.1.1" sparkle:edSignature="Koow/I1ROvIBe8G74cmZSS5JrGwPtA6h4zjAyT4DLvWzmjbZV4frQAuyY0+A1fbVH7kaxROhO/6Qfo3zR1edDQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.1.1-282/Banana.dmg" length="425589065" type="application/octet-stream" sparkle:version="282" sparkle:shortVersionString="1.1.1" sparkle:edSignature="GrRmecspFt+9m53DoU+PjPWOKBHeeZoJ3a6zRKD3H0LbVPTKnQq7HWz3p01UpFRZVh8oNLuY4P3Gl102Oo2+Dg==" />
     </item>
   </channel>
 </rss>
