@@ -1,4 +1,20 @@
 
+extension View {
+    func iconButton() -> some View { buttonStyle(.plain) }
+    func editingFormStyle() -> some View { formStyle(.grouped).scrollContentBackground(.hidden) }
+}
+
+struct WhatsAppPrivateReplyContext: Equatable, Sendable {
+    var groupJID: String
+    var groupName: String
+    var messageID: String
+    var senderJID: String
+    var senderName: String
+    var excerpt: String
+
+    func formattedOutgoingText(_ reply: String) -> String { reply }
+}
+
 struct PageMenu<Items: View, MenuLabel: View>: View {
     @ViewBuilder var items: Items
     @ViewBuilder var label: MenuLabel
@@ -36,6 +52,7 @@ struct ProvidesConversationReport: ViewModifier {
         let account, chat, message: String
     }
     var searchDestination: SearchDestination?
+    var pendingPrivateReply: (chatJID: String, context: WhatsAppPrivateReplyContext)?
     var selected: WhatsAppChat?
     let unreadChats: [WhatsAppChat] = []
     var pending: [WhatsAppPendingMessage] = []
@@ -119,6 +136,21 @@ private extension WhatsAppConversationView {
             }
         default: break
         }
+        if mode == "mention" {
+            view._showsMentions = State(initialValue: true)
+            view._rosterLoaded = State(initialValue: true)
+            view._memberIDs = State(initialValue: ["456@lid"])
+        }
+        if mode == "private-reply" {
+            view._privateReply = State(initialValue: WhatsAppPrivateReplyContext(
+                groupJID: chat.id, groupName: chat.name, messageID: message?.id ?? "",
+                senderJID: "456@lid", senderName: "Noor Haddad", excerpt: "The updated screens are ready."
+            ))
+        }
+        if mode == "inspector" {
+            view._memberIDs = State(initialValue: ["456@lid", "100@s.whatsapp.net"])
+            view._messages = State(initialValue: (try? WhatsAppInbox.records(account.data)) ?? [])
+        }
         view.gallerySheet = mode
         if mode == "history-page" {
             view._earlierPage = State(initialValue: "page-2")
@@ -172,7 +204,7 @@ enum UnreadReview {
     ]
 
     @MainActor static func check(_ mode: String, _ image: NSBitmapImageRep, host: NSView) throws {
-        guard let screen = screens[mode], let cgImage = image.cgImage else { return }
+        guard screens[mode] != nil || mode == "inspector", let cgImage = image.cgImage else { return }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
@@ -180,6 +212,22 @@ enum UnreadReview {
         let lines: [(String, CGRect)] = (request.results ?? []).compactMap { result in result.topCandidates(1).first.map { ($0.string, result.boundingBox) } }
         func line(_ text: String) -> CGRect? { lines.first { $0.0.localizedCaseInsensitiveContains(text) }?.1 }
         let seen = lines.map(\.0)
+        if mode == "inspector" {
+            let read = try required(line("Unread"), "inspector: missing Unread tile in \(seen)")
+            for action in ["Archive", "WhatsApp", "Timer"] {
+                let tile = try required(line(action), "inspector: missing \(action) tile in \(seen)")
+                precondition(abs(read.midY - tile.midY) < 0.025, "inspector: \(action) is outside the action row")
+            }
+            let media = try required(line("Recent photos"), "inspector: missing photos in \(seen)")
+            let members = try required(lines.first { $0.0.hasPrefix("Members") && $0.1.midY < media.midY }?.1,
+                                       "inspector: missing member section in \(seen)")
+            let owner = try required(line("+100"), "inspector: no visible owner row in \(seen)")
+            let member = try required(line("Noor"), "inspector: no visible member row in \(seen)")
+            precondition(media.midY > members.midY && members.midY > max(owner.midY, member.midY),
+                         "inspector: roster is outside the visible content order")
+            return
+        }
+        guard let screen = screens[mode] else { return }
         guard let band = line(screen.label) else { preconditionFailure("\(mode): no band reading \(screen.label) in \(seen)") }
         precondition(lines.contains { $0.0.hasPrefix("Read ") && $0.1.minY > band.maxY }, "\(mode): no read message above the band in \(seen)")
         let first = try required(line("Unread note 0"), "\(mode): first unread message missing in \(seen)")
@@ -197,7 +245,7 @@ enum UnreadReview {
             return
         }
         precondition(heading.accessibilityLabel() == screen.label, "\(mode): band reads \(heading.accessibilityLabel() ?? "nothing")")
-        print("\(mode): band at \(String(format: "%.2f", band.midY)), identifier \(heading.accessibilityIdentifier()), role \(heading.accessibilityRole()?.rawValue ?? "none"), subrole \(heading.accessibilitySubrole()?.rawValue ?? "none")")
+        print("\(mode): band at \(String(format: "%.2f", band.midY)), identifier \(heading.accessibilityIdentifier() ?? "none"), role \(heading.accessibilityRole()?.rawValue ?? "none"), subrole \(heading.accessibilitySubrole()?.rawValue ?? "none")")
     }
 
     @MainActor static func labelled(_ label: String) -> (Any) -> NSAccessibilityProtocol? {
@@ -244,6 +292,13 @@ enum UnreadReview {
         try account.names.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"100@s.whatsapp.net"}}"#.utf8))
         let poll = row("Poll", ["BananaPoll":["question":"Which day works for the review?","options":["Tuesday","Friday"],"limit":1,"incomplete":false,"ballots":["456@lid":["Friday"]]],"Buttons":[button("add_option","Add option","yes")]])
         let chat = [row("The updated screens are ready.",["MsgID":"first"]),row("The links are in the brief."),row("Thanks, I’ll review them today.", ["FromMe":true,"SenderJID":"100@s.whatsapp.net","ReadBy":2,"Edited":true])]
+        let bubbleSizes = [
+            row("First message in the run.", ["Timestamp":"2026-01-02T16:32:00Z"]),
+            row("Second message in the run.", ["Timestamp":"2026-01-02T16:33:00Z"]),
+            row("Sure!", ["FromMe":true,"SenderJID":"100@s.whatsapp.net","ReadBy":2,"Timestamp":"2026-01-02T16:35:00Z"]),
+            row("I can bring the printed sketches to the studio and leave a copy on the table. There should be enough time to run through the revisions together before the review.",
+                ["FromMe":true,"SenderJID":"100@s.whatsapp.net","DeliveredTo":1,"Timestamp":"2026-01-02T16:36:00Z"])
+        ]
         let quote = row("I can take Friday.", ["quoted_msg_id":"first","quoted_sender_jid":"456@lid"])
         let shared = [row("Review session",["Buttons":[button("event_time","2026-01-01T15:00:00Z","date"),button("event_response","Respond","yes")]]), row("Join Design group",["Buttons":[button("join_invite","Join group","invite 4102444800")]]),row("Shared contact",["Buttons":[button("contact_card","Noor Haddad","BEGIN:VCARD")]])]
         let interactive = [row("Choose a delivery day",["Buttons":[button("list_row","Tuesday","a"),button("quick_reply","Friday","b")]]),row("Pinned message",["Buttons":[button("open_message","View pinned message","first")]]),row("Workshop materials · $24"),row("Payment requested · $12")]
@@ -251,7 +306,7 @@ enum UnreadReview {
         let albums = [row("[Album: 2 images]"),media("image","first.jpg"),media("image","second.jpg")]
         let notices = [row("",["PayloadKind":"viewOnce"]),row("",["PayloadKind":"stub:CIPHERTEXT"]),row("",["Revoked":true]),row("",["BananaArchiveNotice":"Vote updated · Which day works?", "BananaPollTarget":"root"])]
         let rich = [row("_Review notes_\n- Read the *brief* at https://example.org/review\n- Ask @456 about Friday."),row("Forwarded update",["IsForwarded":true])]
-        var screens: [(String,[Row])] = [("conversation",chat),("reply",chat+[quote]),("attachment-draft",chat),("rich-text",rich),("album",albums),("media",[media("audio","note.wav"),media("video","clip.mp4"),media("document","Review.pdf")]),("photo",[media("image","second.jpg")]),("location",[location]),("interactive",interactive),("event-invite-contact",shared),("history-notices",notices),("ballot",[poll])]
+        var screens: [(String,[Row])] = [("conversation",chat),("bubble-sizes",bubbleSizes),("mention",chat),("private-reply",chat),("reply",chat+[quote]),("attachment-draft",chat),("rich-text",rich),("album",albums),("media",[media("audio","note.wav"),media("video","clip.mp4"),media("document","Review.pdf")]),("photo",[media("image","second.jpg")]),("location",[location]),("interactive",interactive),("event-invite-contact",shared),("history-notices",notices),("ballot",[poll])]
         let added: [(String,[Row])] = [
             ("history-page",chat),("draft",chat),("quoted-draft",chat),("send-unconfirmed",chat),
             ("typing",chat),("recording-indicator",chat),("sticker",[media("sticker","sticker.webp")]),
@@ -271,7 +326,8 @@ enum UnreadReview {
         ]
         screens += delivery.keys.sorted().map { ($0, chat) }
         let conversations = Set(screens.map { $0.0 })
-        for sheet in ["poll","edit","voice","voters","reactions","original","forward","contact","mention","addOption","timer","link","linking","qr","link-failed"] { screens.append((sheet,[poll])) }
+        screens.append(("inspector", [media("image", "first.jpg"), media("image", "second.jpg")]))
+        for sheet in ["poll","edit","voice","voters","reactions","original","forward","contact","addOption","timer","link","linking","qr","link-failed"] { screens.append((sheet,[poll])) }
         for mode in ["vote-change","vote-retract","vote-pending","voice-recording","voice-review","hover"] {
             screens.append((mode, mode == "hover" ? chat : [poll]))
         }
@@ -285,6 +341,7 @@ enum UnreadReview {
             defer { defaults.removePersistentDomain(forName: suite) }
             let reply = WhatsAppReply(account: "gallery", jid: account.chats[0].id, defaults: defaults)
             if ["draft","quoted-draft"].contains(mode) { defaults.set("Friday works for me.", forKey: reply.draftKey) }
+            if mode == "mention" { defaults.set("@No", forKey: reply.draftKey) }
             if mode == "quoted-draft" {
                 defaults.set("first", forKey: reply.draftKey + ".quote")
                 defaults.set("Noor Haddad", forKey: reply.draftKey + ".quoteName")
@@ -314,11 +371,17 @@ enum UnreadReview {
                 let direct = WhatsAppChat(jid:"456@lid",name:"Noor Haddad",kind:"dm",last_message_ts:.now,archived:false,unread:false)
                 let content = ["full-profile","hidden-profile"].contains(mode) ? AnyView(WhatsAppProfilePhoto(jid:mode == "full-profile" ? "456@lid" : "789@lid",full:true) { Text("Photo unavailable") }.frame(width:300,height:300)) : ["qr","link","linking","link-failed"].contains(mode)
                     ? AnyView(WhatsAppLinkView(account: account,retry:{},cancel:{}))
-                    : WhatsAppConversationView(account: account,accountID:"gallery",chat:mode == "direct" ? direct : UnreadReview.screens[mode]?.chat ?? account.chats[0]).surface(mode,message:target,defaults:defaults)
-                let width: CGFloat = isChat ? (compact ? 330 : 540) : mode == "qr" ? 420 : 380
+                    : WhatsAppConversationView(account: account,accountID:"gallery",chat:mode == "direct" ? direct : UnreadReview.screens[mode]?.chat ?? account.chats[0],
+                        onBack: mode == "bubble-sizes" ? {} : nil,
+                        extraMenuItems: mode == "bubble-sizes" ? { AnyView(Button("Mark unread") {}) } : nil,
+                        inspectorActions: mode == "inspector" ? { [
+                            WhatsAppInspectorAction(id: "read", title: "Unread", accessibilityTitle: "Mark unread", symbol: "envelope.badge") {},
+                            WhatsAppInspectorAction(id: "archive", title: "Archive", accessibilityTitle: "Archive", symbol: "archivebox") {}
+                        ] } : nil).surface(mode,message:target,defaults:defaults)
                 let setup = ["qr","link","linking","link-failed"].contains(mode)
-                let fitted = isChat || setup ? nil : NSHostingView(rootView:content).fittingSize.height
-                let height: CGFloat = isChat ? 480 : setup ? 400 : max(60,min(520,fitted ?? 370))
+                let fitted = isChat || setup ? nil : NSHostingView(rootView: content).fittingSize
+                let width: CGFloat = isChat ? (compact ? 330 : 540) : setup ? 420 : min(520, fitted?.width ?? 380)
+                let height: CGFloat = isChat ? 480 : setup ? 440 : max(60, min(560, fitted?.height ?? 370))
                 let view = content.defaultAppStorage(defaults).environment(\.whatsAppDirectory, account).environment(\.whatsAppPhotoSession, "gallery").frame(width:width,height:height).background(Color(nsColor:.windowBackgroundColor)).environment(\.colorScheme,dark ? .dark : .light)
                 let host = NSHostingView(rootView:view)
                 let window = NSWindow(contentRect:CGRect(x:0,y:0,width:width,height:height),styleMask:.borderless,backing:.buffered,defer:false)

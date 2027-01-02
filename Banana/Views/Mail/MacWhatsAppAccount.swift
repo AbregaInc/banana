@@ -1323,7 +1323,8 @@ extension MacWhatsAppAccount: MessagesChatFeed {
             isUnread: chat.unread,
             isArchived: chat.archived,
             isGroup: chat.kind == "group",
-            isDraft: isDraft
+            isDraft: isDraft,
+            unreadCount: chat.unread_count
         )
     }
 }

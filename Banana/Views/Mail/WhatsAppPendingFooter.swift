@@ -10,17 +10,18 @@ struct WhatsAppPendingFooter: View {
 
     private var dismissButton: some View {
         Button("Dismiss", action: onDismiss)
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(DS.Palette.quietText)
     }
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(pending.createdAt.formatted(date: .omitted, time: .shortened))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
             switch pending.status {
             case .sending:
+                Text(pending.createdAt.formatted(date: .omitted, time: .shortened))
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(DS.Palette.quietText)
                 if showSpinner {
                     ProgressView()
                         .controlSize(.mini)
@@ -28,25 +29,34 @@ struct WhatsAppPendingFooter: View {
                 }
             case .sent:
                 if let warning = pending.errorMessage {
-                    Text(warning).font(.caption2)
+                    Text(warning)
+                        .font(.caption2)
+                        .foregroundStyle(DS.Palette.warning)
                     dismissButton
                 }
             case .failed, .unconfirmed:
                 Image(systemName: pending.canRetry ? "exclamationmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.caption2)
-                    .foregroundStyle(pending.canRetry ? Color.red : .orange)
+                    .foregroundStyle(pending.canRetry ? DS.Palette.danger : DS.Palette.warning)
                     .accessibilityHidden(true)
-                Text(pending.canRetry ? (pending.errorMessage ?? "Not sent") : "Unconfirmed")
-                    .font(.caption2)
+                Text(pending.canRetry ? (pending.errorMessage ?? "Not delivered") : "Delivery unconfirmed")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(pending.canRetry ? DS.Palette.danger : DS.Palette.warning)
                 if pending.canRetry {
                     Button("Retry", action: onRetry)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(DS.Palette.link)
                 } else {
                     Button("Check", action: onCheck)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(DS.Palette.link)
                 }
+                Text("·")
+                    .font(.caption2)
+                    .foregroundStyle(DS.Palette.quietText)
                 dismissButton
             }
         }
-        .font(.caption2.weight(.semibold))
         #if os(macOS)
         .buttonStyle(.plain)
         #endif
@@ -101,15 +111,19 @@ struct WhatsAppReactionFooter: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(.red)
+                .foregroundStyle(DS.Palette.danger)
                 .accessibilityHidden(true)
             Text(pending.emoji.isEmpty ? "Reaction not removed" : "\(pending.emoji) not sent")
+                .foregroundStyle(DS.Palette.danger)
             Button("Retry", action: onRetry)
+                .foregroundStyle(DS.Palette.link)
                 .accessibilityIdentifier("whatsapp.reaction.retry")
+            Text("·")
+                .foregroundStyle(DS.Palette.quietText)
             Button("Dismiss", action: onDismiss)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DS.Palette.quietText)
         }
-        .font(.caption2.weight(.semibold))
+        .font(.caption2.weight(.medium))
         .help(pending.errorMessage ?? "")
         .accessibilityElement(children: .contain)
         .accessibilityHint(pending.errorMessage ?? "")

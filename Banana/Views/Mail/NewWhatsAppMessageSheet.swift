@@ -224,7 +224,7 @@ struct NewWhatsAppMessageSheet: View {
                             }
                             Spacer()
                             if let existing = existingChatSelected {
-                                Button("Open") { openChat(jid: existing.jid) }
+                                Button("Open Chat") { openChat(jid: existing.jid) }
                                     .buttonStyle(.bordered)
                                     .controlSize(.small)
                                     .disabled(sending)
@@ -409,9 +409,7 @@ struct NewWhatsAppMessageSheet: View {
             errorMessage = nil
         } label: {
             HStack(spacing: DS.Space.s) {
-                Image(systemName: recipient.isGroup ? "person.2" : "person")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18)
+                WhatsAppChatPortrait(jid: recipient.jid, title: recipient.title, size: 32)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(recipient.title)
                         .lineLimit(1)

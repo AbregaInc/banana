@@ -251,7 +251,8 @@ private actor MobileWhatsAppTransport {
                 isUnread: chat.unread,
                 isArchived: chat.archived,
                 isGroup: chat.kind == "group",
-                isDraft: false
+                isDraft: false,
+                unreadCount: chat.unread_count
             )
         }
     }
@@ -520,6 +521,13 @@ private actor MobileWhatsAppTransport {
         }
     }
 
+    func chatRoster(_ chat: String, owner: String) async -> [String] {
+        guard owner == ownerAccount else { return [] }
+        let repair = WhatsAppHistoryRepair(store: Self.whatsAppFolder)
+        let roster = await Task.detached(priority: .utility) { repair.participantIDs(in: chat) }.value
+        return owner == ownerAccount && !Task.isCancelled ? roster : []
+    }
+
     func mentionMembers(in chat: String, senders: [String]) async -> [String] {
         let repair = WhatsAppHistoryRepair(store: Self.whatsAppFolder)
         let roster = await Task.detached(priority: .utility) { repair.participantIDs(in: chat) }.value
@@ -527,6 +535,41 @@ private actor MobileWhatsAppTransport {
         let members = Set((roster.isEmpty ? senders : roster).map { names.key($0) })
             .filter { ($0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net")) && $0 != names.linkedJID }
         return members.sorted { names.person($0, suggested: "").localizedStandardCompare(names.person($1, suggested: "")) == .orderedAscending }
+    }
+
+    private var draftRefresh: Task<Void, Never>?
+
+    private func draftIndex(owner: String) -> [String: WhatsAppChat] {
+        let key = "whatsappMobileDraftChats:" + owner
+        guard let data = UserDefaults.standard.data(forKey: key) else { return [:] }
+        return (try? JSONDecoder().decode([String: WhatsAppChat].self, from: data)) ?? [:]
+    }
+
+    static func draftKey(owner: String, chat: String) -> String {
+        "whatsappMobileDraft:" + MessagingSyncAdapter.threadRecordID(ownerJID: owner, chatJID: chat)
+    }
+
+    private func draftPreview(owner: String, chat: String) -> String? {
+        let saved = UserDefaults.standard.string(forKey: Self.draftKey(owner: owner, chat: chat))
+            ?? legacyDraft(owner: owner, chat: chat)
+        return saved.split(whereSeparator: \.isNewline).first.map(String.init)
+            .flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+    }
+
+    func noteDraftChanged(owner: String, chat: WhatsAppChat, text: String) {
+        guard owner == ownerAccount else { return }
+        let hasDraft = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var indexed = draftIndex(owner: owner)
+        if (indexed[chat.id] != nil) != hasDraft {
+            indexed[chat.id] = hasDraft ? chat : nil
+            UserDefaults.standard.set(try? JSONEncoder().encode(indexed), forKey: "whatsappMobileDraftChats:" + owner)
+        }
+        draftRefresh?.cancel()
+        draftRefresh = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard let self, self.ownerAccount == owner else { return }
+            self.chatsSubject.send()
+        }
     }
 
     func legacyDraft(owner: String, chat: String) -> String {
@@ -1604,6 +1647,40 @@ private struct WhatsAppSyncRecovery: View {
     }
 }
 
+struct MobileWhatsAppGlassButton: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(.primary)
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
+            .glassEffect(.regular.interactive(), in: .circle)
+    }
+}
+
+struct MobileWhatsAppChatTitle: View {
+    let chat: WhatsAppChat
+    let title: String
+    let online: Bool
+
+    var body: some View {
+        let jid = chat.id
+        HStack(spacing: 8) {
+            MobileWhatsAppPortrait(jid: jid, size: 32) {
+                Monogram(initial: MailFace.initial(name: title, address: jid), hue: MailFace.hue(jid), size: 32)
+            }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.headline).lineLimit(1)
+                if !online {
+                    Text("Offline").font(.caption).foregroundStyle(DS.Palette.quietText)
+                }
+            }
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+}
+
 struct MobileWhatsAppReader: View {
     let owner: String
     let chat: WhatsAppChat
@@ -1613,6 +1690,8 @@ struct MobileWhatsAppReader: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.sectionInFront) private var inFront
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var readerWidth: CGFloat = 390
     @State private var messages = [WhatsAppText]()
     @State private var limit = 75
     @State private var hasEarlier = false
@@ -1647,6 +1726,9 @@ struct MobileWhatsAppReader: View {
     @State private var forwardTarget: WhatsAppText?
     @State private var editTarget: WhatsAppText?
     @State private var editText = ""
+    @State private var savingEdit = false
+    @State private var showsPhotoPicker = false
+    @State private var showsDocumentPicker = false
     @State private var deleteTarget: WhatsAppText?
 
     private var mediaPreviewBinding: Binding<URL?> {
@@ -1680,9 +1762,14 @@ struct MobileWhatsAppReader: View {
 
     @FocusState private var replyFocused: Bool
     let replyRequests: AnyPublisher<Void, Never>
+    var inspectorPresentation: Binding<Bool>?
+    var inspector: (([WhatsAppText]) -> AnyView)?
 
-    init(owner: String, chat: WhatsAppChat, anchor: Binding<String?>, replyRequests: AnyPublisher<Void, Never>, marksRead: Bool = true, onReading: (() -> Void)? = nil, onMarkRead: (() -> Void)? = nil) {
+    init(owner: String, chat: WhatsAppChat, anchor: Binding<String?>, replyRequests: AnyPublisher<Void, Never>, marksRead: Bool = true, onReading: (() -> Void)? = nil, onMarkRead: (() -> Void)? = nil,
+         inspectorPresentation: Binding<Bool>? = nil, inspector: (([WhatsAppText]) -> AnyView)? = nil) {
         self.owner = owner
+        self.inspectorPresentation = inspectorPresentation
+        self.inspector = inspector
         _anchor = anchor
         self.replyRequests = replyRequests
         self.marksRead = marksRead
@@ -1692,8 +1779,7 @@ struct MobileWhatsAppReader: View {
         _hold = State(initialValue: WhatsAppInbox.ReadingHold(anchor: anchor.wrappedValue))
         _unreadPending = State(initialValue: anchor.wrappedValue == nil)
         let initial = MobileWhatsApp.shared.legacyDraft(owner: owner, chat: chat.id)
-        let thread = MessagingSyncAdapter.threadRecordID(ownerJID: owner, chatJID: chat.id)
-        let draftKey = "whatsappMobileDraft:" + thread
+        let draftKey = MobileWhatsApp.draftKey(owner: owner, chat: chat.id)
         let currentDraft = UserDefaults.standard.string(forKey: draftKey) ?? initial
         _draft = AppStorage(wrappedValue: initial, draftKey)
         let restored = MobileWhatsApp.shared.composerDrafts.load(owner: owner, chat: chat.id, staging: MobileWhatsApp.shared.stagedMedia)
@@ -1703,7 +1789,9 @@ struct MobileWhatsAppReader: View {
     }
     var body: some View {
         if account.ownerAccount == owner {
-            conversation
+            conversation.sheet(isPresented: inspectorPresentation ?? .constant(false)) {
+                inspector?(messages)
+            }
         } else {
             ContentUnavailableView("WhatsApp account unavailable", systemImage: "person.crop.circle.badge.exclamationmark")
         }
@@ -1715,21 +1803,25 @@ struct MobileWhatsAppReader: View {
         let queued = account.queuedActions(for: chat.id)
         let hasDisplayedContent = !items.isEmpty || !pendingList.isEmpty || !queued.isEmpty
         return VStack {
-            if anchor != nil { Button("Jump to latest") { anchor = nil } }
             ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 6) {
+                LazyVStack(spacing: 0) {
                     if hasEarlier {
-                        Button("Earlier messages") {
-                            hold.keepAtTop(items.first?.id)
-                            limit += 75
-                        }
+                        Button("Earlier messages", action: loadEarlier)
+                            .frame(minHeight: 44)
+                            .onScrollVisibilityChange(threshold: 0.3) { visible in
+                                if visible && hold.target == nil { loadEarlier() }
+                            }
                     }
-                    ForEach(items) { item in
-                        let message = item.message
-                        VStack(spacing: 6) {
-                            if item.startsDay, let date = message.Timestamp { Text(date, style: .date).font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.vertical, 5) }
-                            if let band = unread?.band, band.item == item.id {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        let band = unread?.band
+                        let starts = item.startsSenderRun || band?.item == item.id
+                        let ends = item.endsSenderRun || (index + 1 < items.count && band?.item == items[index + 1].id)
+                        VStack(spacing: 0) {
+                            if item.startsDay, let date = item.message.Timestamp {
+                                WhatsAppDayHeader(date: date)
+                            }
+                            if let band, band.item == item.id {
                                 WhatsAppUnreadBand(band: band)
                                     .id(WhatsAppInbox.UnreadBand.identifier)
                                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { top in
@@ -1737,197 +1829,78 @@ struct MobileWhatsAppReader: View {
                                         measureUnreadRun()
                                     }
                             }
-                            if let notice = message.BananaNotice {
-                                Text(notice).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                                    .frame(maxWidth: .infinity)
-                                    .accessibilityIdentifier("whatsapp.notice." + message.id)
+                            if let notice = item.message.BananaNotice {
+                                WhatsAppSystemNoticePill(text: notice)
+                                    .accessibilityIdentifier("whatsapp.notice." + item.id)
                             } else {
-                                HStack(alignment: .top, spacing: 0) {
-                                    if message.FromMe { Spacer(minLength: 32) }
-                                    VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 3) {
-                                        if item.startsSenderRun && chat.kind == "group" && !message.FromMe {
-                                            let name = account.names.person(message.SenderJID, suggested: message.SenderName)
-                                            let sender = account.names.key(message.SenderJID)
-                                            let reference = EntityReference.whatsAppParticipant(sender, name: name)
-                                                ?? EntityReference(endpoint: .whatsApp(sender), name: name, context: "WhatsApp", allowsMatching: false)
-                                            EntityNameButton(reference: reference) {
-                                                HStack(spacing: DS.Space.xs) {
-                                                    WhatsAppProfilePhoto(jid: sender, thumbnailSize: DS.Mail.faceInline) { Color.clear.frame(width: 0, height: 1) }
-                                                        .clipShape(Circle())
-                                                        .accessibilityHidden(true)
-                                                    Text(name)
-                                                }
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .padding(.horizontal, 4)
-                                                .padding(.vertical, 2)
-                                            }
-                                            .accessibilityIdentifier("whatsapp.sender." + message.id)
-                                        }
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            if let quote = quotes[message.id] {
-                                                let quoteBox = VStack(alignment: .leading, spacing: 2) {
-                                                    if let author = quote.author { Text(author).bold() }
-                                                    Text(quote.excerpt).lineLimit(3)
-                                                }
-                                                .font(.caption)
-                                                .padding(6)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 6))
-                                                if !quote.messageID.isEmpty {
-                                                    Button { jumpToQuoted(quote.messageID, proxy: proxy) } label: {
-                                                        quoteBox.contentShape(Rectangle())
-                                                    }
-                                                    .buttonStyle(.plain)
-                                                    .accessibilityLabel("\(quote.author ?? "Quoted message"): \(quote.excerpt)")
-                                                    .accessibilityHint("Jump to quoted message")
-                                                } else {
-                                                    quoteBox
-                                                }
-                                            }
-                                            if let poll = message.BananaPoll {
-                                                Text(poll.question).bold()
-                                                ForEach(poll.options, id: \.self) { option in
-                                                    Button {
-                                                        var votes = poll.selection(names: account.names)
-                                                        if votes.contains(option) { votes.remove(option) }
-                                                        else if poll.limit == 1 { votes = [option] }
-                                                        else if poll.limit == 0 || votes.count < poll.limit { votes.insert(option) }
-                                                        onReading?()
-                                                        let selected = poll.options.filter(votes.contains)
-                                                        Task {
-                                                            do {
-                                                                try await account.vote(selected, on: message)
-                                                            } catch {
-                                                                errors.setComposer(error.localizedDescription)
-                                                                retryComposerAction = .vote(message, selected)
-                                                            }
-                                                        }
-                                                    } label: { HStack { Text(option); Spacer(); Text(String(poll.count(for: option))) } }
-                                                }
-                                            } else if !item.photos.isEmpty {
-                                                MobileWhatsAppAlbumGrid(photos: item.photos) { index, url in
-                                                    openAlbumGallery(item.photos, initialIndex: index, loadedURL: url)
-                                                }
-                                                if let caption = item.photos.compactMap(\.MediaCaption).first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-                                                    Text(caption)
-                                                }
-                                            } else if message.isPhoto || message.isSticker || message.canOpenAttachment {
-                                                MobileWhatsAppMedia(row: message, preview: mediaPreviewBinding)
-                                                if let caption = message.MediaCaption, !caption.isEmpty { Text(caption) }
-                                            } else { MobileWhatsAppBody(message: message) }
-                                            if let stamp = message.Timestamp { Text(stamp, style: .time).font(.caption2).foregroundStyle(.secondary) }
-                                        }
-                                        .padding(10)
-                                        .background(message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-                                        .overlay {
-                                            if highlightedID == item.id {
-                                                RoundedRectangle(cornerRadius: 14)
-                                                    .strokeBorder(Color.accentColor, lineWidth: 2)
-                                                    .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-                                                    .allowsHitTesting(false)
-                                            }
-                                        }
-                                        .modifier(MobileWhatsAppReactions(
-                                            message: message,
-                                            reactions: mergedReactions(for: item, shown: shownReactions),
-                                            pending: account.pendingReaction(to: message.id, in: chat.id),
-                                            readsAsOne: message.BananaPoll == nil && item.photos.isEmpty && quotes[message.id] == nil && !(message.isPhoto || message.isSticker || message.canOpenAttachment),
-                                            name: { account.names.person($0, suggested: "") },
-                                            react: { if account.enqueueReaction($0, to: message) != nil { onReading?() } },
-                                            retry: { account.retryReaction(id: $0.id) },
-                                            dismiss: { account.dismissReaction(id: $0.id) },
-                                            onReply: message.canInteract ? { beginReply(to: message) } : nil,
-                                            onReplyPrivately: privateReplyAction(for: message),
-                                            onForward: canForward(message) ? { forwardTarget = message } : nil,
-                                            onEdit: canEdit(message) ? { editTarget = message; editText = message.Text } : nil,
-                                            onDeleteForEveryone: canDeleteForEveryone(message) ? { deleteTarget = message } : nil
-                                        ))
-                                    }
-                                    if !message.FromMe { Spacer(minLength: 32) }
-                                }
+                                messageRow(item, starts: starts, ends: ends, shownReactions: shownReactions, proxy: proxy)
                             }
                         }
+                        .padding(.top, index == 0 || item.startsDay ? 0 : item.message.BananaNotice != nil || items[index - 1].message.BananaNotice != nil ? 14 : starts ? 10 : 2)
                         .id(item.id)
                     }
                     ForEach(pendingList) { pending in
-                        HStack(alignment: .top, spacing: 0) {
-                            Spacer(minLength: 32)
-                            VStack(alignment: .trailing, spacing: 3) {
+                        let problem = pending.status == .failed || pending.status == .unconfirmed || pending.errorMessage != nil
+                        let mediaType = pending.attachmentPath.map { WhatsAppPendingMessage.mediaType(of: $0) }
+                        let isVisual = mediaType == "image" || mediaType == "video"
+                        pendingRow(drawBubble: !isVisual) {
+                            if isVisual {
+                                pendingVisualBubble(pending)
+                            } else {
                                 if let quote = pending.quote {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        if let author = quote.author { Text(author).bold() }
-                                        Text(quote.excerpt).lineLimit(2)
-                                    }
-                                    .font(.caption)
-                                    .padding(6)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                                    WhatsAppQuoteCard(author: quote.author, excerpt: quote.excerpt, fromMe: true, accentKey: quote.author ?? "")
                                 }
                                 if let path = pending.attachmentPath {
                                     WhatsAppPendingMedia(file: account.stagedMedia.current(path), isVideo: pending.isVideo, preview: mediaPreviewBinding)
-                                    if !pending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                        Text(pending.text).textSelection(.enabled)
-                                    }
-                                } else {
-                                    Text(pending.text)
-                                        .textSelection(.enabled)
                                 }
-                                WhatsAppPendingFooter(
-                                    pending: pending,
-                                    onRetry: { account.retryPending(id: pending.id) },
-                                    onCheck: { checkRevision += 1 },
-                                    onDismiss: { account.dismissPending(id: pending.id) }
+                                if !pending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Text(pending.text).textSelection(.enabled)
+                                }
+                                if !problem {
+                                    WhatsAppPendingFooter(pending: pending, onRetry: {}, onCheck: {}, onDismiss: {})
+                                }
+                            }
+                        } action: {
+                            if problem {
+                                MobileWhatsAppPendingAction(
+                                    title: pending.errorMessage ?? "Delivery unconfirmed",
+                                    actionTitle: pending.canRetry ? "Try Again" : "Check",
+                                    retry: {
+                                        if pending.canRetry { account.retryPending(id: pending.id) }
+                                        else { checkRevision += 1 }
+                                    },
+                                    delete: { account.dismissPending(id: pending.id) }
                                 )
                             }
-                            .padding(10)
-                            .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 14))
                         }
-                        .id(pending.id)
                     }
                     ForEach(queued, id: \.id) { pending in
-                        HStack(alignment: .top, spacing: 0) {
-                            Spacer(minLength: 32)
-                            VStack(alignment: .trailing, spacing: 4) {
-                                Text(pending.text ?? "")
-                                    .padding(10)
-                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
-                                if pending.status == .failed {
-                                    HStack(spacing: DS.Space.s) {
-                                        Text(pending.error ?? "Failed")
-                                            .font(.caption2)
-                                            .foregroundStyle(.red)
-                                        if pending.deliveryUnconfirmed != true {
-                                            Button("Retry") {
-                                                Task { await account.retryQueuedAction(id: pending.id) }
-                                            }
-                                            .font(.caption2)
-                                        }
-                                        Button("Dismiss") {
-                                            account.cancelQueuedAction(id: pending.id)
-                                        }
-                                        .font(.caption2)
-                                    }
-                                } else {
-                                    HStack(spacing: DS.Space.s) {
-                                        Text("Queued for Mac")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                        Button("Cancel") {
-                                            account.cancelQueuedAction(id: pending.id)
-                                        }
-                                        .font(.caption2)
-                                    }
-                                }
+                        pendingRow {
+                            Text(pending.text ?? "")
+                            if pending.status != .failed {
+                                Label("Queued for Mac", systemImage: "clock")
+                                    .font(.caption2)
+                                    .foregroundStyle(WhatsAppTheme.outgoingMetaInk(colorScheme))
                             }
+                        } action: {
+                            MobileWhatsAppPendingAction(
+                                title: pending.status == .failed ? pending.error ?? "Not delivered" : "Queued for Mac",
+                                actionTitle: "Try Again",
+                                retry: pending.status == .failed && pending.deliveryUnconfirmed != true ? { Task { await account.retryQueuedAction(id: pending.id) } } : nil,
+                                delete: { account.cancelQueuedAction(id: pending.id) },
+                                failed: pending.status == .failed
+                            )
                         }
                     }
                     Color.clear.frame(height: 0).id(Self.end)
                 }
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: 740)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { readerWidth = $0 }
                 .coordinateSpace(.named(Self.content))
-                .padding(.horizontal)
+                .frame(maxWidth: .infinity)
             }
+            .clipped()
             .overlay {
                 if !hasDisplayedContent {
                     if threadLoad.isInitialLoading {
@@ -1960,6 +1933,19 @@ struct MobileWhatsAppReader: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .accessibilityIdentifier("whatsapp.reader.empty")
                     }
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if (!atBottom || anchor != nil) && hasDisplayedContent {
+                    WhatsAppScrollToLatestButton(unreadCount: unread?.band?.count ?? 0) {
+                        anchor = nil
+                        hold.show(anchor: nil)
+                        follow(proxy)
+                    }
+                    .padding(12)
+                    .padding(.trailing, 4)
+                    .frame(maxWidth: 740, alignment: .trailing)
+                    .frame(maxWidth: .infinity)
                 }
             }
             .defaultScrollAnchor(keepsLatestInView ? .bottom : nil, for: .sizeChanges)
@@ -2032,71 +2018,25 @@ struct MobileWhatsAppReader: View {
                 .padding(.horizontal, DS.Space.l)
                 .accessibilityIdentifier("whatsapp.composer.error")
             }
-            if let notice = composerPolicy.statusNotice {
-                Text(notice)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, DS.Space.l)
-                    .accessibilityIdentifier("whatsapp.composer.offlineMediaNotice")
+            if !account.status.Online {
+                WhatsAppSystemNoticePill(text: composerPolicy.statusNotice ?? (account.isUsingMacHub ? "Mac offline" : "WhatsApp offline")) {
+                    retryHistory()
+                    if !account.isUsingMacHub { Task { await account.recoverDirectSessionIfPresent() } }
+                }
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("whatsapp.composer.offlineMediaNotice")
             }
             mentionSuggestions
-            HStack(alignment: .bottom, spacing: DS.Space.xs) {
-                let prompt = composerPolicy.prompt
-                PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible) {
-                    Image(systemName: "plus")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Add Photo or Video")
-                .accessibilityIdentifier("whatsapp.composer.attach")
-                VStack(alignment: .leading, spacing: 0) {
-                    if let quote = replyQuote {
-                        MobileWhatsAppReplyBar(
-                            title: "Replying to \(quote.author)",
-                            excerpt: quote.excerpt,
-                            onCancel: { replyQuote = nil }
-                        )
-                    } else if let privateReply {
-                        MobileWhatsAppReplyBar(
-                            title: privateReply.groupName.isEmpty
-                                ? "Replying privately to \(privateReply.senderName)"
-                                : "Replying privately · \(privateReply.groupName)",
-                            excerpt: privateReply.excerpt,
-                            onCancel: { self.privateReply = nil }
-                        )
-                    }
-                    if let attachment {
-                        WhatsAppAttachmentChip(attachment: attachment, remove: discardAttachment)
-                    }
-                    TextField(prompt, text: Binding(get: { draft }, set: { value in
-                        let updated = WhatsAppMention.afterEditing(draft, to: value, mentions: mentions)
-                        let changed = updated != mentions
-                        mentions = updated
-                        draft = value
-                        if changed { persistComposerDraft() }
-                    }), prompt: Text(prompt).foregroundStyle(.secondary), axis: .vertical)
-                        .focused($replyFocused)
-                        .onReceive(replyRequests) { replyFocused = true }
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...5)
-                        .padding(.vertical, DS.Space.s)
-                        .frame(minHeight: 44, alignment: .center)
-                }
-                Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.title2)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Send")
-                .disabled(!canSend)
-            }
-            .background(.background, in: RoundedRectangle(cornerRadius: 22))
-            .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary).allowsHitTesting(false) }
-            .padding(.horizontal, DS.Space.l)
-            .padding(.bottom, bottomBarShell ? shellInset + DS.Space.xs : DS.Space.xs)
+            composer
         }
         .modifier(MobileWhatsAppPhotos())
+        .photosPicker(isPresented: $showsPhotoPicker, selection: $picked, matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
+        .fileImporter(isPresented: $showsDocumentPicker, allowedContentTypes: [.item]) { result in
+            attachDocument(result)
+        }
+        .onChange(of: draft) { _, text in
+            account.noteDraftChanged(owner: owner, chat: chat, text: text)
+        }
         .onChange(of: picked) { _, item in
             guard let item else { return }
             attach(item)
@@ -2128,13 +2068,6 @@ struct MobileWhatsAppReader: View {
             MobileWhatsAppForwardSheet(account: account, message: target) { destination in
                 onReading?()
                 try await account.forward(target, to: destination)
-            }
-        }
-        .sheet(item: $editTarget) { target in
-            MobileWhatsAppEditSheet(initialText: editText) { updated in
-                onReading?()
-                try await account.edit(target, text: updated)
-                checkRevision += 1
             }
         }
         .confirmationDialog(
@@ -2177,6 +2110,384 @@ struct MobileWhatsAppReader: View {
                 await refreshHistoryPage(&reader)
                 let interval = account.isUsingMacHub ? 8 : 3
                 do { try await Task.sleep(for: .seconds(interval), tolerance: .milliseconds(300)) } catch { return }
+            }
+        }
+    }
+
+    private func pendingVisualBubble(_ pending: WhatsAppPendingMessage) -> some View {
+        let caption = pending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : pending.text
+        let frameless = caption == nil && pending.quote == nil
+        let shape = visualBubbleShape(frameless: frameless, fromMe: true, starts: true, ends: true)
+        let delivery: WhatsAppDeliveryVisual = pending.status == .sending ? .sending : pending.status == .sent ? .sent : .none
+        let meta = WhatsAppBubbleMeta(timestamp: pending.createdAt, edited: false, delivery: delivery, receiptSpoken: nil,
+                                      fromMe: true, overMedia: frameless, showsSendingProgress: true)
+        return VStack(alignment: .leading, spacing: 0) {
+            if let quote = pending.quote {
+                WhatsAppQuoteCard(author: quote.author, excerpt: quote.excerpt, fromMe: true, accentKey: quote.author ?? "")
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+            }
+            WhatsAppPendingMedia(file: pending.attachmentPath.flatMap(account.stagedMedia.current),
+                                 isVideo: pending.isVideo, preview: mediaPreviewBinding, width: visualMediaWidth)
+            if !frameless {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let caption { Text(caption).textSelection(.enabled) }
+                    trailingMeta(meta)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+            }
+        }
+        .frame(width: visualMediaWidth)
+        .foregroundStyle(WhatsAppTheme.outgoingPrimaryInk(colorScheme))
+        .background(frameless ? .clear : WhatsAppTheme.outgoingFill(colorScheme), in: shape)
+        .clipShape(shape)
+        .overlay(alignment: .bottomTrailing) {
+            if frameless { meta.padding(5).allowsHitTesting(false) }
+        }
+        .overlay {
+            if frameless { shape.strokeBorder(.primary.opacity(0.15), lineWidth: 0.5).allowsHitTesting(false) }
+        }
+    }
+
+    private func pendingRow<Content: View, Action: View>(
+        drawBubble: Bool = true,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder action: () -> Action
+    ) -> some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            Spacer(minLength: 0)
+            action()
+            MobileWhatsAppBubbleMeasure(width: bubbleWidth) {
+                VStack(alignment: .leading, spacing: 4, content: content)
+                    .padding(.horizontal, drawBubble ? 10 : 0)
+                    .padding(.vertical, drawBubble ? 7 : 0)
+                    .foregroundStyle(WhatsAppTheme.outgoingPrimaryInk(colorScheme))
+                    .background(drawBubble ? WhatsAppTheme.outgoingFill(colorScheme) : .clear,
+                                in: visualBubbleShape(frameless: false, fromMe: true, starts: true, ends: true))
+            }
+        }
+        .padding(.top, 10)
+    }
+
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 4) {
+            Menu {
+                Button { showsPhotoPicker = true } label: { Label("Photos & Videos", systemImage: "photo.on.rectangle") }
+                Button { showsDocumentPicker = true } label: { Label("Document", systemImage: "doc") }
+            } label: {
+                Image(systemName: "plus").font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 36, height: 36)
+                    .background(WhatsAppTheme.composerSurface(colorScheme), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .tint(.primary)
+            .disabled(editTarget != nil)
+            .accessibilityLabel("Add attachment")
+            .accessibilityIdentifier("whatsapp.composer.attach")
+            VStack(alignment: .leading, spacing: 0) {
+                if let editTarget {
+                    MobileWhatsAppReplyBar(title: "Editing message", excerpt: editTarget.Text, onCancel: cancelComposerContext)
+                } else if let quote = replyQuote {
+                    MobileWhatsAppReplyBar(title: "Replying to \(quote.author)", excerpt: quote.excerpt, onCancel: cancelComposerContext)
+                } else if let privateReply {
+                    MobileWhatsAppReplyBar(title: "Replying privately to \(privateReply.senderName)", excerpt: privateReply.excerpt, onCancel: cancelComposerContext)
+                }
+                if editTarget == nil, let attachment {
+                    WhatsAppAttachmentChip(attachment: attachment, remove: discardAttachment)
+                }
+                HStack(spacing: 2) {
+                    TextField("Message", text: composerText, prompt: Text("Message").foregroundStyle(DS.Palette.quietText), axis: .vertical)
+                        .focused($replyFocused)
+                        .onReceive(replyRequests) { replyFocused = true }
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...5)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 44, alignment: .center)
+                        .onKeyPress(.escape) {
+                            guard editTarget != nil || replyQuote != nil || privateReply != nil else { return .ignored }
+                            cancelComposerContext()
+                            return .handled
+                        }
+                    Button(action: submitComposer) {
+                        Image(systemName: editTarget == nil ? "arrow.up" : "checkmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .background(WhatsAppTheme.sendButtonFill(colorScheme), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .accessibilityLabel(editTarget == nil ? "Send" : "Save edit")
+                    .disabled(!canSubmitComposer)
+                    .opacity(canSubmitComposer ? 1 : 0.48)
+                }
+            }
+            .padding(.leading, 12)
+            .background(WhatsAppTheme.composerSurface(colorScheme), in: RoundedRectangle(cornerRadius: 22))
+            .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(WhatsAppTheme.composerBorder(colorScheme), lineWidth: 0.5).allowsHitTesting(false) }
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: 740)
+        .padding(.bottom, bottomBarShell ? shellInset + DS.Space.xs : DS.Space.xs)
+    }
+
+    private var composerText: Binding<String> {
+        if editTarget != nil { return $editText }
+        return Binding(get: { draft }, set: { value in
+            let updated = WhatsAppMention.afterEditing(draft, to: value, mentions: mentions)
+            let changed = updated != mentions
+            mentions = updated
+            draft = value
+            if changed { persistComposerDraft() }
+        })
+    }
+
+    private var canSubmitComposer: Bool {
+        if editTarget == nil { return canSend }
+        return !savingEdit && !editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func cancelComposerContext() {
+        editTarget = nil
+        editText = ""
+        replyQuote = nil
+        privateReply = nil
+    }
+
+    private func submitComposer() {
+        guard let target = editTarget else { send(); return }
+        guard canSubmitComposer else { return }
+        let text = editText.trimmingCharacters(in: .whitespacesAndNewlines)
+        savingEdit = true
+        onReading?()
+        Task {
+            defer { savingEdit = false }
+            do {
+                try await account.edit(target, text: text)
+                if editTarget?.id == target.id && editText.trimmingCharacters(in: .whitespacesAndNewlines) == text {
+                    cancelComposerContext()
+                }
+                checkRevision += 1
+                dismissComposerError()
+            } catch {
+                errors.setComposer(error.localizedDescription)
+            }
+        }
+    }
+
+    private func attachDocument(_ result: Result<URL, Error>) {
+        let staging = account.stagedMedia
+        Task {
+            do {
+                let source = try result.get()
+                let file = try await Task.detached(priority: .userInitiated) {
+                    try WhatsAppMediaPreparation.document(source, staging: staging)
+                }.value
+                discardAttachment()
+                attachment = WhatsAppComposerAttachment(isVideo: false, file: file, thumbnail: nil)
+                persistComposerDraft()
+                dismissComposerError()
+            } catch {
+                errors.setComposer(error.localizedDescription)
+            }
+        }
+    }
+
+    private func loadEarlier() {
+        guard hasEarlier, let first = items.first?.id else { return }
+        hold.keepAtTop(first)
+        limit += 75
+    }
+
+    private var bubbleWidth: CGFloat { min(readerWidth * 0.76, 480) }
+
+    private func messageRow(_ item: WhatsAppInbox.ChatItem, starts: Bool, ends: Bool, shownReactions: [String: [String: String]], proxy: ScrollViewProxy) -> some View {
+        let message = item.message
+        let sender = account.names.key(message.SenderJID)
+        let name = senderName(for: message)
+        let group = chat.kind == "group" && !message.FromMe
+        let reference = EntityReference.whatsAppParticipant(sender, name: name)
+            ?? EntityReference(endpoint: .whatsApp(sender), name: name, context: "WhatsApp", allowsMatching: false)
+        let plain = message.BananaPoll == nil && message.BananaLocation == nil && item.photos.isEmpty
+            && quotes[message.id] == nil && !message.isPhoto && !message.isSticker && !message.canOpenAttachment
+            && (message.mentions ?? []).isEmpty && !MobileWhatsAppBody.containsLink(message.body)
+        return HStack(alignment: .bottom, spacing: 4) {
+            if message.FromMe { Spacer(minLength: 0) }
+            if group {
+                if ends {
+                    EntityNameButton(reference: reference) {
+                        MobileWhatsAppPortrait(jid: sender, size: 28) {
+                            Monogram(initial: MailFace.initial(name: name, address: sender), hue: MailFace.hue(sender), size: 28)
+                        }
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(name)
+                    .accessibilityIdentifier("whatsapp.sender." + message.id)
+                } else {
+                    Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
+                }
+            }
+            VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 2) {
+                if group && starts {
+                    Text(name).font(.caption.weight(.semibold))
+                        .foregroundStyle(WhatsAppTheme.senderColor(for: sender, scheme: colorScheme))
+                        .padding(.leading, 4)
+                }
+                messageBubble(item, starts: starts, ends: ends, proxy: proxy)
+                    .modifier(MobileWhatsAppReactions(
+                        message: message,
+                        reactions: mergedReactions(for: item, shown: shownReactions),
+                        pending: account.pendingReaction(to: message.id, in: chat.id),
+                        readsAsOne: plain,
+                        name: { account.names.person($0, suggested: "") },
+                        react: { if account.enqueueReaction($0, to: message) != nil { onReading?() } },
+                        retry: { account.retryReaction(id: $0.id) },
+                        dismiss: { account.dismissReaction(id: $0.id) },
+                        onReply: message.canInteract ? { beginReply(to: message) } : nil,
+                        onReplyPrivately: privateReplyAction(for: message),
+                        onForward: canForward(message) ? { forwardTarget = message } : nil,
+                        onEdit: canEdit(message) ? { editTarget = message; editText = message.Text; replyFocused = true } : nil,
+                        onDeleteForEveryone: canDeleteForEveryone(message) ? { deleteTarget = message } : nil
+                    ))
+            }
+            if !message.FromMe { Spacer(minLength: 0) }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func messageBubble(_ item: WhatsAppInbox.ChatItem, starts: Bool, ends: Bool, proxy: ScrollViewProxy) -> some View {
+        let message = item.message
+        let quote = quotes[message.id]
+        let caption = ([message] + item.photos).compactMap(\.MediaCaption)
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let visual = !message.Revoked && (!item.photos.isEmpty || message.isPhoto || message.isSticker || ["video", "gif"].contains(message.MediaType))
+        let frameless = visual && caption == nil && quote == nil && message.IsForwarded != true
+        let shape = visualBubbleShape(frameless: frameless, fromMe: message.FromMe, starts: starts, ends: ends)
+        let meta = WhatsAppBubbleMeta(timestamp: message.Timestamp, edited: message.Edited == true,
+                                      delivery: WhatsAppDeliveryVisual(message: message), receiptSpoken: message.receiptLabel,
+                                      fromMe: message.FromMe, overMedia: frameless)
+        return VStack(alignment: .leading, spacing: 0) {
+            if visual && (frameless || (quote == nil && message.IsForwarded != true)) {
+                visualMedia(item)
+            }
+            if !frameless {
+                VStack(alignment: .leading, spacing: 3) {
+                    if message.IsForwarded == true {
+                        Label("Forwarded", systemImage: "arrowshape.turn.up.right")
+                            .font(.caption.italic()).foregroundStyle(DS.Palette.quietText)
+                    }
+                    if let quote {
+                        let card = WhatsAppQuoteCard(author: quote.author, excerpt: quote.excerpt,
+                                                    fromMe: message.FromMe, accentKey: message.quoted_sender_jid ?? quote.author ?? "")
+                        if quote.messageID.isEmpty {
+                            card
+                        } else {
+                            Button { jumpToQuoted(quote.messageID, proxy: proxy) } label: { card }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("Jump to quoted message")
+                        }
+                    }
+                    if visual {
+                        if quote != nil || message.IsForwarded == true { visualMedia(item) }
+                        if let caption { MobileWhatsAppBody(message: message, text: caption) }
+                        trailingMeta(meta)
+                    } else if message.Revoked {
+                        WhatsAppDeletedMessageLabel(fromMe: message.FromMe)
+                        trailingMeta(meta)
+                    } else if let poll = message.BananaPoll {
+                        pollContent(poll, message: message)
+                        trailingMeta(meta)
+                    } else if let location = message.BananaLocation, let url = location.mapsURL {
+                        Link(destination: url) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label(location.name.isEmpty ? "Open in Maps" : location.name, systemImage: "mappin.and.ellipse")
+                                if !location.address.isEmpty { Text(location.address).font(.caption) }
+                                if location.live { Label("Live location", systemImage: "location.fill").font(.caption) }
+                            }
+                            .frame(minHeight: 44)
+                        }
+                        trailingMeta(meta)
+                    } else if message.canOpenAttachment {
+                        MobileWhatsAppMedia(row: message, preview: mediaPreviewBinding, width: bubbleWidth - 20)
+                        if let caption { Text(caption) }
+                        trailingMeta(meta)
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .lastTextBaseline, spacing: 8) {
+                                MobileWhatsAppBody(message: message).fixedSize(horizontal: true, vertical: false)
+                                meta
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                MobileWhatsAppBody(message: message)
+                                trailingMeta(meta)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+            }
+        }
+        .foregroundStyle(message.FromMe ? WhatsAppTheme.outgoingPrimaryInk(colorScheme) : .primary)
+        .background(frameless ? .clear : message.FromMe ? WhatsAppTheme.outgoingFill(colorScheme) : WhatsAppTheme.incomingFill(colorScheme), in: shape)
+        .clipShape(shape)
+        .overlay(alignment: .bottomTrailing) {
+            if frameless { meta.padding(5).allowsHitTesting(false) }
+        }
+        .overlay {
+            if highlightedID == item.id {
+                shape.strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+            } else if frameless && !message.isSticker {
+                shape.strokeBorder(.primary.opacity(0.15), lineWidth: 0.5).allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: bubbleWidth, alignment: message.FromMe ? .trailing : .leading)
+    }
+
+    private func visualBubbleShape(frameless: Bool, fromMe: Bool, starts: Bool, ends: Bool) -> UnevenRoundedRectangle {
+        if frameless {
+            return UnevenRoundedRectangle(cornerRadii: .init(topLeading: 14, bottomLeading: 14, bottomTrailing: 14, topTrailing: 14), style: .continuous)
+        }
+        return WhatsAppTheme.bubbleShape(fromMe: fromMe, startsRun: starts, endsRun: ends, outerRadius: 14)
+    }
+
+    private var visualMediaWidth: CGFloat { min(bubbleWidth, 340) }
+
+    private func trailingMeta(_ meta: WhatsAppBubbleMeta) -> some View {
+        meta.frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    @ViewBuilder private func visualMedia(_ item: WhatsAppInbox.ChatItem) -> some View {
+        if !item.photos.isEmpty {
+            MobileWhatsAppAlbumGrid(photos: item.photos, width: min(bubbleWidth, 360)) { index, url in
+                openAlbumGallery(item.photos, initialIndex: index, loadedURL: url)
+            }
+        } else {
+            MobileWhatsAppMedia(row: item.message, preview: mediaPreviewBinding, width: visualMediaWidth)
+        }
+    }
+
+    private func pollContent(_ poll: WhatsAppPoll, message: WhatsAppText) -> some View {
+        MobileWhatsAppPoll(poll: poll, names: account.names) { option in
+            var votes = poll.selection(names: account.names)
+            if votes.contains(option) { votes.remove(option) }
+            else if poll.limit == 1 { votes = [option] }
+            else if poll.limit == 0 || votes.count < poll.limit { votes.insert(option) }
+            onReading?()
+            let selected = poll.options.filter(votes.contains)
+            Task {
+                do {
+                    try await account.vote(selected, on: message)
+                } catch {
+                    errors.setComposer(error.localizedDescription)
+                    retryComposerAction = .vote(message, selected)
+                }
             }
         }
     }
@@ -2279,8 +2590,10 @@ struct MobileWhatsAppReader: View {
     private func follow(_ proxy: ScrollViewProxy) {
         switch hold.target {
         case .latest: proxy.scrollTo(Self.end, anchor: .bottom)
-        case .unread:
-            if unreadFits == false {
+        case let .unread(item):
+            if unreadFits == nil {
+                proxy.scrollTo(item, anchor: UnitPoint(x: 0.5, y: WhatsAppInbox.UnreadBand.contextAbove))
+            } else if unreadFits == false {
                 proxy.scrollTo(WhatsAppInbox.UnreadBand.identifier, anchor: UnitPoint(x: 0.5, y: WhatsAppInbox.UnreadBand.contextAbove))
             } else {
                 proxy.scrollTo(Self.end, anchor: .bottom)
@@ -2611,16 +2924,128 @@ struct MobileWhatsAppReader: View {
     }
 }
 
+private struct MobileWhatsAppBubbleMeasure: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let proposedWidth = min(width, proposal.width ?? width)
+        return subviews.first?.sizeThatFits(.init(width: proposedWidth, height: nil)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+private struct MobileWhatsAppPendingAction: View {
+    let title: String
+    let actionTitle: String
+    let retry: (() -> Void)?
+    let delete: () -> Void
+    var failed = true
+    @State private var showsActions = false
+
+    var body: some View {
+        Button { showsActions = true } label: {
+            Image(systemName: failed ? "exclamationmark.circle.fill" : "ellipsis.circle")
+                .font(.title3)
+                .foregroundStyle(failed ? DS.Palette.danger : DS.Palette.quietText)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(failed ? "Message delivery options" : "Queued message options")
+        .confirmationDialog(title, isPresented: $showsActions, titleVisibility: .visible) {
+            if let retry { Button(actionTitle, action: retry) }
+            Button("Delete Message", role: .destructive, action: delete)
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+private struct MobileWhatsAppPoll: View {
+    let poll: WhatsAppPoll
+    let names: WhatsAppNames
+    let vote: (String) -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showsVotes = false
+
+    var body: some View {
+        let selected = poll.selection(names: names)
+        let counts = poll.options.map(poll.count(for:))
+        let total = Double(max(1, counts.reduce(0, +)))
+        VStack(alignment: .leading, spacing: 3) {
+            Text(poll.question).font(.headline)
+            Text(poll.limit == 1 ? "Select one" : "Select one or more")
+                .font(.caption).foregroundStyle(DS.Palette.quietText)
+            ForEach(Array(poll.options.enumerated()), id: \.offset) { index, option in
+                let count = counts[index]
+                Button { vote(option) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: selected.contains(option) ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(WhatsAppTheme.sendButtonFill(colorScheme))
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(option)
+                                Spacer(minLength: 8)
+                                Text(count, format: .number).monospacedDigit().foregroundStyle(DS.Palette.quietText)
+                            }
+                            ProgressView(value: Double(count), total: total)
+                                .tint(WhatsAppTheme.sendButtonFill(colorScheme))
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected.contains(option) ? .isSelected : [])
+                .disabled(poll.limit > 1 && selected.count >= poll.limit && !selected.contains(option))
+            }
+            if !poll.ballots.isEmpty {
+                Divider()
+                Button("View votes") { showsVotes = true }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+        }
+        .frame(width: 220)
+        .sheet(isPresented: $showsVotes) {
+            NavigationStack {
+                List {
+                    ForEach(poll.options, id: \.self) { option in
+                        Section(option) {
+                            ForEach(poll.ballots.keys.filter { poll.ballots[$0]?.contains(option) == true }.sorted(), id: \.self) { jid in
+                                Text(names.person(jid, suggested: ""))
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Poll votes")
+                .toolbar { Button("Done") { showsVotes = false } }
+            }
+        }
+    }
+}
+
 private struct MobileWhatsAppBody: View {
     let message: WhatsAppText
+    var text: String? = nil
     @Environment(\.openEntityCard) private var openEntityCard
     @Environment(\.whatsAppChatOnScreen) private var chatOnScreen
     @State private var formatted: AttributedString?
     @State private var contact: WhatsAppMention?
+    static func containsLink(_ text: String) -> Bool {
+        (text.contains(".") || text.contains("://"))
+            && MacWhatsAppText.formatted(text, mentions: []).runs.contains { $0.link != nil }
+    }
+
     var body: some View {
-        Text(formatted ?? AttributedString(message.body))
-            .task(id: message) {
-                let value = await Task.detached { MacWhatsAppText.formatted(message.body, mentions: message.mentions ?? []) }.value
+        Text(formatted ?? AttributedString(text ?? message.body))
+            .task(id: text ?? message.body) {
+                let body = text ?? message.body
+                let value = await Task.detached { MacWhatsAppText.formatted(body, mentions: message.mentions ?? []) }.value
                 if !Task.isCancelled { formatted = value }
             }
             .environment(\.openURL, OpenURLAction { url in
@@ -2646,6 +3071,7 @@ private struct MobileWhatsAppBody: View {
 private struct MobileWhatsAppMedia: View {
     let row: WhatsAppText
     @Binding var preview: URL?
+    let width: CGFloat
     @State private var thumbnail: UIImage?
     @State private var file: URL?
     @State private var loading = false
@@ -2654,59 +3080,91 @@ private struct MobileWhatsAppMedia: View {
 
     private var label: WhatsAppText.MediaDisplay { row.mediaDisplay }
     private var showsPlayBadge: Bool { row.MediaType == "video" || row.MediaType == "gif" }
+    private var visual: Bool { row.isPhoto || showsPlayBadge }
+    private var spokenLabel: String {
+        if failed { return "Retry " + label.title }
+        guard visual, thumbnail != nil else { return label.title }
+        return row.isPhoto ? "Photo" : row.MediaType == "gif" ? "GIF" : "Video"
+    }
 
     var body: some View {
-        Button {
-            guard !loading else { return }
-            if let file {
-                preview = file
+        Group {
+            if row.isSticker, let file {
+                MobileWhatsAppSticker(file: file, thumbnail: thumbnail)
+                    .frame(width: 144, height: 144)
+                    .accessibilityLabel("Sticker")
+            } else if row.MediaType == "audio", let file {
+                MobileWhatsAppVoiceNote(url: file)
             } else {
-                Task { await load(open: true, recover: attempt > 0) }
-            }
-        } label: {
-            if let thumbnail {
-                Image(uiImage: thumbnail)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 240, maxHeight: 240)
-                    .overlay {
-                        if showsPlayBadge {
-                            Image(systemName: "play.circle.fill")
-                                .font(.system(size: 40))
-                                .foregroundStyle(.white, .black.opacity(0.55))
-                                .accessibilityHidden(true)
-                        }
-                    }
-            } else if loading && (row.isPhoto || row.isSticker) {
-                ProgressView()
-                    .frame(width: 140, height: 100)
-                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            } else {
-                HStack(spacing: DS.Space.xs) {
-                    if loading {
-                        ProgressView().controlSize(.small)
+                Button {
+                    if let file, !row.isSticker, row.MediaType != "audio" { preview = file }
+                    else { Task { await load(open: true, recover: attempt > 0) } }
+                } label: {
+                    if visual || row.isSticker {
+                        visualLabel
                     } else {
-                        Image(systemName: failed ? "arrow.clockwise" : label.symbol)
+                        documentLabel
                     }
-                    Text(failed ? "Retry \(label.title.lowercased())" : label.title)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
                 }
-                .font(.subheadline)
+                .buttonStyle(.plain)
+                .disabled(loading)
+                .accessibilityLabel(spokenLabel)
             }
         }
-        .disabled(loading)
         .task(id: row.id) {
-            if row.isPhoto || row.isSticker {
+            if visual || row.isSticker || row.MediaType == "audio" {
                 await load(open: false, recover: false)
-            } else if showsPlayBadge, let local = row.BananaMediaFile {
-                let url = URL(filePath: local)
-                if FileManager.default.fileExists(atPath: local) {
-                    file = url
-                    thumbnail = await WhatsAppMediaPreparation.thumbnail(of: url, video: true)
+            }
+        }
+    }
+
+    private var visualLabel: some View {
+        let size = row.isSticker ? 144 : width
+        return Color.clear
+            .frame(width: size, height: row.isSticker ? size : size * 0.75)
+            .overlay {
+                if let thumbnail {
+                    Image(uiImage: thumbnail).resizable().scaledToFill()
+                } else {
+                    ZStack {
+                        if !row.isSticker { Rectangle().fill(.quaternary) }
+                        if loading { ProgressView() }
+                        else { Image(systemName: failed ? "arrow.clockwise" : label.symbol) }
+                    }
+                }
+            }
+            .clipped()
+            .overlay {
+                if showsPlayBadge && thumbnail != nil {
+                    Image(systemName: "play.circle.fill").font(.system(size: 44))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.55))
+                }
+            }
+            .contentShape(Rectangle())
+    }
+
+    private var documentLabel: some View {
+        HStack(spacing: 8) {
+            Group {
+                if loading { ProgressView().controlSize(.small) }
+                else { Image(systemName: failed ? "arrow.clockwise" : label.symbol) }
+            }
+            .frame(width: 36, height: 36)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(failed ? "Retry " + label.title : label.title).lineLimit(2)
+                let ext = (label.title as NSString).pathExtension
+                if !ext.isEmpty {
+                    Text(ext.uppercased()).font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(.quaternary, in: Capsule())
                 }
             }
         }
+        .font(.subheadline)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     private func load(open: Bool, recover: Bool) async {
@@ -2734,7 +3192,7 @@ private struct MobileWhatsAppMedia: View {
                 thumbnail = await WhatsAppMediaPreparation.thumbnail(of: url, video: true)
             }
             file = url
-            if open { preview = url }
+            if open && !row.isSticker && row.MediaType != "audio" { preview = url }
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled else { return }
@@ -2745,35 +3203,39 @@ private struct MobileWhatsAppMedia: View {
 
 private struct MobileWhatsAppAlbumGrid: View {
     let photos: [WhatsAppText]
+    let width: CGFloat
     let onOpen: (Int, URL) -> Void
 
-    private var visibleCount: Int { min(photos.count, 4) }
-    private var overflowCount: Int { max(0, photos.count - 4) }
-
     var body: some View {
-        let columns = [
-            GridItem(.flexible(), spacing: 3),
-            GridItem(.flexible(), spacing: 3),
-        ]
-        LazyVGrid(columns: columns, spacing: 3) {
-            ForEach(Array(photos.prefix(visibleCount).enumerated()), id: \.element.id) { index, photo in
-                MobileWhatsAppAlbumTile(
-                    row: photo,
-                    overflowCount: index == visibleCount - 1 ? overflowCount : 0
-                ) { url in
-                    onOpen(index, url)
-                }
+        let half = (width - 2) / 2
+        VStack(spacing: 2) {
+            switch photos.count {
+            case 0: EmptyView()
+            case 1: tile(0, width: width, height: width * 0.75)
+            case 2: HStack(spacing: 2) { tile(0, width: half, height: half); tile(1, width: half, height: half) }
+            case 3:
+                tile(0, width: width, height: width * 0.47)
+                HStack(spacing: 2) { tile(1, width: half, height: half); tile(2, width: half, height: half) }
+            default:
+                HStack(spacing: 2) { tile(0, width: half, height: half); tile(1, width: half, height: half) }
+                HStack(spacing: 2) { tile(2, width: half, height: half); tile(3, width: half, height: half) }
             }
         }
-        .frame(width: 244)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("whatsapp.album.grid")
     }
+
+    private func tile(_ index: Int, width: CGFloat, height: CGFloat) -> some View {
+        MobileWhatsAppAlbumTile(row: photos[index], overflowCount: index == 3 ? max(0, photos.count - 4) : 0,
+                                width: width, height: height) { onOpen(index, $0) }
+    }
 }
 
-private struct MobileWhatsAppAlbumTile: View {
+struct MobileWhatsAppAlbumTile: View {
     let row: WhatsAppText
     let overflowCount: Int
+    let width: CGFloat
+    let height: CGFloat
     let onOpen: (URL) -> Void
     @State private var thumbnail: UIImage?
     @State private var file: URL?
@@ -2790,37 +3252,40 @@ private struct MobileWhatsAppAlbumTile: View {
                 Task { await load(open: true, recover: attempt > 0) }
             }
         } label: {
-            ZStack {
-                if let thumbnail {
-                    Image(uiImage: thumbnail)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Color.secondary.opacity(0.12)
-                    if loading {
-                        ProgressView().controlSize(.small)
-                    } else if failed {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+            Color.clear.frame(width: width, height: height).overlay {
+                ZStack {
+                    if let thumbnail {
+                        Image(uiImage: thumbnail)
+                            .resizable()
+                            .scaledToFill()
                     } else {
-                        Image(systemName: "photo")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        Color.secondary.opacity(0.12)
+                        if loading {
+                            ProgressView().controlSize(.small)
+                        } else if failed {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Image(systemName: "photo")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if overflowCount > 0 {
+                        Color.black.opacity(0.45)
+                        Text("+\(overflowCount)")
+                            .font(.title3.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .environment(\.colorScheme, .dark)
                     }
                 }
-                if overflowCount > 0 {
-                    Color.black.opacity(0.45)
-                    Text("+\(overflowCount)")
-                        .font(.title3.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                }
             }
-            .frame(width: 120, height: 120)
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(loading)
@@ -2886,8 +3351,7 @@ private struct MobileWhatsAppReplyBar: View {
             }
             Spacer(minLength: DS.Space.xs)
             Button(action: onCancel) {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
+                PaletteDismissIcon(size: 17)
                     .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
                     .contentShape(Rectangle())
             }
@@ -2977,70 +3441,6 @@ private struct MobileWhatsAppForwardSheet: View {
     }
 }
 
-private struct MobileWhatsAppEditSheet: View {
-    @State var text: String
-    let initialText: String
-    let onSave: (String) async throws -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var saving = false
-    @State private var error: String?
-
-    init(initialText: String, onSave: @escaping (String) async throws -> Void) {
-        self.initialText = initialText
-        _text = State(initialValue: initialText)
-        self.onSave = onSave
-    }
-
-    private var canSave: Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !saving && !trimmed.isEmpty && trimmed != initialText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Message", text: $text, axis: .vertical)
-                        .lineLimit(2...8)
-                }
-                if let error {
-                    Section {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                    }
-                }
-            }
-            .navigationTitle("Edit Message")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: saveEdit)
-                        .sheetConfirm()
-                        .disabled(!canSave)
-                }
-            }
-        }
-        .presentationDetents([.medium])
-    }
-
-    private func saveEdit() {
-        let updated = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSave else { return }
-        saving = true
-        error = nil
-        Task {
-            defer { saving = false }
-            do {
-                try await onSave(updated)
-                dismiss()
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-}
 
 extension MobileWhatsApp: MessagesChatFeed {
     var isLinked: Bool { isAccessAllowed && (status.Linked || !(ownerAccount ?? "").isEmpty) }
@@ -3067,16 +3467,35 @@ extension MobileWhatsApp: MessagesChatFeed {
     var chatSummaries: [MessagesChatSummary] {
         guard isAccessAllowed else { return [] }
         let current = activeInbox
-        return current.chats.map { readChanges.applying(to: current.summary(for: $0, pending: pendingMessages(in: $0.jid)), account: ownerAccount) }
+        return current.chats.map { summaryWithDraft($0, inbox: current) }
     }
 
     var unreadChatSummaries: [MessagesChatSummary]? {
         guard isAccessAllowed, !isUsingMacHub else { return nil }
         let current = activeInbox
-        return current.unreadChats?.map { readChanges.applying(to: current.summary(for: $0, pending: pendingMessages(in: $0.jid)), account: ownerAccount) }
+        return current.unreadChats?.map { summaryWithDraft($0, inbox: current) }
     }
 
-    var draftChatSummaries: [MessagesChatSummary] { [] }
+    private func summaryWithDraft(_ chat: WhatsAppChat, inbox: Inbox) -> MessagesChatSummary {
+        let owner = ownerAccount
+        var summary = readChanges.applying(to: inbox.summary(for: chat, pending: pendingMessages(in: chat.jid)), account: owner)
+        summary.draftPreview = owner.flatMap { draftPreview(owner: $0, chat: chat.id) }
+        return summary
+    }
+
+    var draftChatSummaries: [MessagesChatSummary] {
+        guard isAccessAllowed, let owner = ownerAccount else { return [] }
+        let current = activeInbox
+        var candidates = draftIndex(owner: owner)
+        for chat in current.chats { candidates[chat.id] = chat }
+        return candidates.values.compactMap { chat in
+            guard let preview = draftPreview(owner: owner, chat: chat.id) else { return nil }
+            let summary = current.summary(for: chat, pending: [])
+            return MessagesChatSummary(jid: summary.jid, title: summary.title, preview: summary.preview, lastDate: summary.lastDate,
+                                       isUnread: false, isArchived: summary.isArchived, isGroup: summary.isGroup, isDraft: true,
+                                       draftPreview: preview)
+        }
+    }
 
     var chatsChanged: AnyPublisher<Void, Never> {
         chatsSubject.eraseToAnyPublisher()

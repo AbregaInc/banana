@@ -36,17 +36,22 @@ struct MacWhatsAppSticker: View {
     var body: some View {
         ZStack {
             if let image {
-                Image(image, scale: 2, label: Text("Sticker")).resizable().scaledToFit()
+                Image(image, scale: 2, label: Text("Sticker"))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 128)
+                    .frame(maxHeight: 144)
             } else if failed {
-                VStack {
-                    Text("Sticker unavailable").foregroundStyle(.secondary)
-                    Button("Retry") { attempt += 1 }
+                VStack(spacing: 4) {
+                    Text("Sticker unavailable").font(.caption).foregroundStyle(DS.Palette.quietText)
+                    Button("Retry") { attempt += 1 }.buttonStyle(.bordered).controlSize(.small)
                 }
+                .frame(width: 120, height: 96)
             } else {
                 ProgressView("Loading sticker…").controlSize(.small)
+                    .frame(width: 120, height: 96)
             }
         }
-        .frame(width: 144, height: 144)
         .task(id: "\(attempt)-\(reduceMotion)") {
             failed = false
             do {
@@ -77,6 +82,8 @@ struct MacWhatsAppPhoto: View {
     @Environment(\.openWhatsAppAlbum) private var album
     let load: (Bool) async throws -> URL
     var tile = false
+    var squareSide: CGFloat? = nil
+    private var cornerRadius: CGFloat { squareSide != nil ? 10 : tile ? 8 : 14 }
     @State private var file: URL?
     @State private var preview: URL?
     @State private var image: CGImage?
@@ -103,9 +110,10 @@ struct MacWhatsAppPhoto: View {
                 } label: {
                     if !tile {
                         let ratio = CGFloat(image.width) / CGFloat(image.height)
+                        let width = min(280, 240 * ratio)
                         Image(image, scale: 2, label: Text("Photo")).renderingMode(.original).resizable()
                             .aspectRatio(ratio, contentMode: .fit)
-                            .frame(maxWidth: min(280, 240 * ratio), alignment: .leading)
+                            .frame(idealWidth: width, maxWidth: width, alignment: .leading)
                     } else {
                         GeometryReader { bounds in
                             Image(image, scale: 2, label: Text("Photo")).resizable()
@@ -115,17 +123,42 @@ struct MacWhatsAppPhoto: View {
                     }
                 }.buttonStyle(.plain).accessibilityLabel("Open photo")
             } else if failed {
-                VStack {
-                    Text("Photo unavailable").foregroundStyle(.secondary)
-                    Button("Retry") { attempt += 1 }
+                if squareSide != nil {
+                    Button { attempt += 1 } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Retry loading photo")
+                } else {
+                    VStack {
+                        Text("Photo unavailable").foregroundStyle(.secondary)
+                        Button("Retry") { attempt += 1 }
+                    }
                 }
             } else {
-                ProgressView("Loading photo…").controlSize(.small)
+                if squareSide != nil {
+                    ProgressView().controlSize(.small).accessibilityLabel("Loading photo")
+                } else {
+                    ProgressView("Loading photo…").controlSize(.small)
+                }
             }
         }
-        .frame(maxWidth: tile ? 280 : nil).frame(height: tile ? 126 : image == nil && !failed ? 176 : nil)
+        .frame(idealWidth: tile ? squareSide ?? 160 : nil, maxWidth: tile ? squareSide ?? 280 : nil)
+        .frame(width: squareSide, height: squareSide ?? (tile ? 126 : image == nil && !failed ? 176 : nil))
+        .background {
+            if squareSide != nil { Rectangle().fill(.quaternary) }
+        }
         .quickLookPreview($preview)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay {
+            if image != nil {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
+        }
         .task(id: attempt) {
             failed = false
             do {

@@ -20,6 +20,8 @@ struct MessagesChatSummary: Equatable, Sendable {
     let isArchived: Bool
     let isGroup: Bool
     let isDraft: Bool
+    var unreadCount: Int? = nil
+    var draftPreview: String? = nil
 }
 
 @MainActor
@@ -1418,7 +1420,7 @@ final class MessagesCompositeSource: MailSource {
         guard isWhatsAppEnabled, effectiveAccountScope != .email, let whatsApp else { return [] }
         let owner = whatsApp.ownerAccount ?? "mobile"
         return whatsApp.draftChatSummaries.map { chat in
-            makeRow(from: chat, owner: owner, isUnread: false, reason: .draft(firstLine: chat.preview))
+            makeRow(from: chat, owner: owner, isUnread: false, reason: .draft(firstLine: chat.draftPreview ?? chat.preview))
         }
     }
 
@@ -1462,9 +1464,10 @@ final class MessagesCompositeSource: MailSource {
             hasPendingChange: false,
             fromGmailSearch: false,
             labels: [],
-            reason: reason,
+            reason: reason ?? chat.draftPreview.map { .draft(firstLine: $0) },
             isOnDevice: true,
-            actionBoundary: nil
+            actionBoundary: nil,
+            chatUnreadCount: isUnread ? chat.unreadCount : nil
         )
     }
 

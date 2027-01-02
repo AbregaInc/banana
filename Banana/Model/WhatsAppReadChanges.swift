@@ -104,7 +104,8 @@ final class WhatsAppReadChanges {
         guard let account, let read = shownRead(account: account, chat: summary.jid, lastMessage: summary.lastDate),
               read == summary.isUnread else { return summary }
         return MessagesChatSummary(jid: summary.jid, title: summary.title, preview: summary.preview, lastDate: summary.lastDate,
-                                   isUnread: !read, isArchived: summary.isArchived, isGroup: summary.isGroup, isDraft: summary.isDraft)
+                                   isUnread: !read, isArchived: summary.isArchived, isGroup: summary.isGroup, isDraft: summary.isDraft,
+                                   draftPreview: summary.draftPreview)
     }
 
     func retryWaiting() {

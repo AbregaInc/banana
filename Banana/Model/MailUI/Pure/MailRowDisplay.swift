@@ -5,6 +5,7 @@ struct MailRowDisplay: Equatable, Sendable {
     var who: String
     var face: MailFace?
     var count: Int?
+    var chatUnreadCount: Int?
     var subject: String
     var subjectIsPlaceholder: Bool
     var snippet: String
@@ -22,7 +23,7 @@ struct MailRowDisplay: Equatable, Sendable {
     var isKeptAfterRemoval: Bool
 
     func listPortrait(accessibilityText: Bool, isChat: Bool) -> MailFace? {
-        accessibilityText && !isChat ? nil : face
+        accessibilityText ? nil : face
     }
 
     var statusCount: Int {
@@ -40,7 +41,8 @@ struct MailRowDisplay: Equatable, Sendable {
         }
         self.who = who
         face = MailFace.of(row.people)
-        count = row.messageCount >= 2 ? row.messageCount : nil
+        count = !row.id.isWhatsApp && row.messageCount >= 2 ? row.messageCount : nil
+        chatUnreadCount = row.id.isWhatsApp && row.isUnread ? row.chatUnreadCount.flatMap { $0 > 1 ? $0 : nil } : nil
         let cleaned = row.id.isWhatsApp ? "" : MailToastText.cleanSubject(row.subject)
         subject = cleaned
         subjectIsPlaceholder = !row.id.isWhatsApp && cleaned == "(no subject)"

@@ -1511,3 +1511,28 @@ private func mixedUnreadRun() -> [[String: Any]] {
     #expect(items.contains(where: { $0.contains(messageID: "reply-1") }))
     #expect(!items.contains(where: { $0.contains(messageID: "missing-99") }))
 }
+
+
+@Test func inspectorUsesCanonicalParticipantsAndExcludesStickersAndDuplicatePhotos() throws {
+    var names = WhatsAppNames()
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"123@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+    let roster = WhatsAppInspectorContent.members(["456@lid", "123@s.whatsapp.net", "789@lid", "1@g.us", ""], names: names)
+    #expect(Set(roster) == [names.key("456@lid"), "789@lid"])
+
+    func media(_ id: String, type: String, file: String, kind: String = "") -> [String: Any] {
+        ["MsgID": id, "ChatJID": "1@g.us", "SenderJID": "456@lid", "SenderName": "",
+         "Text": "", "DisplayText": "", "MediaType": type, "Filename": file, "PayloadKind": kind,
+         "FromMe": false, "Revoked": false, "DeletedForMe": false]
+    }
+    let photo = media("original", type: "image", file: "original.jpg")
+    let sticker = media("sticker", type: "sticker", file: "reaction.webp")
+    let webPhoto = media("web", type: "image", file: "group.webp")
+    let duplicate = media("copy", type: "image", file: "original-hd.jpg", kind: "dualUpload:original")
+    let records = try WhatsAppInbox.records(JSONSerialization.data(withJSONObject: [
+        "success": true, "data": ["messages": [photo, duplicate, photo, sticker, webPhoto]]
+    ]))
+    #expect(records[3].isSticker)
+    #expect(!records[3].isPhoto)
+    #expect(WhatsAppInspectorContent.recentPhotos(records).map(\.id) == ["web", "original"])
+    #expect(WhatsAppInspectorContent.recentPhotos([records[1]]).map(\.id) == ["copy"])
+}

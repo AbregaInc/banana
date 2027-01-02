@@ -181,3 +181,7 @@ and [docs/design/UX-PRINCIPLES.md](docs/design/UX-PRINCIPLES.md).
   scrolled guest sections, validation/disabled states, empty states, and live edits.
 - Run `python3 tools/source_rules.py`, relevant unit tests, and clean disposable builds with
   `sh tools/clean-builds.sh` before finishing.
+
+### WhatsApp
+
+Use the shared WhatsApp theme for bubble fills, sender accents, run spacing and receipt metadata. Group adjacent messages only when the conversation, speaker, direction, day and time window agree. Keep pictures edge to edge and retain transparent sticker edges. Use the same leading sender rail as email at accessibility sizes and identify WhatsApp with an inline glyph. The chat title opens Chat Info, and split view places it in Details.

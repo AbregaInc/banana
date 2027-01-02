@@ -72,6 +72,18 @@ enum WhatsAppMediaPreparation {
         return staged
     }
 
+    static func document(_ source: URL, staging: WhatsAppStagedMedia) throws -> URL {
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        let values = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        let size = values.fileSize ?? 0
+        guard values.isRegularFile == true, size > 0, WhatsAppRelayUploads.validName(source.lastPathComponent) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        guard size <= WhatsAppStagedMedia.largest else { throw WhatsAppRelayUploadFailure.tooLarge }
+        return try staging.stage(Data(contentsOf: source, options: .mappedIfSafe), named: source.lastPathComponent)
+    }
+
     static func thumbnail(of file: URL, video: Bool) async -> UIImage? {
         if video {
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: file))
@@ -105,9 +117,10 @@ struct WhatsAppAttachmentChip: View {
                     Image(uiImage: thumbnail).resizable().scaledToFill()
                 } else {
                     Color.secondary.opacity(0.12)
+                    if attachment.file != nil { Image(systemName: "doc.fill") }
                 }
             }
-            .frame(width: 72, height: 72)
+            .frame(width: 56, height: 56)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay {
                 if attachment.file == nil {
@@ -121,10 +134,7 @@ struct WhatsAppAttachmentChip: View {
             .accessibilityValue(attachment.file == nil ? "Preparing" : "")
             .accessibilityIdentifier("whatsapp.composer.attachment")
             Button(action: remove) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title3)
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, .black.opacity(0.6))
+                PaletteDismissIcon(size: 18)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -140,23 +150,37 @@ struct WhatsAppPendingMedia: View {
     let file: URL?
     let isVideo: Bool
     @Binding var preview: URL?
+    var width: CGFloat? = nil
     @State private var thumbnail: UIImage?
 
     var body: some View {
         Button {
             preview = file
         } label: {
-            ZStack {
-                if let thumbnail {
+            Group {
+                if let width {
+                    Color.secondary.opacity(0.12)
+                        .frame(width: width, height: width * 0.75)
+                        .overlay {
+                            if let thumbnail { Image(uiImage: thumbnail).resizable().scaledToFill() }
+                        }
+                        .clipped()
+                } else if let thumbnail {
                     Image(uiImage: thumbnail).resizable().scaledToFit().frame(maxWidth: 240, maxHeight: 240)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
                 } else {
                     Color.secondary.opacity(0.12).frame(width: 180, height: 135)
-                }
-                if isVideo {
-                    Image(systemName: "play.circle.fill").font(.largeTitle).foregroundStyle(.white).shadow(radius: 3)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                if isVideo {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 44))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.55))
+                }
+            }
         }
         .buttonStyle(.plain)
         .disabled(file == nil)
@@ -370,6 +394,149 @@ extension MobileWhatsApp {
             context.cgContext.fill(CGRect(x: 0, y: 520, width: 960, height: 200))
         }
         return image.jpegData(compressionQuality: 0.8) ?? Data()
+    }
+}
+struct MobileWhatsAppSticker: View {
+    let file: URL
+    let thumbnail: UIImage?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var frame: UIImage?
+
+    var body: some View {
+        Group {
+            if let image = frame ?? thumbnail {
+                Image(uiImage: image).resizable().scaledToFit()
+            }
+        }
+        .task(id: reduceMotion) {
+            frame = nil
+            guard !reduceMotion else { return }
+            let frames = await Task.detached(priority: .utility) {
+                Self.decode(file)
+            }.value
+            guard frames.count > 1 else { return }
+            while !Task.isCancelled {
+                for (image, duration) in frames {
+                    guard !Task.isCancelled else { return }
+                    frame = image
+                    do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+                }
+            }
+        }
+    }
+
+    private nonisolated static func decode(_ file: URL) -> [(UIImage, Double)] {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return [] }
+        let count = CGImageSourceGetCount(source)
+        guard (2...240).contains(count) else { return [] }
+        return (0..<count).compactMap { index in
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 288
+            ] as CFDictionary) else { return nil }
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+            let webp = properties?[kCGImagePropertyWebPDictionary] as? [CFString: Any]
+            let duration = webp?[kCGImagePropertyWebPUnclampedDelayTime] as? Double ?? 0.1
+            return (UIImage(cgImage: image), max(0.02, duration))
+        }
+    }
+}
+
+struct MobileWhatsAppVoiceNote: View {
+    let url: URL
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var player: AVPlayer?
+    @State private var controller: AVAudioPlayer?
+    @State private var playing = false
+    @State private var elapsed = 0.0
+    @State private var duration = 0.0
+    @State private var speed = 1.0
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button {
+                if playing { pause() } else { play() }
+            } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(WhatsAppTheme.sendButtonFill(colorScheme), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(playing ? "Pause voice message" : "Play voice message")
+            VStack(alignment: .leading, spacing: 0) {
+                Slider(value: Binding(get: { elapsed }, set: seek), in: 0...max(1, duration))
+                    .tint(WhatsAppTheme.sendButtonFill(colorScheme))
+                    .accessibilityLabel("Playback position")
+                Text("\(Self.time(elapsed)) / \(Self.time(duration))")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(DS.Palette.quietText)
+            }
+            Button {
+                speed = speed == 1 ? 1.5 : speed == 1.5 ? 2 : 1
+                controller?.rate = Float(speed)
+                if playing { player?.rate = Float(speed) }
+            } label: {
+                Text(speed == 1.5 ? "1.5×" : speed == 2 ? "2×" : "1×")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 4)
+                    .background(.quaternary, in: Capsule())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Playback speed")
+            .accessibilityValue("\(speed, format: .number) times")
+        }
+        .buttonStyle(.plain)
+        .frame(width: 230)
+        .task(id: url) {
+            let asset = AVURLAsset(url: url)
+            if let time = try? await asset.load(.duration), time.seconds.isFinite && time.seconds > 0 {
+                duration = time.seconds
+                player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+            } else if let fallback = try? AVAudioPlayer(contentsOf: url) {
+                fallback.enableRate = true
+                controller = fallback
+                duration = fallback.duration
+            }
+        }
+        .task(id: playing) {
+            guard playing else { return }
+            while !Task.isCancelled {
+                elapsed = controller?.currentTime ?? player?.currentTime().seconds ?? 0
+                if elapsed >= duration - 0.05 { pause(); seek(0); return }
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+        }
+        .onDisappear { pause() }
+    }
+
+    private func play() {
+        guard player != nil || controller != nil else { return }
+        controller?.rate = Float(speed)
+        controller?.play()
+        player?.playImmediately(atRate: Float(speed))
+        playing = true
+    }
+
+    private func pause() {
+        controller?.pause()
+        player?.pause()
+        playing = false
+    }
+
+    private func seek(_ time: Double) {
+        elapsed = time
+        controller?.currentTime = time
+        player?.seek(to: CMTime(seconds: time, preferredTimescale: 600))
+    }
+
+    private static func time(_ seconds: Double) -> String {
+        guard seconds.isFinite else { return "0:00" }
+        let whole = max(0, Int(seconds))
+        return String(format: "%d:%02d", whole / 60, whole % 60)
     }
 }
 #endif
