@@ -634,7 +634,12 @@ private actor MobileWhatsAppTransport {
 
     var isUsingMacHub: Bool { !hasSavedSession }
     var directSessionLinked: Bool { isAccessAllowed && hasSavedSession && directStatus.Linked }
-    var showsOnline: Bool { status.Online || SmartScheduleStore.isStoreCapture }
+    var showsOnline: Bool {
+        #if DEBUG
+        if SmartScheduleStore.isStoreCapture { return true }
+        #endif
+        return status.Online
+    }
     var canSendNow: Bool { isAccessAllowed && (status.Online || (isUsingMacHub && isLinked && AppSettings.currentWhatsAppCloudSyncEnabled)) }
 
     func relayThreadRevision(for chatJID: String) -> Int {
