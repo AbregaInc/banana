@@ -1805,7 +1805,7 @@ struct MobileWhatsAppReader: View {
         return VStack {
             ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 0) {
+                VStack(spacing: 0) {
                     if hasEarlier {
                         Button("Earlier messages", action: loadEarlier)
                             .frame(minHeight: 44)
@@ -2587,21 +2587,11 @@ struct MobileWhatsAppReader: View {
         if unreadFits != fits { unreadFits = fits }
     }
 
-    private func revealUnmeasuredUnread(_ item: String, proxy: ScrollViewProxy) {
-        Task {
-            try? await Task.sleep(for: .milliseconds(50))
-            guard hold.target == .unread(item), unreadFits == nil else { return }
-            proxy.scrollTo(item, anchor: UnitPoint(x: 0.5, y: WhatsAppInbox.UnreadBand.contextAbove))
-        }
-    }
-
     private func follow(_ proxy: ScrollViewProxy) {
         switch hold.target {
         case .latest: proxy.scrollTo(Self.end, anchor: .bottom)
-        case let .unread(item):
-            if unreadFits == nil {
-                revealUnmeasuredUnread(item, proxy: proxy)
-            } else if unreadFits == false {
+        case .unread:
+            if unreadFits == false {
                 proxy.scrollTo(WhatsAppInbox.UnreadBand.identifier, anchor: UnitPoint(x: 0.5, y: WhatsAppInbox.UnreadBand.contextAbove))
             } else {
                 proxy.scrollTo(Self.end, anchor: .bottom)
